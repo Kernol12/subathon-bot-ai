@@ -50,7 +50,8 @@ class RulesSetupTransport {
 // rule (#1839), and then save what was tried (#1827): each press sends one save, and only a new
 // read tells what is in force then. That draft stays with the settings it was begun with and ends
 // with the page or the session. Detach before replacing a borrowed session or port.
-// #1911 adds one more such change: one condition of a rule, added or with other entries.
+// #1911 adds one more such change: one condition of a rule, added or with other entries, or since
+// #1912 removed.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -107,9 +108,10 @@ class RulesSetupModel final : public QObject {
     // and, if a condition stands in its way, the name of the first such field, fieldId.
     // For "rules.edit_conditions" conditions: open (one can begin now), trees, the condition for
     // all events and that of each trigger (nameId, add: a first one can begin, full, lines as above
-    // with node and what can begin there, add and change, or readonly), and form, empty until one
-    // begins: changeId, tree (from 1, or 0 for all events), path, fields, comparisons and values,
-    // the choices (word, nameId, on), count (it is a number, the text as typed with problemId), and
+    // with node, what can begin there, add, change and remove, and readonly), and form, empty until
+    // one begins: changeId, tree (from 1, or 0 for all events), path, fields, comparisons and
+    // values, the choices (word, nameId, on), count (it is a number, the text as typed with
+    // problemId), removed (the lines that go, at their old places; then there are no choices), and
     // done (it can be tried). The trees are the saved ones until then.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
@@ -173,9 +175,9 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void changeTrigger(int index, const QString &kind);
     Q_INVOKABLE void removeTrigger(int index);
     Q_INVOKABLE void moveTrigger(int index, int by);
-    // Begins the one change of a condition, "rules.add_condition" or "rules.change_condition", at
-    // the `node` of a line of the trigger at `tree`. -1 is the tree for all events and an empty
-    // one.
+    // Begins the one change of a condition, "rules.add_condition", "rules.change_condition" or
+    // "rules.remove_condition", at the `node` of a line of the trigger at `tree`. -1 is the tree
+    // for all events and an empty one. A removal is complete with that.
     Q_INVOKABLE void startCondition(int tree, int node, const QString &operation);
     // Gives it another "field", "comparison" or "value", a number as typed or "true" or "false".
     Q_INVOKABLE void editCondition(const QString &entry, const QString &value);

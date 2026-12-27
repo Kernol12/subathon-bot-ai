@@ -279,8 +279,10 @@ QString read(const QJsonArray &condition, QList<Line> &out) {
             !why.isEmpty())
             return why;
     QSet<int> seen;
+    // The walk reaches every node, so that the page shows all that a change sends back.
     const bool whole =
-        nodes.isEmpty() || walk(nodes, seen, 0, nodes[0].children.isEmpty() ? "" : "1", 1, out);
+        nodes.isEmpty() || (walk(nodes, seen, 0, nodes[0].children.isEmpty() ? "" : "1", 1, out) &&
+                            seen.size() == nodes.size());
     return whole ? QString() : kMalformed;
 }
 
@@ -844,6 +846,52 @@ std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool 
     return Condition{tree, node, add, path + '.' + QString::number(size + 1)};
 }
 
+std::optional<Condition> removalAt(const Rule &rule, int tree, int node) {
+    if (tree < -1 || tree >= rule.triggers.size())
+        return {};
+    const auto &lines = linesOf(rule, tree);
+    const auto at = std::ranges::find(lines, node, &Line::node) - lines.begin();
+    if (at == lines.size() || !lines[at].group.isEmpty())
+        return {};
+    // A group stands right above its first line. A second one would come after this condition.
+    auto top = at;
+    while (lines[top].path.endsWith(u".1") &&
+           lines.value(at + 1).path != lines[top - 1].path + ".2")
+        --top;
+    auto gone = lines.sliced(top, at - top + 1);
+    gone.first().path = pathOf(gone.first());
+    return Condition{tree, node, false, pathOf(lines[at]), {}, {}, {}, gone};
+}
+
+// `nodes` without those of `gone`. All links follow the nodes that they lead to.
+static QJsonArray without(const QJsonArray &nodes, const QList<Line> &gone) {
+    const auto isGone = [&gone](int node) {
+        return std::ranges::find(gone, node, &Line::node) != gone.end();
+    };
+    const auto moved = [&gone](int node) {
+        const auto before = [node](const Line &one) { return one.node < node; };
+        return QString::number(node - int(std::ranges::count_if(gone, before)));
+    };
+    QJsonArray left;
+    for (int i = 0; i < nodes.size(); ++i) {
+        if (isGone(i))
+            continue;
+        auto node = nodes[i].toObject();
+        auto links = node.begin().value(); // or a comparison, which is an object
+        if (links.isString()) {
+            links = moved(links.toString().toInt());
+        } else if (links.isArray()) {
+            QJsonArray others;
+            for (const QJsonValue link : links.toArray())
+                if (const int to = link.toString().toInt(); !isGone(to))
+                    others << moved(to);
+            links = others;
+        }
+        left << node;
+    }
+    return left;
+}
+
 bool isPossible(const Rule &rule, const Condition &one) {
     const bool right = isCount(one.field) || QStringList{"", "true", "false"}.contains(one.value);
     return fieldsOf(rule, one.tree).contains(one.field) && right &&
@@ -851,14 +899,16 @@ bool isPossible(const Rule &rule, const Condition &one) {
 }
 
 std::optional<Rule> withCondition(Rule rule, const Condition &one) {
-    const bool count = isCount(one.field);
-    if (one.op.isEmpty() || one.value.isEmpty() || (count && !isRight(one.value)))
+    const bool count = isCount(one.field), removes = !one.gone.isEmpty();
+    if (!removes && (one.op.isEmpty() || one.value.isEmpty() || (count && !isRight(one.value))))
         return {};
     const auto value = count ? QJsonValue(one.value) : QJsonValue(one.value == u"true");
     const QJsonObject parts{{"field", one.field}, {"op", one.op}, {"value", value}};
     const QJsonObject leaf{{count ? "count" : "flag", parts}};
     auto nodes = nodesOf(rule, one.tree);
-    if (!one.add) {
+    if (removes) {
+        nodes = without(nodes, one.gone);
+    } else if (!one.add) {
         if (nodes[one.node] == leaf)
             return {};
         nodes[one.node] = leaf;
@@ -1109,13 +1159,13 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
         for (int i = 0; i < lines.size(); ++i) {
             auto line = shown[i].toMap();
             const int node = lines[i].node;
-            const bool change = can(node, false),
-                       fixed = !one && !change && lines[i].group.isEmpty();
+            const bool change = can(node, false), remove = !one && lines[i].group.isEmpty();
             line.insert({{"path", pathOf(lines[i])},
                          {"node", node},
                          {"change", change},
                          {"add", can(node, true)},
-                         {"readonly", fixed}});
+                         {"remove", remove},
+                         {"readonly", remove && !change}});
             shown[i] = line;
         }
         trees << QVariantMap{
@@ -1132,13 +1182,17 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
             all << QVariantMap{{"word", word}, {"nameId", nameOf(word)}, {"on", word == chosen}};
         return all;
     };
-    const auto &[tree, node, add, path, field, op, value] = *one;
+    const auto &[tree, node, add, path, field, op, value, gone] = *one;
     const bool count = isCount(field), wrong = count && !value.isEmpty() && !isRight(value);
     const QStringList flags{"true", "false"};
-    const QVariantMap form{{"changeId", add ? "rules.add_condition" : "rules.change_condition"},
+    const auto fields = gone.isEmpty() ? fieldsOf(rule, tree) : QStringList();
+    const QVariantMap form{{"changeId", !gone.isEmpty() ? "rules.remove_condition"
+                                        : add           ? "rules.add_condition"
+                                                        : "rules.change_condition"},
                            {"tree", tree + 1},
                            {"path", path},
-                           {"fields", listed(fieldsOf(rule, tree), field)},
+                           {"removed", display(gone, locale)},
+                           {"fields", listed(fields, field)},
                            {"comparisons", listed(ordersOf(field), op)},
                            {"values", listed(flags.first(count || field.isEmpty() ? 0 : 2), value)},
                            {"count", count},

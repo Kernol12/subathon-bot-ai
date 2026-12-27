@@ -4895,6 +4895,16 @@
       }
     },
     {
+      "id": "rules.remove_condition",
+      "description": "Button that removes one condition of a rule, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove condition"},
+        "de": {"text": "Bedingung entfernen"}
+      }
+    },
+    {
       "id": "rules.remove_trigger",
       "description": "Button that removes a trigger with its conditions, and what it did.",
       "parameters": {},

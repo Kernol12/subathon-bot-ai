@@ -120,20 +120,25 @@ struct Choice {
 // All that `trigger` could be instead, or what a new one can be. None if its own kind is not
 // received.
 QList<Choice> choices(const Trigger &trigger = {});
-// One condition that is added or changed.
+// One condition that is added, changed or removed.
 struct Condition {
     int tree, node; // the trigger or -1 for all events, and the index there or -1 if it is empty
     bool add;       // beside or below that one, or else instead of it
     QString path;   // that it has or gets, "1" for one alone
-    // As the server spells them, a number as typed.
+    // As the server spells them, a number as typed. None for a removal.
     QString field = {}, op = {}, value = {};
+    // Only for a removal: the condition as it was, below each group that would be empty without it.
+    QList<Line> gone = {};
     bool operator==(const Condition &) const = default;
 };
 // What can begin at this place of `rule`, with all that a changed condition has.
 std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add);
+// The removal of the condition there, whatever it compares, but not of a group.
+std::optional<Condition> removalAt(const Rule &rule, int tree, int node);
 // Whether it can have this field, and that this comparison and value, or none yet.
 bool isPossible(const Rule &rule, const Condition &condition);
-// `rule` with it. Nothing while it is not complete or wrong, or leaves the rule as it is.
+// `rule` with it, or without what goes. Nothing while it is not complete or wrong, or leaves the
+// rule as it is.
 std::optional<Rule> withCondition(Rule rule, const Condition &condition);
 // The first reference of "action/1", "action/2" and so on that no action of `rule` has.
 QString newAction(const Rule &rule);

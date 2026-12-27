@@ -107,7 +107,7 @@ Window {
     }
 
     // Scrolls just far enough to show `item` whole, or its top when it is too tall.
-    function reveal(item) {
+    function reveal(item, hint = null) {
         const view = scroll.contentItem
         if (!within(item, view.contentItem) || !item.visible)
             return
@@ -116,6 +116,8 @@ Window {
         const bottom = top + item.height + 48
         const low = Math.min(view.contentY, top)
         view.contentY = Math.max(0, Math.min(top, Math.max(low, bottom - view.height)))
+        const hides = hint ? view.contentY - hint.mapToItem(view.contentItem, 0, 0).y : 0
+        view.contentY -= hides > 0 && hides <= 24 ? hides : 0 // both fit, with less room below
     }
 
     // Positions everything now; a Column otherwise waits for the next frame.
