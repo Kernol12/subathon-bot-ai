@@ -174,8 +174,11 @@ class LiveClockStore final {
     // belongs to this installation and timer and agrees with the head, as before a live write. A
     // pending pair is sound. Without `config` it is whether the store has neither a head nor a
     // slot. Stored data that the checked cut refuses ends the session as sql_failure.
+    // With `config` it is also whether `balances`, those of the state in effect, are exactly the
+    // ones in its document, and whether the current root is as clock_follow_basis needs it.
     [[nodiscard]] static bool sound(const SqliteWorkSession &, const std::string &installation,
-                                    const std::string &timer_ref, const LiveConfig *config);
+                                    const std::string &timer_ref, const LiveConfig *config,
+                                    const std::vector<ApplicationBalance> &balances = {});
 
     // Writer refusals (wrong_thread, busy, ...) are returned unchanged. An unknown outcome
     // (lost COMMIT acknowledgement) is fail-closed by the writer; the caller reopens and

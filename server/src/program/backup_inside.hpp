@@ -20,6 +20,11 @@ struct BackupInside {
 };
 // Needs a QCoreApplication. `none`: every check passed. `unsupported_version`: the database is of
 // another version of this program. Everything else: something inside is wrong or cannot be read.
-// The caller has authenticated all of it.
-[[nodiscard]] MigrationReason check_inside(const BackupInside &backup);
+// The caller has authenticated all of it. `no_crypto` then says that a credential did not open only
+// because the encryption library or protected memory failed.
+struct BackupInsideResult {
+    MigrationReason reason;
+    bool no_crypto = false;
+};
+[[nodiscard]] BackupInsideResult check_inside(const BackupInside &backup);
 } // namespace subathon::server::program

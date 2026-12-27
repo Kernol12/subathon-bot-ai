@@ -87,10 +87,11 @@ class Signals {
         struct sigaction flag{};
         flag.sa_handler = interrupt;
         sigemptyset(&flag.sa_mask);
-        for (std::size_t i = 0; i < numbers.size(); ++i)
-            if (::sigaction(numbers[i], nullptr, &before_[i]) == 0 &&
-                before_[i].sa_handler != SIG_IGN)
-                changed_[i] = ::sigaction(numbers[i], &flag, nullptr) == 0;
+        for (std::size_t i = 0; i < numbers.size() && ready_; ++i) {
+            ready_ = ::sigaction(numbers[i], nullptr, &before_[i]) == 0;
+            if (ready_ && before_[i].sa_handler != SIG_IGN)
+                ready_ = changed_[i] = ::sigaction(numbers[i], &flag, nullptr) == 0;
+        }
     }
     Signals(const Signals &) = delete;
     Signals &operator=(const Signals &) = delete;
@@ -99,11 +100,14 @@ class Signals {
             if (changed_[i])
                 ::sigaction(numbers[i], &before_[i], nullptr);
     }
+    // False if one of them could still end the process.
+    [[nodiscard]] bool ready() const { return ready_; }
 
   private:
     static constexpr std::array numbers{SIGINT, SIGTERM, SIGHUP};
     std::array<struct sigaction, numbers.size()> before_{};
     std::array<bool, numbers.size()> changed_{};
+    bool ready_ = true;
 };
 
 // Nobody but root and this user can change where the path leads. It has no links. Everyone may
@@ -196,7 +200,7 @@ class Copy {
             return false;
         folder_ = (base == "/" ? "" : base) + "/subathon-check-XXXXXX";
         signals_.emplace();
-        if (!::mkdtemp(folder_.data()))
+        if (!signals_->ready() || !::mkdtemp(folder_.data()))
             return false;
         has_folder_ = true;
         if (::lstat(folder_.c_str(), &folder_info_) != 0 || !own(folder_info_, S_IFDIR | 0700))
@@ -262,7 +266,7 @@ const char *check(Received &received, char **argv) {
             received.setup.at(now, received.copy.image());
     };
     step(BackupCheckStep::open);
-    const auto reason = check_inside(
+    const auto [reason, crypto_failed] = check_inside(
         {QFile::decodeName(received.copy.image().c_str()),
          static_cast<qint64>(received.copy.bytes()), received.configuration,
          received.key ? std::as_const(*received.key).bytes() : std::span<const unsigned char>{},
@@ -280,7 +284,9 @@ const char *check(Received &received, char **argv) {
          }});
     if (reason == MigrationReason::none)
         return nullptr;
-    return reason == MigrationReason::unsupported_version ? other_version : problem;
+    if (reason == MigrationReason::unsupported_version)
+        return other_version;
+    return crypto_failed ? no_crypto : problem;
 }
 } // namespace
 

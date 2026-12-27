@@ -10,6 +10,7 @@
 #include "sqlite_clock_follow_p.hpp"
 
 #include <QtEndian>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <subathon/core/pause_policy.hpp>
@@ -682,19 +683,30 @@ LiveReadOutcome LiveClockStore::read_now(SqliteWriter &writer) {
 }
 
 bool LiveClockStore::sound(const SqliteWorkSession &s, const std::string &installation,
-                           const std::string &timer_ref, const LiveConfig *config) {
+                           const std::string &timer_ref, const LiveConfig *config,
+                           const std::vector<ApplicationBalance> &balances) {
     if (!config)
         return empty_pair(s);
     const auto cut = read_cut(s, nullptr);
     LiveShared st;
     try {
-        (void)clock_head::read_sas1(s, st, cut.o);
+        const auto state = clock_head::read_sas1(s, st, cut.o);
+        if (!std::ranges::equal(state.balances, balances, bundle_detail::same_balance))
+            return false;
         (void)project(st, cut, config->config);
     } catch (const Refused &) {
         return false;
     }
+    const auto root = ba::decode_root(cut.before[j_root_document].toByteArray());
     return cut.o.configuration == bytes(config->configuration_ref) &&
-           cut.slot.installation == installation && cut.slot.timer == timer_ref;
+           cut.slot.installation == installation && cut.slot.timer == timer_ref && root &&
+           root->scope == cut.before[j_root_scope].toByteArray() &&
+           root->operation == cut.before[j_root_operation].toByteArray() &&
+           root->after == cut.o.token && root->counters[3] == cut.r &&
+           integer(cut.before, j_root_members) == 1 &&
+           cut.before[j_root_configuration].toByteArray() == cut.o.configuration &&
+           ba::root_identity_matches(s, cut.r, bytes(cut.slot.installation), bytes(cut.slot.timer),
+                                     bytes(cut.slot.lineage));
 }
 
 } // namespace subathon::server::detail

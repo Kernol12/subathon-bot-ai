@@ -127,6 +127,18 @@ QByteArray clock_root_document(const ApplicationOperationKey &operation, const Q
                                const QByteArray &after, qint64 generation, qint64 revision,
                                qint64 next_generation, qint64 next_revision);
 
+// Its fields. Absent when the bytes are not exactly one such envelope.
+struct RootBody {
+    QByteArray scope, operation, before, after;
+    qint64 counters[4]{};
+};
+std::optional<RootBody> decode_root(const QByteArray &root);
+// The kind-0 root at `revision`, read by its primary key, carries exactly the
+// slot document's installation, timer and lineage.
+bool root_identity_matches(const SqliteWorkSession &session, qint64 revision,
+                           const QByteArray &installation, const QByteArray &timer,
+                           const QByteArray &lineage);
+
 // #836 D3/D4: `successor` accepts the heartbeat form below; `strict` keeps slot = head
 // (the keyed recovery store, which refuses that form as a1_cut).
 enum class ClockFollowForm { successor, strict };
