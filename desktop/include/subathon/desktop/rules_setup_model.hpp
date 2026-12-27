@@ -32,13 +32,18 @@ class RulesSetupTransport {
     virtual void tryDraft(const QByteArray &authorization, const QByteArray &body,
                           Completion completion) = 0;
     virtual void cancelTry() = 0;
+    // Saves one change, with the whole request in `body`. Never beside a read or a trial.
+    virtual void saveDraft(const QByteArray &authorization, const QByteArray &body,
+                           Completion completion) = 0;
+    virtual void cancelSave() = 0;
 };
 
 // The rules in force (http-api-setup-rules-v1), only to be shown. They are read once a second, but
 // only while their page is open, since every read is work for the server's one writer. The owner
 // can try them with a number of Bits (#418): each trial is sent once, and its outcome goes with the
 // rules it was made with. Before the first Start the owner can also try them with one rule switched
-// on or off (#1826), which saves nothing. That draft stays with the settings it was begun with and
+// on or off (#1826), and then save what was tried (#1827): each press sends one save, and only a
+// new read tells what is in force then. That draft stays with the settings it was begun with and
 // ends with the page or the session. Detach before replacing a borrowed session or port.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
@@ -73,6 +78,10 @@ class RulesSetupModel final : public QObject {
     // ready (it can be tried) and frozen (it can only be discarded, now that the settings changed
     // or the event started).
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
+    // The server accepted the draft as it is now, so that save() can send it.
+    Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
+    // What is said of the save, a catalog ID, also without rules to show.
+    Q_PROPERTY(QString saveId READ saveId NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
@@ -95,18 +104,23 @@ class RulesSetupModel final : public QObject {
     QVariantMap trial() const;
     bool canSwitch() const;
     QVariantMap draft() const;
+    bool canSave() const;
+    QString saveId() const;
 
     // The page was opened: reads at once and then every second. Nothing if it is open already.
     Q_INVOKABLE void enter();
     // The page was left: ends the read that is out and forgets everything.
     Q_INVOKABLE void leave();
     Q_INVOKABLE void select(int index);
-    // Not while a trial is out.
+    // Not while a trial or a save is out.
     Q_INVOKABLE void edit(const QString &bits);
     Q_INVOKABLE void submit();
-    // Begins and ends the draft. The Bits stay as they are.
+    // Begins and ends the draft, not while either is out. The Bits stay as they are.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void discard();
+    // Nothing without canSave(). Once it is out, a Start does not end it, and of the later answers
+    // only its own does.
+    Q_INVOKABLE void save();
 
   signals:
     void changed();
@@ -116,12 +130,15 @@ class RulesSetupModel final : public QObject {
     bool available() const;
     bool fresh() const; // there are rules, and they are young enough to be shown
     int place() const;  // of the selected rule, or -1
-    // The server says that the event has not started, as far as is known now.
+    // The server says that the event has not started, as far as is known now. The page shows what
+    // tell() recorded of it, and every action asks again when it runs.
     bool unstarted() const;
-    bool ready() const; // the draft can be tried
-    // Whenever the page is told: keeps what it hears of the Start. An outcome of the draft from
-    // before that was unknown does not come back.
-    void recordStart();
+    bool ready() const;    // the draft can be tried, as the page was told
+    bool readyNow() const; // and it still can
+    // The only way to tell the page: records what is known of the Start before the signal, since
+    // the page reads everything during it. Without that the trial of the draft ends first, and an
+    // outcome from before does not come back.
+    void tell();
     void startChanged();
     void sessionChanged();
     // Ends the requests and the wake, and forgets all but whether the page is offered and open.
@@ -132,12 +149,16 @@ class RulesSetupModel final : public QObject {
     // until the owner goes on.
     void dropTrial(bool changed = false);
     bool expire();     // drops the rules once they are too old, and says whether it did
-    void beginTrial(); // drops it and what was typed
+    void lapse();      // an action finds that the draft is no longer ready: it needs a new trial
+    void beginTrial(); // drops it, the draft with its save and what was typed
+    bool saving() const;
+    void endSave(); // nobody waits for its answer any more, so that its outcome is not known
     void start(bool keep = false);
     void update(bool news = false);
     void request();
     void complete(const TransportResult &result);
     void completeTry(const TransportResult &result);
+    void completeSave(const TransportResult &result);
 
     Clock &wake_;
     std::function<Time()> now_;
@@ -162,9 +183,11 @@ class RulesSetupModel final : public QObject {
     QPointer<TimeSetupModel> time_;
     QPointer<GuidedSetupModel> guided_;
     bool started_ = false; // seen once, it stays so for the session
-    bool noStart_ = false; // what the page heard last of unstarted()
-    struct Draft;          // the settings it was begun with, and the place of its rule
+    bool noStart_ = false; // unstarted() when the page was last told
+    struct Draft;          // the settings it was begun with, the place of its rule and its save
     std::unique_ptr<Draft> draft_;
+    quint64 saveGeneration_ = 0;
+    QString saveId_, saved_; // the latter: the settings that the confirmed save made
 };
 
 } // namespace subathon::desktop

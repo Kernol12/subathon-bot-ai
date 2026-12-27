@@ -122,6 +122,66 @@ void checkPost(const Request &request, const QByteArray &path) {
         QVERIFY(!name.startsWith("if-"));
 }
 
+// The real port, which also counts at once what the model hands to it.
+struct CountedRules : RulesSetupTransport {
+    std::unique_ptr<RulesSetupTransport> real;
+    int drafts = 0, saves = 0;
+    explicit CountedRules(const QUrl &origin) : real(makeRulesSetupHttp(origin)) {}
+    QByteArray host() const override { return real->host(); }
+    void readRules(const QByteArray &bearer, Completion done) override {
+        real->readRules(bearer, std::move(done));
+    }
+    void tryRules(const QByteArray &bearer, const QString &bits, Completion done) override {
+        real->tryRules(bearer, bits, std::move(done));
+    }
+    void tryDraft(const QByteArray &bearer, const QByteArray &body, Completion done) override {
+        ++drafts;
+        real->tryDraft(bearer, body, std::move(done));
+    }
+    void saveDraft(const QByteArray &bearer, const QByteArray &body, Completion done) override {
+        ++saves;
+        real->saveDraft(bearer, body, std::move(done));
+    }
+    void cancelRules() override { real->cancelRules(); }
+    void cancelTry() override { real->cancelTry(); }
+    void cancelSave() override { real->cancelSave(); }
+};
+// The page with the rule of G, its requests through the real port to a peer that stays the same.
+struct SizedRule {
+    Peer &peer;
+    const qsizetype before = peer.requests.size();
+    CountedRules port{peer.origin()};
+    DraftRig r;
+    explicit SizedRule(Peer &shared) : peer(shared) {}
+    // Tries the switch with a description of `filling` letters, answered with `later`.
+    bool tryDraft(qsizetype filling, const QList<HttpReply> &later) {
+        auto rule = ruleLike("737562", "Subscription or cheer");
+        rule["description"] = QString(filling, 'x');
+        peer.answers = QList{rulesOf("7271", {rule})} + later;
+        r.model.bind(r.connection, r.login, port, &r.time);
+        r.begin();
+        if (!r.timeAnswer(timeReply("G")) ||
+            !QTest::qWaitFor([this] { return r.model.canSwitch(); }, 2000))
+            return false;
+        r.model.switchRule();
+        r.model.edit("100");
+        r.model.submit();
+        return true;
+    }
+    // The size of its request `nth` as the server counts it (reference HTTP §4), once it is there,
+    // or -1 if it does not come.
+    qsizetype arrived(int nth) {
+        if (!QTest::qWaitFor([&] { return peer.requests.size() == before + nth + 1; }, 2000))
+            return -1;
+        const auto &sent = peer.requests.last();
+        auto size =
+            sent.line.size() - QByteArrayView("  HTTP/1.1").size() + 12 + 2 + sent.body.size();
+        for (const auto &[name, value] : sent.fields.asKeyValueRange())
+            size += name.size() + value.size() + 4;
+        return size;
+    }
+};
+
 QByteArray loginBody() { return compactExample("login-request.json"); }
 
 // #1187 D03: the owner-setup public guard (OS l.47-49): X-Subathon-CSRF exactly one `1`,
@@ -479,42 +539,89 @@ class DesktopTransportTests : public QObject {
 
     // The largest request that the server reads, counted where it arrives, and one byte more.
     void RulesSX2_size() {
-        std::optional<qsizetype> size;
-        QString problem;
-        const auto send = [&](qsizetype filling) {
-            auto rule = ruleLike("737562", "Subscription or cheer");
-            rule["description"] = QString(filling, 'x');
-            Peer peer;
-            QVERIFY(peer.start());
-            peer.answers = {rulesOf("7271", {rule})};
-            const auto http = makeRulesSetupHttp(peer.origin());
-            DraftRig r;
-            r.model.bind(r.connection, r.login, *http, &r.time);
-            r.begin();
-            QVERIFY(r.timeAnswer(timeReply("G")));
-            QTRY_VERIFY_WITH_TIMEOUT(r.model.canSwitch(), 2000);
-            r.model.switchRule();
-            r.model.edit("100");
-            r.model.submit();
-            problem = r.model.trialId();
-            size.reset();
-            if (!r.model.trying())
-                return;
-            QTRY_COMPARE_WITH_TIMEOUT(peer.requests.size(), 2, 2000);
-            const auto &sent = peer.requests.last();
-            size =
-                sent.line.size() - QByteArrayView("  HTTP/1.1").size() + 12 + 2 + sent.body.size();
-            for (const auto &[name, value] : sent.fields.asKeyValueRange())
-                *size += name.size() + value.size() + 4;
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto send = [&](qsizetype filling, int calls, qsizetype &size, QString &problem) {
+            SizedRule page(peer);
+            QVERIFY(page.tryDraft(filling, {}));
+            problem = page.r.model.trialId();
+            QCOMPARE(page.port.drafts, calls);
+            QCOMPARE(page.r.model.trying(), calls == 1);
+            size = calls ? page.arrived(1) : 0;
         };
-        send(2500);
-        QVERIFY(size); // each letter more is a byte more
-        const auto most = 2500 + 4096 - *size;
-        send(most);
+        qsizetype size = 0;
+        QString problem;
+        send(2500, 1, size, problem);
+        QVERIFY(size > 0); // each letter more is a byte more
+        const auto most = 2500 + 4096 - size;
+        send(most, 1, size, problem);
         QCOMPARE(size, 4096);
-        send(most + 1);
+        const auto before = peer.requests.size();
+        send(most + 1, 0, size, problem);
         QCOMPARE(problem, "time.large");
-        QVERIFY(!size);
+        QCOMPARE(size, 0);
+        QCOMPARE(peer.requests.size(), before + 1);
+    }
+
+    // #1827: the same rule saved, on its own route, with the largest answer and one byte more.
+    void RulesWX1_save_data() { RulesX2_size_data(); }
+    void RulesWX1_save() {
+        QFETCH(int, size);
+        QFETCH(int, status);
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto answer = reply(200, savedBody("7273").leftJustified(size, ' '));
+        QCOMPARE(answer.body.size(), size);
+        peer.answers = {answer};
+        const auto body = saveOfG();
+        const auto http = makeRulesSetupHttp(peer.origin());
+        std::optional<TransportResult> result;
+        http->saveDraft(timerAuthorization(), body, [&](TransportResult value) { result = value; });
+        QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
+        const auto *received = std::get_if<HttpReply>(&*result);
+        QVERIFY(received);
+        QCOMPARE(received->status, status);
+        QVERIFY(received->body == (status ? answer.body : QByteArray()));
+        QCOMPARE(peer.requests.size(), 1);
+        const auto &r = peer.requests.first();
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/setup/rules/save HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.body == body);
+        for (const auto &[key, value] : {std::pair("accept", "application/json"),
+                                         {"accept-encoding", "identity"},
+                                         {"accept-language", "*"}})
+            QVERIFY2(r.fields.values(key) == QByteArrayList{value}, key);
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
+    // The largest save, which is larger than the trial of the same rule, and one byte more.
+    void RulesWX2_size() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto send = [&](qsizetype filling, qsizetype &size, QString &problem) {
+            SizedRule page(peer);
+            auto &model = page.r.model;
+            QVERIFY(page.tryDraft(filling, {draftReply("G off")}));
+            QTRY_VERIFY_WITH_TIMEOUT(!model.trying(), 2000);
+            QVERIFY(model.canSave());
+            model.save();
+            problem = model.saveId();
+            const bool sent = problem == u"time.saving";
+            QCOMPARE(page.port.saves, sent ? 1 : 0);
+            QVERIFY(!model.draft().isEmpty());
+            size = sent ? page.arrived(2) : 0;
+        };
+        qsizetype size = 0;
+        QString problem;
+        send(2500, size, problem);
+        QVERIFY(size > 0);
+        const auto most = 2500 + 4096 - size;
+        send(most, size, problem);
+        QCOMPARE(size, 4096);
+        const auto before = peer.requests.size();
+        send(most + 1, size, problem);
+        QCOMPARE(problem, "time.large");
+        QCOMPARE(peer.requests.size(), before + 2);
     }
 
     // #1763 W1: the read of the program, then the save on its own port.

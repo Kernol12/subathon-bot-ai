@@ -441,7 +441,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."
+        "text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."
       }
     },
     "guided.hide": {
@@ -700,7 +700,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."
+        "text": "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."
       }
     },
     "guided.targets": {
@@ -2914,6 +2914,13 @@
         "text": "Falls"
       }
     },
+    "rules.in_force": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die aktuellen Regeln entsprechen dieser Änderung. Sie können den Entwurf verwerfen."
+      }
+    },
     "rules.invalid_syntax": {
       "parameters": {},
       "plural": null,
@@ -3166,6 +3173,13 @@
         "text": "Die Änderung überschreitet eine Servergrenze."
       }
     },
+    "rules.save_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Speichern abgelehnt. Prüfen Sie die aktuellen Regeln und testen Sie Ihre Änderung vor dem Speichern erneut."
+      }
+    },
     "rules.schedule": {
       "parameters": {},
       "plural": null,
@@ -3178,6 +3192,13 @@
       "plural": null,
       "forms": {
         "text": "Ausgewählt"
+      }
+    },
+    "rules.source": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gespeicherte Regeln haben Vorrang vor der Serverdatei."
       }
     },
     "rules.source_account": {
@@ -3649,7 +3670,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern."
+        "text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Ziele ändern."
       }
     },
     "time.forbidden": {

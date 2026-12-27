@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
-// The page has a Trial of them below, also with one rule switched on or off, which saves nothing.
+// The page has a Trial of them below, also with one rule switched on or off, which it can then save.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -77,19 +77,21 @@ Row {
 
     component Figure: TimeSetupView.Fact { width: (parent.width - parent.spacing) / 2 }
     // All the rules tried with a number of Bits, and what the server says came of it. Before the
-    // Start this can be done with the selected rule switched on or off.
+    // Start this can be done with the selected rule switched on or off, and that be saved.
     component Trial: OrbitCard {
         id: card
         objectName: "rulesTrial"
         required property var panel // the RulesSetupView
         readonly property var model: panel.model
         readonly property bool ready: !!model?.canTry
-        readonly property bool trying: !!model?.trying
+        readonly property string saveNotice: model?.saveId ?? ""
+        readonly property bool busy: !!model?.trying || saveNotice === "time.saving"
         readonly property int entry: model?.entry ?? 0
         readonly property bool wrong: model?.trialId === "guided.bad_bits"
         readonly property string notice: wrong ? "" : model?.trialId ?? ""
         readonly property var outcome: model?.trial ?? ({})
-        readonly property bool offered: ready || !!notice
+        readonly property bool refused: !!outcome.refusal
+        readonly property bool offered: ready || !!notice || !!saveNotice
         // The rule switched, which stays when another one is selected.
         readonly property var draft: model?.draft ?? ({})
         readonly property bool switched: draft.name !== undefined
@@ -120,7 +122,12 @@ Row {
         rim: 24
         // Also drops what could be undone.
         onEntryChanged: bits.wipe()
-        onTryingChanged: panel.announced(said)
+        onBusyChanged: panel.announced(said)
+        onSaveNoticeChanged: panel.announced(said)
+        // The list comes back after a save, above what is said of it.
+        onReadyChanged: if (ready && saveNotice) panel.announced(said)
+        // A refusal is only there with the list, also when it came before it.
+        onRefusedChanged: if (refused) panel.announced(said)
         // Also that the change can no longer be tried.
         onNoticeChanged: if (switched && notice) panel.announced(said)
 
@@ -144,7 +151,12 @@ Row {
             visible: card.ready
             width: parent.width
             spacing: 14
-            TimeSetupView.Heading { text: card.switched ? qsTrId("rules.draft_title") : qsTrId("guided.trial") }
+            TimeSetupView.Heading {
+                // While it is not known whether the change is saved, it is not said to be unsaved.
+                text: !card.switched ? qsTrId("guided.trial")
+                    : ["time.saving", "time.unsure", "rules.in_force"].includes(card.saveNotice) ? qsTrId("time.draft")
+                    : qsTrId("rules.draft_title")
+            }
             TimeSetupView.Line { text: card.switched ? (card.draft.index + 1) + ". " + card.draft.name : ""; font.bold: true }
             TimeSetupView.Line { text: card.switched ? panel.stateOf(card.draft) : ""; font.weight: Font.DemiBold }
             TimeSetupView.Line { text: card.switched ? qsTrId("rules.draft_intro") : qsTrId("time.trial") }
@@ -155,7 +167,7 @@ Row {
                 objectName: "rulesSwitch"
                 primary: false
                 visible: !!card.model?.canSwitch
-                enabled: !!card.model?.canSwitch && !card.trying
+                enabled: !!card.model?.canSwitch && !card.busy
                 text: panel.rule?.enabled ? qsTrId("rules.switch_off") : qsTrId("rules.switch_on")
                 onClicked: {
                     card.model.switchRule()
@@ -168,7 +180,7 @@ Row {
                 objectName: "rulesDiscard"
                 primary: false
                 visible: card.switched
-                enabled: card.switched && !card.trying
+                enabled: card.switched && !card.busy
                 text: qsTrId("time.discard")
                 onClicked: {
                     card.model.discard()
@@ -185,7 +197,7 @@ Row {
                 problem: card.wrong ? qsTrId("guided.bad_bits") : ""
                 input.maximumLength: 2147483647
                 enabled: card.ready
-                readOnly: card.trying || !!card.draft.frozen
+                readOnly: card.busy || !!card.draft.frozen
                 onEdited: card.model.edit(text)
                 onAccepted: card.run()
                 onEnabledChanged: card.panel.release(input)
@@ -194,16 +206,17 @@ Row {
                 id: start
                 objectName: "rulesRun"
                 text: card.switched ? qsTrId("rules.draft_run") : qsTrId("guided.run")
-                enabled: card.ready && !card.trying && (!card.switched || !!card.draft.ready)
+                enabled: card.ready && !card.busy && (!card.switched || !!card.draft.ready)
                 onClicked: card.run()
                 onEnabledChanged: card.handOver(start)
             }
         }
         Column {
             id: said
-            visible: !!card.notice || !!card.outcome.ties || !!card.outcome.refusal
+            visible: !!card.notice || !!card.saveNotice || !!card.outcome.ties || !!card.outcome.refusal
             width: parent.width
             spacing: 14
+            TimeSetupView.Line { text: card.saveNotice ? qsTrId(card.saveNotice) : "" }
             TimeSetupView.Line { text: card.notice ? qsTrId(card.notice) : "" }
             TimeSetupView.Line { visible: !!card.outcome.totals; text: qsTrId("guided.result"); font.bold: true }
             Grid {
@@ -233,6 +246,15 @@ Row {
                         font.weight: card.lines[index]?.bold ? Font.DemiBold : Font.Normal
                     }
                 }
+            }
+            OrbitButton {
+                id: save
+                objectName: "rulesSave"
+                visible: enabled
+                enabled: !!card.model?.canSave
+                text: qsTrId("common.action.save")
+                onClicked: card.model.save()
+                onEnabledChanged: card.handOver(save)
             }
         }
     }

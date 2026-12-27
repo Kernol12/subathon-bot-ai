@@ -313,9 +313,9 @@
       <translation>In der Serverdatei festgelegt.</translation>
     </message>
     <message id="guided.file_help">
-      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
+      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
       <extracomment>Guided setup, file help.</extracomment>
-      <translation>Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.</translation>
+      <translation>Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.</translation>
     </message>
     <message id="guided.hide">
       <source>Hide setup</source>
@@ -498,9 +498,9 @@
       <translation>Geführte Einrichtung · Der Timer wurde bereits gestartet</translation>
     </message>
     <message id="guided.synthetic">
-      <source>Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</source>
+      <source>Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</source>
       <extracomment>Guided setup, synthetic.</extracomment>
-      <translation>Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat.</translation>
+      <translation>Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat.</translation>
     </message>
     <message id="guided.targets">
       <source>Targets</source>
@@ -2077,6 +2077,11 @@
       <extracomment>Between an event and its own conditions.</extracomment>
       <translation>Falls</translation>
     </message>
+    <message id="rules.in_force">
+      <source>The current rules match this change. You can discard the draft.</source>
+      <extracomment>After an unconfirmed save of a rule, when the read shows its settings.</extracomment>
+      <translation>Die aktuellen Regeln entsprechen dieser Änderung. Sie können den Entwurf verwerfen.</translation>
+    </message>
     <message id="rules.invalid_syntax">
       <source>Invalid rule format.</source>
       <extracomment>Why the server would not save a switched rule.</extracomment>
@@ -2257,6 +2262,11 @@
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>Die Änderung überschreitet eine Servergrenze.</translation>
     </message>
+    <message id="rules.save_conflict">
+      <source>Save refused. Check the current rules and try your change again before saving.</source>
+      <extracomment>Save of a rule, refused because of other settings or a Start.</extracomment>
+      <translation>Speichern abgelehnt. Prüfen Sie die aktuellen Regeln und testen Sie Ihre Änderung vor dem Speichern erneut.</translation>
+    </message>
     <message id="rules.schedule">
       <source>Schedule</source>
       <extracomment>Kind of event that a rule waits for, and the name of the schedule that it compares.</extracomment>
@@ -2266,6 +2276,11 @@
       <source>Selected</source>
       <extracomment>Outcome of a rule in a trial.</extracomment>
       <translation>Ausgewählt</translation>
+    </message>
+    <message id="rules.source">
+      <source>Once saved, rules override the server file.</source>
+      <extracomment>In the setup, where the rules come from.</extracomment>
+      <translation>Gespeicherte Regeln haben Vorrang vor der Serverdatei.</translation>
     </message>
     <message id="rules.source_account">
       <source>Source account</source>
@@ -2599,9 +2614,9 @@
       <translation>JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm. Für kein festes Ende beide Felder leer lassen.</translation>
     </message>
     <message id="time.file">
-      <source>The console steps explain how to edit the file for rules and targets.</source>
+      <source>The console steps explain how to edit the file for targets.</source>
       <extracomment>In the setup, in place of guided.file_help while the page Time is offered.</extracomment>
-      <translation>Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern.</translation>
+      <translation>Die Konsolenanleitung erklärt, wie Sie die Datei für Ziele ändern.</translation>
     </message>
     <message id="time.forbidden">
       <source>Access denied. Only the owner can save these settings.</source>

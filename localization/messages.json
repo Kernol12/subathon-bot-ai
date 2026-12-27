@@ -630,8 +630,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."},
-        "de": {"text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."}
+        "en": {"text": "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."},
+        "de": {"text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."}
       }
     },
     {
@@ -1000,8 +1000,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."},
-        "de": {"text": "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."}
+        "en": {"text": "Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."},
+        "de": {"text": "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."}
       }
     },
     {
@@ -4155,6 +4155,16 @@
       }
     },
     {
+      "id": "rules.in_force",
+      "description": "After an unconfirmed save of a rule, when the read shows its settings.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The current rules match this change. You can discard the draft."},
+        "de": {"text": "Die aktuellen Regeln entsprechen dieser Änderung. Sie können den Entwurf verwerfen."}
+      }
+    },
+    {
       "id": "rules.invalid_syntax",
       "description": "Why the server would not save a switched rule.",
       "parameters": {},
@@ -4515,6 +4525,16 @@
       }
     },
     {
+      "id": "rules.save_conflict",
+      "description": "Save of a rule, refused because of other settings or a Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Save refused. Check the current rules and try your change again before saving."},
+        "de": {"text": "Speichern abgelehnt. Prüfen Sie die aktuellen Regeln und testen Sie Ihre Änderung vor dem Speichern erneut."}
+      }
+    },
+    {
       "id": "rules.schedule",
       "description": "Kind of event that a rule waits for, and the name of the schedule that it compares.",
       "parameters": {},
@@ -4532,6 +4552,16 @@
       "translations": {
         "en": {"text": "Selected"},
         "de": {"text": "Ausgewählt"}
+      }
+    },
+    {
+      "id": "rules.source",
+      "description": "In the setup, where the rules come from.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Once saved, rules override the server file."},
+        "de": {"text": "Gespeicherte Regeln haben Vorrang vor der Serverdatei."}
       }
     },
     {
@@ -5190,8 +5220,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The console steps explain how to edit the file for rules and targets."},
-        "de": {"text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern."}
+        "en": {"text": "The console steps explain how to edit the file for targets."},
+        "de": {"text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Ziele ändern."}
       }
     },
     {
