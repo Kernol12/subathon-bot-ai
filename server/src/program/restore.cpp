@@ -94,7 +94,8 @@ std::optional<RestoreFacts> restore_facts(const SqliteWorkSession &session,
 
 bool mark_restored(SqliteWriter &writer, const RestoreFacts &expected, const RestoreMark &mark) {
     if (mark.restore_ref.size() != reference_bytes || !mark.utc_ms ||
-        mark.epoch == expected.installation.current.session_epoch_ref)
+        mark.epoch == expected.installation.current.session_epoch_ref ||
+        (expected.newest && expected.newest->contradicts_itself()))
         return false;
     const qint64 last = expected.newest ? expected.newest->ordinal : 0;
     if (last == std::numeric_limits<qint64>::max())

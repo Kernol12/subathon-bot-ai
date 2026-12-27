@@ -31,6 +31,8 @@ struct RestoreRow {
     qint64 highest_group;       // 0: the copy has no milestone groups.
     bool decided;
     bool open; // Its marker exists and nothing has cleared it.
+    // Only a decision clears the marker. A newest row like this is damaged.
+    [[nodiscard]] bool contradicts_itself() const { return !decided && !open; }
     bool operator==(const RestoreRow &) const = default;
 };
 // Absent without a row. It throws if the store is not exactly v36 or the row cannot be read.
@@ -53,9 +55,9 @@ struct RestoreMark {
     std::optional<qint64> utc_ms; // Now. Without a time nothing is restored.
 };
 // One transaction on an idle writer that has the unfinished copy for itself: a new sign-in epoch,
-// the open marker and the waiting row. True only after its normal, acknowledged commit. Only then
-// may the caller publish the copy. After false it leaves the folder unfinished and starts again
-// from the archive.
+// the open marker and the waiting row. It refuses a newest row that contradicts itself. True only
+// after its normal, acknowledged commit. Only then may the caller publish the copy. After false it
+// leaves the folder unfinished and starts again from the archive.
 [[nodiscard]] bool mark_restored(SqliteWriter &writer, const RestoreFacts &expected,
                                  const RestoreMark &mark);
 } // namespace subathon::server::program

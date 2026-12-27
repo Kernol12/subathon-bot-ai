@@ -83,7 +83,9 @@ BackupInsideResult check_inside(const BackupInside &backup) {
                 backup.configuration.isEmpty() != !!bound)
                 return false;
             const auto newest = newest_restore(session);
-            waits = newest && !newest->decided && newest->open;
+            if (newest && newest->contradicts_itself())
+                return false;
+            waits = newest && !newest->decided;
             return bound ? started(session, id, *state, *bound)
                          : ready_to_start(session, id, backup.configuration);
         },
