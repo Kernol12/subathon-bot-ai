@@ -283,8 +283,16 @@ Row {
         property Item opener // the button that began it
         // The field of the Bits has the focus only until the answer, see enter().
         property bool waiting: false
+        property bool answered: false // the trial or the save has just ended, see land()
         readonly property Item focused: Window.activeFocusItem // none while the window is inactive
-        onFocusedChanged: if (focused && focused !== bits.input) waiting = false
+        property Item held // the last one then
+        onFocusedChanged: {
+            if (!focused)
+                return
+            held = focused
+            if (held !== bits.input)
+                waiting = false
+        }
         // A rule by its place in the list that is tried.
         function titleOf(index) { return draft.names ? (index + 1) + ". " + (draft.names[index] ?? "") : panel.titleOf(index) }
         // What the rules do, line by line, then those of equal priority. Only a trial that ended
@@ -320,7 +328,10 @@ Row {
         rim: 24
         // Also drops what could be undone.
         onEntryChanged: bits.wipe()
-        onBusyChanged: tell()
+        onBusyChanged: {
+            answered = !busy
+            tell()
+        }
         onSaveNoticeChanged: tell()
         // The list comes back after a save, above what is said of it.
         onReadyChanged: if (ready && saveNotice) tell()
@@ -333,7 +344,7 @@ Row {
         // Shows what is said of the trial or the save.
         function tell() {
             panel.announced(said)
-            if (waiting && !busy)
+            if ((waiting || answered) && !busy)
                 Qt.callLater(land)
         }
         // Tries the rules. Says whether all that is typed is right; otherwise the first wrong field
@@ -359,11 +370,20 @@ Row {
             waiting = true
             tell()
         }
-        // Later than the answer is shown, so that this button is in view too.
+        // Later than the answer is shown, so that what has the focus is in view in any case, also where
+        // the owner has moved it: the next key goes there. Of a longer text that is its frame.
         function land() {
-            if (waiting && start.enabled)
+            if (waiting && start.enabled) {
+                held = start
                 start.forceActiveFocus(Qt.TabFocusReason)
-            waiting = false
+            }
+            waiting = answered = false
+            let stop = held
+            while (stop && !stop.activeFocusOnTab)
+                stop = stop.parent
+            // Not by announced(), which can come a frame later.
+            if (stop)
+                Window.window.reveal(stop)
         }
         // Opens the draft that `button` offers with `start`, and goes to its first input or to the
         // choice before it.
