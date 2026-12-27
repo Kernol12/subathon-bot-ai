@@ -5,7 +5,8 @@ import QtQuick.Controls.Basic
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
 // The page has a Trial of them below, also with one rule switched on or off, with other amounts or
-// texts, inserted, copied, removed or moved, which it can then save.
+// texts, inserted, copied, removed or moved, or with another priority, group or exclusions, which
+// it can then save.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -153,6 +154,111 @@ Row {
         TimeSetupView.Line { text: words.problem; font.pixelSize: 14; color: palette.linkVisited }
     }
 
+    // The groups that a rule can be in, of which it has one, or the rules that it can exclude.
+    component Choices: Column {
+        id: choices
+        required property Trial trial
+        required property var entries // as the model has them
+        required property string label
+        required property string hint
+        property bool single: false
+        width: Math.min(parent.width, 420)
+        spacing: 7
+        TimeSetupView.Line { text: choices.label; font.pixelSize: 14; font.weight: Font.DemiBold }
+        TimeSetupView.Line { text: choices.hint; font.pixelSize: 14 }
+        Repeater {
+            model: choices.entries.length // by number, so that they stay as long as the draft
+            OrbitButton {
+                id: pick
+                required property int index
+                readonly property var entry: choices.entries[index] ?? ({})
+                readonly property string title: entry.nameId ? qsTrId(entry.nameId)
+                    : (entry.group ? qsTrId("rules.group") + " " + entry.group + " · " : "") + (entry.index + 1) + ". " + entry.name
+                objectName: choices.single ? "rulesGroup" + index : "rulesExclude" + (entry.index + 1)
+                width: parent.width
+                compact: true
+                checkable: true
+                autoExclusive: choices.single
+                checked: !!entry.on
+                enabled: !!choices.trial.draft.ready && !choices.trial.busy
+                Accessible.name: title
+                Accessible.role: choices.single ? Accessible.RadioButton : Accessible.CheckBox
+                // Not as the button's text, as in the list of the rules.
+                contentItem: Row {
+                    spacing: 10
+                    Rectangle {
+                        id: box
+                        visible: !choices.single
+                        width: 18
+                        height: 18
+                        radius: 3
+                        color: "transparent"
+                        border.width: 2
+                        border.color: name.color
+                        Rectangle { visible: pick.checked; anchors.fill: parent; anchors.margins: 4; color: name.color }
+                    }
+                    TimeSetupView.Line {
+                        id: name
+                        width: parent.width - (box.visible ? box.width + parent.spacing : 0)
+                        text: pick.title
+                        font.pixelSize: 14
+                        font.bold: true
+                        color: pick.enabled && pick.checked ? palette.buttonText : palette.placeholderText
+                    }
+                }
+                onClicked: choices.single ? choices.trial.model.chooseGroup(index) : choices.trial.model.exclude(entry.index, !entry.on)
+                onEnabledChanged: choices.trial.handOver(pick)
+            }
+            // Lets go of the focus before it is gone.
+            onItemRemoved: (index, item) => item.enabled = false
+        }
+    }
+    // The priority, the group and the exclusions of a rule.
+    component Selection: Column {
+        id: selection
+        required property Trial trial
+        property alias field: priority
+        width: parent.width
+        spacing: 14
+        OrbitField {
+            id: priority
+            readonly property string problemId: selection.trial.draft.priority?.problemId ?? ""
+            // The model has the text, also when it takes no edit.
+            function show() {
+                const held = selection.trial.model.draft.priority?.text ?? ""
+                if (text !== held)
+                    text = held
+            }
+            width: Math.min(parent.width, 420)
+            name: "rulesPriority"
+            label: qsTrId("rules.priority")
+            problem: problemId ? qsTrId(problemId) : ""
+            input.maximumLength: 2147483647
+            readOnly: selection.trial.busy || !selection.trial.draft.ready
+            Component.onCompleted: show()
+            onEdited: selection.trial.model.editPriority(text)
+            onAccepted: selection.trial.run()
+            onEnabledChanged: selection.trial.handOver(input)
+            Connections {
+                target: selection.trial.model
+                function onChanged() { priority.show() }
+            }
+        }
+        Choices {
+            trial: selection.trial
+            entries: trial.draft.groups ?? []
+            label: qsTrId("rules.group")
+            hint: qsTrId("rules.order")
+            single: true
+        }
+        Choices {
+            trial: selection.trial
+            entries: trial.draft.others ?? []
+            label: qsTrId("rules.excludes")
+            hint: qsTrId("rules.exclusions_hint")
+        }
+    }
+
     // All the rules tried with a number of Bits, and what the server says came of it. Before the
     // Start this can be done with one change of them, and that be saved.
     component Trial: OrbitCard {
@@ -223,7 +329,8 @@ Row {
         function run() {
             model.submit()
             const text = texts.findIndex(one => one.problemId), amount = amounts.findIndex(one => one.problemId)
-            const first = text >= 0 ? fields.itemAt(text) : amount >= 0 ? inputs.itemAt(amount) : wrong ? bits : null
+            const first = text >= 0 ? fields.itemAt(text) : amount >= 0 ? inputs.itemAt(amount)
+                        : draft.priority?.problemId ? selection.itemAt(0).field : wrong ? bits : null
             if (first) {
                 first.focusInput()
                 panel.announced(first)
@@ -234,7 +341,7 @@ Row {
         function begin(button, start) {
             opener = button
             start()
-            const input = fields.itemAt(0) ?? inputs.itemAt(0) ?? bits
+            const input = fields.itemAt(0) ?? inputs.itemAt(0) ?? selection.itemAt(0)?.field ?? bits
             if (draft.first)
                 units.itemAt(0).forceActiveFocus(Qt.TabFocusReason)
             else
@@ -296,7 +403,8 @@ Row {
                 }
                 Repeater {
                     model: [["rulesInsert", "rules.insert"], ["rulesDuplicate", "rules.duplicate"], ["rulesTexts", "rules.edit_text"],
-                            ["rulesRemove", "rules.remove"], ["rulesUp", "rules.move_up"], ["rulesDown", "rules.move_down"]]
+                            ["rulesRemove", "rules.remove"], ["rulesUp", "rules.move_up"], ["rulesDown", "rules.move_down"],
+                            ["rulesSelection", "rules.edit_selection"]]
                     OrbitButton {
                         id: tool
                         required property var modelData
@@ -378,6 +486,12 @@ Row {
                 id: fields
                 model: card.texts.length // by number, as above
                 Words { trial: card }
+                onItemRemoved: (index, item) => item.enabled = false
+            }
+            Repeater {
+                id: selection
+                model: card.draft.priority ? 1 : 0
+                Selection { trial: card }
                 onItemRemoved: (index, item) => item.enabled = false
             }
             OrbitButton {

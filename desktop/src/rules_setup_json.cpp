@@ -284,6 +284,17 @@ QString read(const QJsonObject &rule, Rule &out) {
     return {};
 }
 
+// Numbers the groups from 1 by the first rule of each.
+void numberGroups(QList<Rule> &rules) {
+    QStringList groups;
+    for (auto &rule : rules) {
+        const auto group = rule.wire["exclusive_group_ref"];
+        if (group.isString() && !groups.contains(group.toString()))
+            groups << group.toString();
+        rule.group = group.isString() ? int(groups.indexOf(group.toString())) + 1 : 0;
+    }
+}
+
 QString read(const QJsonObject &body, Rules &out) {
     if (!areStrings(body, {"configuration_ref"}) ||
         !number(body["maximum_chain_depth"].toString()) ||
@@ -292,7 +303,6 @@ QString read(const QJsonObject &body, Rules &out) {
     out.configuration = body["configuration_ref"].toString();
     const auto definitions = body["definitions"].toArray();
     QHash<QString, int> places;
-    QStringList groups;
     for (const auto &definition : definitions) {
         const auto rule = definition.toObject();
         auto &next = out.definitions.emplace_back();
@@ -302,14 +312,10 @@ QString read(const QJsonObject &body, Rules &out) {
             return kMalformed;
         places[next.ref] = int(out.definitions.size()) - 1;
         const auto group = rule["exclusive_group_ref"];
-        if (group.isString()) {
-            if (!groups.contains(group.toString()))
-                groups << group.toString();
-            next.group = int(groups.indexOf(group.toString())) + 1;
-        } else if (!group.isNull()) {
+        if (!group.isString() && !group.isNull())
             return kMalformed;
-        }
     }
+    numberGroups(out.definitions);
     // An exclusion can name a later rule.
     for (qsizetype i = 0; i < definitions.size(); ++i)
         for (const auto &excluded : definitions[i]["excluded_rule_refs"].toArray()) {
@@ -504,7 +510,8 @@ bool holds(const QJsonObject &rule, const QString &path) {
 }
 
 // Whether the exclusion `edge` of the rule at out.rule is wrong in the `changed` rules as `detail`
-// says. The saved ones were right, so that only a rule that is gone or a new order explains it.
+// says. The saved ones were right, so that only what the change did explains it: a rule that is
+// gone, a new order, a new exclusion or another priority of one of both.
 bool isBroken(const QString &detail, const Rules &rules, const Rules &changed, const Edit &edit,
               int edge, Refusal &out) {
     if (out.rule < 0 || out.rule >= changed.definitions.size())
@@ -512,10 +519,20 @@ bool isBroken(const QString &detail, const Rules &rules, const Rules &changed, c
     const auto &from = changed.definitions[out.rule];
     const int target = from.excludes.value(edge, out.rule);
     const bool gone = edit.kind == Edit::Remove && target == -1 && detail == u"no such rule";
-    // The first of two rules with the same priority ranks higher.
-    const bool higher = target >= 0 && target < out.rule &&
-                        changed.definitions[target].priority == from.priority &&
-                        detail == QString("rules.definitions[%1] does not rank lower").arg(target);
+    bool higher =
+        target >= 0 && detail == QString("rules.definitions[%1] does not rank lower").arg(target);
+    if (higher) {
+        const auto &to = changed.definitions[target];
+        const auto source = number(from.priority), other = number(to.priority);
+        // The first of two rules with the same priority ranks higher.
+        higher = source == other && target < out.rule;
+        if (edit.kind == Edit::Replace) {
+            const auto &saved = rules.definitions[out.rule];
+            higher = (higher || other > source) &&
+                     (!saved.excludes.contains(target) || saved.priority != from.priority ||
+                      rules.definitions[target].priority != to.priority);
+        }
+    }
     if (!gone && !higher)
         return false;
     out.nameId = gone ? "rules.excluded_removed" : "rules.excluded_rank";
@@ -525,8 +542,8 @@ bool isBroken(const QString &detail, const Rules &rules, const Rules &changed, c
 }
 
 // Why the server would not save this change of `rules` (§6.3). The place is in the changed rule or
-// the whole list, and a right that is missing is one for a rule that the change defines. Only a
-// removal or a move can break an exclusion, and that of any rule.
+// the whole list, and a right that is missing is one for a rule that the change defines. A removal,
+// a move or a replacement can break an exclusion, and that of any rule.
 QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refusal &out) {
     static const QStringList codes{"invalid_syntax", "unknown_key",       "missing_key",
                                    "invalid_value",  "unsupported_value", "resource_limit",
@@ -550,7 +567,8 @@ QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refu
     else if (!place.startsWith(u"rules"))
         out.rule = changedAt;
     const auto path = place.section(']', 1);
-    if (const auto edge = exclusion.match(path); !defines && edge.hasMatch())
+    const bool ranks = !defines || (edit.kind == Edit::Replace && body["detail"].isString());
+    if (const auto edge = exclusion.match(path); ranks && edge.hasMatch())
         return code == u"invalid_value" && isBroken(body["detail"].toString(), rules, changed, edit,
                                                     edge.captured(1).toInt(), out)
                    ? QString()
@@ -675,6 +693,25 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) 
                          : Attempt{{}, why == u"time.invalid" ? "guided.refused" : ofTrial(why)};
 }
 
+bool isPriority(const QString &text) { return number(text).has_value(); }
+
+// `word` with the first number from 1 that is not `taken`, as the server spells a reference.
+static QString freeReference(const QByteArray &word, const QStringList &taken) {
+    QString ref;
+    int number = 0;
+    do
+        ref = QString::fromLatin1((word + '/' + QByteArray::number(++number)).toHex());
+    while (taken.contains(ref));
+    return ref;
+}
+
+QString newGroup(const Rules &rules) {
+    QStringList taken;
+    for (const auto &rule : rules.definitions)
+        taken << rule.wire["exclusive_group_ref"].toString();
+    return freeReference("group", taken);
+}
+
 Rule addedRule(const Rules &rules, int source) {
     Rule added;
     if (source >= 0)
@@ -686,10 +723,10 @@ Rule addedRule(const Rules &rules, int source) {
             "triggers": [{"kind": "cheer", "condition": []}], "actions": []})")
                  .object(),
              added);
-    int number = 0;
-    do
-        added.ref = QString::fromLatin1(("rule/" + QByteArray::number(++number)).toHex());
-    while (std::ranges::find(rules.definitions, added.ref, &Rule::ref) != rules.definitions.end());
+    QStringList taken;
+    for (const auto &rule : rules.definitions)
+        taken << rule.ref;
+    added.ref = freeReference("rule", taken);
     added.enabled = false;
     added.wire["enabled"] = false;
     added.wire["rule_ref"] = added.ref;
@@ -716,6 +753,7 @@ Rules proposed(Rules rules, const Edit &edit) {
         all.removeAt(edit.index);
         break;
     }
+    numberGroups(all);
     QHash<QString, int> places;
     for (int i = 0; i < all.size(); ++i)
         places[all[i].ref] = i;
