@@ -297,10 +297,10 @@ class RestoreTests final : public QObject {
     }
     void R04_final_folder_data() {
         QTest::addColumn<int>("kind");
-        for (int kind = 0;
-             const auto *name : {"missing", "no-folder", "empty", "folder", "ordinary", "damaged",
-                                 "older", "dead-link", "other", "match", "decided", "cleared",
-                                 "moved", "alias", "moved-alias", "installation"})
+        for (int kind = 0; const auto *name :
+                           {"missing", "no-folder", "empty", "folder", "ordinary", "damaged",
+                            "older", "dead-link", "other", "match", "decided", "cleared", "moved",
+                            "alias", "moved-alias", "installation", "decided-cleared"})
             QTest::newRow(name) << kind++;
     }
     void R04_final_folder() {
@@ -315,9 +315,9 @@ class RestoreTests final : public QObject {
             if (kind == 6)
                 sql::corrupt(db, {"DROP TABLE subathon_restores",
                                   "DELETE FROM subathon_migration_history WHERE version=36"});
-            if (kind == 10)
+            if (kind == 10 || kind == 16) // 16 as after a real decision (#1877).
                 sql::corrupt(db, {decide});
-            if (kind == 11) // An undecided row whose marker is cleared contradicts itself.
+            if (kind == 11 || kind == 16) // 11: undecided and cleared contradicts itself.
                 sql::corrupt(db, {"INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,"
                                   "X'44' FROM subathon_restore_markers"});
             if (kind == 15)
@@ -346,7 +346,7 @@ class RestoreTests final : public QObject {
                 db = c.named("restored-") + "/store";
                 require(QFile::link(c.db(), db), "A link to the moved store");
             }
-            const bool waits = kind == 9 || kind == 10 || kind == 13;
+            const bool waits = kind == 9 || kind == 10 || kind == 13 || kind == 16;
             refused(c.r, db, waits ? restore_waiting : restore_wrong_folder, kind < 4 || kind == 7);
         });
     }

@@ -912,7 +912,9 @@ class BackupMakeTests final : public QObject {
                       no_file);
             require(QFile::rename(settings, s.r.file), "The configuration file is back");
             sql::corrupt(s.r.db, {"UPDATE subathon_restores SET decision_ref=X'44',"
-                                  "actor_ref=X'41',decided_utc_ms=5"});
+                                  "actor_ref=X'41',decided_utc_ms=5",
+                                  "INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,"
+                                  "X'44' FROM subathon_restore_markers"});
             next_second();
             check(saved(s, s.make()).path, 0, again);
         });
