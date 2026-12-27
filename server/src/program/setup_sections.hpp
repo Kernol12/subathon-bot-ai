@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1682, #1774 and #1761, sqlite-setup-sections-v1.md §4: the saved setup sections `timer` and
-// `rules` on the caller's active session.
+// #1682, #1774, #1761 and #1834, sqlite-setup-sections-v1.md §4: the saved setup sections `timer`,
+// `rules` and `milestones` on the caller's active session.
 #include <subathon/server/server_file_configuration.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 
@@ -19,7 +19,7 @@ struct SavedSection {
     QByteArray document;      // the exact stored UTF-8 bytes, not yet decoded
 };
 struct SavedSections {
-    SavedSection timer, rules;
+    SavedSection timer, rules, milestones;
 };
 
 // The newest saved sections of the bound installation. nullopt: the store is not served, because
@@ -31,7 +31,7 @@ struct SavedSections {
 // The revisions of the newest saved sections if they are the ones in force in `current`, each 0 if
 // it was never saved. nullopt: as above, or another section is in force. Read only.
 struct SavedRevisions {
-    std::int64_t timer{0}, rules{0};
+    std::int64_t timer{0}, rules{0}, milestones{0};
 };
 [[nodiscard]] std::optional<SavedRevisions>
 revisions_in_force(const SqliteWorkSession &session, const std::string &installation,
@@ -55,15 +55,16 @@ enum class TimerSave { unavailable, conflict, staged };
                                    const TimerChange &change,
                                    std::unique_ptr<const ServerFileConfiguration> &next);
 
-// #1761, http-api-setup-rules-v1.md §7: one change of the rules by an owner that the caller has
-// checked.
+// #1761, http-api-setup-rules-v1.md §7, and #1834, http-api-setup-milestones-v1.md §3: one change
+// of the rules or of the milestones by an owner that the caller has checked.
 struct RulesChange {
     std::string configuration_ref; // of the settings that the owner saw
     std::int64_t expected_revision{0};
     std::string account_ref;
     std::optional<std::int64_t> utc_ms; // absent: there is no current time
 };
-// The complete new `rules` value and the settings in force that hold exactly these bytes.
+// The complete new `rules` or `milestones` value and the settings in force that hold exactly these
+// bytes.
 struct RulesCandidate {
     std::unique_ptr<const ServerFileConfiguration> settings;
     QByteArray document;
@@ -73,7 +74,7 @@ enum class RulesSave { unavailable, conflict, refused, staged };
 using RulesCheck = std::function<RulesSave(RulesCandidate &)>;
 
 // The state that a trial and a save of a change need, before any check of the change itself (§6.4,
-// step 3): a result other than nullopt refuses it. `revision` is that of the saved rules.
+// step 3): a result other than nullopt refuses it. `revision` is that of the saved section.
 [[nodiscard]] std::optional<RulesSave> refused_base(const SqliteWorkSession &session,
                                                     const ServerFileConfiguration &current,
                                                     const std::string &configuration_ref,
@@ -88,7 +89,7 @@ using RulesCheck = std::function<RulesSave(RulesCandidate &)>;
                                    const ServerFileConfiguration &current,
                                    const RulesChange &change, const RulesCheck &check,
                                    std::unique_ptr<const ServerFileConfiguration> &next);
-// #1834, http-api-setup-milestones-v1.md: the same for the milestones.
+// The same for the milestones (#1834).
 [[nodiscard]] RulesSave save_milestones(const SqliteWorkSession &session,
                                         const std::string &installation,
                                         const ServerFileConfiguration &current,

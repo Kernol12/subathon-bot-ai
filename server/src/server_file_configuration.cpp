@@ -182,21 +182,11 @@ std::optional<std::string> reference(const Value *v, const std::string &path, Fi
 std::optional<std::string> milestone_name(const Value *v, const std::string &path,
                                           Findings &findings) {
     auto out = text(v, path, findings);
-    if (!out)
-        return std::nullopt;
-    // The strict syntax step has checked the UTF-8. A leading U+FEFF is text here.
-    QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
-    const QString decoded = utf8(QByteArrayView(*out));
-    bool visible = false, refused = out->size() > maximum_name_bytes;
-    for (const char32_t c : decoded.toUcs4()) {
-        refused = refused || c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029;
-        visible = visible || QChar::category(c) != QChar::Separator_Space;
-    }
-    if (refused || !visible) {
-        findings.invalid(path);
-        return std::nullopt;
-    }
-    return out;
+    // The strict syntax step has checked the UTF-8.
+    if (!out || valid_milestone_name(*out))
+        return out;
+    findings.invalid(path);
+    return std::nullopt;
 }
 
 // providers.twitch.installation_callback_url (revision 2): 1-2048 bytes, each 0x21-0x7E,
@@ -972,6 +962,17 @@ std::optional<ServerFileTimer> saved_timer(QByteArrayView document) {
     return findings.first() ? std::nullopt : std::move(timer);
 }
 
+std::optional<ServerFileMilestones> saved_milestones(QByteArrayView document) {
+    const auto value = saved_object(document);
+    if (!value)
+        return std::nullopt;
+    Findings findings;
+    auto milestones = Decoder(findings).milestones(&*value, "milestones", true);
+    if (findings.first() || !milestones || milestones->targets.size() > maximum_saved_milestones)
+        return std::nullopt;
+    return milestones;
+}
+
 // Whether some server file could hold these saved rules. Every reference R has the same length,
 // so the limits are those of `reference`. Only the names of the timer and the track stay open.
 bool sound_rules(QByteArrayView document, const std::string &reference) {
@@ -1114,6 +1115,18 @@ std::string encode(const RuleDefinition &rule) {
 
 } // namespace
 
+bool valid_milestone_name(std::string_view name) {
+    // A leading U+FEFF is text here.
+    QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
+    const QString decoded = utf8(QByteArrayView(name));
+    bool visible = false, refused = name.size() > maximum_name_bytes;
+    for (const char32_t c : decoded.toUcs4()) {
+        refused = refused || c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029;
+        visible = visible || QChar::category(c) != QChar::Separator_Space;
+    }
+    return visible && !refused;
+}
+
 std::string encode_rules(const ServerFileConfiguration &file) {
     const auto &rules = file.rules.data();
     return R"({"configuration_ref":)" + opaque(file.configuration_ref) +
@@ -1212,27 +1225,38 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
 }
 
 SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file,
-                                             QByteArrayView timer, QByteArrayView rules) {
-    if (timer.isEmpty() && rules.isEmpty())
+                                             QByteArrayView timer, QByteArrayView rules,
+                                             QByteArrayView milestones) {
+    const int sections = !timer.isEmpty() + !rules.isEmpty() + !milestones.isEmpty();
+    if (sections == 0)
         return file;
-    // Damage of either section comes before a section that does not fit.
+    // Damage of any section comes before a section that does not fit.
     std::optional<ServerFileTimer> saved;
     if (!timer.isEmpty() && !(saved = saved_timer(timer)))
         return SavedSectionDamaged{};
     if (!rules.isEmpty() && !sound_rules(rules, file.configuration_ref))
         return SavedSectionDamaged{};
+    std::optional<ServerFileMilestones> goals;
+    if (!milestones.isEmpty() && !(goals = saved_milestones(milestones)))
+        return SavedSectionDamaged{};
     if (saved && saved->timer_ref != file.timer.timer_ref)
         return SavedSectionsUnfit{"saved timer",
                                   refused(Refusal::invalid_value, "timer.timer_ref")};
+    if (goals && goals->track_ref != file.milestones.track_ref)
+        return SavedSectionsUnfit{"saved milestones",
+                                  refused(Refusal::invalid_value, "milestones.track_ref")};
 
-    // A validated file holds each key exactly once. Both are found in the original.
+    // A validated file holds each key exactly once. All are found in the original.
     const QByteArrayView bytes = file.file_document;
-    std::array<std::pair<json::Source, QByteArrayView>, 2> places{
-        {{{"timer"}, timer}, {{"rules"}, rules}}};
+    std::array<std::pair<json::Source, QByteArrayView>, 4> places{
+        {{{"timer"}, timer},
+         {{"rules"}, rules},
+         {{"milestones"}, milestones},
+         {{"revision"}, goals ? QByteArrayView("3") : QByteArrayView()}}};
     for (auto &[source, document] : places)
-        (void)json::parse(bytes, maximum_depth, source);
-    if (places[1].first.begin < places[0].first.begin)
-        std::swap(places[0], places[1]);
+        if (!document.isEmpty())
+            (void)json::parse(bytes, maximum_depth, source);
+    std::ranges::sort(places, {}, [](const auto &place) { return place.first.begin; });
     QByteArray effective;
     qsizetype copied = 0;
     for (const auto &[source, document] : places) {
@@ -1246,17 +1270,18 @@ SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file
     auto result = decode_server_file(effective);
     if (auto *resolved = std::get_if<ServerFileConfiguration>(&result))
         return std::move(*resolved);
-    // Each section is sound and the timer has the file's name. So with saved rules only their
-    // targets or the size are left, and with a timer alone only the size.
-    const bool both = !timer.isEmpty() && !rules.isEmpty();
-    return SavedSectionsUnfit{both && effective.size() > maximum_file_bytes ? "saved sections"
-                              : rules.isEmpty()                             ? "saved timer"
-                                                                            : "saved rules",
+    // Each section is sound, and the timer and the track have the file's names. So only the size
+    // or, with saved rules, their targets are left.
+    const bool several = sections > 1 && effective.size() > maximum_file_bytes;
+    return SavedSectionsUnfit{several                ? "saved sections"
+                              : !rules.isEmpty()     ? "saved rules"
+                              : milestones.isEmpty() ? "saved timer"
+                                                     : "saved milestones",
                               std::get<ServerFileUnresolved>(std::move(result))};
 }
 
 SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file, QByteArrayView timer) {
-    auto result = apply_saved_sections(file, timer, {});
+    auto result = apply_saved_sections(file, timer, {}, {});
     if (auto *unfit = std::get_if<SavedSectionsUnfit>(&result))
         return std::move(unfit->fault);
     if (auto *effective = std::get_if<ServerFileConfiguration>(&result))

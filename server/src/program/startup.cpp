@@ -159,10 +159,10 @@ void Program::bind(bool fresh) {
             if (!fresh && *failure == AccountSessionReadFailure::missing)
                 status = Status::installation_missing;
         } else if (const auto saved = read_saved_sections(session, installation_)) {
-            // #1682, #1774: a damaged section keeps store_refused. Sound sections that do not fit
-            // the file are the file's fault.
-            auto applied =
-                apply_saved_sections(*file_, saved->timer.document, saved->rules.document);
+            // #1682, #1774, #1834: a damaged section keeps store_refused. Sound sections that do
+            // not fit the file are the file's fault.
+            auto applied = apply_saved_sections(*file_, saved->timer.document,
+                                                saved->rules.document, saved->milestones.document);
             if (auto *unfit = std::get_if<SavedSectionsUnfit>(&applied)) {
                 status = Status::invalid_file;
                 startup_.file_error = unfit->fault.refusal;
