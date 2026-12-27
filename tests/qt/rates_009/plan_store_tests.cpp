@@ -696,6 +696,51 @@ class ExactPlanStore final : public QObject {
                 }
             });
     }
+    void P19_formatZeroCells_data() {
+        // Assignments that turn the healthy exact revision 1 into a format 0 row. The
+        // legacy group is `old` as literal bytes; the exact cells not named stay filled.
+        const QString other = "valuation_format=0,valuation_state=0";
+        const QString legacy =
+            "valuation_format=0,historical_resolution_ref=X'72',historical_original_decimal="
+            "X'312E3230',historical_currency=X'555344',comparison_currency=X'434144',"
+            "effective_rate_decimal=X'312E32303030',fetched_rate_decimal=X'',snapshot_ref=X'73'";
+        const QString format = ",exact_format_ref=NULL", document = ",exact_document=NULL",
+                      link = ",exact_snapshot_ref=NULL";
+        QTest::addColumn<QString>("cells");
+        QTest::addColumn<QString>("call");
+        QTest::newRow("healthy legacy") << legacy + format + document + link << "healthy";
+        for (const auto *call : {"find", "find_revision", "append"}) {
+            QTest::addRow("not_applicable %s", call) << other << call;
+            QTest::addRow("resolved %s", call) << legacy << call;
+        }
+        QTest::newRow("only exact_format_ref") << legacy + document + link << "find";
+        QTest::newRow("only exact_document") << legacy + format + link << "find";
+        QTest::newRow("only exact_snapshot_ref") << legacy + format + document << "find";
+    }
+    void P19_formatZeroCells() {
+        QFETCH(QString, cells);
+        QFETCH(QString, call);
+        scenario([&](auto &w, auto &raw, auto &) {
+            install(w, raw, {revision(1, quote())});
+            require(raw.exec("PRAGMA ignore_check_constraints=ON") &&
+                        raw.exec("UPDATE subathon_plan_revisions SET " + cells +
+                                 " WHERE plan_ref=X'50'") &&
+                        raw.scalar("SELECT changes()").toInt() == 1,
+                    "Set the tag of one row to 0");
+            if (call == "healthy")
+                return read_plan(w, {revision(1)});
+            const auto before = raw.snapshot();
+            storage_error(w, Reason::invalid_stored_data, [&](auto s) {
+                if (call == "find")
+                    (void)Store(s).find("P");
+                else if (call == "find_revision")
+                    (void)Store(s).find_revision("P", 1);
+                else
+                    (void)Store(s).append("P", 1, revision(2));
+            });
+            require(raw.snapshot() == before, "A refusal writes nothing");
+        });
+    }
 };
 } // namespace
 
