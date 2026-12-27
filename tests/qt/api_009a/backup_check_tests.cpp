@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The console command check-backup (#1850, #1881, #1871). Every row runs the built program, except
-// 45 and 46, which call the reader directly, 48, which calls the check of the key file, and 69,
-// which runs the command in this process. 49 and 64 to 66 do that too. The archives of 02 to 47 are
-// built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with #1593
-// for synthetic pairs. 01, 32, 38 and 49 to 76 use real backups of make-backup, and the damaged
-// ones are sealed again after one change inside. No row prints a path, a key or stored bytes.
+// 45 and 46, which call the reader directly, 48, which calls the check of the key file, and 69 and
+// 77, which run the command in this process. 49 and 64 to 66 do that too. The archives of 02 to 47
+// are built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with
+// #1593 for synthetic pairs. 01, 32, 38 and 49 to 77 use real backups of make-backup, and the
+// damaged ones are sealed again after one change inside. No row prints a path, a key or stored
+// bytes.
 #include "../support/credential_key_fixture.hpp"
 #include "backup_envelope.hpp"
 #include "fixture.hpp"
@@ -159,6 +160,8 @@ const auto no_copy =
     refused("Could not make the temporary copy of the database. It needs a private "
             "folder with enough free space. TMPDIR chooses the folder.");
 const auto interrupted = refused("The backup check was interrupted.");
+const auto copy_remains =
+    refused("A temporary database may remain. Keep the temporary folder private.");
 
 struct Pair {
     std::array<unsigned char, 32> open, secret;
@@ -962,6 +965,36 @@ class BackupCheckTests final : public QObject {
                         SqlRows{{3, 3, 2, 1, 3600000, 120000}},
                     "The backup has the pending pair");
             Files({a.archive}).check(complete);
+        });
+    }
+    // Someone else's file in the temporary folder, so the folder cannot be removed. Missing rights
+    // would not stop the administrator account.
+    void r77_temporary_folder_stays() {
+        row([] {
+            const Files files({started().archive});
+            QByteArray image, foreign;
+            QList<Step> seen;
+            const auto clean = qScopeGuard([&] {
+                ::unlink(foreign.constData());
+                ::unlink(image.constData());
+                ::rmdir(image.first(std::max<qsizetype>(0, image.lastIndexOf('/'))).constData());
+            });
+            const auto ran =
+                observed({"check-backup", files.archive, "--recovery-key", files.key},
+                         How{.at = [&](Step step, const std::string &path) {
+                             seen << step;
+                             if (step == Step::open) {
+                                 image = QByteArray::fromStdString(path);
+                                 foreign = image.first(image.lastIndexOf('/')) + "/foreign";
+                                 Rig::write(QFile::decodeName(foreign), "someone else's file");
+                             }
+                         }});
+            require(ran.code == copy_remains.code,
+                    QString("Expected exit %1, got exit %2").arg(copy_remains.code).arg(ran.code));
+            require(ran.out.isEmpty() && ran.err == copy_remains.err, "Exactly the agreed text");
+            require(seen == (QList{Step::wrote, Step::open}), "The database is never checked");
+            require(content(QFile::decodeName(foreign)) == "someone else's file",
+                    "The command removes only its own files");
         });
     }
 };
