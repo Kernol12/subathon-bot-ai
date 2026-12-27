@@ -1254,6 +1254,20 @@ class BackupMakeTests final : public QObject {
             });
     }
     void D10_what_the_log_gets() {
+        // A child that ends normally without a word, from the first run on.
+        row([] {
+            Served s;
+            int run = 0;
+            for (const auto &[code, lines] : {std::pair{"1", ""}, std::pair{"1", ""},
+                                              std::pair{"1", "\n\n"}, std::pair{"0", ""}}) {
+                s.helper(code, lines, lines);
+                s.log.text.clear();
+                s.settles();
+                require(s.log.text == QByteArray("Backup ended without a message (exit code ") +
+                                          code + ").\n",
+                        QString("Run %1 logs: '%2'").arg(++run).arg(QString::fromUtf8(s.log.text)));
+            }
+        });
         row([] {
             Served s;
             const auto skip = facts(jan(1), "none", jan(2)), saved = first_line("b.sbke", 0),
