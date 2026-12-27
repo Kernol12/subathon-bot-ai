@@ -265,6 +265,7 @@ class WindowsDesktop(unittest.TestCase):
 
     def test_t11_job(self):
         for line in ["runs-on: windows-2022", "timeout-minutes: 45", "permissions: { contents: read }",
+                     "QT_QPA_FONTDIR: C:/Windows/Fonts\n", "QT_FORCE_STDERR_LOGGING: 1\n",
                      "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
                      "        with:\n          persist-credentials: false\n"]:
             self.assertIn(line, self.job)

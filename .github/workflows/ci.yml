@@ -553,6 +553,10 @@ jobs:
       GIT_CONFIG_VALUE_0: 'false'
       QT_QUICK_BACKEND: software
       QT_SCALE_FACTOR: 1
+      # Offscreen, Qt reads fonts only from a folder, and it ships none.
+      QT_QPA_FONTDIR: C:/Windows/Fonts
+      # Without a console, Qt Test on Windows writes to the debugger instead of standard output.
+      QT_FORCE_STDERR_LOGGING: 1
     # The first line of each step makes every PowerShell error and nonzero exit fatal.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
