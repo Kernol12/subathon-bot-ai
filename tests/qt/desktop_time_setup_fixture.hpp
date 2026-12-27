@@ -53,7 +53,7 @@ inline HttpReply timeReply(const QString &name) {
     if (name.contains(" at "))
         set({"revision"}, name.section(' ', -1));
     body["editable"] = !name.endsWith(" locked");
-    return reply(200, name == u"unusable" ? "{}" : QJsonDocument(body).toJson());
+    return reply(200, name == u"unusable" ? QByteArray("{}") : QJsonDocument(body).toJson());
 }
 // #1679: the example G with other values of these members.
 inline HttpReply timeWith(const QJsonObject &changes) {

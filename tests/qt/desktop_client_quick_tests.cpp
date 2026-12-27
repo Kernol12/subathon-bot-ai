@@ -527,14 +527,16 @@ class OrbitScenario final : public MilestoneScenario {
     }
     // #1666: the maximum in every later setupReply 0 and 1 as JSON; empty leaves the member out.
     Q_INVOKABLE void limit(const QString &json) {
-        shell->maximum = json.isEmpty() ? "" : "\"timer_maximum_ms\": " + json.toLatin1() + ',';
+        shell->maximum =
+            json.isEmpty() ? QByteArray("") : "\"timer_maximum_ms\": " + json.toLatin1() + ',';
     }
     // Settles the open timer command with a disposition, a refusal or "unknown".
     Q_INVOKABLE bool command(const QString &answer) {
         auto &write = shell->server.timerWrite;
         if (!write)
             return false;
-        const auto refusal = answer == u"400" ? test::example("failure-invalid-json.json") : "";
+        const auto refusal =
+            answer == u"400" ? test::example("failure-invalid-json.json") : QByteArray("");
         std::exchange(write, {})(answer == u"unknown"  ? test::unknownOutcome()
                                  : answer.toInt() != 0 ? test::reply(answer.toInt(), refusal)
                                                        : test::disposition(answer));
