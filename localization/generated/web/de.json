@@ -2599,6 +2599,13 @@
         "text": "Alle"
       }
     },
+    "rules.amount_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Betrag ist zu lang, zu groß oder zu genau."
+      }
+    },
     "rules.any": {
       "parameters": {},
       "plural": null,
@@ -2653,6 +2660,20 @@
       "plural": null,
       "forms": {
         "text": "Ihnen fehlt das Recht für diese Gutschrift."
+      }
+    },
+    "rules.bad_points_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Zahl wie 1,5 eingeben."
+      }
+    },
+    "rules.bad_time_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "H:MM:SS oder H:MM:SS.mmm eingeben."
       }
     },
     "rules.changed": {
@@ -2802,6 +2823,13 @@
         "text": "Ungespeicherte Änderung"
       }
     },
+    "rules.edit_amounts": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beträge bearbeiten"
+      }
+    },
     "rules.empty": {
       "parameters": {},
       "plural": null,
@@ -2849,6 +2877,13 @@
       "plural": null,
       "forms": {
         "text": "Gewinner der Gruppe"
+      }
+    },
+    "rules.first_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erste Aktion hinzufügen"
       }
     },
     "rules.gift_bundle": {
@@ -3026,11 +3061,25 @@
         "text": "Benanntes Ereignis"
       }
     },
+    "rules.negative_points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Punkte dürfen nicht negativ sein."
+      }
+    },
     "rules.next": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Weitere Regeln"
+      }
+    },
+    "rules.no_credit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Aktion schreibt in diesem Test nichts gut."
       }
     },
     "rules.no_selection": {

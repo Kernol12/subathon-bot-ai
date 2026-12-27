@@ -212,6 +212,22 @@ void stamp(Value &object, const std::string &version) {
         added.text = version;
     }
 }
+// §6.1: a delta that leaves out its target gets the only one that its unit can have before the
+// first Start, before `fixed` or last. Everything else is left to the file reader.
+void aim(Value &action, const ServerFileConfiguration &current) {
+    auto *delta = member(action, "delta");
+    const auto *unit = delta ? member(*delta, "unit") : nullptr;
+    if (!unit || unit->kind != Value::Kind::string || member(*delta, "target_ref"))
+        return;
+    const bool time = unit->text == "milliseconds";
+    if (!time && unit->text != "micro_points")
+        return;
+    Value target;
+    target.kind = Value::Kind::string;
+    target.text = time ? current.timer.timer_ref : current.milestones.track_ref;
+    const auto fixed = std::ranges::find(delta->members, "fixed", &json::Member::key);
+    delta->members.insert(fixed, json::Member{"target_ref", std::move(target)});
+}
 } // namespace
 
 std::optional<BodyCause> check_body(std::span<const std::byte> body) noexcept {
@@ -271,8 +287,10 @@ std::variant<Candidate, Refusal> build(const ServerFileConfiguration &current,
     if (defines) {
         stamp(rule, version);
         if (auto *actions = member(rule, "actions"))
-            for (auto &action : actions->items)
+            for (auto &action : actions->items) {
                 stamp(action, version);
+                aim(action, current);
+            }
         if (inserts)
             list.insert(place, std::move(rule));
         else

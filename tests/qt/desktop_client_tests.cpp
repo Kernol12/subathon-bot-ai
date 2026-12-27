@@ -372,6 +372,60 @@ QString firstSave(DraftRig &r) {
     return r.draftAnswer(draftReply("G off")) ? sendSave(r) : "no answer";
 }
 
+// #1837: as staged(), but opens the amounts of the first rule, or the choice of its first action.
+QString opened(DraftRig &r, const QString &rules) {
+    if (r.begin() != kRulesOpen || !r.notStarted() || !r.rulesAnswer(rulesReply(rules)) ||
+        !r.model.canSwitch())
+        return "no rules";
+    r.model.editAmounts();
+    const auto draft = r.model.draft();
+    return draft["ready"].toBool() && draft["enabled"].toBool() && draft.contains("amounts")
+               ? QString()
+               : "no amounts";
+}
+// Opens Empty and types its first action, a "time" or "points".
+QString firstAction(DraftRig &r, const QString &word, const QString &text) {
+    const auto why = opened(r, "Empty");
+    r.model.chooseAction(word == u"time");
+    r.model.editAmount(0, text);
+    return why;
+}
+// The same, tried with 100 Bits and accepted.
+QString firstAccepted(DraftRig &r, const QString &word, const QString &text,
+                      const QString &answer) {
+    auto why = firstAction(r, word, text);
+    if (why.isEmpty())
+        why = sendDraft(r);
+    return !why.isEmpty() || r.draftAnswer(draftReply(answer)) ? why : "no answer";
+}
+// Every amount as it is typed, and what is wrong with it.
+QString typedAt(const DraftRig &r) {
+    QStringList said;
+    for (const auto &entry : r.model.draft()["amounts"].toList()) {
+        const auto amount = entry.toMap();
+        said << amount["nameId"].toString() + ' ' + amount["text"].toString();
+        if (const auto problem = amount["problemId"].toString(); !problem.isEmpty())
+            said.last() += " ! " + problem;
+    }
+    return said.join(" | ");
+}
+// The rule in a request, byte for byte.
+QString ruleIn(const QByteArray &body) {
+    return QJsonDocument::fromJson(body)["definition"].toString();
+}
+const QString kAlphaOn = "offered | [Alpha] / 1. Alpha on";
+const QString kPairOn = kShownPair + " / 1. Alpha on";
+const QString kMilliseconds = "milliseconds", kMicroPoints = "micro_points";
+// The first action that Empty gets, as it is sent.
+QJsonObject emptyWith(const QString &unit, const QString &fixed) {
+    return draftWith(rulesReply("Empty"), {actionOf("616374696f6e2f31", unit, fixed)});
+}
+// Pair with these amounts instead of its own.
+QJsonObject pairWith(const QString &time, const QString &points) {
+    return draftWith(rulesReply("Pair"), {actionOf("616464", kMilliseconds, time, "6d61696e"),
+                                          actionOf("63", kMicroPoints, points, "70")});
+}
+
 // #1723 K8: while a request is out, a second sign-in is accepted; then the request gets a 401.
 void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, QByteArray &bearer) {
     r.login.bindSignOut(peer);
@@ -4304,6 +4358,349 @@ class DesktopClientTests : public QObject {
         QCOMPARE(sendSave(r), "");
         const auto sent = draftIn(r.saves.first());
         QCOMPARE(sent["definition"]["enabled"], true);
+    }
+
+    // #1837: the amounts of one rule, tried and saved. Rows M1-M10 are the brief's table.
+    void RulesAM1_ends_data() {
+        QTest::addColumn<QString>("fixed");
+        QTest::addColumn<QByteArray>("reason");
+        QTest::newRow("2562047788015:12:55.807")
+            << "9223372036854775807" << QByteArray("limit_reached");
+        QTest::newRow("-2562047788015:12:55.808")
+            << "-9223372036854775808" << QByteArray("unsupported_rule");
+    }
+    void RulesAM1_ends() {
+        QFETCH(QString, fixed);
+        QFETCH(QByteArray, reason);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(opened(r, "G"), "");
+        QCOMPARE(typedAt(r), "page.time +0:01:00");
+        r.model.editAmount(0, QTest::currentDataTag());
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(
+            draftIn(r.drafts.first()),
+            draftWith(rulesReply("G"), {actionOf("616464", kMilliseconds, fixed, "6d61696e")}));
+        QVERIFY(r.draftAnswer(
+            reply(200, acceptedBody(tried("6767", "100", reason, {},
+                                          '[' + decided("737562", "selected") + ']')))));
+        QCOMPARE(saveAt(r), kShownG + " / 1. Subscription or cheer on / 100 / guided." + reason +
+                                " / 1. Subscription or cheer: Selected // [Save]");
+    }
+
+    void RulesAM2_points_data() {
+        QTest::addColumn<QString>("fixed");
+        QTest::addColumn<QString>("shown");
+        QTest::addColumn<QVariantList>("idle");
+        QTest::newRow("0") << "0" << "0" << QVariantList{1, 2};
+        QTest::newRow("0,000001") << "1" << "+0.000001" << QVariantList{1};
+        QTest::newRow("9223372036854.775807")
+            << "9223372036854775807" << "+9223372036854.775807" << QVariantList{1};
+    }
+    void RulesAM2_points() {
+        QFETCH(QString, fixed);
+        QFETCH(QString, shown);
+        QFETCH(QVariantList, idle);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(opened(r, "Pair"), "");
+        r.model.editAmount(1, QTest::currentDataTag());
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(draftIn(r.drafts.first()), pairWith("-0.40", fixed));
+        QVERIFY(r.draftAnswer(draftReply("Pair 7062 0 3600000 " + fixed)));
+        QCOMPARE(saveAt(r), kPairOn + " / 100 /  / 100 1 0:00:00 1:00:00 " + shown +
+                                " No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No, Points " +
+                                shown + " > " + shown + " | 2. Beta: Off // [Save]");
+        QCOMPARE(r.model.draft()["idle"].toList(), idle);
+        QCOMPARE(sendSave(r), "");
+        QVERIFY(!ruleSaveId(r.saves.first(), pairWith("-0.40", fixed), "0").isEmpty());
+        QCOMPARE(ruleIn(r.saves.first()), ruleIn(r.drafts.first()));
+    }
+
+    // A field that holds the shown text again was not edited, and its amount goes back as it came.
+    void RulesAM3_time_data() {
+        QTest::addColumn<QString>("fixed");
+        QTest::addColumn<HttpReply>("answer");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("0:05:00")
+            << "300000" << draftReply("Pair 7062 300000 3900000 1200")
+            << " /  / 100 1 +0:05:00 1:05:00 +0.0012 No | 1. Alpha: Selected, Time +0:05:00 > "
+               "+0:05:00 No, Points +0.0012 > +0.0012 | 2. Beta: Off";
+        QTest::newRow("-0:00:01,500")
+            << "-1500"
+            << reply(200, acceptedBody(tried("7062", "100", "unsupported_rule", {},
+                                             '[' + decided("61", "selected") + ',' +
+                                                 decided("62", "disabled") + ']')))
+            << " / guided.unsupported_rule / 1. Alpha: Selected | 2. Beta: Off";
+    }
+    void RulesAM3_time() {
+        QFETCH(QString, fixed);
+        QFETCH(HttpReply, answer);
+        QFETCH(QString, expected);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(opened(r, "Pair"), "");
+        const QString points = "1.20e+03 millionths of a point";
+        QCOMPARE(typedAt(r), "page.time -0.40 ms | rules.points " + points);
+        r.model.editAmount(0, QTest::currentDataTag());
+        r.model.editAmount(1, points + '0');
+        r.model.editAmount(1, points);
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(draftIn(r.drafts.first()), pairWith(fixed, "1.20e+03"));
+        QVERIFY(r.draftAnswer(answer));
+        QCOMPARE(saveAt(r), kPairOn + " / 100" + expected + " // [Save]");
+        QCOMPARE(sendSave(r), "");
+        QVERIFY(!ruleSaveId(r.saves.first(), pairWith(fixed, "1.20e+03"), "0").isEmpty());
+        QCOMPARE(ruleIn(r.saves.first()), ruleIn(r.drafts.first()));
+        QCOMPARE(r.drafts.size(), 1);
+    }
+
+    void RulesAM4_wrong_data() {
+        QTest::addColumn<QString>("problem");
+        for (const char *text :
+             {"[]", "[5:00]", "[0:60:00]", "[300000]", "[0:00:00.1]", "[0:00:00.0001]"})
+            QTest::newRow(text) << "rules.bad_time_amount";
+        QTest::newRow("[2562047788015:12:55.808]") << "rules.amount_limit";
+        QTest::newRow("[-0.000001]") << "rules.negative_points";
+        QTest::newRow("[0.0000001]") << "rules.amount_limit";
+        QTest::newRow("[1e3]") << "rules.bad_points_amount";
+    }
+    void RulesAM4_wrong() {
+        QFETCH(QString, problem);
+        const auto text = QString(QTest::currentDataTag()).chopped(1).mid(1);
+        const bool points = text == u"1e3" || text.contains("0.00000");
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(opened(r, points ? "Pair" : "G"), "");
+        r.model.editAmount(points, text);
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(typedAt(r), (points ? "page.time -0.40 ms | rules.points " : "page.time ") + text +
+                                 " ! " + problem);
+        QCOMPARE(r.drafts.size() + r.tries.size() + r.saves.size(), 0);
+        QCOMPARE(saveAt(r), (points ? kPairOn : kShownG + " / 1. Subscription or cheer on") +
+                                " / 100 /  /  // ");
+    }
+
+    void RulesAM5_first_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("unit");
+        QTest::addColumn<QString>("answer");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("time") << "0:00:00.001" << kMilliseconds << "66 time 1 3600001"
+                              << "100 1 +0:00:00.001 1:00:00.001 0 No | 1. Alpha: Selected, Time "
+                                 "+0:00:00.001 > +0:00:00.001 No";
+        QTest::newRow("points") << "0.000001" << kMicroPoints << "67 points 1 3600000"
+                                << "100 1 0:00:00 1:00:00 +0.000001 No | 1. Alpha: Selected, "
+                                   "Points +0.000001 > +0.000001";
+    }
+    void RulesAM5_first() {
+        QFETCH(QString, text);
+        QFETCH(QString, unit);
+        QFETCH(QString, answer);
+        QFETCH(QString, expected);
+        const auto settings = answer.section(' ', 0, 0);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(opened(r, "Empty"), "");
+        r.model.edit("100");
+        r.model.submit();
+        QVERIFY(r.drafts.isEmpty() && typedAt(r).isEmpty());
+        r.model.chooseAction(unit == kMilliseconds);
+        r.model.editAmount(0, text);
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(draftIn(r.drafts.first()), emptyWith(unit, "1"));
+        QVERIFY(r.draftAnswer(draftReply("First " + answer)));
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 /  / " + expected + " // [Save]");
+        QCOMPARE(sendSave(r), "");
+        QVERIFY(!ruleSaveId(r.saves.first(), emptyWith(unit, "1"), "0").isEmpty());
+        QCOMPARE(ruleIn(r.saves.first()), ruleIn(r.drafts.first()));
+        QVERIFY(r.saveAnswer(saveReply("saved " + settings)));
+        QCOMPARE(saveAt(r), "offered | time.loading / saved / 100 /  /  // time.saved");
+        QVERIFY(r.rulesAnswer(rulesReply("First " + answer.section(' ', 0, 2))));
+        QCOMPARE(saveAt(r), "offered | [Alpha] / saved / 100 /  /  // time.saved");
+        const auto changes = r.model.rules()[0].toMap()["changes"].toList();
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(changes[0].toMap()["amount"].toString(), '+' + text);
+    }
+
+    void RulesAM6_both() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(opened(r, "Pair"), "");
+        r.model.editAmount(0, "0:00:00.001");
+        r.model.editAmount(1, "0.000001");
+        r.model.select(1);
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(draftIn(r.drafts.first()), pairWith("1", "1"));
+        QVERIFY(r.draftAnswer(draftReply("Pair 7062 1 3600001 1")));
+        const QString draft = "offered | Alpha | [Beta] / 1. Alpha on / 100 /  / ";
+        QCOMPARE(saveAt(r), draft + "100 1 +0:00:00.001 1:00:00.001 +0.000001 No | 1. Alpha: "
+                                    "Selected, Time +0:00:00.001 > +0:00:00.001 No, Points "
+                                    "+0.000001 > +0.000001 | 2. Beta: Off // [Save]");
+        r.model.editAmount(1, "-0");
+        QCOMPARE(saveAt(r), draft + " // ");
+        r.model.save();
+        QCOMPARE(r.saves.size(), 0);
+        QCOMPARE(sendDraft(r, 2), "");
+        QCOMPARE(draftIn(r.drafts.last()), pairWith("1", "-0"));
+    }
+
+    void RulesAM7_refused_data() {
+        QTest::addColumn<int>("saves");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("author_use rules.definitions[0].actions[0].delta")
+            << 0 << "You do not have the right to this credit.";
+        QTest::newRow("author_grant rules.definitions[0].actions[0].delta")
+            << 1 << "You may use this credit yourself, but not put it into a rule.";
+        // A server that does not fill in the target yet.
+        QTest::newRow("missing_key rules.definitions[0].actions[0].delta.target_ref")
+            << 0 << "A required field is missing.";
+    }
+    void RulesAM7_refused() {
+        QFETCH(int, saves);
+        QFETCH(QString, expected);
+        const QString why = QTest::currentDataTag();
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        if (saves) {
+            QCOMPARE(firstAccepted(r, "points", "0.000001", "First 67 points 1 3600000"), "");
+            QCOMPARE(sendSave(r), "");
+            QVERIFY(r.saveAnswer(saveReply(why)));
+        } else {
+            QCOMPARE(firstAccepted(r, "points", "0.000001", why), "");
+        }
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 /  / no selection / " + expected + " @0.1 // ");
+        QCOMPARE(typedAt(r), "rules.points 0.000001");
+        r.model.save();
+        QCOMPARE(r.saves.size(), saves);
+    }
+
+    void RulesAM8_start_data() {
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("unknown") << " waiting / 100 / time.unavailable /  // ";
+        QTest::newRow("locked") << " frozen / 100 / time.locked /  // ";
+    }
+    void RulesAM8_start() {
+        QFETCH(QString, expected);
+        const bool locked = QTest::currentDataTag() == QByteArray("locked");
+        DraftRig r;
+        QVERIFY(r.begin() == kRulesOpen && r.rulesAnswer(rulesReply("Empty")) && r.timePending);
+        r.model.editAmounts();
+        QVERIFY(r.model.draft().isEmpty() && r.timeAnswer(timeReply("G")));
+        r.model.editAmounts();
+        QVERIFY(r.model.draft()["ready"].toBool());
+        r.model.chooseAction(true);
+        r.model.editAmount(0, "0:00:00.001");
+        QCOMPARE(sendDraft(r), "");
+        r.timePoll.advance(ms(1000));
+        QVERIFY(r.timePending);
+        if (locked)
+            QVERIFY(r.timeAnswer(timeReply("G locked")));
+        else
+            r.timePoll.advance(ms(2001));
+        QCOMPARE(saveAt(r), kAlphaOn + expected);
+        QCOMPARE(r.draftsLate.size(), 1);
+        r.draftsLate.first()(draftReply("First 66 time 1 3600001"));
+        const auto blocked = [&] {
+            r.model.chooseAction(false);
+            r.model.editAmount(0, "0:00:00.002");
+            r.model.submit();
+            r.model.save();
+            return saveAt(r) + typedAt(r);
+        };
+        const QString typed = "page.time 0:00:00.001";
+        QCOMPARE(blocked(), kAlphaOn + expected + typed);
+        if (locked)
+            r.timePoll.advance(ms(1000));
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        if (locked) {
+            QCOMPARE(blocked(), kAlphaOn + expected + typed);
+        } else {
+            QCOMPARE(saveAt(r) + typedAt(r), kAlphaOn + " / 100 /  /  // " + typed);
+            QCOMPARE(sendDraft(r, 2), "");
+        }
+        QCOMPARE(r.drafts.size(), locked ? 1 : 2);
+        QCOMPARE(r.saves.size(), 0);
+    }
+
+    void RulesAM9_changed_data() {
+        QTest::addColumn<QString>("notice");
+        QTest::newRow("read") << "";
+        QTest::newRow("409 conflict") << "rules.save_conflict";
+    }
+    void RulesAM9_changed() {
+        QFETCH(QString, notice);
+        DraftRig r;
+        QCOMPARE(firstAccepted(r, "time", "0:00:00.001", "First 66 time 1 3600001"), "");
+        if (notice.isEmpty()) {
+            r.poll.advance(ms(1000));
+        } else {
+            QCOMPARE(sendSave(r), "");
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())));
+        }
+        QVERIFY(r.rulesAnswer(rulesReply("Pair")));
+        const auto stale = kPairOn + " frozen / 100 / rules.draft_stale /  // " + notice;
+        QCOMPARE(saveAt(r), stale);
+        r.model.editAmount(0, "0:00:00.002");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(saveAt(r), stale);
+        QCOMPARE(typedAt(r), "page.time 0:00:00.001");
+        QCOMPARE(r.drafts.size(), 1);
+        QCOMPARE(r.saves.size(), notice.isEmpty() ? 0 : 1);
+    }
+
+    // A lost save is told apart from the next one by what it says, not only by its revision.
+    void RulesAM10_unsure() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto lost = [&r](const QString &next) {
+            const auto offer = r.server.replies;
+            r.server.replies.clear();
+            const bool answered = r.saveAnswer(TransportFailure{});
+            r.server.replies = offer;
+            r.reconnect.advance(ms(2000));
+            return answered && r.timeAnswer(timeReply("G")) && r.rulesAnswer(rulesReply(next));
+        };
+        const auto idOf = [&r](const QString &fixed) {
+            return ruleSaveId(r.saves.last(), emptyWith(kMilliseconds, fixed), "0");
+        };
+        QCOMPARE(firstAccepted(r, "time", "0:00:00.001", "First 66 time 1 3600001"), "");
+        QCOMPARE(sendSave(r), "");
+        QVERIFY(lost("Empty"));
+        const QString unsure = kAlphaOn + " / 100 /  /  // time.unsure";
+        QCOMPARE(saveAt(r) + typedAt(r), unsure + "page.time 0:00:00.001");
+        QCOMPARE(r.saves.size(), 1);
+        const auto id = idOf("1");
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(sendDraft(r, 2), "");
+        QVERIFY(r.draftAnswer(draftReply("First 66 time 1 3600001")));
+        QCOMPARE(sendSave(r, 2), "");
+        QCOMPARE(idOf("1"), id);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")));
+        QVERIFY(r.rulesAnswer(rulesReply("Empty")));
+        QCOMPARE(saveAt(r), unsure);
+        r.model.editAmount(0, "0:00:00.002");
+        QCOMPARE(sendDraft(r, 3), "");
+        QCOMPARE(draftIn(r.drafts.last()), emptyWith(kMilliseconds, "2"));
+        QVERIFY(r.draftAnswer(draftReply("First 68 time 2 3600002")));
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 /  / 100 1 +0:00:00.002 1:00:00.002 0 No | 1. "
+                                       "Alpha: Selected, Time +0:00:00.002 > +0:00:00.002 No // "
+                                       "[Save]");
+        QCOMPARE(sendSave(r, 3), "");
+        QVERIFY(!idOf("2").isEmpty() && idOf("2") != id);
+        QVERIFY(lost("First 68 time 2"));
+        const QString there = kAlphaOn + " frozen / 100 /  /  // rules.in_force";
+        QCOMPARE(saveAt(r), there);
+        r.model.editAmount(0, "0:00:00.001");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(saveAt(r) + typedAt(r), there + "page.time 0:00:00.002");
+        QCOMPARE(r.drafts.size() + r.saves.size(), 6);
+        r.model.discard();
+        QCOMPARE(saveAt(r), "offered | [Alpha] / saved / 100 /  /  // ");
     }
 };
 

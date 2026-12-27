@@ -3705,6 +3705,16 @@
       }
     },
     {
+      "id": "rules.amount_limit",
+      "description": "Below an amount of a rule: it does not fit 64 bits or has more than six decimals.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This amount is too long, too large or too precise."},
+        "de": {"text": "Dieser Betrag ist zu lang, zu groß oder zu genau."}
+      }
+    },
+    {
       "id": "rules.any",
       "description": "Above conditions of which one is enough.",
       "parameters": {},
@@ -3782,6 +3792,26 @@
       "translations": {
         "en": {"text": "You do not have the right to this credit."},
         "de": {"text": "Ihnen fehlt das Recht für diese Gutschrift."}
+      }
+    },
+    {
+      "id": "rules.bad_points_amount",
+      "description": "Below the points of an action of a rule: what was typed is no such number.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a number such as 1.5."},
+        "de": {"text": "Eine Zahl wie 1,5 eingeben."}
+      }
+    },
+    {
+      "id": "rules.bad_time_amount",
+      "description": "Below the time of an action of a rule: what was typed is no such time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter H:MM:SS or H:MM:SS.mmm."},
+        "de": {"text": "H:MM:SS oder H:MM:SS.mmm eingeben."}
       }
     },
     {
@@ -3995,6 +4025,16 @@
       }
     },
     {
+      "id": "rules.edit_amounts",
+      "description": "Button that opens the time and points of the selected rule, to be tried and then saved.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit amounts"},
+        "de": {"text": "Beträge bearbeiten"}
+      }
+    },
+    {
       "id": "rules.empty",
       "description": "The page of the rules when the server has none.",
       "parameters": {},
@@ -4062,6 +4102,16 @@
       "translations": {
         "en": {"text": "Group won by"},
         "de": {"text": "Gewinner der Gruppe"}
+      }
+    },
+    {
+      "id": "rules.first_action",
+      "description": "The same button for a rule that has no action yet. It gets one, for time or points.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add first action"},
+        "de": {"text": "Erste Aktion hinzufügen"}
       }
     },
     {
@@ -4315,6 +4365,16 @@
       }
     },
     {
+      "id": "rules.negative_points",
+      "description": "Below the points of an action of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Points cannot be negative."},
+        "de": {"text": "Punkte dürfen nicht negativ sein."}
+      }
+    },
+    {
       "id": "rules.next",
       "description": "Button: shows the next five rules.",
       "parameters": {},
@@ -4322,6 +4382,16 @@
       "translations": {
         "en": {"text": "Next rules"},
         "de": {"text": "Weitere Regeln"}
+      }
+    },
+    {
+      "id": "rules.no_credit",
+      "description": "In the result of a trial, after the number of an action that adds zero.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This action adds nothing in this trial."},
+        "de": {"text": "Diese Aktion schreibt in diesem Test nichts gut."}
       }
     },
     {

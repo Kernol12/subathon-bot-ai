@@ -93,23 +93,38 @@ struct Attempt {
 };
 Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits);
 
-// The request that tries `rules` with the one at `place` switched on or off (§6.1), or the catalog
-// ID that says why it cannot be sent. `authorization` and `host` only count for its size.
+// `rule` with these changes instead of its own. One without a target leaves it to the server
+// (§6.1).
+Rule withChanges(Rule rule, const QList<Change> &changes);
+// What a person types as the time or the points of a change, as the server spells it, or the
+// catalog ID of what is wrong with it.
+struct Amount {
+    QString fixed, problem;
+};
+Amount typedAmount(bool time, const QString &text);
+
+// The request that tries `rules` with the one at `place` switched on or off, or with `amended` in
+// its place (§6.1), or the catalog ID that says why it cannot be sent. `authorization` and `host`
+// only count for its size.
 struct Request {
     QByteArray body;
     QString problem;
 };
 Request switchRequest(const Rules &rules, int place, const QString &bits,
-                      const QByteArray &authorization, const QByteArray &host = {});
+                      const QByteArray &authorization, const QByteArray &host = {},
+                      const std::optional<Rule> &amended = {});
 // The same as tryOut for the answer to it.
-Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits);
+Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits,
+                    const std::optional<Rule> &amended = {});
 
-// The request that saves the switch of which `accepted` is the trial (§7.1), as switchRequest.
+// The request that saves the change of which `accepted` is the trial (§7.1), as switchRequest.
 Request saveRequest(const Rules &rules, int place, const Trial &accepted, const QString &operation,
-                    const QByteArray &authorization, const QByteArray &host = {});
+                    const QByteArray &authorization, const QByteArray &host = {},
+                    const std::optional<Rule> &amended = {});
 // What the answer to it says: why the server did not save it as the trial, or only a catalog ID,
 // which is "time.saved" for nothing but the whole answer that this trial lets expect.
-Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Trial &accepted);
+Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Trial &accepted,
+                 const std::optional<Rule> &amended = {});
 
 // As the model gives it.
 QVariantMap display(const Trial &trial, const QLocale &locale);
@@ -117,6 +132,7 @@ QVariantMap display(const Trial &trial, const QLocale &locale);
 // nameId, amount and unitId. A whole number that fits 64 bits is a time or points and needs no
 // unit; every other spelling stays exactly as it is and has one.
 QVariantMap display(const Change &change, const QLocale &locale);
+QString amountText(const Change &change, const QLocale &locale); // with its unit
 
 // For each line path, person and parts, each with one of id, text (the owner's own) or value.
 QVariantList display(const QList<Line> &condition, const QLocale &locale);

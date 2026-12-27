@@ -1852,6 +1852,11 @@
       <extracomment>Above conditions that must all hold.</extracomment>
       <translation>All</translation>
     </message>
+    <message id="rules.amount_limit">
+      <source>This amount is too long, too large or too precise.</source>
+      <extracomment>Below an amount of a rule: it does not fit 64 bits or has more than six decimals.</extracomment>
+      <translation>This amount is too long, too large or too precise.</translation>
+    </message>
     <message id="rules.any">
       <source>At least one</source>
       <extracomment>Above conditions of which one is enough.</extracomment>
@@ -1891,6 +1896,16 @@
       <source>You do not have the right to this credit.</source>
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>You do not have the right to this credit.</translation>
+    </message>
+    <message id="rules.bad_points_amount">
+      <source>Enter a number such as 1.5.</source>
+      <extracomment>Below the points of an action of a rule: what was typed is no such number.</extracomment>
+      <translation>Enter a number such as 1.5.</translation>
+    </message>
+    <message id="rules.bad_time_amount">
+      <source>Enter H:MM:SS or H:MM:SS.mmm.</source>
+      <extracomment>Below the time of an action of a rule: what was typed is no such time.</extracomment>
+      <translation>Enter H:MM:SS or H:MM:SS.mmm.</translation>
     </message>
     <message id="rules.changed">
       <source>Settings changed. Try again.</source>
@@ -1997,6 +2012,11 @@
       <extracomment>Heading of the one rule that is switched on or off for a trial.</extracomment>
       <translation>Unsaved change</translation>
     </message>
+    <message id="rules.edit_amounts">
+      <source>Edit amounts</source>
+      <extracomment>Button that opens the time and points of the selected rule, to be tried and then saved.</extracomment>
+      <translation>Edit amounts</translation>
+    </message>
     <message id="rules.empty">
       <source>No rules are in use.</source>
       <extracomment>The page of the rules when the server has none.</extracomment>
@@ -2031,6 +2051,11 @@
       <source>Group won by</source>
       <extracomment>Outcome of a rule in a trial, before the name of the rule that won.</extracomment>
       <translation>Group won by</translation>
+    </message>
+    <message id="rules.first_action">
+      <source>Add first action</source>
+      <extracomment>The same button for a rule that has no action yet. It gets one, for time or points.</extracomment>
+      <translation>Add first action</translation>
     </message>
     <message id="rules.gift_bundle">
       <source>Gift bundle</source>
@@ -2157,10 +2182,20 @@
       <extracomment>Kind of event that a rule waits for.</extracomment>
       <translation>Named event</translation>
     </message>
+    <message id="rules.negative_points">
+      <source>Points cannot be negative.</source>
+      <extracomment>Below the points of an action of a rule.</extracomment>
+      <translation>Points cannot be negative.</translation>
+    </message>
     <message id="rules.next">
       <source>Next rules</source>
       <extracomment>Button: shows the next five rules.</extracomment>
       <translation>Next rules</translation>
+    </message>
+    <message id="rules.no_credit">
+      <source>This action adds nothing in this trial.</source>
+      <extracomment>In the result of a trial, after the number of an action that adds zero.</extracomment>
+      <translation>This action adds nothing in this trial.</translation>
     </message>
     <message id="rules.no_selection">
       <source>No selection available</source>

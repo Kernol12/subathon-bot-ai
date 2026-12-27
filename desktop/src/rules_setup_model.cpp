@@ -24,11 +24,46 @@ struct RulesSetupModel::Draft {
     rules_json::Rules base;
     int place;
     bool stale; // the settings are others now, or were in between
-    // The accepted trial that the last save was sent for, and its ID. The same save has it again.
+    // Unless the rule is only switched: what is typed for each action, nothing while that is the
+    // text shown for `change`, and the rule that this makes.
+    struct Entry {
+        rules_json::Change change;
+        std::optional<QString> typed = {};
+        QString problem = {};
+    };
+    QList<Entry> entries = {};
+    std::optional<rules_json::Rule> amended = {};
+    // The accepted trial that the last save was sent for, with its rule and its ID. The same save
+    // has the ID again.
     std::optional<rules_json::Trial> sent = {};
+    std::optional<rules_json::Rule> sentRule = {};
     QString operation = {};
     bool unsure = false; // a save can have been stored without an answer that says so
     std::optional<rules_json::Trial> refused = {}; // why the last save was not stored
+
+    // Makes the rule of what is typed. Says whether all of it is an amount, and with `check` also
+    // on the page.
+    bool amend(const QLocale &locale, bool check = false) {
+        QList<rules_json::Change> changes;
+        bool right = true;
+        for (auto &[change, typed, problem] : entries) {
+            if (!change.fixed.isEmpty() && typed == rules_json::amountText(change, locale)) {
+                typed.reset();
+                problem.clear();
+            }
+            changes << change;
+            if (!typed)
+                continue;
+            auto [fixed, why] = rules_json::typedAmount(change.unit == u"milliseconds", *typed);
+            changes.last().fixed = fixed;
+            right &= why.isEmpty();
+            if (check)
+                problem = why;
+        }
+        if (amended)
+            amended = rules_json::withChanges(base.definitions[place], changes);
+        return right;
+    }
 };
 
 RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now)
@@ -39,6 +74,8 @@ RulesSetupModel::~RulesSetupModel() { clear(); }
 void RulesSetupModel::setLanguageModel(LanguageModel &language) {
     const auto refresh = [this, &language] {
         locale_ = QLocale(language.language());
+        if (draft_)
+            draft_->amend(locale_);
         tell();
     };
     connect(&language, &LanguageModel::languageChanged, this, refresh);
@@ -378,19 +415,78 @@ QVariantMap RulesSetupModel::draft() const {
     if (!draft_ || !fresh())
         return {};
     const auto &rule = draft_->base.definitions[draft_->place];
-    return {{"index", draft_->place},
-            {"name", rule.name},
-            {"enabled", !rule.enabled},
-            {"ready", ready()},
-            {"frozen", started_ || draft_->stale}};
+    QVariantMap shown{{"index", draft_->place},
+                      {"name", rule.name},
+                      {"enabled", rule.enabled == draft_->amended.has_value()},
+                      {"ready", ready()},
+                      {"frozen", started_ || draft_->stale}};
+    if (!draft_->amended)
+        return shown;
+    QVariantList amounts, idle;
+    for (const auto &[change, typed, problem] : std::as_const(draft_->entries))
+        amounts << QVariantMap{{"nameId", rules_json::display(change, locale_)["nameId"]},
+                               {"text", typed ? *typed : rules_json::amountText(change, locale_)},
+                               {"problemId", problem}};
+    if (trial_ && trial_->decisions)
+        for (int i = 0; const auto &effect : (*trial_->decisions)[draft_->place].effects)
+            if (++i; !effect.applied)
+                idle << i;
+    shown.insert({{"amounts", amounts}, {"first", rule.changes.isEmpty()}, {"idle", idle}});
+    return shown;
 }
 
-void RulesSetupModel::switchRule() {
+void RulesSetupModel::switchRule() { begin(false); }
+void RulesSetupModel::editAmounts() { begin(true); }
+
+void RulesSetupModel::begin(bool amounts) {
     if (!canSwitch() || trying_ || !unstarted())
         return;
     draft_.reset(new Draft{*rules_, place(), false});
+    if (amounts) {
+        draft_->amended = rules_->definitions[place()];
+        for (const auto &change : std::as_const(draft_->amended->changes))
+            draft_->entries << Draft::Entry{change};
+        draft_->amend(locale_);
+    }
     saveId_.clear();
     dropTrial();
+    tell();
+}
+
+bool RulesSetupModel::amending() {
+    if (!draft_ || !draft_->amended || trying_ || saving() || !ready())
+        return false;
+    if (readyNow())
+        return true;
+    lapse();
+    return false;
+}
+
+void RulesSetupModel::chooseAction(bool time) {
+    const QString unit = time ? "milliseconds" : "micro_points";
+    if (!amending() || !draft_->base.definitions[draft_->place].changes.isEmpty() ||
+        (!draft_->entries.isEmpty() && draft_->entries.first().change.unit == unit))
+        return;
+    // "action/1" as the server spells a reference. The server gives the version and the target.
+    draft_->entries = {Draft::Entry{{"616374696f6e2f31", {}, unit, {}, {}}, QString("")}};
+    draft_->amend(locale_);
+    forget();
+}
+
+void RulesSetupModel::editAmount(int index, const QString &text) {
+    if (!amending() || index < 0 || index >= draft_->entries.size())
+        return;
+    draft_->entries[index].typed = text;
+    draft_->entries[index].problem.clear();
+    draft_->amend(locale_);
+    forget();
+}
+
+void RulesSetupModel::forget() {
+    if (draft_)
+        draft_->refused.reset();
+    trial_.reset();
+    trialId_.clear();
     tell();
 }
 
@@ -406,14 +502,10 @@ void RulesSetupModel::discard() {
 void RulesSetupModel::edit(const QString &bits) {
     if (!rules_ || trying_ || saving() || (draft_ && (started_ || draft_->stale)))
         return;
-    if (draft_)
-        draft_->refused.reset();
-    else
+    if (!draft_)
         saveId_.clear();
     bits_ = bits;
-    trial_.reset();
-    trialId_.clear();
-    tell();
+    forget();
 }
 
 void RulesSetupModel::submit() {
@@ -423,16 +515,20 @@ void RulesSetupModel::submit() {
         return update();
     if (draft_ && !readyNow())
         return ready() ? lapse() : void();
+    if (draft_ && draft_->amended && draft_->entries.isEmpty())
+        return; // what the first action changes is still to be chosen
     trial_.reset();
     if (draft_)
         draft_->refused.reset();
+    const bool right = !draft_ || draft_->amend(locale_, true);
     rules_json::Request request;
     if (!guided::validBits(bits_))
         request.problem = "guided.bad_bits";
-    else if (draft_)
+    else if (draft_ && right)
         request = rules_json::switchRequest(draft_->base, draft_->place, bits_,
-                                            login_->authorizationValue(), transport_->host());
-    trying_ = request.problem.isEmpty();
+                                            login_->authorizationValue(), transport_->host(),
+                                            draft_->amended);
+    trying_ = right && request.problem.isEmpty();
     if (trying_)
         saveId_.clear();
     trialId_ = trying_ ? "guided.running" : request.problem;
@@ -473,9 +569,9 @@ void RulesSetupModel::completeTry(const TransportResult &result) {
     const bool denied = reply->status == 403;
     if (!denied && !fresh())
         return update();
-    auto [trial, problem] =
-        draft_ ? rules_json::trySwitched(*reply, draft_->base, draft_->place, bits_)
-               : rules_json::tryOut(*reply, *rules_, bits_);
+    auto [trial, problem] = draft_ ? rules_json::trySwitched(*reply, draft_->base, draft_->place,
+                                                             bits_, draft_->amended)
+                                   : rules_json::tryOut(*reply, *rules_, bits_);
     if (draft_ && !denied && problem != kConflict && !readyNow()) {
         dropTrial();
         return update(true);
@@ -501,8 +597,10 @@ bool RulesSetupModel::canSave() const {
 }
 
 QString RulesSetupModel::saveId() const {
-    // The settings that the trial named follow from all that the save would store (§6.2).
-    if (draft_ && draft_->unsure && fresh() && rules_->configuration == draft_->sent->configuration)
+    // The settings that the trial named follow from all that the save would store (§6.2). They say
+    // nothing of a change that was edited since.
+    if (draft_ && draft_->unsure && fresh() && draft_->sentRule == draft_->amended &&
+        rules_->configuration == draft_->sent->configuration)
         return kInForce;
     return started_ && saveId_ == kSaveConflict ? QString() : saveId_; // no more retry
 }
@@ -514,12 +612,14 @@ void RulesSetupModel::save() {
         return;
     if (!readyNow())
         return lapse();
-    if (!draft_->sent || draft_->sent->revision != trial_->revision)
+    if (!draft_->sent || draft_->sent->revision != trial_->revision ||
+        draft_->sentRule != draft_->amended)
         draft_->operation = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
     draft_->sent = *trial_;
+    draft_->sentRule = draft_->amended;
     const auto [body, problem] =
         rules_json::saveRequest(draft_->base, draft_->place, *trial_, draft_->operation,
-                                login_->authorizationValue(), transport_->host());
+                                login_->authorizationValue(), transport_->host(), draft_->amended);
     saveId_ = problem.isEmpty() ? kSaving : problem;
     if (!saving())
         return tell();
@@ -559,7 +659,7 @@ void RulesSetupModel::completeSave(const TransportResult &result) {
     if (reply->status == 401 && login_->denied(trySession_))
         return;
     auto [refused, problem] =
-        rules_json::trySaved(*reply, draft_->base, draft_->place, *draft_->sent);
+        rules_json::trySaved(*reply, draft_->base, draft_->place, *draft_->sent, draft_->amended);
     dropTrial();
     saveId_ = problem;
     draft_->refused = std::move(refused);

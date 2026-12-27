@@ -2,7 +2,8 @@
 // http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729), Z01–Z19 of the dry run (#1730) and
 // RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774) and
 // RS03–RS16 of one change that is saved (#1761). S1 is the milestone name (#1793) and MS01–MS16 are
-// the milestones that the owner saves (#1834, http-api-setup-milestones-v1).
+// the milestones that the owner saves (#1834, http-api-setup-milestones-v1). RA01–RA03 leave out
+// the target of an action (#1837).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
@@ -344,6 +345,16 @@ QByteArray keep(const QByteArray &file, const QByteArray &kind, const QByteArray
     return edit(draft(file, kind, index, last), R"("bits":"100",)", "").chopped(1) +
            R"(,"operation_id":")" + id + R"(","expected_revision":")" + seen + "\"}";
 }
+// #1837: `rule` as a request may write it, without the target of any action.
+QByteArray untargeted(const QByteArray &rule) {
+    static const QRegularExpression target(R"("target_ref":@[^@]*@,)");
+    return QString::fromUtf8(rule).remove(target).toUtf8();
+}
+// The sample with another track, and points for it.
+const QByteArray pooled = edit(sample, R"("track_ref": "track")", R"("track_ref": "pool")");
+QByteArray pool(const QByteArray &fixed) {
+    return edit(action("p", fixed, true), "@track@", "@pool@");
+}
 std::string saved(const QByteArray &next, const QByteArray &revision, const QByteArray &tag) {
     return ok_reply((R"({"accepted":true,"revision":")" + revision + R"(","configuration_ref":")" +
                      version(next) + R"(","version_ref":)" +
@@ -508,6 +519,17 @@ struct RulesRig : AssemblyRig {
     auto kept() {
         return std::tuple(image("subathon_setup_sections"), program->configuration()->file_document,
                           head(), history(), image("subathon_app_head"));
+    }
+    // #1837: the trial and the save of a rule without targets both give `run`, whose rules have
+    // them. The save is sent also after a wrong trial.
+    bool fills(const QByteArray &from, const QByteArray &kind, const QByteArray &rule,
+               const After &next, const Try &run) {
+        const auto asked = untargeted(rule);
+        const auto state = kept();
+        const bool trial = drafts({{"trial", draft(from, kind, "0", asked), accepted(run)}});
+        const bool unchanged = kept() == state;
+        const bool stored = keeps(keep(from, kind, "0", asked), next);
+        return trial && unchanged && stored && count("subathon_setup_sections") == 1;
     }
     std::string goals(std::string_view lines) {
         return wire(request("GET", goalsPath, lines)).bytes;
@@ -1975,6 +1997,56 @@ class SetupRulesTests final : public QObject {
         QVERIFY(r.bootFile(file));
         QVERIFY(inForce());
         QVERIFY(r.shutdown());
+    }
+
+    // #1837, §6.1: the server fills in a target that is left out, and nothing else.
+    void RA01() {
+        RulesRig r;
+        r.openFile(sample);
+        const auto other = edit(shorter, "@main@", "@other@"),
+                   unitless = edit(shorter, R"("unit":"milliseconds",)", ""),
+                   unknown = edit(shorter, "milliseconds", "whole_count");
+        const auto delta = [](const std::string &member) {
+            return in(0, ".actions[0].delta." + member);
+        };
+        std::vector<Draft> tries, saves;
+        const auto wrong = [&](const char *name, const QByteArray &rule, const std::string &reply) {
+            tries.push_back({name, draft(sample, "replace", "0", rule), reply});
+            saves.push_back({name, keep(sample, "replace", "0", rule), reply});
+        };
+        wrong("wrong target", other, refusal("invalid_value", delta("target_ref")));
+        wrong("no unit", unitless, refusal("missing_key", delta("unit")));
+        wrong("neither", untargeted(unitless), refusal("missing_key", delta("unit")));
+        wrong("unknown unit", unknown, refusal("invalid_value", delta("unit")));
+        const auto before = r.kept();
+        const bool first = r.drafts(tries), second = r.saves(saves);
+        QVERIFY(first && second && r.kept() == before);
+        const auto next = after(sample, {fresh(shorter)});
+        QVERIFY(r.fills(
+            sample, "replace", shorter, next,
+            {next.file, ran("sub", got("add", "1500", "1500")), sums("1", "1500", "3601500")}));
+    }
+    // Points go to the track of this file.
+    void RA02() {
+        RulesRig r;
+        r.openFile(pooled);
+        const auto rule = plain("sub", "0", pool("2500000"));
+        const auto next = after(pooled, {fresh(rule)});
+        QVERIFY(r.fills(pooled, "replace", rule, next,
+                        {next.file, ran("sub", points("p", "2500000")),
+                         sums("1", "0", "3600000", false, "2500000")}));
+    }
+    // Both units in a new rule. The rule after it stays as it is.
+    void RA03() {
+        RulesRig r;
+        r.openFile(pooled);
+        const auto b = plain("b", "0", action("t", "17") + ',' + pool("2.5"));
+        const auto next = after(pooled, {fresh(b), as(sub)});
+        QVERIFY(r.fills(pooled, "new", b, next,
+                        {next.file,
+                         ran("b", got("t", "17", "17") + ',' + points("p", "2")) + ',' +
+                             ran("sub", got("add", "60000", "60000")),
+                         sums("2", "60017", "3660017", false, "2")}));
     }
 
     // #1834, http-api-setup-milestones-v1 §4.

@@ -6,7 +6,7 @@ http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
 http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2 to 3,
 http-api-setup-time-v1 revision 3,
-http-api-setup-rules-v1 revision 3 to 6 (#1760, #1774, #1761),
+http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
@@ -73,6 +73,13 @@ _DRAFT = json.loads((Path(__file__).parents[2] / "schemas/http/api-v1/examples/s
 _DEFINITION = json.loads(_DRAFT["definition"])
 _AT = {key: _DRAFT[key] for key in ("bits", "configuration_ref", "index")}
 _DRAFTED = {"accepted": True, "revision": "0", "version_ref": "31", "trial": _TRY}
+# #1837: a request may leave out the target of an action, the read never does.
+def _deltas(rule):
+    given = rule["actions"][0]["delta"]
+    yield "extra", {**given, "note": ""}, False
+    yield from ((f"target_{name}", {**given, "target_ref": value}, False) for name, value in (("text", "main"), ("null", None)))
+    yield from ((f"missing_{name}", {key: value for key, value in given.items() if key != name}, name == "target_ref")
+                for name in given)
 _NOT_DRAFTED = {"accepted": False, "code": "author_use", "place": "rules.definitions[1].actions[0].delta", "detail": None}
 _COMMAND = {"operation_id": "01", "expected_revision": "0"}
 _KEEP = {**{key: value for key, value in _DRAFT.items() if key != "bits"}, **_COMMAND}
@@ -600,6 +607,12 @@ API_V1_CASES = (
     ("draft_rule.example", "SetupRuleDraftDefinition", _DEFINITION, True),
     *((f"draft_rule.{index}", "SetupRuleDraftDefinition", {**_DEFINITION, **change}, False) for index, change in enumerate((
         {"version_ref": "31"}, {"priority": 0}, {"rule_ref": "sub"}, {"note": ""}, {"actions": [_ACTION]}))),
+    *((f"{request}_delta.{name}", "SetupRuleDraftDefinition",
+       {**rule, "actions": [{**rule["actions"][0], "delta": delta}]}, valid)
+      for request, rule in (("draft", _DEFINITION), ("save", json.loads(_KEEP["definition"])))
+      for name, delta, valid in _deltas(rule)),
+    ("rules.missing_target_ref", "SetupRules", {**_RULES, "definitions": [{**_RULE, "actions": [
+        {**_ACTION, "delta": {"unit": "micro_points", "fixed": "-0.40e+1"}}]}]}, False),
     ("draft_result.accepted", "SetupRuleDraftResult", _DRAFTED, True),
     ("draft_result.removed", "SetupRuleDraftResult", {**_DRAFTED, "version_ref": None}, True),
     ("draft_result.refused", "SetupRuleDraftResult", _NOT_DRAFTED, True),

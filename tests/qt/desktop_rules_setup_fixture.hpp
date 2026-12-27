@@ -264,6 +264,32 @@ inline std::optional<HttpReply> settingsToTry(const QString &name) {
     return rulesOf("6b", four);
 }
 
+// #1837: an action of a request, which names no target when it leaves that to the server.
+inline QJsonObject actionOf(const QString &ref, const QString &unit, const QString &fixed,
+                            const QString &target = {}) {
+    QJsonObject delta{{"unit", unit}, {"fixed", fixed}};
+    if (!target.isEmpty())
+        delta["target_ref"] = target;
+    return {{"action_ref", ref}, {"delta", delta}};
+}
+inline QString unitOf(const QString &word) {
+    return word == u"time" ? "milliseconds" : "micro_points";
+}
+// "Empty" is only Alpha without an action. "First 66 time 1" is Empty after the save of its first
+// one, as the settings 66: the server gives the version and the target.
+inline HttpReply firstReply(const QString &name) {
+    auto alpha = ruleLike("61", "Alpha");
+    alpha["actions"] = QJsonArray();
+    const auto parts = name.split(' ');
+    if (parts.size() == 1)
+        return rulesOf("65", {alpha});
+    auto action = actionOf("616374696f6e2f31", unitOf(parts[2]), parts[3],
+                           parts[2] == u"time" ? "6d61696e" : "706f6f6c");
+    action["version_ref"] = alpha["version_ref"] = "73657475702f312f30";
+    alpha["actions"] = QJsonArray{action};
+    return rulesOf(parts[1], {alpha});
+}
+
 // "G" is the contract's example, "E0" has no rules and "Many" has six; "Long" is Many with a number
 // in the first name and a long last description. "future" has an unknown unit and "unusable"
 // nothing. Otherwise a status.
@@ -276,6 +302,8 @@ inline HttpReply rulesReply(const QString &name) {
         return name == u"E0" ? rulesOf("6530", {}) : reply(200, "{}");
     if (name == u"Pair")
         return rulesPair();
+    if (name == u"Empty" || name.startsWith(u"First "))
+        return firstReply(name);
     if (const auto conditions = conditionsReply(name))
         return *conditions;
     if (const auto settings = settingsToTry(name))
@@ -401,6 +429,18 @@ inline QByteArray draftOfG() {
            R"(","kind":"replace","index":"0","definition":")" +
            QByteArray(rule).replace('"', R"(\")") + "\"}";
 }
+// #1837: what a draft of 100 Bits says when it gives the first of `rules` these actions.
+inline QJsonObject draftWith(const HttpReply &rules, const QJsonArray &actions) {
+    const auto read = QJsonDocument::fromJson(rules.body);
+    auto rule = read["definitions"][0].toObject();
+    rule.remove("version_ref");
+    rule["actions"] = actions;
+    return {{"bits", "100"},
+            {"configuration_ref", read["configuration_ref"]},
+            {"kind", "replace"},
+            {"index", "0"},
+            {"definition", rule}};
+}
 // Such a request with the rule read from its text, since the order of its members is free. Qt
 // drops a U+FEFF at the start of a text, unless it is escaped.
 inline QJsonObject draftIn(const QByteArray &body) {
@@ -420,14 +460,34 @@ inline QByteArray refusedBody(const QByteArray &code, const QByteArray &place) {
     return R"({"accepted":false,"code":")" + code + R"(","place":")" + place +
            R"(","detail":null})";
 }
-// "G off" and "K on", which is K0 with Alpha on again; a code with its place, or a status with its
-// code.
+// #1837: the trial of new amounts, with the settings it names and the time after it. "Pair 7062 1
+// 3600001 0" gives the two actions of Alpha 1 ms and no points, "First 66 time 1 3600001" the first
+// action of Empty 1 ms. Each is applied in full.
+inline HttpReply amountsReply(const QString &name) {
+    const auto parts = name.toLatin1().split(' ');
+    const bool pair = parts[0] == "Pair", time = pair || parts[2] == "time";
+    const auto ms = pair ? parts[2] : time ? parts[3] : "0";
+    const auto points = pair ? parts[4] : time ? "0" : parts[3];
+    const auto after = pair ? parts[3] : parts[4];
+    const auto effects =
+        pair ? effect("616464", "milliseconds", ms, ms) + ',' +
+                   effect("63", "micro_points", points, points)
+             : effect("616374696f6e2f31", unitOf(parts[2]).toLatin1(), parts[3], parts[3]);
+    return reply(200, acceptedBody(tried(parts[1], "100", {},
+                                         "1 " + ms + ' ' + after + ' ' + points + " false",
+                                         '[' + decided("61", "selected", effects) +
+                                             (pair ? ',' + decided("62", "disabled") : "") + ']')));
+}
+// "G off" and "K on", which is K0 with Alpha on again; one of amountsReply; a code with its place,
+// or a status with its code.
 inline HttpReply draftReply(const QString &name) {
     if (name == u"G off")
         return reply(200, acceptedBody(tried("7273", "100", {}, "0 0 3600000 0 false",
                                              '[' + decided("737562", "disabled") + ']')));
     if (name == u"K on")
         return reply(200, acceptedBody(triedBody("K")));
+    if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
+        return amountsReply(name);
     const auto first = name.section(' ', 0, 0), second = name.section(' ', 1);
     if (const int status = first.toInt())
         return second.isEmpty() ? reply(status, {}) : timeRefused(status, second.toLatin1());

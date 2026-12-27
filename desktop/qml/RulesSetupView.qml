@@ -4,7 +4,8 @@ import QtQuick.Controls.Basic
 
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
-// The page has a Trial of them below, also with one rule switched on or off, which it can then save.
+// The page has a Trial of them below, also with one rule switched on or off or with other amounts,
+// which it can then save.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -77,7 +78,8 @@ Row {
 
     component Figure: TimeSetupView.Fact { width: (parent.width - parent.spacing) / 2 }
     // All the rules tried with a number of Bits, and what the server says came of it. Before the
-    // Start this can be done with the selected rule switched on or off, and that be saved.
+    // Start this can be done with the selected rule switched on or off, with other amounts or with
+    // its first action, and that be saved.
     component Trial: OrbitCard {
         id: card
         objectName: "rulesTrial"
@@ -92,9 +94,11 @@ Row {
         readonly property var outcome: model?.trial ?? ({})
         readonly property bool refused: !!outcome.refusal
         readonly property bool offered: ready || !!notice || !!saveNotice
-        // The rule switched, which stays when another one is selected.
+        // The rule changed, which stays when another one is selected, and its amounts if it is
+        // about them.
         readonly property var draft: model?.draft ?? ({})
         readonly property bool switched: draft.name !== undefined
+        readonly property var amounts: draft.amounts ?? []
         // What the rules do, line by line, then those of equal priority. Only a trial that ended
         // early can come without a selection.
         readonly property var lines: {
@@ -109,10 +113,13 @@ Row {
             outcome.rules?.forEach((rule, i) => {
                 lines.push({text: panel.titleOf(i), bold: true},
                            {text: qsTrId(rule.nameId) + (rule.blocker < 0 ? "" : ": " + panel.titleOf(rule.blocker))})
-                for (const change of rule.changes)
+                rule.changes.forEach((change, j) => {
                     lines.push({text: qsTrId(change.nameId) + ": " + qsTrId("rules.requested") + " " + change.requested
                                       + ", " + qsTrId("rules.applied") + " " + change.applied
                                       + (change.limitedId ? ", " + qsTrId("guided.limited") + ": " + qsTrId(change.limitedId) : "")})
+                    if (i === draft.index && draft.idle?.includes(j + 1))
+                        lines.push({text: qsTrId("rules.draft_action") + " " + (j + 1) + ": " + qsTrId("rules.no_credit")})
+                })
             })
             for (const tie of outcome.ties)
                 lines.push({text: qsTrId("rules.ties"), bold: true}, {text: tie.map(panel.titleOf).join("\n")})
@@ -133,10 +140,22 @@ Row {
 
         function run() {
             model.submit()
-            if (wrong) {
-                bits.focusInput()
-                panel.announced(bits)
+            const amount = amounts.findIndex(one => one.problemId)
+            const first = amount >= 0 ? inputs.itemAt(amount) : wrong ? bits : null
+            if (first) {
+                first.focusInput()
+                panel.announced(first)
             }
+        }
+        // Opens the draft and goes to its first input, or to the choice before it.
+        function amend() {
+            model.editAmounts()
+            const input = inputs.itemAt(0)
+            if (input)
+                input.focusInput()
+            else if (draft.first)
+                units.itemAt(0).forceActiveFocus(Qt.TabFocusReason)
+            panel.announced(input ?? choice)
         }
 
         // Without `control`, as during the trial, the field has the focus instead.
@@ -161,19 +180,92 @@ Row {
             TimeSetupView.Line { text: card.switched ? panel.stateOf(card.draft) : ""; font.weight: Font.DemiBold }
             TimeSetupView.Line { text: card.switched ? qsTrId("rules.draft_intro") : qsTrId("time.trial") }
             TimeSetupView.Line { text: card.switched ? "" : qsTrId("guided.excludes") }
-            // Each of the two gives way to the other; the field has the focus in between.
-            OrbitButton {
-                id: change
-                objectName: "rulesSwitch"
-                primary: false
+            // These two give way to the one that discards; the field has the focus in between.
+            Flow {
                 visible: !!card.model?.canSwitch
-                enabled: !!card.model?.canSwitch && !card.busy
-                text: panel.rule?.enabled ? qsTrId("rules.switch_off") : qsTrId("rules.switch_on")
-                onClicked: {
-                    card.model.switchRule()
-                    panel.announced(bits)
+                width: parent.width
+                spacing: 12
+                OrbitButton {
+                    id: change
+                    objectName: "rulesSwitch"
+                    primary: false
+                    enabled: !!card.model?.canSwitch && !card.busy
+                    text: panel.rule?.enabled ? qsTrId("rules.switch_off") : qsTrId("rules.switch_on")
+                    onClicked: {
+                        card.model.switchRule()
+                        panel.announced(bits)
+                    }
+                    onEnabledChanged: card.handOver(change)
                 }
-                onEnabledChanged: card.handOver(change)
+                OrbitButton {
+                    id: amend
+                    objectName: "rulesAmounts"
+                    primary: false
+                    enabled: change.enabled
+                    text: panel.rule?.changes.length ? qsTrId("rules.edit_amounts") : qsTrId("rules.first_action")
+                    onClicked: card.amend()
+                    onEnabledChanged: card.handOver(amend)
+                }
+            }
+            // What the first action of a rule changes.
+            Row {
+                id: choice
+                visible: !!card.draft.first
+                width: Math.min(parent.width, 420)
+                spacing: 12
+                Repeater {
+                    id: units
+                    model: ["page.time", "rules.points"]
+                    OrbitButton {
+                        id: unit
+                        required property string modelData
+                        objectName: modelData === "page.time" ? "rulesFirstTime" : "rulesFirstPoints"
+                        width: (choice.width - choice.spacing) / 2
+                        compact: true
+                        checkable: true
+                        autoExclusive: true
+                        checked: card.amounts[0]?.nameId === modelData
+                        enabled: !!card.draft.first && !!card.draft.ready && !card.busy
+                        text: qsTrId(modelData)
+                        Accessible.role: Accessible.RadioButton
+                        onClicked: card.model.chooseAction(modelData === "page.time")
+                        onEnabledChanged: card.handOver(unit)
+                    }
+                }
+            }
+            Repeater {
+                id: inputs
+                model: card.amounts.length // by number, so that they stay as long as the draft
+                OrbitField {
+                    id: amount
+                    required property int index
+                    readonly property string unit: card.amounts[index]?.nameId ?? ""
+                    readonly property string problemId: card.amounts[index]?.problemId ?? ""
+                    // The model has the text, also in another language or when it takes no edit.
+                    function show() {
+                        const held = card.model.draft.amounts?.[index]?.text ?? ""
+                        if (text !== held)
+                            text = held
+                    }
+                    width: Math.min(parent.width, 420)
+                    name: "rulesAmount" + (index + 1)
+                    label: qsTrId("rules.draft_action") + " " + (index + 1) + " · " + (unit ? qsTrId(unit) : "") + (unit === "page.time" ? " (H:MM:SS)" : "")
+                    problem: problemId ? qsTrId(problemId) : ""
+                    input.maximumLength: 2147483647
+                    readOnly: card.busy || !card.draft.ready
+                    Component.onCompleted: show()
+                    // Also drops what could be undone.
+                    onUnitChanged: wipe()
+                    onEdited: card.model.editAmount(index, text)
+                    onAccepted: card.run()
+                    onEnabledChanged: card.handOver(input)
+                    Connections {
+                        target: card.model
+                        function onChanged() { amount.show() }
+                    }
+                }
+                // Lets go of the focus before it is gone.
+                onItemRemoved: (index, item) => item.enabled = false
             }
             OrbitButton {
                 id: discard
@@ -183,9 +275,10 @@ Row {
                 enabled: card.switched && !card.busy
                 text: qsTrId("time.discard")
                 onClicked: {
+                    const opener = card.draft.amounts ? amend : change
                     card.model.discard()
-                    if (change.enabled)
-                        change.forceActiveFocus(Qt.TabFocusReason)
+                    if (opener.enabled)
+                        opener.forceActiveFocus(Qt.TabFocusReason)
                 }
                 onEnabledChanged: card.handOver(discard)
             }
@@ -206,7 +299,7 @@ Row {
                 id: start
                 objectName: "rulesRun"
                 text: card.switched ? qsTrId("rules.draft_run") : qsTrId("guided.run")
-                enabled: card.ready && !card.busy && (!card.switched || !!card.draft.ready)
+                enabled: card.ready && !card.busy && (!card.switched || !!card.draft.ready) && (!card.draft.first || card.amounts.length > 0)
                 onClicked: card.run()
                 onEnabledChanged: card.handOver(start)
             }
