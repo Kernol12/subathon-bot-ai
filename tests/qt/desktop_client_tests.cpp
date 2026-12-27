@@ -972,7 +972,7 @@ QString formAt(const DraftRig &r) {
                .arg(form["tree"].toInt())
                .arg(form["path"].toString()) +
            listed("fields") + " / " + listed("comparisons") + " / " + listed("values") +
-           form["text"].toString() + (problem.isEmpty() ? "" : " ! " + problem) +
+           form["text"].toString() + (problem.isEmpty() ? problem : " ! " + problem) +
            (form["done"].toBool() ? " / done" : " / waiting");
 }
 // The six comparisons of a number and the two of everything else, with the chosen one.
@@ -1005,7 +1005,7 @@ QString answered(DraftRig &r, const HttpReply &rules, int index, const QJsonObje
         return why;
     if (orderIn(r.drafts.last()) != sent)
         return "another change: " + r.drafts.last();
-    return r.draftAnswer(reply(200, answer)) ? QString() : "no answer";
+    return r.draftAnswer(reply(200, answer)) ? QString() : QString("no answer");
 }
 // The same with these triggers of Alpha, then saved. Says what the page says of the trial, then of
 // the rules once they are read again, and when Alpha applies.
@@ -7451,7 +7451,7 @@ class DesktopClientTests : public QObject {
         for (int tree = -1; tree < kinds.size(); ++tree) {
             r.model.startCondition(tree, tree == 2 ? 0 : -1, kAdd);
             const auto form = formAt(r);
-            offers << (form.startsWith(kAdd) ? form.section(" / ", 1, 1) : "");
+            offers << (form.startsWith(kAdd) ? form.section(" / ", 1, 1) : QString());
             r.model.discard();
             QCOMPARE(begun(r, kConditions), "");
         }

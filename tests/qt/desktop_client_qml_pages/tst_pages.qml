@@ -3156,6 +3156,7 @@ TestCase {
             keyClick(Qt.Key_Backtab)
             settle()
             reached(name)
+            compare([orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], ["", true])
             verify(!entries.includes(name) || orbit.framePixels(item(name), ink) > plain[entries.indexOf(name)], "focus mark: " + name)
         }
         if (dark) {
