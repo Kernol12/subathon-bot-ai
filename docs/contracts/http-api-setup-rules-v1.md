@@ -1,17 +1,6 @@
-# HTTP API — setup rules v1, revision 6
+# HTTP API — setup rules v1, revision 7
 
-[#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6
-and 16, decisions board.315, board.320, board.339 and board.340. Identity
-`subathon.http-api.setup-rules.v1` in the
-[api.v1 package](../../schemas/http/api-v1/manifest.json). Revision 1 (#1729) has the
-read, revision 2 ([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730)) adds the
-dry run of §5, revision 3 ([#1750](https://github.com/Kernol12/subathon-bot-ai/issues/1750))
-says what an exclusion names, revision 4
-([#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), decision board.352) adds the
-trial of one change in §6, revision 5
-([#1774](https://github.com/Kernol12/subathon-bot-ai/issues/1774), decision 1761.1) uses saved
-rules, revision 6 ([#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), decision
-1761.2) saves one change (§7).
+[#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6 and 16, decisions board.315, board.320, board.339 and board.340. Identity `subathon.http-api.setup-rules.v1` in the [api.v1 package](../../schemas/http/api-v1/manifest.json). Revision 1 (#1729) has the read, revision 2 ([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730)) adds the dry run of §5, revision 3 ([#1750](https://github.com/Kernol12/subathon-bot-ai/issues/1750)) says what an exclusion names, revision 4 ([#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), decision board.352) adds the trial of one change in §6, revision 5 ([#1774](https://github.com/Kernol12/subathon-bot-ai/issues/1774), decision 1761.1) uses saved rules, revision 6 ([#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), decision 1761.2) saves one change (§7), revision 7 ([#1837](https://github.com/Kernol12/subathon-bot-ai/issues/1837), decisions 1764.10 and 1764.16) lets a request leave out the target of an action (§6.1).
 
 ## 1. Route and access
 
@@ -22,23 +11,15 @@ rules, revision 6 ([#1761](https://github.com/Kernol12/subathon-bot-ai/issues/17
 | POST `/api/v1/setup/rules/draft` | The same after one change that is not saved, or why it cannot be saved (§6) |
 | POST `/api/v1/setup/rules/save` | Saves one change before the first Start, or says why it cannot (§7) |
 
-Import [HTTP API v1](http-api-v1.md) §§1–6. Append `api.setup-rules.v1` last in registry
-order and advertise it only with the verified edge. Headers and listener limits are those of
-[overlay links](http-api-overlay-links-v1.md) §1.
+Import [HTTP API v1](http-api-v1.md) §§1–6. Append `api.setup-rules.v1` last in registry order and advertise it only with the verified edge. Headers and listener limits are those of [overlay links](http-api-overlay-links-v1.md) §1.
 
-Access is that of [setup time](http-api-setup-time-v1.md) §1: DesktopAccountSession or
-BrowserAccountSession, only the current enrolled owner, no permission key and no fresh
-authentication. The request is one writer unit. It checks the pinned policy, the current
-session and the owner, then the saved sections. Only a save may write. No log line holds a name
-or a reference.
+Access is that of [setup time](http-api-setup-time-v1.md) §1: DesktopAccountSession or BrowserAccountSession, only the current enrolled owner, no permission key and no fresh authentication. The request is one writer unit. It checks the pinned policy, the current session and the owner, then the saved sections. Only a save may write. No log line holds a name or a reference.
 
-The read takes no time sample. It answers before and after the Start, while the clock stands
-and while a recovery review is pending.
+The read takes no time sample. It answers before and after the Start, while the clock stands and while a recovery review is pending.
 
 ## 2. Rules
 
-The 200 [SetupRules](../../schemas/http/api-v1/examples/setup-rules.json) is closed and every
-member is required.
+The 200 [SetupRules](../../schemas/http/api-v1/examples/setup-rules.json) is closed and every member is required.
 
 | Member | Value |
 | --- | --- |
@@ -46,20 +27,9 @@ member is required.
 | `maximum_chain_depth`, `maximum_generated_events` | "1" to "4294967295" |
 | `definitions` | The rules in the order of the server file, also those that are off. An empty list is valid |
 
-These are the rules that the server uses: before the Start those of the next Start, after it
-those that the event began with. Each
-[saved section](sqlite-setup-sections-v1.md#3-effective-configuration) replaces that whole value
-in the validated file from its commit on. A save of the
-[time settings](http-api-setup-time-v1.md) needs no restart and changes no rule. A save of the
-rules (§7) needs none either and changes no time setting.
-`configuration_ref` stands for the exact text of the settings in force,
-not only for their values. The first save can change it even with unchanged values, because
-the server writes them in its own format. Saving the same time values again keeps it. A replaced
-rule changes it each time, because the rule gets a new version (§6.2).
+These are the rules that the server uses: before the Start those of the next Start, after it those that the event began with. Each [saved section](sqlite-setup-sections-v1.md#3-effective-configuration) replaces that whole value in the validated file from its commit on. A save of the [time settings](http-api-setup-time-v1.md) needs no restart and changes no rule. A save of the rules (§7) needs none either and changes no time setting. `configuration_ref` stands for the exact text of the settings in force, not only for their values. The first save can change it even with unchanged values, because the server writes them in its own format. Saving the same time values again keeps it. A replaced rule changes it each time, because the rule gets a new version (§6.2).
 
-Every rule has the members, the order and the spellings of the
-[server file](../../server/include/subathon/server/server_file_configuration.hpp), section
-RULES, with these differences. The types are those of [common wire](wire-primitives-v1.md) §1.
+Every rule has the members, the order and the spellings of the [server file](../../server/include/subathon/server/server_file_configuration.hpp), section RULES, with these differences. The types are those of [common wire](wire-primitives-v1.md) §1.
 
 | In the file | In the reply |
 | --- | --- |
@@ -68,12 +38,7 @@ RULES, with these differences. The types are those of [common wire](wire-primiti
 | `fixed` and `amount` | DecimalSource: the unchanged spelling of the file |
 | Every other string | Text, unchanged. The field names `connection_ref` and the like in a `text` node and the ids of an `actor` node stay Text |
 
-A member that may be null in the file is null here. The nodes of a condition count from 0 and
-node 0 is the root, so no index is "0". An empty condition always holds. Every action has a
-`delta`, because the server file refuses every other kind. The read returns
-`excluded_rule_refs` as the file has them. The server file refuses an exclusion that does not
-name a lower-ranked rule, so each of them names a rule in `definitions`. That the nodes form one
-tree is an obligation of the server that the schema does not express.
+A member that may be null in the file is null here. The nodes of a condition count from 0 and node 0 is the root, so no index is "0". An empty condition always holds. Every action has a `delta`, because the server file refuses every other kind. The read returns `excluded_rule_refs` as the file has them. The server file refuses an exclusion that does not name a lower-ranked rule, so each of them names a rule in `definitions`. That the nodes form one tree is an obligation of the server that the schema does not express.
 
 ## 3. Failures
 
@@ -104,16 +69,9 @@ tree is an obligation of the server that the schema does not express.
 
 ## 5. Dry run
 
-The owner tries a number of Bits and sees what each rule does. The run is that of the
-[setup trial](http-api-setup-trial-v1.md) §2, with the settings in force and the initial time of
-the timer, never the running timer. It answers when the read answers. Access and the writer unit
-are those of §1, and the simulation runs after the unit. Nothing is stored or sent. The command
-rule of [HTTP API v1](http-api-v1.md) §5 does not apply, and a repeated request is a new run.
+The owner tries a number of Bits and sees what each rule does. The run is that of the [setup trial](http-api-setup-trial-v1.md) §2, with the settings in force and the initial time of the timer, never the running timer. It answers when the read answers. Access and the writer unit are those of §1, and the simulation runs after the unit. Nothing is stored or sent. The command rule of [HTTP API v1](http-api-v1.md) §5 does not apply, and a repeated request is a new run.
 
-The body is the closed [SetupTrialRequest](../../schemas/http/api-v1/examples/setup-trial-request.json).
-The 200 [SetupRulesTry](../../schemas/http/api-v1/examples/setup-rules-try.json) is closed and
-every member is required. Every reference is OpaqueBytes and every number a canonical decimal
-string.
+The body is the closed [SetupTrialRequest](../../schemas/http/api-v1/examples/setup-trial-request.json). The 200 [SetupRulesTry](../../schemas/http/api-v1/examples/setup-rules-try.json) is closed and every member is required. Every reference is OpaqueBytes and every number a canonical decimal string.
 
 | Member | Value |
 | --- | --- |
@@ -132,16 +90,11 @@ string.
 | `blocked_by` | For `excluded` and `exclusive_group` the `rule_ref` of the highest-ranked selected rule that blocks this one, otherwise null. The decision says how that rule blocks this one. If it does so in both ways, the decision is `excluded`. |
 | `actions` | Empty if there is a reason or the rule is not selected. Otherwise every action in the order of the file: `action_ref`, `unit`, `requested`, `applied` and `limited` |
 
-`requested` and `applied` are Signed64 in `unit`, both after rounding. `limited` is true if the
-maximum of the timer cut this action. Rules run by rank, not in the order of the file, so a later
-rule can use up the room that an earlier one asks for.
+`requested` and `applied` are Signed64 in `unit`, both after rounding. `limited` is true if the maximum of the timer cut this action. Rules run by rank, not in the order of the file, so a later rule can use up the room that an earlier one asks for.
 
-This is the shape of the simulation that the rule editor shows (specification §6), for what the
-server can run today. Modifiers, messages, animations and generated events cannot occur, because
-the server file refuses them.
+This is the shape of the simulation that the rule editor shows (specification §6), for what the server can run today. Modifiers, messages, animations and generated events cannot occur, because the server file refuses them.
 
-A request is refused in this order. The setup trial does not have the refusal for a damaged saved
-section.
+A request is refused in this order. The setup trial does not have the refusal for a damaged saved section.
 
 | Condition | Reply |
 | --- | --- |
@@ -172,17 +125,11 @@ section.
 
 ## 6. Try one change
 
-Before the first Start the owner tries one change of the rules. The server builds the complete
-changed list, checks it like the server file and runs §5 with it. Nothing is saved, reserved or
-granted. Access and the writer unit are those of §1, without fresh authentication. There is no
-`operation_id`, and a repeated request is a new check. No log line holds a body, a name, a
-reference, a proposed value or the session token.
+Before the first Start the owner tries one change of the rules. The server builds the complete changed list, checks it like the server file and runs §5 with it. Nothing is saved, reserved or granted. Access and the writer unit are those of §1, without fresh authentication. There is no `operation_id`, and a repeated request is a new check. No log line holds a body, a name, a reference, a proposed value or the session token.
 
 ### 6.1 Request
 
-The body is the closed
-[SetupRuleDraftRequest](../../schemas/http/api-v1/examples/setup-rules-draft.json). Every value is a
-string and every form needs the first four members.
+The body is the closed [SetupRuleDraftRequest](../../schemas/http/api-v1/examples/setup-rules-draft.json). Every value is a string and every form needs the first four members.
 
 | Member | Value |
 | --- | --- |
@@ -193,33 +140,19 @@ string and every form needs the first four members.
 | `to` | Only with `move`, the same form. The rule is removed first and then stands at `to`, 0 to N−1 and not `index` |
 | `definition` | Only with `new` and `replace`: the rule as JSON text. `replace` keeps the `rule_ref` |
 
-`definition` holds one strict JSON object, a
-[rule of §2](../../schemas/http/api-v1/api.json) (SetupRuleDraftDefinition) without `version_ref`,
-neither at the rule nor at an action. Integers are strings, references are lowercase hex of UTF-8
-text, and texts and decimals stay as they are. Nothing is filled in, normalised or rounded.
+`definition` holds one strict JSON object, a [rule of §2](../../schemas/http/api-v1/api.json) (SetupRuleDraftDefinition) without `version_ref`, neither at the rule nor at an action. Integers are strings, references are lowercase hex of UTF-8 text, and texts and decimals stay as they are. Nothing is filled in, normalised or rounded, with one exception: `new` and `replace`, here and in §7.1, may leave out the `target_ref` of a `delta`. The server then takes the only target that its `unit` can have before the first Start: the `timer_ref` of the settings in force for `milliseconds`, their `track_ref` for `micro_points`. A `target_ref` that is there, also null, is checked as it is, and without a known `unit` nothing is filled in.
 
-The whole request keeps the 4096 bytes of [reference HTTP](reference-http-v1.md) §4: method, target,
-12, all header fields and the body. Within them only `definition` has a bound of 4096 for the quoted
-and for the decoded string. The other scan bounds stay.
+The whole request keeps the 4096 bytes of [reference HTTP](reference-http-v1.md) §4: method, target, 12, all header fields and the body. Within them only `definition` has a bound of 4096 for the quoted and for the decoded string. The other scan bounds stay.
 
 ### 6.2 The changed list
 
-Both generation limits stay. The server gives the versions. An inserted, replaced or moved rule gets
-`setup/V/K`: V is the next revision of the saved rules, so 1 while none are saved, and K is the first
-number from 0 for which no rule and no action of the current list has that version. Every action of
-an inserted or replaced rule gets the same version. A moved rule keeps those of its actions, and
-every other rule stays as it is. The versions are provisional, and no trial reserves a revision.
+Both generation limits stay. The server gives the versions. An inserted, replaced or moved rule gets `setup/V/K`: V is the next revision of the saved rules, so 1 while none are saved, and K is the first number from 0 for which no rule and no action of the current list has that version. Every action of an inserted or replaced rule gets the same version. A moved rule keeps those of its actions, and every other rule stays as it is. The versions are provisional, and no trial reserves a revision.
 
-The changed settings are the bytes in force with a new value of the top-level key `rules`: compact
-JSON with the members in the order of the file and of `definition`. The new `version_ref` stands last
-in its object, or in its old place after a move. In a string `"` and `\` have a backslash, bytes below
-0x20 are lowercase `\u00xx` and everything else is UTF-8. Their version follows from these bytes as
-for a [server file](../../server/include/subathon/server/server_file_configuration.hpp).
+The changed settings are the bytes in force with a new value of the top-level key `rules`: compact JSON with the members in the order of the file and of `definition`. The new `version_ref` stands last in its object, or in its old place after a move. A `target_ref` that the server fills in stands immediately before `fixed`, or last without one. In a string `"` and `\` have a backslash, bytes below 0x20 are lowercase `\u00xx` and everything else is UTF-8. Their version follows from these bytes as for a [server file](../../server/include/subathon/server/server_file_configuration.hpp).
 
 ### 6.3 Reply
 
-The 200 [SetupRuleDraftResult](../../schemas/http/api-v1/examples/setup-rules-draft-result.json) is
-closed and every member is required.
+The 200 [SetupRuleDraftResult](../../schemas/http/api-v1/examples/setup-rules-draft-result.json) is closed and every member is required.
 
 | Member | Value if the change could be saved |
 | --- | --- |
@@ -228,8 +161,7 @@ closed and every member is required.
 | `version_ref` | The provisional version of the rule, OpaqueBytes. Null for `remove` |
 | `trial` | The reply of §5 for the changed settings, with their `configuration_ref` |
 
-`trial` says what the rules select and add. A missing fact or a reached limit in it does not prevent
-saving. It promises nothing about a later contribution.
+`trial` says what the rules select and add. A missing fact or a reached limit in it does not prevent saving. It promises nothing about a later contribution.
 
 | Member | Value if it could not |
 | --- | --- |
@@ -264,8 +196,7 @@ Then the change is checked, and the first problem is the 200 with `accepted` fal
 | 10 Read | The read of the changed settings would exceed 65,536 bytes | `resource_limit` at `rules` |
 | 11 Credit | Only for `new` and `replace`, also for a rule that is off: for each action in order, the owner may not use this exact credit, or may not delegate it | `author_use`, then `author_grant` at the `delta` |
 
-Step 11 never looks at another rule. `move` and `remove` check no credit right. Unreadable rights, or
-a reply over 65,536 bytes, give 503 `unavailable`. A full queue and an unknown outcome are as in §3.
+Step 11 never looks at another rule. `move` and `remove` check no credit right. Unreadable rights, or a reply over 65,536 bytes, give 503 `unavailable`. A full queue and an unknown outcome are as in §3.
 
 ### 6.5 Examples
 
@@ -291,21 +222,19 @@ S is the sample server file. Rules answer every cheer unless stated otherwise.
 | RD16 | Repeated trials, then after the Start and while paused | Store, read and dry run unchanged, then 409 |
 | RD17 | Private names and an unknown key, then a damaged saved timer | Nothing in the log, 503 |
 | RD18 | A full queue, a lost acknowledgement | 503 at once, no reply |
+| RA01 | S, `replace` with 1500 ms and no `target_ref`. The same with a wrong one, without `unit` and with an unknown `unit` | The rule of RD01, in the trial and in the save. Then the code and place of each |
+| RA02 | S with the track `pool`, `replace` with 2.5 points and no `target_ref` | Points for `pool`, and the next read shows it |
+| RA03 | The same file, a rule of 17 ms and 2.5 millionths of a point before `sub`, both without `target_ref` | 60017 ms, 2 millionths and both targets |
 | RS01 | S with compact rules and the action version `setup/2/0`, the same rules saved as revision 1, `replace` | `revision` "1" and the version `setup/2/1`. The time settings keep revision "0" |
 | RS02 | The same rules saved with the largest revision, then read, dry run, `remove` and `replace` | 200, 200, 503, 503 |
 
 ## 7. Save one change
 
-Before the first Start the owner saves one change of §6. The server repeats the whole check, so the
-request needs no proof of a trial. It gives nobody a right. The command is one writer unit with the
-access of §1 and without fresh authentication. No log line holds a body, a name, a value, a
-reference, an id or the session token.
+Before the first Start the owner saves one change of §6. The server repeats the whole check, so the request needs no proof of a trial. It gives nobody a right. The command is one writer unit with the access of §1 and without fresh authentication. No log line holds a body, a name, a value, a reference, an id or the session token.
 
 ### 7.1 Request
 
-The body is the closed
-[SetupRuleSaveRequest](../../schemas/http/api-v1/examples/setup-rules-save.json): the request of
-§6.1 without `bits` and with two more members, both required. The forms and all bounds stay.
+The body is the closed [SetupRuleSaveRequest](../../schemas/http/api-v1/examples/setup-rules-save.json): the request of §6.1 without `bits` and with two more members, both required. The forms and all bounds stay.
 
 | Member | Value |
 | --- | --- |
@@ -314,8 +243,7 @@ The body is the closed
 
 ### 7.2 Reply
 
-The 200 [SetupRuleSaveResult](../../schemas/http/api-v1/examples/setup-rules-saved.json) is closed and
-every member is required. It is sent only after the known commit.
+The 200 [SetupRuleSaveResult](../../schemas/http/api-v1/examples/setup-rules-saved.json) is closed and every member is required. It is sent only after the known commit.
 
 | Member | Value if the change is saved |
 | --- | --- |
@@ -324,8 +252,7 @@ every member is required. It is sent only after the known commit.
 | `configuration_ref` | The version of the settings now in force, as in the read |
 | `version_ref` | The version of the inserted, replaced or moved rule, OpaqueBytes. Null for `remove` |
 
-If the change cannot be saved, the 200 has the four members of a refusal in §6.3 and nothing is
-stored.
+If the change cannot be saved, the 200 has the four members of a refusal in §6.3 and nothing is stored.
 
 ### 7.3 Order and effect
 
@@ -340,20 +267,11 @@ The first failure wins.
 | 5 Change | Steps 4 to 11 of §6.4 for the settings in force | 200 with `accepted` false, or 503 for unreadable rights |
 | 6 Write | The commit failed and is known not to be stored | 503 `unavailable` |
 
-A full queue gives 503 at once. If the outcome is unknown, there is no reply and the connection
-closes at once. A 503 does not prove that nothing is stored, because the pin can change after the
-commit. A save runs no simulation, so no `reason` of a trial prevents it.
+A full queue gives 503 at once. If the outcome is unknown, there is no reply and the connection closes at once. A 503 does not prove that nothing is stored, because the pin can change after the commit. A save runs no simulation, so no `reason` of a trial prevents it.
 
-The unit appends one row to the [saved sections](sqlite-setup-sections-v1.md): `rules`, the next
-revision V, the complete compact value of §6.2, the account and the UTC time. It writes nothing
-else. From the known commit on, before any later work and before the reply, the changed settings
-are in force without a restart for the read, the trials, the setup status, the Start and the
-intake. A Start that the writer runs first uses the old rules and refuses the save.
+The unit appends one row to the [saved sections](sqlite-setup-sections-v1.md): `rules`, the next revision V, the complete compact value of §6.2, the account and the UTC time. It writes nothing else. From the known commit on, before any later work and before the reply, the changed settings are in force without a restart for the read, the trials, the setup status, the Start and the intake. A Start that the writer runs first uses the old rules and refuses the save.
 
-Of two saves from the same base one is stored and the other gets 409, also a repeat with the same
-`operation_id`. The same values from a fresh base are a new revision. After a 409, a 503 or no
-answer the client reads the state and tries the change again before another save. It keeps the
-`operation_id` for the same operation and never repeats a save by itself.
+Of two saves from the same base one is stored and the other gets 409, also a repeat with the same `operation_id`. The same values from a fresh base are a new revision. After a 409, a 503 or no answer the client reads the state and tries the change again before another save. It keeps the `operation_id` for the same operation and never repeats a save by itself.
 
 ### 7.4 Examples
 
