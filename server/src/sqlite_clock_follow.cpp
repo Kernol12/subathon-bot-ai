@@ -97,10 +97,7 @@ bool slot_identity(const QByteArray &slot, QByteArray &installation, QByteArray 
            take_ref(document, lineage);
 }
 
-struct RootBody {
-    QByteArray scope, operation, before, after;
-    qint64 counters[4]{};
-};
+} // namespace
 
 // The frozen inline root envelope: tag 0, exact body length, body tag 1, four
 // refs and four signed big-endian counters, with no trailing bytes.
@@ -123,6 +120,8 @@ std::optional<RootBody> decode_root(const QByteArray &root) {
         body.counters[i] = qFromBigEndian<qint64>(document.data() + 8 * i);
     return body;
 }
+
+namespace {
 
 // #836 D3: the heartbeat step of a form-0 slot document, after its seven refs: the optional
 // UTC, then the optional elapsed since the anchor. Absent when either is absent.
@@ -297,8 +296,8 @@ bool same_record(const RecordedApplicationBundle &r, const PreparedApplicationBu
            bundle_detail::same_envelope(r.audit.envelope, b.audit.envelope);
 }
 
-// The kind-0 root at `revision`, read by its primary key, carries exactly the
-// slot document's installation, timer and lineage.
+} // namespace
+
 bool root_identity_matches(const SqliteWorkSession &session, qint64 revision,
                            const QByteArray &installation, const QByteArray &timer,
                            const QByteArray &lineage) {
@@ -312,6 +311,8 @@ bool root_identity_matches(const SqliteWorkSession &session, qint64 revision,
            is_blob(rows.front(), select, 2) && rows.front()[0].toByteArray() == installation &&
            rows.front()[1].toByteArray() == timer && rows.front()[2].toByteArray() == lineage;
 }
+
+namespace {
 
 // The checkpoint closure applies on every routed successor head, the exact heads
 // that routed_successor names (22, 23, RATES-015's v24 and RULES-007's v25). Any other governing

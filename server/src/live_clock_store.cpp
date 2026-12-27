@@ -10,6 +10,7 @@
 #include "sqlite_clock_follow_p.hpp"
 
 #include <QtEndian>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <subathon/core/pause_policy.hpp>
@@ -620,6 +621,16 @@ StorageError LiveClockStore::anchor(SqliteWriter &writer, AnchorRequest request,
         std::move(done));
 }
 
+// Whether the store has neither a head nor a slot.
+static bool empty_pair(const SqliteWorkSession &s) {
+    const auto counts = s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
+                                   "(SELECT count(*) FROM main.subathon_clock_checkpoint)",
+                                   {}});
+    if (counts.size() != 1 || counts.front().size() != 2)
+        CatalogWriterAccess::refuse_closure(s);
+    return counts.front()[0].toLongLong() == 0 && counts.front()[1].toLongLong() == 0;
+}
+
 // #1328 (N1): the cut as stored. Absent when the store has neither a head nor a slot; anything
 // else goes through the checked cut's selects without a request, and read_snapshot's.
 // The work, and what its result says.
@@ -628,12 +639,7 @@ static auto stored_read() {
     return std::pair(
         [cut](SqliteWorkContext context) -> QVariant {
             const auto s = context.begin();
-            const auto counts = s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
-                                           "(SELECT count(*) FROM main.subathon_clock_checkpoint)",
-                                           {}});
-            if (counts.size() != 1 || counts.front().size() != 2)
-                CatalogWriterAccess::refuse_closure(s);
-            if (counts.front()[0].toLongLong() != 0 || counts.front()[1].toLongLong() != 0) {
+            if (!empty_pair(s)) {
                 const auto c = read_cut(s, nullptr);
                 LiveStoredCut stored;
                 stored.head = read_snapshot(s, c.o.token);
@@ -674,6 +680,33 @@ StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveR
 LiveReadOutcome LiveClockStore::read_now(SqliteWriter &writer) {
     const auto [work, outcome] = stored_read();
     return outcome(writer.run_idle_owner_work(work));
+}
+
+bool LiveClockStore::sound(const SqliteWorkSession &s, const std::string &installation,
+                           const std::string &timer_ref, const LiveConfig *config,
+                           const std::vector<ApplicationBalance> &balances) {
+    if (!config)
+        return empty_pair(s);
+    const auto cut = read_cut(s, nullptr);
+    LiveShared st;
+    try {
+        const auto state = clock_head::read_sas1(s, st, cut.o);
+        if (!std::ranges::equal(state.balances, balances, bundle_detail::same_balance))
+            return false;
+        (void)project(st, cut, config->config);
+    } catch (const Refused &) {
+        return false;
+    }
+    const auto root = ba::decode_root(cut.before[j_root_document].toByteArray());
+    return cut.o.configuration == bytes(config->configuration_ref) &&
+           cut.slot.installation == installation && cut.slot.timer == timer_ref && root &&
+           root->scope == cut.before[j_root_scope].toByteArray() &&
+           root->operation == cut.before[j_root_operation].toByteArray() &&
+           root->after == cut.o.token && root->counters[3] == cut.r &&
+           integer(cut.before, j_root_members) == 1 &&
+           cut.before[j_root_configuration].toByteArray() == cut.o.configuration &&
+           ba::root_identity_matches(s, cut.r, bytes(cut.slot.installation), bytes(cut.slot.timer),
+                                     bytes(cut.slot.lineage));
 }
 
 } // namespace subathon::server::detail

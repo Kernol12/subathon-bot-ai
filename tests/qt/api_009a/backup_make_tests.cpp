@@ -866,9 +866,7 @@ class BackupMakeTests final : public QObject {
             keys::KeyFixture::write(QFile::encodeName(recovery),
                                     "SBKR\1" + s.pair.open + s.pair.secret);
             ended(run({"check-backup", path, "--recovery-key", recovery}), 0,
-                  "Your recovery key opens this backup file. The database inside was not "
-                  "checked.\n",
-                  {});
+                  "Your recovery key opens this backup file. This backup can be read again.\n", {});
         });
     }
     void R02_same_request_and_other_content() {
@@ -1444,6 +1442,31 @@ class BackupMakeTests final : public QObject {
     }
 };
 } // namespace
+
+// For backup_check_tests.cpp (#1871): the archive, configuration file, credential key and image of
+// one real backup for pair 1, made on a stopped store. It has not started yet and has no
+// credentials, or it has started and has two. `before` changes the store or its files first.
+std::array<QByteArray, 4> real_backup(bool started, const std::function<void(Rig &)> &before) {
+    Site s;
+    QStringList named;
+    if (started) {
+        s.r.started();
+        const auto key = s.provisioned(s.credential_key);
+        api009a_seed::commit(s.r.db, [&](const SqliteWorkSession &session) {
+            put(session, key, "a");
+            put(session, key, "b");
+        });
+        named = {"--credential-key", s.credential_key};
+    } else {
+        s.fresh();
+    }
+    s.set_key();
+    if (before)
+        before(s.r);
+    const bool whole = QFileInfo::exists(s.r.file);
+    const auto made = saved(s, s.make(named), whole ? 0 : 2, whole ? QByteArray() : no_file);
+    return {made.archive, made.file, made.key, made.image};
+}
 
 int run_backup_make_tests(int argc, char **argv) {
     BackupMakeTests suite;

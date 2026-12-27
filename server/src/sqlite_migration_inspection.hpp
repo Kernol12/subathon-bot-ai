@@ -6,6 +6,7 @@
 #include <subathon/server/sqlite_migrations.hpp>
 
 namespace subathon::server::detail {
+class Connection;
 
 // Private STORAGE-003 Stage 1 boundaries. A pre-open candidate carries no
 // maintenance authority and must be rechecked in the migration transaction.
@@ -129,6 +130,18 @@ class CatalogWriterAccess final {
     [[nodiscard]] static const void *identity(const SqliteWorkSession &);
     [[nodiscard]] static const void *identity(const SqliteWriter &);
     [[nodiscard]] static bool idle(const SqliteWriter &);
+
+    // #1871, only for snapshot::check: a private copy of the image of a stopped store, with exactly
+    // `bytes` bytes. It is opened read-write, because SQLite checks the CHECK rules only on a
+    // writable connection (1871.4). `query_only` stops every write before anything is read. Calls
+    // `opened` once before the first SQL. If it returns false, nothing is checked. Then this
+    // verifies the catalog as SqliteWriter::open does and lends `body` one session in a deferred
+    // transaction that always rolls back. `none`: the head is the newest of this program and `body`
+    // returned true. `unsupported_version`: another version.
+    [[nodiscard]] static MigrationReason
+    check_image(const QString &path, qint64 bytes, StorageLimits limits,
+                const std::function<bool()> &opened,
+                const std::function<bool(Connection &, const SqliteWorkSession &)> &body);
 
   private:
     friend class MigrationExecution;

@@ -131,16 +131,8 @@ struct Head {
     qint64 balance_count{0};
 };
 
-// ---- K4: the head move (N1-N3, H1-H4) ----
-// #836: the live clock store passes its new clock observation (SAS1 lineage, observation, UTC
-// and segments) and its own token purpose; the keyed store keeps o's clock and its purpose.
-template <class Shared>
-Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core::TimerState &timer,
-               qint64 debt, const ApplicationOperationKey &op,
-               const std::function<void(const SqliteWorkSession &)> &after_balances,
-               const std::optional<ApplicationClockObservation> &clock = std::nullopt,
-               const std::string &purpose = "keyed-recovery-state") {
-    // The second R0: o's format and document.
+// The second R0 and N1: o's format and document, checked against its typed row.
+template <class Shared> Sas1 read_sas1(const SqliteWorkSession &s, Shared &st, const Head &o) {
     const auto sel =
         ba::clock_select({"format_ref", "document"}, "rd",
                          "FROM main.subathon_app_states WHERE token=? LIMIT 2", {o.token});
@@ -148,7 +140,6 @@ Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core
     if (rows.size() != 1 || !is_blob(rows.front(), sel, 0))
         fail_closure(s, st, KeyedStep::a1_cut);
     const auto &row = rows.front();
-    // N1
     if (blob(row, sel, 0) != QByteArray(state_format.data(), qsizetype(state_format.size())))
         refuse(st, KeyedStep::k4_unsupported);
     if (!is_blob(row, sel, 1))
@@ -159,12 +150,24 @@ Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core
     if (bytes(decoded->configuration) != o.configuration || !same(decoded->timer, o.timer) ||
         decoded->debt != o.debt || qint64(decoded->balances.size()) != o.balance_count)
         refuse(st, KeyedStep::k4_contradictory);
+    return std::move(*decoded);
+}
+
+// ---- K4: the head move (N1-N3, H1-H4) ----
+// #836: the live clock store passes its new clock observation (SAS1 lineage, observation, UTC
+// and segments) and its own token purpose; the keyed store keeps o's clock and its purpose.
+template <class Shared>
+Head move_head(const SqliteWorkSession &s, Shared &st, const Head &o, const core::TimerState &timer,
+               qint64 debt, const ApplicationOperationKey &op,
+               const std::function<void(const SqliteWorkSession &)> &after_balances,
+               const std::optional<ApplicationClockObservation> &clock = std::nullopt,
+               const std::string &purpose = "keyed-recovery-state") {
+    auto next = read_sas1(s, st, o);
     // N2, N3
     Head n = o;
     n.token = bytes(generated_ref(op, purpose));
     n.timer = timer;
     n.debt = debt;
-    auto next = *decoded;
     next.basis = text(o.token);
     next.timer = timer;
     next.debt = debt;

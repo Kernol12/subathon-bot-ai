@@ -1808,6 +1808,60 @@ bool detail::CatalogWriterAccess::idle(const SqliteWriter &writer) {
 }
 #endif
 
+MigrationReason detail::CatalogWriterAccess::check_image(
+    const QString &path, qint64 bytes, StorageLimits limits, const std::function<bool()> &opened,
+    const std::function<bool(Connection &, const SqliteWorkSession &)> &body) {
+    // Read-write: on a read-only connection integrity_check leaves out the CHECK rules and says ok.
+    Connection connection;
+    if (!sqlite_meets_floor() || !connection.open(path, false) || !opened())
+        return MigrationReason::sql_failure;
+    const auto number = [&](const QString &sql) {
+        QSqlQuery query(connection.database());
+        return query.exec(sql) && query.next() ? query.value(0).toLongLong() : 0;
+    };
+    if (control(connection, "PRAGMA query_only=ON") != StorageError::none ||
+        control(connection, "PRAGMA trusted_schema=OFF") != StorageError::none ||
+        control(connection, "PRAGMA temp_store=MEMORY") != StorageError::none ||
+        !pragma_equals(connection, "PRAGMA query_only", 1) ||
+        !pragma_equals(connection, "PRAGMA trusted_schema", 0) ||
+        !pragma_equals(connection, "PRAGMA temp_store", 2))
+        return MigrationReason::sql_failure;
+    const auto pages = number("PRAGMA page_count"), size = number("PRAGMA page_size");
+    if (pages <= 0 || size <= 0 || bytes % size != 0 || bytes / size != pages)
+        return MigrationReason::catalog_mismatch;
+
+    std::array<qsizetype, 5> charge{};
+    const auto catalog = inspect_writer_catalog(connection, charge);
+    if (catalog.refusal != MigrationReason::none)
+        return catalog.refusal;
+    if (!catalog.governing())
+        return MigrationReason::catalog_mismatch;
+    if (catalog.head != sqlite_successor_catalog().entries.back().version)
+        return MigrationReason::unsupported_version;
+
+    const auto state = std::make_shared<SqliteWorkState>(
+        connection, limits,
+        [&](WorkControl operation) -> WorkControlReply {
+            if (operation == WorkControl::commit)
+                return {StorageError::sql_failure};
+            return {control(connection, operation == WorkControl::begin ? "BEGIN" : "ROLLBACK")};
+        },
+        [&] { connection.close(); }, catalog.head);
+    bool passed = false, failed = false;
+    try {
+        state->begin();
+        passed = body(connection, SqliteWorkSession(state));
+        state->rollback();
+    } catch (...) {
+        failed = true;
+    }
+    const auto result = state->finish(failed, {});
+    return passed && result.transaction == TransactionOutcome::rolled_back &&
+                   result.error == WorkError::not_committed
+               ? MigrationReason::none
+               : MigrationReason::catalog_mismatch;
+}
+
 MigrationAdmission detail::CatalogWriterAccess::successor_precheck(SqliteWriter &writer) {
     auto &impl = *writer.impl_;
     if (!impl.on_owner())
