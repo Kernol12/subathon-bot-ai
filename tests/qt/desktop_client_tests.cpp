@@ -892,8 +892,9 @@ QString completed(DraftRig &r, const HttpReply &rules, const QJsonArray &trigger
                   const QByteArray &trial, int tries = 0) {
     const auto alpha = triggered(rules, triggers);
     const auto settings = QJsonDocument::fromJson(trial)["configuration_ref"].toString();
-    const auto said = judged(r, rules, 0, alpha, trial, 1, tries);
-    return said + " / " + kept(r, rules, 0, alpha, settings.toLatin1()) + " / " + whenOf(r.model);
+    auto said = judged(r, rules, 0, alpha, trial, 1, tries);
+    said += " / " + kept(r, rules, 0, alpha, settings.toLatin1());
+    return said + " / " + whenOf(r.model);
 }
 
 } // namespace
