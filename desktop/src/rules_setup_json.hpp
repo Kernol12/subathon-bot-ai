@@ -72,8 +72,12 @@ struct Decision {
 // Why the server would not save a change (§6.3), and where.
 struct Refusal {
     QString nameId;
-    int rule = -1;  // an index into the rules, or -1 for all of them
+    int rule = -1;  // an index into the changed rules, or -1 for all of them
     int action = 0; // of this rule, from 1, or 0
+    // The rule that `rule` may not exclude any more, unless -1: by its index in the changed rules,
+    // or in the saved ones if it was removed.
+    int target = -1;
+    QString targetName;
 };
 struct Trial {
     QString revision;               // of the saved rules, for a change
@@ -103,28 +107,43 @@ struct Amount {
 };
 Amount typedAmount(bool time, const QString &text);
 
-// The request that tries `rules` with the one at `place` switched on or off, or with `amended` in
-// its place (§6.1), or the catalog ID that says why it cannot be sent. `authorization` and `host`
-// only count for its size.
+// One change of the rules (§6.1). An index alone switches the rule there on or off.
+struct Edit {
+    enum Kind { Switch, Replace, New, Move, Remove } kind = Switch;
+    int index;                     // of the saved rule, or the one that a new rule gets
+    int to = -1;                   // the index that a moved rule gets
+    std::optional<Rule> rule = {}; // the new one, or the one that replaces the saved one
+    Edit(int at) : index(at) {}
+    Edit(Kind what, int at, int target = -1, std::optional<Rule> made = {})
+        : kind(what), index(at), to(target), rule(std::move(made)) {}
+    bool operator==(const Edit &) const = default;
+};
+// A rule for Edit::New, off and with the first free reference of "rule/1", "rule/2" and so on: a
+// copy of the one at `source`, or without one a rule that matches every cheer and does nothing.
+Rule addedRule(const Rules &rules, int source = -1);
+// The rules with this change. An excluded rule that is no longer there has the index -1.
+Rules proposed(Rules rules, const Edit &edit);
+
+// The request that tries `rules` with this change, or the catalog ID that says why it cannot be
+// sent. `authorization` and `host` only count for its size.
 struct Request {
     QByteArray body;
     QString problem;
 };
-Request switchRequest(const Rules &rules, int place, const QString &bits,
-                      const QByteArray &authorization, const QByteArray &host = {},
-                      const std::optional<Rule> &amended = {});
+Request switchRequest(const Rules &rules, const Edit &edit, const QString &bits,
+                      const QByteArray &authorization, const QByteArray &host = {});
 // The same as tryOut for the answer to it.
-Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits,
-                    const std::optional<Rule> &amended = {});
+Attempt trySwitched(const HttpReply &reply, const Rules &rules, const Edit &edit,
+                    const QString &bits);
 
 // The request that saves the change of which `accepted` is the trial (§7.1), as switchRequest.
-Request saveRequest(const Rules &rules, int place, const Trial &accepted, const QString &operation,
-                    const QByteArray &authorization, const QByteArray &host = {},
-                    const std::optional<Rule> &amended = {});
+Request saveRequest(const Rules &rules, const Edit &edit, const Trial &accepted,
+                    const QString &operation, const QByteArray &authorization,
+                    const QByteArray &host = {});
 // What the answer to it says: why the server did not save it as the trial, or only a catalog ID,
 // which is "time.saved" for nothing but the whole answer that this trial lets expect.
-Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Trial &accepted,
-                 const std::optional<Rule> &amended = {});
+Attempt trySaved(const HttpReply &reply, const Rules &rules, const Edit &edit,
+                 const Trial &accepted);
 
 // As the model gives it.
 QVariantMap display(const Trial &trial, const QLocale &locale);

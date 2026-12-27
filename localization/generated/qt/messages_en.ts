@@ -1982,6 +1982,11 @@
       <extracomment>Name of what a rule compares: main time or grace period.</extracomment>
       <translation>Phase</translation>
     </message>
+    <message id="rules.description">
+      <source>Description</source>
+      <extracomment>Label of the description of a rule.</extracomment>
+      <translation>Description</translation>
+    </message>
     <message id="rules.draft_action">
       <source>Action</source>
       <extracomment>Before the number of the action of a rule that the server refuses.</extracomment>
@@ -2012,10 +2017,20 @@
       <extracomment>Heading of the one rule that is switched on or off for a trial.</extracomment>
       <translation>Unsaved change</translation>
     </message>
+    <message id="rules.duplicate">
+      <source>Duplicate</source>
+      <extracomment>Button that begins a copy of the selected rule.</extracomment>
+      <translation>Duplicate</translation>
+    </message>
     <message id="rules.edit_amounts">
       <source>Edit amounts</source>
       <extracomment>Button that opens the time and points of the selected rule, to be tried and then saved.</extracomment>
       <translation>Edit amounts</translation>
+    </message>
+    <message id="rules.edit_text">
+      <source>Name and description</source>
+      <extracomment>Button that opens the name and the description of the selected rule.</extracomment>
+      <translation>Name and description</translation>
     </message>
     <message id="rules.empty">
       <source>No rules are in use.</source>
@@ -2041,6 +2056,16 @@
       <source>Excluded by</source>
       <extracomment>Outcome of a rule in a trial, before the name of the rule that excludes it.</extracomment>
       <translation>Excluded by</translation>
+    </message>
+    <message id="rules.excluded_rank">
+      <source>The excluded rule must rank lower.</source>
+      <extracomment>Why the server would not save a moved rule.</extracomment>
+      <translation>The excluded rule must rank lower.</translation>
+    </message>
+    <message id="rules.excluded_removed">
+      <source>This rule excludes the removed rule.</source>
+      <extracomment>Why the server would not save the rules without a removed one.</extracomment>
+      <translation>This rule excludes the removed rule.</translation>
     </message>
     <message id="rules.excludes">
       <source>Excludes</source>
@@ -2107,6 +2132,11 @@
       <extracomment>After an unconfirmed save of a rule, when the read shows its settings.</extracomment>
       <translation>The current rules match this change. You can discard the draft.</translation>
     </message>
+    <message id="rules.insert">
+      <source>Insert rule</source>
+      <extracomment>Button that begins a new rule.</extracomment>
+      <translation>Insert rule</translation>
+    </message>
     <message id="rules.invalid_syntax">
       <source>Invalid rule format.</source>
       <extracomment>Why the server would not save a switched rule.</extracomment>
@@ -2172,10 +2202,30 @@
       <extracomment>Name of what a rule compares: the modifier.</extracomment>
       <translation>Modifier</translation>
     </message>
+    <message id="rules.move_down">
+      <source>Move down</source>
+      <extracomment>Button that moves the selected rule one place down.</extracomment>
+      <translation>Move down</translation>
+    </message>
+    <message id="rules.move_up">
+      <source>Move up</source>
+      <extracomment>Button that moves the selected rule one place up.</extracomment>
+      <translation>Move up</translation>
+    </message>
     <message id="rules.ms">
       <source>ms</source>
       <extracomment>Unit after a duration that is shown exactly as in the server file.</extracomment>
       <translation>ms</translation>
+    </message>
+    <message id="rules.name">
+      <source>Name</source>
+      <extracomment>Label of the name of a rule.</extracomment>
+      <translation>Name</translation>
+    </message>
+    <message id="rules.name_required">
+      <source>Enter a name.</source>
+      <extracomment>Below the name of a rule when it is empty.</extracomment>
+      <translation>Enter a name.</translation>
     </message>
     <message id="rules.named_event">
       <source>Named event</source>
@@ -2186,6 +2236,11 @@
       <source>Points cannot be negative.</source>
       <extracomment>Below the points of an action of a rule.</extracomment>
       <translation>Points cannot be negative.</translation>
+    </message>
+    <message id="rules.new_hint">
+      <source>Off. Matches every cheer. No actions yet.</source>
+      <extracomment>What a new rule does until it is edited.</extracomment>
+      <translation>Off. Matches every cheer. No actions yet.</translation>
     </message>
     <message id="rules.next">
       <source>Next rules</source>
@@ -2286,6 +2341,11 @@
       <source>Refund</source>
       <extracomment>Kind of event that a rule waits for.</extracomment>
       <translation>Refund</translation>
+    </message>
+    <message id="rules.remove">
+      <source>Remove rule</source>
+      <extracomment>Button that begins to remove the selected rule.</extracomment>
+      <translation>Remove rule</translation>
     </message>
     <message id="rules.requested">
       <source>Requested</source>

@@ -2781,6 +2781,13 @@
         "text": "Phase"
       }
     },
+    "rules.description": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beschreibung"
+      }
+    },
     "rules.draft_action": {
       "parameters": {},
       "plural": null,
@@ -2823,11 +2830,25 @@
         "text": "Ungespeicherte Änderung"
       }
     },
+    "rules.duplicate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Duplizieren"
+      }
+    },
     "rules.edit_amounts": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Beträge bearbeiten"
+      }
+    },
+    "rules.edit_text": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Name und Beschreibung"
       }
     },
     "rules.empty": {
@@ -2863,6 +2884,20 @@
       "plural": null,
       "forms": {
         "text": "Ausgeschlossen durch"
+      }
+    },
+    "rules.excluded_rank": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die ausgeschlossene Regel muss nachrangig sein."
+      }
+    },
+    "rules.excluded_removed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Regel schließt die entfernte Regel aus."
       }
     },
     "rules.excludes": {
@@ -2956,6 +2991,13 @@
         "text": "Die aktuellen Regeln entsprechen dieser Änderung. Sie können den Entwurf verwerfen."
       }
     },
+    "rules.insert": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Regel einfügen"
+      }
+    },
     "rules.invalid_syntax": {
       "parameters": {},
       "plural": null,
@@ -3047,11 +3089,39 @@
         "text": "Modifikator"
       }
     },
+    "rules.move_down": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nach unten"
+      }
+    },
+    "rules.move_up": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nach oben"
+      }
+    },
     "rules.ms": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "ms"
+      }
+    },
+    "rules.name": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Name"
+      }
+    },
+    "rules.name_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie einen Namen ein."
       }
     },
     "rules.named_event": {
@@ -3066,6 +3136,13 @@
       "plural": null,
       "forms": {
         "text": "Punkte dürfen nicht negativ sein."
+      }
+    },
+    "rules.new_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Aus. Gilt für jeden Cheer. Noch keine Aktionen."
       }
     },
     "rules.next": {
@@ -3206,6 +3283,13 @@
       "plural": null,
       "forms": {
         "text": "Erstattung"
+      }
+    },
+    "rules.remove": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Regel entfernen"
       }
     },
     "rules.requested": {

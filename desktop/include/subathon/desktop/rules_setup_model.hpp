@@ -14,6 +14,7 @@ class GuidedSetupModel;
 class TimeSetupModel;
 
 namespace rules_json {
+struct Edit;
 struct Rules;
 struct Trial;
 } // namespace rules_json
@@ -42,10 +43,11 @@ class RulesSetupTransport {
 // only while their page is open, since every read is work for the server's one writer. The owner
 // can try them with a number of Bits (#418): each trial is sent once, and its outcome goes with the
 // rules it was made with. Before the first Start the owner can also try them with one rule switched
-// on or off (#1826), with other amounts or with its first action (#1837), and then save what was
-// tried (#1827): each press sends one save, and only a new read tells what is in force then. That
-// draft stays with the settings it was begun with and ends with the page or the session. Detach
-// before replacing a borrowed session or port.
+// on or off (#1826), with other amounts or with its first action (#1837), or with one rule
+// inserted, copied, renamed, described, removed or moved (#1838), and then save what was tried
+// (#1827): each press sends one save, and only a new read tells what is in force then. That draft
+// stays with the settings it was begun with and ends with the page or the session. Detach before
+// replacing a borrowed session or port.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -70,17 +72,23 @@ class RulesSetupModel final : public QObject {
     // The outcome, or empty: totals (as the setup's trial has them) unless there is a reason, rules
     // in the order of the list (nameId, blocker as an index or -1, changes with nameId, requested,
     // applied and for a time limitedId) unless none were selected, and ties (lists of indices). Of
-    // a change that cannot be saved only refusal: nameId, rule (an index, or -1 for the whole list)
-    // and action (from 1, or 0).
+    // a change that cannot be saved only refusal: nameId, rule (an index, or -1 for the whole
+    // list), action (from 1, or 0) and, for a rule that this one may not exclude any more, target
+    // (an index, for a removed rule its old one) and targetName. All indices are those of the
+    // draft's names, if it has them.
     Q_PROPERTY(QVariantMap trial READ trial NOTIFY changed)
-    // The selected rule can be switched and its amounts edited, since the event is known not to
-    // have started.
+    // A rule can be inserted, since the event is known not to have started.
+    Q_PROPERTY(bool canInsert READ canInsert NOTIFY changed)
+    // And there is a selected one, which can be changed in every other way.
     Q_PROPERTY(bool canSwitch READ canSwitch NOTIFY changed)
     // The one changed rule that submit() tries, or empty: index, name, enabled (what it would be),
     // ready (it can be tried) and frozen (it can only be discarded, now that the settings changed
     // or the event started). With other amounts also amounts, one for each action (nameId, text as
     // typed or read, and after a try problemId), first (the rule had no action, so that amounts is
     // empty until chooseAction) and idle (the actions, from 1, that added nothing in the trial).
+    // After beginChange changeId (its `what`) and names (of all rules with this change); for a move
+    // also to (its new index), and if they can be edited texts, the name and the description
+    // (nameId, text, and after a try problemId). The index of an added rule is the one it gets.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
@@ -120,15 +128,17 @@ class RulesSetupModel final : public QObject {
     // Not while a trial or a save is out.
     Q_INVOKABLE void edit(const QString &bits);
     Q_INVOKABLE void submit();
-    // The first two begin the draft and the last ends it, not while either is out. The Bits stay
-    // as they are.
+    // The first three begin the draft and the last ends it, not while either is out. The Bits stay
+    // as they are. `what` is "rules.insert", "rules.duplicate", "rules.edit_text", "rules.remove",
+    // "rules.move_up" or "rules.move_down". A new rule comes after the selected one.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void editAmounts();
     Q_INVOKABLE void beginChange(const QString &what);
-    Q_INVOKABLE void editText(int index, const QString &text);
-    // What the first action changes, and the text of an amount. Both need a draft that is ready.
+    // What the first action changes, the text of an amount, and the name (0) or the description
+    // (1). All need a draft that is ready.
     Q_INVOKABLE void chooseAction(bool time);
     Q_INVOKABLE void editAmount(int index, const QString &text);
+    Q_INVOKABLE void editText(int index, const QString &text);
     Q_INVOKABLE void discard();
     // Nothing without canSave(). Once it is out, a Start does not end it, and of the later answers
     // only its own does.
@@ -161,8 +171,8 @@ class RulesSetupModel final : public QObject {
     // until the owner goes on.
     void dropTrial(bool changed = false);
     bool expire(); // drops the rules once they are too old, and says whether it did
-    void begin(bool amounts);
-    bool amending();   // the amounts can be edited now
+    void begin(const rules_json::Edit &edit, const QString &what = {});
+    bool amending();   // the amounts or the texts can be edited now
     void forget();     // an edit: nothing is said of the last trial any more
     void lapse();      // an action finds that the draft is no longer ready: it needs a new trial
     void beginTrial(); // drops it, the draft with its save and what was typed
@@ -199,7 +209,7 @@ class RulesSetupModel final : public QObject {
     QPointer<GuidedSetupModel> guided_;
     bool started_ = false; // seen once, it stays so for the session
     bool noStart_ = false; // unstarted() when the page was last told
-    struct Draft;          // the settings it was begun with, its rule, the amounts and its save
+    struct Draft;          // the settings it was begun with, the change, what is typed and its save
     std::unique_ptr<Draft> draft_;
     quint64 saveGeneration_ = 0;
     QString saveId_, saved_; // the latter: the settings that the confirmed save made

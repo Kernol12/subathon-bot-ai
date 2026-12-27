@@ -87,13 +87,17 @@ selected rule switched on or off (#1826): the server says whether it would take 
 all of the rules would then do. In the same way the owner can edit the time and points of all
 actions of the selected rule, or give a rule without one its first action (#1837). An amount that
 nobody edits goes back as the server spelled it, wrong input stays and is never sent, and the server
-gives a first action its target. The trial saves nothing, and there is one such change at a time. The
+gives a first action its target. The owner can also insert a rule after the selected one, copy it,
+edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
+switched off, and the result shows the rules in their new order under their new numbers. Texts stay
+as they are, except that a no-break space becomes a space and every line end a line feed in a text
+that is edited. The trial saves nothing, and there is one such change at a time. The
 change stays while another rule is read; other settings or a Start end the trial of it until the
 owner discards it. A seen Start holds for the whole session. A change that the server has just
 accepted in a trial can be saved (#1827). Each press sends one save, which is never repeated by
 itself. Only the server's confirmation counts as saved, and only a new read shows what is in force.
 Without a clear answer the page says so and keeps the change: tried and saved again it goes out with
-the same ID, unless the settings or the amounts are others by then.
+the same ID, unless the settings or the change are others by then.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,
