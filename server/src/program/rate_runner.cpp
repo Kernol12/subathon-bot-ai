@@ -115,7 +115,7 @@ struct RateRunner::Impl {
 
     std::optional<rs::Clock> target; // What the service armed last, until it arms again.
     bool fresh = false;              // Armed by the present step.
-    rs::Clock seen;                  // The clocks at the last wake.
+    rs::Clock seen;                  // The clocks that the service saw last, for its arm.
     std::int64_t pause = 0;          // Before a target that is reached already.
     unsigned failures = 0;           // Steps in a row that the store did not save.
     std::uint64_t turn = 0;          // Of the armed wake. An older one does nothing.
@@ -147,7 +147,7 @@ struct RateRunner::Impl {
             return result;
         };
         p.allowed = own;
-        p.clock = ports.clock;
+        p.clock = [this] { return seen = ports.clock(); };
         p.work = ports.ref;
         p.send = [this](rs::Dispatch &&dispatch) { send(std::move(dispatch)); };
         p.publisher = rs::make_publisher(
@@ -226,9 +226,8 @@ struct RateRunner::Impl {
         if (own != turn)
             return;
         const auto now = ports.clock();
-        const auto before = std::exchange(seen, now);
         pause = 0;
-        if (failures || changed(before, now) || (target && !until(*target, now)))
+        if (failures || changed(seen, now) || (target && !until(*target, now)))
             step();
         schedule();
     }
@@ -266,7 +265,6 @@ void RateRunner::ready() {
     i.desk.moveToThread(&i.worker);
     i.worker.start();
     i.service.emplace(i.installation, i.service_ports());
-    i.seen = i.ports.clock();
     i.step();
     i.schedule();
 }
