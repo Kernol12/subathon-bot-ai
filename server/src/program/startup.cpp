@@ -88,9 +88,15 @@ void Program::start(QStringList arguments, std::function<void(Startup)> done) {
 }
 
 void Program::open_store(bool verifying) {
-    // #1872: a pre-upgrade backup may hold the store. A fresh store opens twice under one lock.
-    if (!verifying && !store_lock_.acquire(database_, LOCK_SH))
-        return finish(Status::store_refused);
+    // #1872: another server or a pre-upgrade backup may hold the store. A fresh store opens twice
+    // under one lock.
+    if (!verifying) {
+        const auto lock = store_lock_.acquire(database_);
+        if (lock != StoreLockResult::taken) {
+            qCritical("%s", store_lock_refusal(lock)); // main.cpp adds store.refused.
+            return finish(Status::store_refused);
+        }
+    }
     if (writer_.open(database_, limits_) != StorageError::none)
         return finish(Status::store_refused);
 

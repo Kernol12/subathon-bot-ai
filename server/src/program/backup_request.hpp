@@ -56,6 +56,8 @@ struct BackupRecord {
     [[nodiscard]] QByteArray name() const; // backup-<UTC>-<ID>[-incomplete].sbke
     [[nodiscard]] QByteArray text() const; // The whole file.
 };
+// YYYYMMDDThhmmssZ with a date and a time that exist.
+[[nodiscard]] bool is_utc(const QByteArray &text);
 [[nodiscard]] QByteArray hash_values(const QByteArrayList &values);
 // The rest of an open file and the number of its bytes, or nothing after a failed read.
 struct FileHash {

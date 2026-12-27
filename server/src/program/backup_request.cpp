@@ -24,10 +24,6 @@ bool matches(const char *pattern, const QByteArray &text) {
     return QRegularExpression(pattern).match(QString::fromLatin1(text)).hasMatch();
 }
 bool is_hash(const QByteArray &text) { return matches(R"(\A[0-9a-f]{64}\z)", text); }
-bool is_utc(const QByteArray &text) {
-    return matches(R"(\A[0-9]{8}T(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]Z\z)", text) &&
-           QDate::fromString(QString::fromLatin1(text.first(8)), "yyyyMMdd").isValid();
-}
 bool is_failure(const QByteArray &line) {
     return std::ranges::any_of(failure::all,
                                [&](const char *known) { return line + '\n' == known; });
@@ -46,6 +42,10 @@ bool open_private(QFile &file, int folder, const QByteArray &name, struct stat &
 }
 } // namespace
 
+bool is_utc(const QByteArray &text) {
+    return matches(R"(\A[0-9]{8}T(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]Z\z)", text) &&
+           QDate::fromString(QString::fromLatin1(text.first(8)), "yyyyMMdd").isValid();
+}
 QByteArray BackupRecord::name() const {
     return "backup-" + utc + '-' + id + (result == "incomplete" ? "-incomplete.sbke" : ".sbke");
 }
