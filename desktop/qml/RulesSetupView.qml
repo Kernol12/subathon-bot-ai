@@ -186,20 +186,20 @@ Row {
                 // Not as the button's text, as in the list of the rules.
                 contentItem: Row {
                     spacing: 10
+                    // Tells what is chosen also while the entry cannot be used.
                     Rectangle {
                         id: box
-                        visible: !choices.single
                         width: 18
                         height: 18
-                        radius: 3
+                        radius: choices.single ? width / 2 : 3
                         color: "transparent"
                         border.width: 2
                         border.color: name.color
-                        Rectangle { visible: pick.checked; anchors.fill: parent; anchors.margins: 4; color: name.color }
+                        Rectangle { visible: pick.checked; anchors.fill: parent; anchors.margins: 4; radius: choices.single ? width / 2 : 0; color: name.color }
                     }
                     TimeSetupView.Line {
                         id: name
-                        width: parent.width - (box.visible ? box.width + parent.spacing : 0)
+                        width: parent.width - box.width - parent.spacing
                         text: pick.title
                         font.pixelSize: 14
                         font.bold: true
@@ -237,7 +237,7 @@ Row {
             readOnly: selection.trial.busy || !selection.trial.draft.ready
             Component.onCompleted: show()
             onEdited: selection.trial.model.editPriority(text)
-            onAccepted: selection.trial.run()
+            onAccepted: selection.trial.enter()
             onEnabledChanged: selection.trial.handOver(input)
             Connections {
                 target: selection.trial.model
@@ -281,6 +281,10 @@ Row {
         readonly property var amounts: draft.amounts ?? []
         readonly property var texts: draft.texts ?? []
         property Item opener // the button that began it
+        // The field of the Bits has the focus only until the answer, see enter().
+        property bool waiting: false
+        readonly property Item focused: Window.activeFocusItem // none while the window is inactive
+        onFocusedChanged: if (focused && focused !== bits.input) waiting = false
         // A rule by its place in the list that is tried.
         function titleOf(index) { return draft.names ? (index + 1) + ". " + (draft.names[index] ?? "") : panel.titleOf(index) }
         // What the rules do, line by line, then those of equal priority. Only a trial that ended
@@ -316,16 +320,24 @@ Row {
         rim: 24
         // Also drops what could be undone.
         onEntryChanged: bits.wipe()
-        onBusyChanged: panel.announced(said)
-        onSaveNoticeChanged: panel.announced(said)
+        onBusyChanged: tell()
+        onSaveNoticeChanged: tell()
         // The list comes back after a save, above what is said of it.
-        onReadyChanged: if (ready && saveNotice) panel.announced(said)
+        onReadyChanged: if (ready && saveNotice) tell()
         // A refusal is only there with the list, also when it came before it. It stays in view in
         // another language, which can move it.
-        onLinesChanged: if (outcome.refusal) panel.announced(said)
+        onLinesChanged: if (outcome.refusal) tell()
         // Also that the change can no longer be tried.
-        onNoticeChanged: if (switched && notice) panel.announced(said)
+        onNoticeChanged: if (switched && notice) tell()
 
+        // Shows what is said of the trial or the save.
+        function tell() {
+            panel.announced(said)
+            if (waiting && !busy)
+                Qt.callLater(land)
+        }
+        // Tries the rules. Says whether all that is typed is right; otherwise the first wrong field
+        // has the focus.
         function run() {
             model.submit()
             const text = texts.findIndex(one => one.problemId), amount = amounts.findIndex(one => one.problemId)
@@ -335,6 +347,23 @@ Row {
                 first.focusInput()
                 panel.announced(first)
             }
+            return !first
+        }
+        // As run(), after Return in a field that the answer can move out of sight, where the next key
+        // would change it unseen. The field of the Bits, which takes no edit during the trial, has the
+        // focus until the answer, then the button above that. Who goes elsewhere meanwhile stays there.
+        function enter() {
+            if (!run() || !ready)
+                return
+            bits.focusInput()
+            waiting = true
+            tell()
+        }
+        // Later than the answer is shown, so that this button is in view too.
+        function land() {
+            if (waiting && start.enabled)
+                start.forceActiveFocus(Qt.TabFocusReason)
+            waiting = false
         }
         // Opens the draft that `button` offers with `start`, and goes to its first input or to the
         // choice before it.
@@ -472,7 +501,7 @@ Row {
                     // Also drops what could be undone.
                     onUnitChanged: wipe()
                     onEdited: card.model.editAmount(index, text)
-                    onAccepted: card.run()
+                    onAccepted: card.enter()
                     onEnabledChanged: card.handOver(input)
                     Connections {
                         target: card.model
