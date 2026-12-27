@@ -7431,14 +7431,21 @@ class DesktopClientTests : public QObject {
         QCOMPARE(sentBy(r), "0 0 0");
     }
 
-    // A field is offered where all events of the place have it and one of them can arrive.
+    // A trigger offers the fields that its events have. For all events only what every kind of
+    // trigger has is offered, whichever ones the rule has. One of them must be able to arrive.
     void RulesFC8_choices() {
         LanguageModel language("en_US", std::nullopt);
         const auto common = [](const QJsonArray &triggers) {
             DraftRig r;
             const auto why = first(r, soloWith(triggers), kConditions);
             r.model.startCondition(-1, -1, kAdd);
-            return why + formAt(r).section(" / ", 1, 1);
+            const auto form = formAt(r), offer = form.section(" / ", 1, 1);
+            for (const auto &field : {"bits", "gift_count"})
+                entered(r, -1, -1, kAdd, field, "at_least", "100");
+            r.model.edit("100");
+            r.model.submit();
+            const auto now = formAt(r) + " / " + sentBy(r);
+            return why + (now == form + " / 0 0 0" ? offer : offer + " then " + now);
         };
         DraftRig r;
         auto kinds = allKinds();
@@ -7452,6 +7459,10 @@ class DesktopClientTests : public QObject {
             r.model.startCondition(tree, tree == 2 ? 0 : -1, kAdd);
             const auto form = formAt(r);
             offers << (form.startsWith(kAdd) ? form.section(" / ", 1, 1) : QString());
+            if (tree != 2) { // every other one has no Bits
+                r.model.editCondition("field", "bits");
+                QCOMPARE(formAt(r), form);
+            }
             r.model.discard();
             QCOMPARE(begun(r, kConditions), "");
         }
@@ -7459,7 +7470,10 @@ class DesktopClientTests : public QObject {
                                     "guided.bits, " + kPaused};
         expected.resize(16); // the payment and all kinds that do not arrive offer nothing
         QCOMPARE(offers, expected);
-        QCOMPARE(common({trigger("cheer"), trigger("cheer")}), "guided.bits, " + kPaused);
+        const auto cheer = trigger("cheer"), gifts = trigger("gift_bundle");
+        const QStringList alike{common({cheer}), common({cheer, cheer}), common({gifts}),
+                                common({gifts, gifts})};
+        QCOMPARE(alike.join(" | "), QStringList(4, kPaused).join(" | "));
         QCOMPARE(common(cheerWith({bitsOf("at_least", "100")})), kPaused);
 
         const QList<std::tuple<int, int, QString>> impossible{
@@ -7478,8 +7492,10 @@ class DesktopClientTests : public QObject {
                                     (op == u"at_least" ? "waiting" : "done"));
         }
         for (const auto &field : {"gift_count", "chat_vip", "timer_lifecycle", "timer_transition",
-                                  "payment_evidence", "source_utc_ms", "future", ""})
+                                  "payment_evidence", "source_utc_ms", "future", ""}) {
             r.model.editCondition("field", field);
+            QCOMPARE(formAt(r), form + kBitsForm + ordersOf("at_least") + " / 100 / waiting");
+        }
         r.model.editCondition("field", "paused");
         for (const QString op : {"equal", "not_equal"}) {
             r.model.editCondition("comparison", op);
