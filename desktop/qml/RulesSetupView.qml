@@ -4,9 +4,9 @@ import QtQuick.Controls.Basic
 
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
-// The page has a Trial of them below, also with one rule switched on or off, with other amounts or
-// texts, inserted, copied, removed or moved, or with another priority, group or exclusions, which
-// it can then save.
+// The page has a Trial of them below, also with one rule switched on or off, with other amounts,
+// one change of its actions or other texts, inserted, copied, removed or moved, or with another
+// priority, group or exclusions, which it can then save.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -259,6 +259,17 @@ Row {
         }
     }
 
+    // Changes the list of the actions of a rule.
+    component Tool: OrbitButton {
+        id: tool
+        required property Trial trial
+        property bool possible: true
+        compact: true
+        primary: false
+        enabled: !!trial.listed.open && possible
+        onEnabledChanged: trial.handOver(tool)
+    }
+
     // All the rules tried with a number of Bits, and what the server says came of it. Before the
     // Start this can be done with one change of them, and that be saved.
     component Trial: OrbitCard {
@@ -280,6 +291,7 @@ Row {
         readonly property bool switched: draft.name !== undefined
         readonly property var amounts: draft.amounts ?? []
         readonly property var texts: draft.texts ?? []
+        readonly property var listed: draft.list ?? ({}) // how the list of the actions can change, or did
         property Item opener // the button that began it
         // The field of the Bits has the focus only until the answer, see enter().
         property bool waiting: false
@@ -398,6 +410,14 @@ Row {
             panel.announced(draft.first ? choice : input)
         }
 
+        // Changes the list of the actions with `change`, whose buttons then give way to what was done.
+        // Goes on in the blank amount, if there is one.
+        function changeList(change) {
+            change()
+            const next = inputs.itemAt(listed.editable ?? -1) ?? bits
+            next.focusInput()
+            panel.announced(next)
+        }
         // Without `control`, as during the trial, the field has the focus instead.
         function handOver(control) {
             if (control.focus && ready && !control.enabled)
@@ -497,6 +517,12 @@ Row {
                     }
                 }
             }
+            TimeSetupView.Line { text: card.draft.list ? qsTrId("rules.action_hint") : "" }
+            TimeSetupView.Line {
+                text: card.listed.changeId ? (card.listed.from ? qsTrId("rules.draft_action") + " " + card.listed.from + " · " : "") + qsTrId(card.listed.changeId) : ""
+                font.weight: Font.DemiBold
+            }
+            TimeSetupView.Line { text: card.listed.changeId && !card.amounts.length ? qsTrId("provider.none") : "" }
             Repeater {
                 id: inputs
                 model: card.amounts.length // by number, so that they stay as long as the draft
@@ -505,6 +531,9 @@ Row {
                     required property int index
                     readonly property string unit: card.amounts[index]?.nameId ?? ""
                     readonly property string problemId: card.amounts[index]?.problemId ?? ""
+                    readonly property string title: qsTrId("rules.draft_action") + " " + (index + 1)
+                    // Which action it is, by its unit and by what was done to the list.
+                    readonly property string subject: unit + (card.listed.changeId ?? "")
                     // The model has the text, also in another language or when it takes no edit.
                     function show() {
                         const held = card.model.draft.amounts?.[index]?.text ?? ""
@@ -513,13 +542,16 @@ Row {
                     }
                     width: Math.min(parent.width, 420)
                     name: "rulesAmount" + (index + 1)
-                    label: qsTrId("rules.draft_action") + " " + (index + 1) + " · " + (unit ? qsTrId(unit) : "") + (unit === "page.time" ? " (H:MM:SS)" : "")
+                    label: title + " · " + (unit ? qsTrId(unit) : "") + (unit === "page.time" ? " (H:MM:SS)" : "")
                     problem: problemId ? qsTrId(problemId) : ""
                     input.maximumLength: 2147483647
-                    readOnly: card.busy || !card.draft.ready
+                    readOnly: card.busy || !card.draft.ready || !!card.listed.changeId && card.listed.editable !== index
                     Component.onCompleted: show()
                     // Also drops what could be undone.
-                    onUnitChanged: wipe()
+                    onSubjectChanged: {
+                        wipe()
+                        show()
+                    }
                     onEdited: card.model.editAmount(index, text)
                     onAccepted: card.enter()
                     onEnabledChanged: card.handOver(input)
@@ -527,9 +559,46 @@ Row {
                         target: card.model
                         function onChanged() { amount.show() }
                     }
+                    Flow {
+                        visible: !!card.draft.list && !card.listed.changeId
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: ["Unit", "Remove", "Up", "Down"]
+                            Tool {
+                                required property string modelData
+                                trial: card
+                                objectName: "rulesAction" + modelData + (amount.index + 1)
+                                possible: modelData === "Up" ? amount.index > 0 : modelData !== "Down" || amount.index < card.amounts.length - 1
+                                text: qsTrId(({Unit: amount.unit === "page.time" ? "rules.to_points" : "rules.to_time", Remove: "rules.remove_action",
+                                               Up: "rules.move_up", Down: "rules.move_down"})[modelData])
+                                Accessible.name: amount.title + " · " + text
+                                onClicked: card.changeList(() => modelData === "Unit" ? card.model.switchUnit(amount.index)
+                                                          : modelData === "Remove" ? card.model.removeAction(amount.index)
+                                                          : card.model.moveAction(amount.index, modelData === "Up" ? -1 : 1))
+                            }
+                        }
+                    }
                 }
                 // Lets go of the focus before it is gone.
                 onItemRemoved: (index, item) => item.enabled = false
+            }
+            Flow {
+                visible: !!card.draft.list && !card.listed.changeId
+                width: parent.width
+                spacing: 8
+                Tool {
+                    trial: card
+                    objectName: "rulesAppendTime"
+                    text: qsTrId("rules.append_time")
+                    onClicked: card.changeList(() => card.model.appendAction(true))
+                }
+                Tool {
+                    trial: card
+                    objectName: "rulesAppendPoints"
+                    text: qsTrId("rules.append_points")
+                    onClicked: card.changeList(() => card.model.appendAction(false))
+                }
             }
             Repeater {
                 id: fields

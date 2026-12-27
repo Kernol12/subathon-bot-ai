@@ -87,7 +87,11 @@ selected rule switched on or off (#1826): the server says whether it would take 
 all of the rules would then do. In the same way the owner can edit the time and points of all
 actions of the selected rule, or give a rule without one its first action (#1837). An amount that
 nobody edits goes back as the server spelled it, wrong input stays and is never sent, and the server
-gives a first action its target. The owner can also insert a rule after the selected one, copy it,
+gives a first action its target. Instead of the amounts the owner can change the list of the actions
+once (#1891): add a time or points at its end, give one action the other unit, remove one, also the
+last, or move one by one place. A new action or unit begins with a blank amount, the only one that
+can be edited then. An action keeps its reference with the other unit, but not its amount or target.
+The owner can also insert a rule after the selected one, copy it,
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay
 as they are, except that a no-break space becomes a space and every line end a line feed in a text

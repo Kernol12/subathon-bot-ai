@@ -574,10 +574,15 @@ QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refu
                    ? QString()
                    : kMalformed;
     const auto wire = changedAt < 0 ? QJsonObject() : changed.definitions[changedAt].wire;
-    // An older server asks for the target of a first action, which the request leaves out.
-    const bool target = code == u"missing_key" && path == u".actions[0].delta.target_ref";
+    // An older server asks for the target of an action, which the request leaves out if it is a new
+    // one or got another unit.
+    static const QRegularExpression aim(
+        QRegularExpression::anchoredPattern(R"(\.actions\[([0-9]+)\]\.delta\.target_ref)"));
+    const auto aimed = aim.match(path);
+    const bool target = code == u"missing_key" && aimed.hasMatch();
     if (!body["detail"].isNull() || (out.rule != -1 && out.rule != changedAt) ||
-        !holds(wire, target ? path.chopped(11) : path))
+        !holds(wire, target ? path.chopped(11) : path) ||
+        (target && aimed.captured(1).toInt() > 0 && holds(wire, path)))
         return kMalformed;
     if (parts.hasCaptured(2))
         out.action = parts.captured(2).toInt() + 1;
@@ -703,6 +708,13 @@ static QString freeReference(const QByteArray &word, const QStringList &taken) {
         ref = QString::fromLatin1((word + '/' + QByteArray::number(++number)).toHex());
     while (taken.contains(ref));
     return ref;
+}
+
+QString newAction(const Rule &rule) {
+    QStringList taken;
+    for (const auto &change : rule.changes)
+        taken << change.ref;
+    return freeReference("action", taken);
 }
 
 QString newGroup(const Rules &rules) {

@@ -47,6 +47,12 @@ struct RulesSetupModel::Draft {
         QString problem = {};
     };
     QList<Entry> entries = {};
+    // The one change of their list, a catalog ID, with the old and the new number of the action,
+    // from 1 or 0 for none, and the only entry that can be edited then, or -1.
+    struct ListChange {
+        QString id;
+        int from = 0, to = 0, editable = -1;
+    } list = {};
     // The accepted trial that the last save was sent for, with its change and its ID. The same save
     // has the ID again.
     std::optional<rules_json::Trial> sent = {};
@@ -57,6 +63,13 @@ struct RulesSetupModel::Draft {
 
     bool selects() const { return changeId == kSelection; }
     bool hasTexts() const { return !changeId.isEmpty() && edit.rule && !selects(); }
+    bool hasList() const { return amounts && !base.definitions[edit.index].changes.isEmpty(); }
+    // The list can be changed: this was not done yet, and no amount is edited.
+    bool listOpen() const {
+        return hasList() && list.id.isEmpty() &&
+               std::ranges::none_of(entries,
+                                    [](const Entry &one) { return one.typed.has_value(); });
+    }
 
     // Makes the rule of the amounts typed. Says whether all that is typed is right, and with
     // `check` also on the page.
@@ -497,8 +510,14 @@ QVariantMap RulesSetupModel::draft() const {
         for (int i = 0; const auto &effect : (*trial_->decisions)[edit.index].effects)
             if (++i; !effect.applied)
                 idle << i;
-    const bool first = draft_->base.definitions[edit.index].changes.isEmpty();
-    shown.insert({{"amounts", amounts}, {"first", first}, {"idle", idle}});
+    shown.insert({{"amounts", amounts}, {"first", !draft_->hasList()}, {"idle", idle}});
+    if (const auto &[id, from, to, editable] = draft_->list; draft_->hasList())
+        shown["list"] =
+            QVariantMap{{"open", ready() && !trying_ && !saving() && draft_->listOpen()},
+                        {"changeId", id},
+                        {"from", from},
+                        {"to", to},
+                        {"editable", editable}};
     return shown;
 }
 
@@ -557,8 +576,7 @@ bool RulesSetupModel::amending() {
 
 void RulesSetupModel::chooseAction(bool time) {
     const QString unit = time ? "milliseconds" : "micro_points";
-    if (!amending() || !draft_->amounts ||
-        !draft_->base.definitions[draft_->edit.index].changes.isEmpty() ||
+    if (!amending() || !draft_->amounts || draft_->hasList() ||
         (!draft_->entries.isEmpty() && draft_->entries.first().change.unit == unit))
         return;
     // "action/1" as the server spells a reference. The server gives the version and the target.
@@ -567,8 +585,55 @@ void RulesSetupModel::chooseAction(bool time) {
     forget();
 }
 
+bool RulesSetupModel::changesList(int index) {
+    return amending() && draft_->listOpen() && index >= 0 && index < draft_->entries.size();
+}
+
+void RulesSetupModel::listChanged(const QString &id, int from, int to, int editable) {
+    draft_->list = {id, from, to, editable};
+    draft_->amend(locale_);
+    forget();
+}
+
+void RulesSetupModel::appendAction(bool time) {
+    if (!changesList(0))
+        return;
+    // As the first action: the server gives the version and the target.
+    const auto ref = rules_json::newAction(draft_->base.definitions[draft_->edit.index]);
+    draft_->entries << Draft::Entry{{ref, {}, time ? "milliseconds" : "micro_points", {}, {}},
+                                    QString("")};
+    const int last = int(draft_->entries.size());
+    listChanged(time ? "rules.append_time" : "rules.append_points", 0, last, last - 1);
+}
+
+void RulesSetupModel::switchUnit(int index) {
+    if (!changesList(index))
+        return;
+    auto &entry = draft_->entries[index];
+    const bool time = entry.change.unit != u"milliseconds"; // from now on
+    // The old amount and target mean nothing in the other unit.
+    entry = {{entry.change.ref, {}, time ? "milliseconds" : "micro_points", {}, {}}, QString("")};
+    listChanged(time ? "rules.to_time" : "rules.to_points", index + 1, index + 1, index);
+}
+
+void RulesSetupModel::removeAction(int index) {
+    if (!changesList(index))
+        return;
+    draft_->entries.removeAt(index);
+    listChanged("rules.remove_action", index + 1, 0, -1);
+}
+
+void RulesSetupModel::moveAction(int index, int by) {
+    if ((by != -1 && by != 1) || !changesList(index) || index + by < 0 ||
+        index + by >= draft_->entries.size())
+        return;
+    draft_->entries.move(index, index + by);
+    listChanged(by < 0 ? "rules.move_up" : "rules.move_down", index + 1, index + by + 1, -1);
+}
+
 void RulesSetupModel::editAmount(int index, const QString &text) {
-    if (!amending() || index < 0 || index >= draft_->entries.size())
+    if (!amending() || index < 0 || index >= draft_->entries.size() ||
+        (!draft_->list.id.isEmpty() && index != draft_->list.editable))
         return;
     draft_->entries[index].typed = text;
     draft_->entries[index].problem.clear();
@@ -668,7 +733,7 @@ void RulesSetupModel::submit() {
         return update();
     if (draft_ && !readyNow())
         return ready() ? lapse() : void();
-    if (draft_ && draft_->amounts && draft_->entries.isEmpty())
+    if (draft_ && draft_->amounts && !draft_->hasList() && draft_->entries.isEmpty())
         return; // what the first action changes is still to be chosen
     trial_.reset();
     if (draft_)

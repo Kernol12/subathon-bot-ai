@@ -3625,6 +3625,16 @@
       }
     },
     {
+      "id": "rules.action_hint",
+      "description": "Above the actions of a rule that are being edited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit amounts or change the list once. Triggers and conditions stay unchanged."},
+        "de": {"text": "Bearbeiten Sie Beträge oder ändern Sie die Liste einmal. Auslöser und Bedingungen bleiben unverändert."}
+      }
+    },
+    {
       "id": "rules.actions",
       "description": "Heading above what the selected rule adds or takes away.",
       "parameters": {},
@@ -3722,6 +3732,26 @@
       "translations": {
         "en": {"text": "At least one"},
         "de": {"text": "Mindestens eine"}
+      }
+    },
+    {
+      "id": "rules.append_points",
+      "description": "Button that adds an action, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add points at end"},
+        "de": {"text": "Punkte am Ende hinzufügen"}
+      }
+    },
+    {
+      "id": "rules.append_time",
+      "description": "Button that adds an action, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add time at end"},
+        "de": {"text": "Zeit am Ende hinzufügen"}
       }
     },
     {
@@ -3986,7 +4016,7 @@
     },
     {
       "id": "rules.draft_action",
-      "description": "Before the number of the action of a rule that the server refuses.",
+      "description": "Before the number of an action of a rule.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -4436,7 +4466,7 @@
     },
     {
       "id": "rules.move_down",
-      "description": "Button that moves the selected rule one place down.",
+      "description": "Button that moves the selected rule or one of its actions one place down.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -4446,7 +4476,7 @@
     },
     {
       "id": "rules.move_up",
-      "description": "Button that moves the selected rule one place up.",
+      "description": "Button that moves the selected rule or one of its actions one place up.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -4735,6 +4765,16 @@
       }
     },
     {
+      "id": "rules.remove_action",
+      "description": "Button that removes an action of a rule, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove action"},
+        "de": {"text": "Aktion entfernen"}
+      }
+    },
+    {
       "id": "rules.requested",
       "description": "What a change of a rule wanted in a trial, before the amount.",
       "parameters": {},
@@ -4942,6 +4982,26 @@
       "translations": {
         "en": {"text": "Timer change"},
         "de": {"text": "Timerwechsel"}
+      }
+    },
+    {
+      "id": "rules.to_points",
+      "description": "Button that gives an action the other unit, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change to points"},
+        "de": {"text": "In Punkte ändern"}
+      }
+    },
+    {
+      "id": "rules.to_time",
+      "description": "Button that gives an action the other unit, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change to time"},
+        "de": {"text": "In Zeit ändern"}
       }
     },
     {

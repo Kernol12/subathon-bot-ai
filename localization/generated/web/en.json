@@ -2543,6 +2543,13 @@
         "text": "Yes"
       }
     },
+    "rules.action_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit amounts or change the list once. Triggers and conditions stay unchanged."
+      }
+    },
     "rules.actions": {
       "parameters": {},
       "plural": null,
@@ -2611,6 +2618,20 @@
       "plural": null,
       "forms": {
         "text": "At least one"
+      }
+    },
+    "rules.append_points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add points at end"
+      }
+    },
+    "rules.append_time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add time at end"
       }
     },
     "rules.applied": {
@@ -3320,6 +3341,13 @@
         "text": "Remove rule"
       }
     },
+    "rules.remove_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove action"
+      }
+    },
     "rules.requested": {
       "parameters": {},
       "plural": null,
@@ -3467,6 +3495,20 @@
       "plural": null,
       "forms": {
         "text": "Timer change"
+      }
+    },
+    "rules.to_points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change to points"
+      }
+    },
+    "rules.to_time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change to time"
       }
     },
     "rules.unconfirmed": {
