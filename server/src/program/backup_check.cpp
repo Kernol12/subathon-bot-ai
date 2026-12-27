@@ -57,12 +57,16 @@ bool print(int fd, std::string_view text, const BackupRead &read) {
 } // namespace
 
 int run_check_backup(int argc, char **argv) {
+    return testing::run_check_backup(argc, argv, {STDOUT_FILENO, STDERR_FILENO, {}});
+}
+
+int testing::run_check_backup(int argc, char **argv, const BackupCheckSetup &setup) {
     // A closed output or a file-size limit is an ordinary failure and does not end the process.
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGXFSZ, SIG_IGN);
     BackupRead read{BackupReadStatus::stopped};
-    const auto refuse = [&read](std::string_view line) {
-        print(STDERR_FILENO, line, read); // Best effort. The exit code tells of the failure too.
+    const auto refuse = [&](std::string_view line) {
+        print(setup.err, line, read); // Best effort. The exit code tells of the failure too.
         return EXIT_FAILURE;
     };
     if (argc != 5 || *argv[2] == '\0' || std::string_view(argv[3]) != "--recovery-key" ||
@@ -82,7 +86,7 @@ int run_check_backup(int argc, char **argv) {
         text += "The configuration file is missing or not valid.\n";
     if (read.unopened != 0)
         text += "Saved credentials that do not open: " + std::to_string(read.unopened) + ".\n";
-    if (!print(STDOUT_FILENO, text, read))
+    if (!print(setup.out, text, read))
         return refuse(not_shown);
     return complete ? EXIT_SUCCESS : 2;
 }
