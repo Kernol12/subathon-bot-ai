@@ -7948,7 +7948,8 @@ class DesktopClientTests : public QObject {
         const auto alpha = ruleWith(rules, 0, {{0, "common_condition", QJsonArray()}});
         QCOMPARE(answered(r, rules, 0, alpha, acceptedBody(soloHit("f5"))), "");
         QCOMPARE(orderAt(r).section(" / ", 2), kHit);
-        QCOMPARE(" / " + kept(r, rules, 0, alpha, "f5") + " / " + whenOf(r.model),
+        const auto saved = kept(r, rules, 0, alpha, "f5");
+        QCOMPARE(" / " + saved + " / " + whenOf(r.model),
                  kSoloKept + kSoloWhen + " | " + kCheerWhen);
         QCOMPARE(sentBy(r), "0 1 1");
     }
