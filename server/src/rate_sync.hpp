@@ -10,8 +10,9 @@
 // the source, reserves, releases and settles the requests for past days and for the newest rates,
 // and it keeps every provider wait, the grid and the repeats after a failure. Every change is one
 // writer turn on the state of sqlite-rate-sync-state-v1.md. #1617 adds the manual request for the
-// newest rates and the full status. #1791 adds the real publishing step. The timer and the real
-// request follow in part 2.
+// newest rates and the full status. #1791 adds the real publishing step. The program runner owns
+// the deadlines and the single HTTPS exchange. An uncertain save stops dispatch until process
+// restart.
 namespace subathon::server::rate_sync {
 enum class Action { configure_provider, manual_sync, view_usage_cache, internal_sync };
 // What the transport can prove. A complete reply proves `yes` by itself.

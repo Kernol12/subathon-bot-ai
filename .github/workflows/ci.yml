@@ -1577,6 +1577,13 @@ jobs:
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-001c$' -FA '.*' | sed -n 's/^Total Tests: //p')"
           test "$count" = 40 || { echo "Expected exactly 40 TWITCH-001c rows, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^twitch-001c$' --output-on-failure --no-tests=error
+      - name: Run and count the automatic exchange-rate rows (#1815)
+        # One run per row on the program's writer: 6 against the TLS loopback peer, 14 of the
+        # runner. The certificate fixture is not counted (-FA) but runs first for every row.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^rates-fetch$' -FA '.*' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 20 || { echo "Expected exactly 20 exchange-rate rows, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^rates-fetch$' --output-on-failure --no-tests=error
       - name: Run and count the TWITCH-WS WebSocket client rows (#1347)
         # One run per EXAMPLES.md row against an in-process TLS loopback peer; the certificate
         # fixture is not counted (-FA) but runs first for every row.

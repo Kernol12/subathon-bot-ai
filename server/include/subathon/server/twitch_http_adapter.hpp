@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // TWITCH-001c (#1118): the production twitch::HttpPort. One HTTPS/1.1 exchange per call on one
-// new connection to id.twitch.tv (token, validate, revoke: state contract §§1, 6-8) or
-// api.twitch.tv (#341 Helix create). Never resends, follows a redirect or reuses a connection.
+// new connection: the default instance to id.twitch.tv (token, validate, revoke: state contract
+// §§1, 6-8) or api.twitch.tv (#341 Helix create), the Frankfurter one to api.frankfurter.dev
+// (#1815, exchange rates). Never resends, follows a redirect or reuses a connection.
 // Built on Qt Network (QSslSocket, TLS through the system OpenSSL backend) with a first-party
 // HTTP/1.1 codec (advisor decision 1118.1). Examples: tests/qt/twitch_001c/EXAMPLES.md.
 //
 // Request rules (a request that breaks one opens no connection: not_sent):
-// - url is exactly https://id.twitch.tv/<path> or https://api.twitch.tv/<path>, with no port,
-//   userinfo or fragment and a path of at least "/"; the target sent is the path plus the query,
-//   byte for byte. The target holds no SP, CR, LF or NUL (they would break the request line).
+// - Use HTTPS and a path on exactly one host allowed at construction. The default permits only
+//   id.twitch.tv and api.twitch.tv. The named Frankfurter constructor permits only
+//   api.frankfurter.dev. No port, userinfo or fragment and a path of at least "/"; the target
+//   sent is the path plus the query, byte for byte. The target holds no SP, CR, LF or NUL (they
+//   would break the request line).
 // - method is GET with an empty form_body, or POST.
 // - caller headers go out unchanged and in order. A name is an RFC 9110 token and is not Host,
 //   Content-Length, Transfer-Encoding or Connection (any case); no name or value holds CR, LF
@@ -67,6 +70,9 @@ class TwitchHttpAdapter final : public HttpPort {
     // Production: system trust store, no proxy, hosts id.twitch.tv and api.twitch.tv on 443.
     // Starts one private network thread. Requires a QCoreApplication.
     TwitchHttpAdapter();
+    // The same for the exchange rates (#1815), but the only host is api.frankfurter.dev on 443.
+    struct Frankfurter {};
+    explicit TwitchHttpAdapter(Frankfurter);
     // Joins the network thread. No exchange may be in progress (precondition).
     ~TwitchHttpAdapter() override;
     TwitchHttpAdapter(const TwitchHttpAdapter &) = delete;
@@ -80,6 +86,7 @@ class TwitchHttpAdapter final : public HttpPort {
 
   private:
     struct State;
+    explicit TwitchHttpAdapter(std::unique_ptr<State>);
     std::unique_ptr<State> state_;
     friend struct detail::TwitchHttpLoopback;
 };

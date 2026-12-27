@@ -9,6 +9,7 @@
 #include "deployment.hpp"
 #include "identity_console.hpp"
 #include "overlay_console.hpp"
+#include "rate_runner.hpp"
 #include "writer_profile.hpp"
 #include <QDir>
 #include <cstdio>
@@ -123,6 +124,8 @@ int main(int argc, char **argv) {
     std::unique_ptr<program::Serving> serving;
     detail::QtLiveScheduler backup_wake;
     std::unique_ptr<program::BackupSchedule> backups; // #1873, from ready on.
+    detail::QtLiveScheduler rate_wake;
+    std::unique_ptr<program::RateRunner> rates; // #1815, from the activation on.
 #endif
     QTimer::singleShot(0, &app, [&] {
         auto done = [&](program::Startup result) {
@@ -147,9 +150,11 @@ int main(int argc, char **argv) {
                     });
 #endif
                 if (const auto *host = serving->host();
-                    host && host->inspect().state == api_host::State::serving)
+                    host && host->inspect().state == api_host::State::serving) {
                     backups = std::make_unique<program::BackupSchedule>(
                         backup_wake, QCoreApplication::applicationFilePath(), launch.arguments);
+                    rates->ready();
+                }
                 // Serving until a stop signal: the Host stops, then the program's drain.
                 {
                     auto *watch = new QTimer(&app);
@@ -160,6 +165,7 @@ int main(int argc, char **argv) {
                         watch->stop();
                         if (backups)
                             backups->stop();
+                        rates->stop();
                         serving->stop([&app] { app.exit(EXIT_SUCCESS); });
                     });
                     watch->start(10);
@@ -285,6 +291,11 @@ int main(int argc, char **argv) {
 #endif
                 // The end of a backup child comes before all of that.
                 active.drain = program::BackupSchedule::drain(backups, std::move(active.drain));
+                // An open request for the exchange rates ends first, because its answer is saved.
+                rates = std::make_unique<program::RateRunner>(
+                    bound.installation, bound.writer, rate_wake,
+                    program::production_rate_ports(server));
+                active.drain = program::RateRunner::drain(rates, std::move(active.drain));
                 serving->start(active, [&, bound, proceed](program::Serve s, std::string reason) {
                     if (!reason.empty() && s != program::Serve::serving)
                         qCritical("%s", reason.c_str());

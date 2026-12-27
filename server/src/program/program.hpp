@@ -65,11 +65,11 @@ class Program final {
     // a stop before proceed(true) or during entry completes with `stopped`.
     // proceed(false) always gives `unavailable` without entry. Ready means verified head,
     // acknowledged installation, activated Host, clock entry. `writer` and `drain` (stop) are
-    // lent only to this call, for api_host::ProductionStore; no getter exists. `configuration`
-    // is the validated server file, with each saved section in place of its value (#1682, #1774;
-    // the owner grant reads it). #1468: `program` (the timer
-    // family's ports run on it) and `database`, the store path a read-only SqliteReader opens
-    // for the access step's session resolve (1468.2 Q2).
+    // lent at activation to api_host::ProductionStore and its exchange-rate runner through the
+    // ordered drain; no getter exists. `configuration` is the validated server file, with each
+    // saved section in place of its value (#1682, #1774; the owner grant reads it). #1468:
+    // `program` (the timer family's ports run on it) and `database`, the store path a read-only
+    // SqliteReader opens for the access step's session resolve (1468.2 Q2).
     struct Bound {
         std::string installation;
         QString runtime_directory;
