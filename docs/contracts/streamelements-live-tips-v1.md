@@ -75,6 +75,10 @@ and the name and creation time when they were sent. The stored receipt, item, pr
 money must agree. If not, the step fails closed. No shipped source sends `payment_confirmed` today,
 so a rule with that trigger never matches.
 
+A ready tip whose payment is not registered for its own receipt, or that was paused at its receipt,
+contradicts itself. It is held without a credit, and other support is not affected. The review list
+of the rule host shows it with the reason `no_root_capture`. There is no way to release it yet.
+
 A tip in the reporting currency has the identity rate 1. Another currency has no rate yet (#1576).
 Amounts are compared exactly. Only the final milliseconds and micro-points are rounded, half to even.
 
@@ -134,6 +138,8 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T13–T15 | The server stops after the receipt, the evidence or the plan | T01 before the first connection, same contribution and plan |
 | T16 | It stops after the attempt of the pass | Held, no credit before the Resume, T01 once after it |
 | T17 | The commit of the credit is not acknowledged | The host stops, the next start finds T01, no second pass |
+| T18 | A repeated payment stopped after its receipt loses its stored hold, then a tip with its own payment | The first tip is credited once, the damaged one held with `no_root_capture`, the new one credited: 82,000 ms, 5 points |
+| T19 | A tip paused at its receipt, its stored review changed to not required, pause ended | Held with `no_root_capture`, no credit |
 | K01 | A held Cheer and a held tip | The review list shows the Cheer only, both stay held |
 
 ## 9. What is not verified

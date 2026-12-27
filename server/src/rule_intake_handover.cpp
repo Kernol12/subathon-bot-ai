@@ -109,6 +109,23 @@ Input tip_input(const core::ReceiptRecord &receipt, const SqlRow &entry) {
              core::RuleMoney{core::RuleMoneyField::source_amount, *facts.money}}};
 }
 
+// #1587, section 5: a ready tip was not paused at its receipt and owns the registered payment. If
+// its readable data contradict that, resolve() holds only this tip (C27).
+bool creditable_tip(const SqliteWorkSession &s, const core::ReceiptRecord &record, const Cut &cut) {
+    const auto &origin = record.identity.origin;
+    const auto &payment = record.original_facts.payment_reference;
+    if (cut.paused || !payment)
+        return false;
+    const auto text = [](const std::string &v) { return QByteArray::fromStdString(v); };
+    const auto owner =
+        s.execute({"SELECT receipt_id FROM main.subathon_intake_payment_keys WHERE "
+                   "origin_provider=? AND origin_account=? AND payment_namespace=? AND "
+                   "payment_opaque_id=?",
+                   {text(origin.provider), text(origin.source_account),
+                    text(payment->identifier_namespace), text(payment->opaque_id)}});
+    return owner == SqlRows{{encode_receipt_uint64(record.id.value)}};
+}
+
 rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Input input);
 
 rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
@@ -212,7 +229,8 @@ rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id
     if (!record)
         invalid();
     const auto cut = read_cut(s, *record);
-    if (!cut.author)
+    if (!cut.author || (record->identity.origin.provider == streamelements_intake::provider &&
+                        !creditable_tip(s, *record, cut)))
         return {rules::Resolution::none_resolves, {}};
     return {rules::Resolution::resolved,
             rules::RootCapture{*original.configuration,
