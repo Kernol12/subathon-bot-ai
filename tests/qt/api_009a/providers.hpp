@@ -40,7 +40,9 @@ struct Providers final : twitch::HttpPort {
     std::uint64_t connection{};
     std::atomic<int> opens{}, creates{};
     std::atomic<bool> afterActivation{true};
+    std::vector<std::string> requests; // the address of every HTTP call
     int selected;
+    bool generated; // the server made the callback address
     IntakePolicy policy;
     std::unique_ptr<Intake> intake;
 
@@ -69,6 +71,7 @@ struct Providers final : twitch::HttpPort {
     };
     std::variant<twitch::HttpResponse, twitch::TransportFailure>
     exchange(const twitch::HttpRequest &r) override {
+        requests.push_back(r.url);
         auto body = QJsonDocument::fromJson(QByteArray::fromStdString(r.form_body)).object();
         if (QThread::currentThread() != &thread ||
             body["condition"].toObject()["broadcaster_user_id"] != "1001")
@@ -98,9 +101,11 @@ struct Providers final : twitch::HttpPort {
     explicit Providers(bool twitch = false, bool astro = true, QByteArray trigger = {},
                        bool wait = false)
         : Providers(providerFile(twitch, astro, trigger), int(twitch) + int(astro), wait) {}
-    // `file` is complete before Start and names this many providers.
-    explicit Providers(const QByteArray &file, int providers = 1, bool wait = false)
-        : c(file), selected(providers) {
+    // `file` is complete before Start and names this many providers. With `automatic` the stored
+    // set and `broadcaster` decide about Twitch, and without a broadcaster no link was found.
+    explicit Providers(const QByteArray &file, int providers = 1, bool wait = false,
+                       bool automatic = false)
+        : c(file), selected(providers), generated(automatic) {
         require(c.follows(80000) && c.r.program->providers().is_open(), "acknowledged W1");
         if (wait)
             broadcaster.reset();
@@ -110,7 +115,8 @@ struct Providers final : twitch::HttpPort {
 #ifdef WRITER_PROFILE_889
     struct BeforeStart {};
     Providers(bool twitch, bool astro, BeforeStart)
-        : c(providerFile(twitch, astro), false), selected(int(twitch) + int(astro)) {
+        : c(providerFile(twitch, astro), false), selected(int(twitch) + int(astro)),
+          generated(false) {
         setup();
     }
 #endif
@@ -123,6 +129,11 @@ struct Providers final : twitch::HttpPort {
                   rs::ChainStoreLimits{},
                   [](auto use) { use(std::vector<unsigned char>(12, 'x')); },
                   [this](auto start) { authorize(start); }};
+        if (generated)
+            policy.automatic = [this] {
+                return IntakePolicy::Automatic{registered_members(c.r.db, "I"), broadcaster,
+                                               !broadcaster};
+            };
     }
     void attach() {
         ProviderIO io{[this](auto sink) {

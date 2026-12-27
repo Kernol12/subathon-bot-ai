@@ -180,6 +180,31 @@ bool acknowledged(const ci::IntakeOutcome &o) {
 }
 } // namespace
 
+IntakePolicy::Registered registered_members(const QString &database,
+                                            const std::string &installation) {
+    SqliteReader reader;
+    if (reader.open(database) != StorageError::none)
+        return {};
+    const auto id = blob(installation);
+    const auto found = reader.read({R"(SELECT p.head,m.provider FROM (SELECT max(revision) head
+ FROM main.subathon_intake_policies WHERE installation=?) p
+ LEFT JOIN main.subathon_intake_members m ON m.installation=? AND m.policy_revision=1 LIMIT 3)",
+                                    {id, id}},
+                                   3);
+    if (found.error != StorageError::none || found.rows.empty() || found.rows.size() > 2)
+        return {};
+    IntakePolicy::Registered set{std::in_place};
+    for (const auto &row : found.rows) {
+        const auto provider = row[1].toByteArray();
+        if (row[0].isNull() && row[1].isNull())
+            return set;
+        if ((row[0] != 1 && row[0] != 2) ||
+            (provider != "twitch" && provider != "streamelements") || !set->insert(provider).second)
+            return {};
+    }
+    return set;
+}
+
 struct IntakeAuthority::State {
     QString database;
     IntakePolicy policy;
@@ -871,6 +896,14 @@ void Intake::enroll() {
     });
 }
 void Intake::drive(Completion done) { state_->wake(std::move(done)); }
+// The tests come first (#1924): this answers and writes nothing.
+StorageError Intake::join(Program &, IntakePolicy, LaneSet, Broadcaster, ci::StartupCompletion done,
+                          ci::StartupFaults) {
+    QTimer::singleShot(0, [done = std::move(done)] {
+        done({StorageError::none, {}, ci::StartupResult{ci::IntakeStatus::invalid_input}});
+    });
+    return StorageError::none;
+}
 RulePorts *Intake::idle_rules() const {
     const auto &s = *state_;
     const bool idle = s.started && s.lanes.twitch && !s.busy && !s.scheduled && !s.stopping &&

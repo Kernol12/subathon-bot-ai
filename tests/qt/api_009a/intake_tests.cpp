@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../support/credential_key_fixture.hpp"
 #include "program/review_service.hpp"
 #include "providers.hpp"
 #include "sqlite_receipt_read.hpp"
 #include <set>
 #include <subathon/server/testing/rule_chain_state_access.hpp>
+#include <subathon/server/twitch_authorization_records.hpp>
 #ifdef WRITER_PROFILE_889
 #include "program/writer_profile.hpp"
 #endif
@@ -489,6 +491,249 @@ struct Retrying : Waiting {
                 "every Cheer is credited once");
     }
     using Waiting::credited;
+};
+// #1924: an event with StreamElements alone, its drained intake and a stored active Twitch grant.
+// The expected rows are written here from the issue, never from the program.
+QByteArray integer(qint64 value) {
+    QByteArray bytes(8, '\0');
+    qToBigEndian(value, bytes.data());
+    return bytes;
+}
+using Rows = QList<QStringList>;
+QStringList plain(const SqlRow &row) {
+    QStringList out;
+    for (const auto &value : row)
+        out += value.isNull()                                  ? QString("NULL")
+               : value.typeId() == QMetaType::Type::QByteArray ? "X" + value.toByteArray().toHex()
+                                                               : value.toString();
+    return out;
+}
+struct Stored {
+    Rows policies, members, sources, operations;
+    bool operator==(const Stored &) const = default;
+};
+struct Joining {
+    using Status = ci::IntakeStatus;
+    credential_test_support::KeyFixture folder;
+    std::optional<CredentialKey> key;
+    Providers p;
+    LaneSet old;
+    QByteArray grant; // the operation that gave the owner the permissions
+
+    explicit Joining(const QByteArray &file = tipFile(), bool linked = false)
+        : p(file, linked ? 2 : 1, !linked, true) {
+        const auto path = folder.file();
+        folder.write(path);
+        key.emplace(std::get<CredentialKey>(credential_test_support::provision_path(path)));
+        grant = p.c.r
+                    .inspect("SELECT operation_ref FROM subathon_identity_security_audit WHERE "
+                             "category='owner_permissions_provisioned'")
+                    .at(0)
+                    .at(0)
+                    .toByteArray();
+        p.c.work([&](auto &s) { link(s, 1); });
+        p.policy.key = &*key;
+        require(p.activate() && p.ack(), "the event runs");
+        old = p.intake->status().lanes.value();
+        require(linked || stored() == before(), "StreamElements alone, and activated");
+        p.broadcaster = "1001";
+    }
+    ~Joining() {
+        if (p.intake) // it borrows the key
+            p.detach();
+    }
+    // The active grant of user 1001.
+    void link(const SqliteWorkSession &s, std::uint64_t generation) {
+        const std::vector<unsigned char> placeholder(12, 'a');
+        const auto token = [&] { return twitch::SecretBytes::copy_of(placeholder); };
+        const auto bytes =
+            twitch::encode_record(twitch::GrantRecord{twitch::GrantRole::broadcaster,
+                                                      twitch::GrantRecordState::active,
+                                                      twitch::RecordReason::none,
+                                                      generation,
+                                                      "client",
+                                                      "1001",
+                                                      "streamer",
+                                                      token(),
+                                                      token(),
+                                                      1,
+                                                      {}});
+        const auto put = CredentialRepository(s, *key).stage_put({"I", ConnectorProvider::twitch,
+                                                                  "twitch", InstallationSubject{},
+                                                                  "twitch.grant.broadcaster"},
+                                                                 bytes.bytes());
+        require(std::holds_alternative<CredentialStaged>(put), "the grant is stored");
+    }
+    ci::StartupOutcome join(ci::StartupFaults faults = {}, std::uint64_t generation = 1) {
+        return awaitResult<ci::StartupOutcome>([&](auto done) {
+            require(Intake::join(*p.c.r.program, p.policy, old, {"1001", generation}, done,
+                                 std::move(faults)) == StorageError::none,
+                    "the join is queued");
+        });
+    }
+    // No status: the result of the commit is unknown or it did not happen.
+    static void answers(const ci::StartupOutcome &out, std::optional<Status> expected) {
+        const auto got = out.result ? std::optional(out.result->status) : std::nullopt;
+        const auto name = [](std::optional<Status> status) {
+            return !status                           ? std::string("no result")
+                   : status == Status::invalid_input ? std::string("invalid_input")
+                                                     : "status " + std::to_string(int(*status));
+        };
+        require(got == expected, "the join answers " + name(got) + ", expected " + name(expected));
+        require(out.admission == StorageError::none, "admitted");
+        const bool joined = expected == Status::committed || expected == Status::exact_replay;
+        require(joined == (out.result && out.result->projection), "a projection only of a success");
+        if (!joined)
+            return;
+        const auto &shown = *out.result->projection;
+        require(out.work && out.work->transaction == Tx::committed && shown.policy_head == 3 &&
+                    shown.members.size() == 2 && shown.sources.size() == 2 &&
+                    shown.operations.size() == 2,
+                "revision 3 of both");
+        for (const auto &source : shown.sources) {
+            const bool tw = source.scope == twitchScope;
+            const ci::Fence fence{2, tw ? 2 : 3, 3, lane(source.scope) + ".live"};
+            require((tw || source.scope == astroScope) && source.fence == fence &&
+                        source.state == 1 && source.cut == cut({source.scope, fence, {}}) &&
+                        !source.frontier,
+                    "a live source with its first cut");
+        }
+        require(shown.sources[0].scope != shown.sources[1].scope, "two different sources");
+    }
+
+    static QByteArray lane(const ci::Scope &s) { return s.provider + "." + s.stream; }
+    static SqlRow scoped(const ci::Scope &s) { return {s.provider, s.account, s.stream}; }
+    // The permission of the owner for one action (register 0, activate 1, enroll 4).
+    QByteArray decision(const ci::Scope &s, int action) const {
+        return QCryptographicHash::hash(framed(s.installation) + framed(s.provider) +
+                                            framed(s.account) + framed(s.stream) +
+                                            framed(QByteArray::fromStdString(p.c.file.file_ref)) +
+                                            framed(grant) + char(action),
+                                        QCryptographicHash::Sha256)
+            .toHex();
+    }
+    QStringList policy(int revision, const QByteArray &decision) const {
+        return plain({QByteArray("I"), revision,
+                      framed("review") + framed("providers.v1") + framed(decision)});
+    }
+    static QStringList member(int revision, const ci::Scope &s) {
+        const auto l = lane(s);
+        return plain(
+            SqlRow{s.installation, revision} + scoped(s) +
+            SqlRow{QByteArray("individual"), QByteArray("main"), l, 1,
+                   framed(l) + framed("A") + framed(l + ".v1") + framed(l + ".positionless.v1")});
+    }
+    static QStringList source(const ci::Scope &s, int revision, int policy) {
+        const auto live = lane(s) + ".live";
+        return plain(SqlRow{s.installation} + scoped(s) +
+                     SqlRow{2, live, revision, policy, 1, cut({s, {2, revision, policy, live}, {}}),
+                            QVariant{}, lane(s) + ".positionless.v1"});
+    }
+    static QByteArray head(const ci::Scope &s, int revision, int policy) {
+        return framed(s.installation) + framed(s.provider) + framed(s.account) + framed(s.stream) +
+               integer(2) + integer(revision) + integer(policy) + framed(lane(s) + ".live") +
+               char(0);
+    }
+    Stored stored() {
+        const auto read = [&](const char *table, const char *order) {
+            Rows rows;
+            for (const auto &row : p.c.r.inspect(QString("SELECT * FROM subathon_intake_%1 ORDER "
+                                                         "BY %2")
+                                                     .arg(table, order)))
+                rows += plain(row);
+            return rows;
+        };
+        return {read("policies", "revision"), read("members", "policy_revision,provider"),
+                read("sources", "provider"), read("operations", "provider,operation_ref")};
+    }
+    // Old. Its one activation is a shipped record, so it is only named here.
+    Stored before() {
+        auto operations = stored().operations;
+        require(operations.size() == 1 &&
+                    operations[0][1] == "X" + QByteArray("streamelements.astro.activation").toHex(),
+                "one activation");
+        return {{policy(1, decision(astroScope, 0)), policy(2, decision(astroScope, 1))},
+                {member(1, astroScope), member(2, astroScope)},
+                {source(astroScope, 2, 2)},
+                operations};
+    }
+    // New: Old with revision 3, both live sources and the evidence of the join.
+    Stored after() {
+        auto rows = stored().operations;
+        const auto activation = rows.isEmpty() ? QStringList{} : rows[0];
+        const auto permit = decision(twitchScope, 4);
+        const QByteArray live = "twitch.eventsub.live";
+        const auto intent = "TJ1" + head(astroScope, 2, 2) + head(astroScope, 3, 3) +
+                            head(twitchScope, 2, 3) + framed("twitch.eventsub.positionless.v1") +
+                            framed(permit) + framed("twitch.eventsub.first-connect.v1");
+        return {{policy(1, decision(astroScope, 0)), policy(2, decision(astroScope, 1)),
+                 policy(3, permit)},
+                {member(1, astroScope), member(2, astroScope), member(3, astroScope),
+                 member(3, twitchScope)},
+                {source(astroScope, 3, 3), source(twitchScope, 2, 3)},
+                {activation, plain(SqlRow{QByteArray("I"), QByteArray("twitch.eventsub.join")} +
+                                   scoped(twitchScope) +
+                                   SqlRow{2, 3, QVariant{}, 2, live, 1, intent, QVariant{}, 1, 0, 1,
+                                          QVariant{}, cut({twitchScope, {2, 2, 3, live}, {}})})}};
+    }
+    // `kept` is the state before the join, whose activation must stay as it was.
+    void joined(const Stored &kept) {
+        const auto now = stored();
+        require(now == after() && now.operations[0] == kept.operations[0], "exactly New is stored");
+    }
+    void commits() {
+        const auto kept = stored();
+        answers(join(), Status::committed);
+        joined(kept);
+    }
+    void refuses(Status status) {
+        const auto image = p.c.r.image();
+        answers(join(), status);
+        require(p.c.r.image() == image, "nothing is written");
+    }
+    // The next process of the server with both providers, or before the join with one.
+    void relaunch(int providers = 2) {
+        p.selected = providers;
+        p.creates = 0;
+        p.relaunch();
+    }
+    void connects() { require(p.welcome() && p.ack() && p.opens == 2, "both connect once"); }
+    // The one tip of 4.20 EUR, credited once with its captured identity and one plan.
+    void credited() {
+        earned(p.c);
+        p.c.work([](auto &s) {
+            const auto kept = read_receipt(s, {1}).value();
+            const auto &facts = kept.original_facts;
+            require(kept.identity.opaque_id == "one" &&
+                        facts.money == core::ReceiptMoney{"4.20", "EUR"} &&
+                        facts.payment_reference ==
+                            core::ReceiptLinkReference{"streamelements.transaction", "paid-one"},
+                    "the captured identity");
+        });
+        for (const auto *table : {"receipts", "contributions", "plan_revisions"})
+            require(p.c.r.count(QString("subathon_") + table) == 1, "one of each");
+    }
+    // The committed steps of T13, with a tip that the join must not overtake.
+    void interrupted(int steps) {
+        stopAfter(p, steps);
+        require(phase(p.c) == steps && p.c.r.count("subathon_receipts") == 1 &&
+                    p.c.r.count("subathon_contributions") == (steps ? 1 : 0) &&
+                    p.c.r.count("subathon_plan_revisions") == (steps == 2 ? 1 : 0),
+                "stopped at the step");
+    }
+    void busy(int steps) {
+        interrupted(steps);
+        const QString cid = "SELECT contribution_id FROM subathon_rule_intake";
+        const auto first = p.c.r.inspect(cid);
+        refuses(Status::busy);
+        require(stored() == before(), "Old");
+        relaunch(1);
+        require(p.activate() && (!steps || p.c.r.inspect(cid) == first), "the same contribution");
+        credited();
+        p.detach();
+        commits();
+        credited();
+    }
 };
 void lanes() {
     QTest::addColumn<bool>("twitch");
@@ -1387,6 +1632,276 @@ class IntakeTests final : public QObject {
                     only.amount == 250u);
             QVERIFY(phase(p.c) == 3 && phase(p.c, 2) == 3);
             unpaid(p.c, 0);
+        });
+    }
+    // #1924: J01 to J18. Twitch joins an event that runs with StreamElements alone.
+    void J01_joins() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            j.commits();
+            QCOMPARE(j.p.opens.load(), 1);
+            QVERIFY(!j.p.c.r.count("subathon_receipts") && !j.p.c.r.count("subathon_app_effects"));
+        });
+    }
+    void J02_repeats() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            j.commits();
+            const auto image = j.p.c.r.image();
+            j.answers(j.join(), ci::IntakeStatus::exact_replay);
+            QVERIFY(j.p.c.r.image() == image);
+        });
+    }
+    void J03_rolls_back() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            const auto image = j.p.c.r.image();
+            int reached = 0;
+            ci::StartupFaults faults;
+            faults.before_commit = [&] { return ++reached > 1; };
+            const auto out = j.join(faults);
+            j.answers(out, {});
+            QVERIFY(out.work && out.work->transaction == Tx::rolled_back);
+            QCOMPARE(reached, 1);
+            QVERIFY(j.p.c.r.image() == image);
+            j.commits();
+        });
+    }
+    // The next start runs on a copy, as in T17.
+    void J04_unknown_commit() {
+        row([] {
+            Joining j;
+            auto &p = j.p;
+            p.detach();
+            const auto kept = j.stored();
+            ci::StartupFaults faults;
+            faults.lose_commit_ack = true;
+            const auto out = j.join(faults);
+            j.answers(out, {});
+            QVERIFY(out.work && out.work->transaction == Tx::outcome_unknown);
+            QCOMPARE(p.opens.load(), 1);
+            p.c.rules.reset();
+            p.c.r.stop();
+            const auto copy = p.c.r.dir.filePath("copy");
+            QVERIFY(QFile::copy(p.c.r.db, copy));
+            for (const auto *side : {"-wal", "-shm"})
+                if (QFile::exists(p.c.r.db + side))
+                    QVERIFY(QFile::copy(p.c.r.db + side, copy + side));
+            p.c.r.db = copy;
+            p.c.launch();
+            j.joined(kept);
+            p.selected = 2;
+            p.opens = p.creates = 0;
+            p.attach();
+            j.connects();
+            j.joined(kept);
+        });
+    }
+    void J05_waits_for_the_grant() {
+        row([] {
+            Joining j;
+            auto &p = j.p;
+            p.detach();
+            const auto kept = j.stored();
+            j.commits();
+            j.relaunch();
+            j.connects();
+            p.broadcaster.reset();
+            std::atomic<int> early{};
+            p.opening = [&] { early += j.stored() != j.after(); };
+            j.relaunch();
+            const auto held = p.drive();
+            QVERIFY(held.state == IntakeState::waiting &&
+                    held.reason == IntakeReason::missing_identity && !p.opens);
+            p.broadcaster = "1001";
+            j.connects();
+            QCOMPARE(early.load(), 0);
+            j.joined(kept);
+        });
+    }
+    void J06_stops_before_the_join() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            const auto kept = j.stored();
+            j.relaunch(1);
+            QVERIFY(j.p.activate() && j.stored() == kept);
+            j.p.detach();
+            j.commits();
+        });
+    }
+    void J07_stops_after_the_commit() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            const auto kept = j.stored();
+            int fired = 0;
+            ci::StartupFaults faults;
+            faults.after_commit = [&] { ++fired; };
+            j.answers(j.join(faults), ci::IntakeStatus::committed);
+            QVERIFY(fired == 1 && j.p.opens == 1);
+            j.relaunch();
+            j.connects();
+            j.joined(kept);
+        });
+    }
+    void J08_keeps_a_credited_tip() {
+        row([] {
+            Joining j;
+            QVERIFY(j.p.final(paid(), 1, Verdict::admitted));
+            j.credited();
+            const QString capture = "SELECT * FROM subathon_intake_entries";
+            const auto first = j.p.c.r.inspect(capture);
+            j.p.detach();
+            j.commits();
+            j.relaunch();
+            j.connects();
+            QVERIFY(j.p.final(paid(), 1, Verdict::retry));
+            j.credited();
+            QVERIFY(j.p.c.r.inspect(capture) == first);
+        });
+    }
+    void J09_busy_after_the_receipt() {
+        row([] { Joining().busy(0); });
+    }
+    void J10_busy_after_the_evidence() {
+        row([] { Joining().busy(1); });
+    }
+    void J11_recovers_a_captured_tip() {
+        row([] {
+            Joining j;
+            j.interrupted(2);
+            const QString plans = "SELECT * FROM subathon_plan_revisions";
+            const auto plan = j.p.c.r.inspect(plans);
+            j.commits();
+            std::atomic<int> early{};
+            j.p.opening = [&] { early += phase(j.p.c) != 4; };
+            j.relaunch();
+            j.connects();
+            QVERIFY(!early && j.p.c.r.inspect(plans) == plan);
+            j.credited();
+        });
+    }
+    void J12_keeps_a_repeated_payment() {
+        row([] {
+            Joining j;
+            const auto hold = ci::HoldReason::repeated_payment_reference;
+            QVERIFY(j.p.final(tip(), 1, Verdict::admitted) &&
+                    j.p.final(tip("two"), 2, Verdict::held, hold));
+            j.p.detach();
+            j.commits();
+            j.relaunch();
+            j.connects();
+            QVERIFY(j.p.final(tip("two"), 1, Verdict::retry, hold));
+            QCOMPARE(phase(j.p.c, 2), 3);
+            waits(j.p.c, {Blocker::review_pending}, 2);
+            QCOMPARE(j.p.c.r.count("subathon_intake_holds WHERE reason=0"), 1);
+            QCOMPARE(j.p.c.r.count("subathon_contributions"), 2);
+            earned(j.p.c);
+        });
+    }
+    void J14_counts_from_the_first_receipt() {
+        row([] {
+            Joining j(providerFile(false, true));
+            auto &p = j.p;
+            const ws::Text cheer{
+                1, notification("channel.cheer", R"("is_anonymous":false,"bits":250)")};
+            p.event(cheer);
+            p.drive();
+            QVERIFY(!p.twitchSink && p.requests.empty() && !p.c.r.count("subathon_receipts") &&
+                    p.c.follows(80000));
+            p.detach();
+            j.commits();
+            j.relaunch();
+            j.connects();
+            const std::string url = "https://api.twitch.tv/helix/eventsub/subscriptions";
+            QVERIFY(p.requests == std::vector<std::string>(4, url));
+            for (int i = 0; i < 2; ++i) {
+                p.event(cheer);
+                p.drive();
+                QVERIFY(p.c.follows(85000) && p.c.r.count("subathon_receipts") == 1 &&
+                        p.c.r.count("subathon_app_effects") == 1);
+            }
+            QCOMPARE(p.requests.size(), 4u);
+        });
+    }
+    void J15_refuses_a_set_with_twitch() {
+        row([] {
+            Joining j(tipFile(), true);
+            j.p.detach();
+            const auto kept = j.stored();
+            QVERIFY(kept.policies.size() == 2 && kept.members.size() == 4 &&
+                    kept.sources ==
+                        (Rows{j.source(astroScope, 2, 2), j.source(twitchScope, 2, 2)}) &&
+                    kept.operations.size() == 2);
+            j.refuses(ci::IntakeStatus::conflict);
+        });
+    }
+    void J16_needs_no_migration() {
+        row([] {
+            Joining j;
+            const auto schema = [&] {
+                return std::pair{
+                    j.p.c.r.inspect("SELECT type,name,tbl_name,sql FROM sqlite_schema "
+                                    "ORDER BY type,name"),
+                    j.p.c.r.inspect("SELECT * FROM subathon_migration_history ORDER BY version")};
+            };
+            const auto first = schema();
+            QCOMPARE(first.second.last().first(), QVariant(36));
+            j.p.detach();
+            const auto kept = j.stored();
+            j.commits();
+            QVERIFY(schema() == first);
+            j.relaunch();
+            j.connects();
+            j.joined(kept);
+            QVERIFY(schema() == first);
+        });
+    }
+    void J17_refuses_another_grant() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            const auto kept = j.stored();
+            ci::StartupFaults faults;
+            faults.on_prepared = [&](auto resume) {
+                require(j.p.c.r.writer->enqueue_work(
+                            [&](SqliteWorkContext context) -> QVariant {
+                                const auto s = context.begin();
+                                j.link(s, 2);
+                                s.commit();
+                                return true;
+                            },
+                            [resume](SqliteWorkResult) { resume(); }) == StorageError::none,
+                        "the new grant is queued");
+            };
+            j.answers(j.join(faults), ci::IntakeStatus::stale);
+            QVERIFY(j.stored() == kept);
+            j.answers(j.join({}, 2), ci::IntakeStatus::committed);
+            j.joined(kept);
+        });
+    }
+    void J18_refuses_a_damaged_join() {
+        row([] {
+            Joining j;
+            auto &p = j.p;
+            p.detach();
+            j.commits();
+            p.selected = 2;
+            p.relaunch({"UPDATE subathon_intake_operations SET intent=CAST(substr(intent,1,"
+                        "length(intent)-1)||'2' AS BLOB) WHERE operation_ref="
+                        "CAST('twitch.eventsub.join' AS BLOB)"});
+            const auto damaged = j.stored();
+            QVERIFY(damaged != j.after() && damaged.policies.size() == 3);
+            const auto refused = p.drive();
+            QVERIFY(refused.state == IntakeState::refused && !refused.lanes && !refused.astro &&
+                    !p.opens);
+            p.detach();
+            j.refuses(ci::IntakeStatus::unavailable);
+            QVERIFY(j.stored() == damaged);
         });
     }
 };
