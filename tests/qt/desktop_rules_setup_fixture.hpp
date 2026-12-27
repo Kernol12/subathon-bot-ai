@@ -527,17 +527,17 @@ inline QByteArray refusedBody(const QByteArray &code, const QByteArray &place) {
 inline HttpReply amountsReply(const QString &name) {
     const auto parts = name.toLatin1().split(' ');
     const bool pair = parts[0] == "Pair", time = pair || parts[2] == "time";
-    const auto ms = pair ? parts[2] : time ? parts[3] : "0";
-    const auto points = pair ? parts[4] : time ? "0" : parts[3];
+    const auto ms = pair ? parts[2] : time ? parts[3] : QByteArray("0");
+    const auto points = pair ? parts[4] : time ? QByteArray("0") : parts[3];
     const auto after = pair ? parts[3] : parts[4];
     const auto effects =
         pair ? effect("616464", "milliseconds", ms, ms) + ',' +
                    effect("63", "micro_points", points, points)
              : effect("616374696f6e2f31", unitOf(parts[2]).toLatin1(), parts[3], parts[3]);
-    return reply(200, acceptedBody(tried(parts[1], "100", {},
-                                         "1 " + ms + ' ' + after + ' ' + points + " false",
-                                         '[' + decided("61", "selected", effects) +
-                                             (pair ? ',' + decided("62", "disabled") : "") + ']')));
+    return reply(200, acceptedBody(tried(
+                          parts[1], "100", {}, "1 " + ms + ' ' + after + ' ' + points + " false",
+                          '[' + decided("61", "selected", effects) +
+                              (pair ? ',' + decided("62", "disabled") : QByteArray()) + ']')));
 }
 // #1838: the answers to a change of the list. Only a removal has no version.
 inline QByteArray unversioned(const QByteArray &body) {
