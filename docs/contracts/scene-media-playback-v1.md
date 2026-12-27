@@ -34,7 +34,10 @@ authorized occurrence selected by the owning domain, including the presentation
 identity and version where the trigger belongs to a presentation. A new
 activation or occurrence is distinct even when it uses the same asset.
 Reconnect and a different output view can observe the same instance. An output
-checks its own compatibility and sound policy.
+checks its own compatibility and sound policy. For a milestone trigger, the
+presentation id and admitted scene revision identify the start and any resume
+without an activation, while autoplay still requires an activation and remains
+refused for published browser scenes.
 
 ## Admission and playback
 

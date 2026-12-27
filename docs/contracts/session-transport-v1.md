@@ -254,6 +254,14 @@ been validated or installed by006.
 | Storage and time | Parser input bounds constrain retained line/value payload and number of header records before handler admission; maps/slices/URL/error copies remain additional finite owners of bounded input. Go reader4096; configured upstream read/write buffers4096 each and max_response_header_size2048; response copy quantum32768. Server read_header_timeout10s, read_timeout15s, write_timeout15s, idle_timeout30s, with TLS handshake bounded by the smallest positive Go server timeout. No unbounded body buffering, request serialization, retries, tracing or dynamic upstreams. |
 | Native/global owners | These input/quantum ceilings are not an exact Go-heap/TLS/process-memory guarantee or erasure proof. Before admission,007/011 and deployment owners must establish finite connection/concurrency, total process/native TLS/handshake/certificate/session-cache storage/work, output and OS limits for the selected artifact. Unknown values keep readiness closed; do not invent fixed TLS slabs or infer storage from a successful request. A host memory limit alone does not prove preallocation, secret erasure or parser correctness. |
 
+After all existing guards, only the exact method POST and original request URI
+`/api/v1/scenes/part` use Caddy `request_body max_size` 90,112 before proxying, with the
+independent complete application limit of 90,112 bytes in reference HTTP §4. For this
+route the excess probe allows 90,113 bytes and the conservative decoded read sum is
+90,113 + 262,145 + 262,144 = 614,402 bytes, giving 614,402 + 4,098 × 614,403 + 8,192
+= 2,518,446,088 bytes under the same loose raw bound. Other routes keep 4,096 bytes and
+all other controls stay in force.
+
 [Go server limits/draining](https://raw.githubusercontent.com/golang/go/6e676ab2b809d46623acb5988248d95d1eb7939c/src/net/http/server.go),
 [body limit reader](https://raw.githubusercontent.com/golang/go/6e676ab2b809d46623acb5988248d95d1eb7939c/src/net/http/request.go),
 [chunk cleanup framing](https://raw.githubusercontent.com/golang/go/6e676ab2b809d46623acb5988248d95d1eb7939c/src/net/http/internal/chunked.go),
@@ -392,7 +400,9 @@ replaced or revoked. Every other Origin/marker combination is origin_or_csrf_rej
 Its success is the same BrowserSignInGuard result, which grants nothing.
 
 **Correction 1 (FN A, 982.3).** The fifth purpose `overlay_read` applies only to
-the two [overlay GETs](http-api-overlay-reads-v1.md). After the common limits and
+the three GETs of [overlay reads](http-api-overlay-reads-v1.md) §1 (timer, progress and
+progress label) and the two overlay GETs of [overlay scenes](http-api-overlay-scenes-v1.md)
+§1 (scene state and scene part, #1849). After the common limits and
 syntax checks, require GET, exactly one Authorization field and no account cookie.
 Apply the Origin and marker rules of public_pre_session above. A successful
 `BrowserSignInGuard` carries only the policy revision and grants nothing.

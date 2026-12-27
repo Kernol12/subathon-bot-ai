@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 26,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 28,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -10,7 +10,8 @@ http-api-setup-rules-v1 revision 3 to 6 (#1760, #1774, #1761),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
-http-api-contribution-review-v1 revision 1).
+http-api-contribution-review-v1 revision 1,
+http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -178,7 +179,86 @@ def _providers(twitch=None, astro=None):
                           {**_SE, **_UNKNOWN, **(astro or {})}]}
 
 
+# #1849: one valid value for each scene component. Shapes only: the PNG is declared, not used by a node.
+_SHA, _HANDLE = "0f" * 32, "a0" * 16
+_CONTENT = {"modelVersion": "subathon.scene-document.v1", "sceneId": "5c", "revisionId": "7e", "label": "",
+            "intendedOutputs": ["native", "browser"], "requiredFeatures": [], "canvas": {
+                "width": "1920", "height": "1080", "fit": "aspect-fit", "alignX": "0.5", "alignY": "0.5", "clip": True},
+            "roots": [], "nodes": [], "styles": [], "externalReferences": [], "mediaAttachments": []}
+_BINDINGS = {"version": "subathon.scene-bindings-conditions-timeline.v1", "definitions": []}
+_FILE = {"kind": "VisualAsset", "resourceId": "f1", "revisionId": "f2", "byteLength": "70", "sha256": _SHA, "declared": {
+    "profile": "subathon.asset.png.v1", "encodedBytes": "70", "details": {
+        "width": "1", "height": "1", "colorType": 0, "depth": 8, "interlace": 0, "transparency": "none", "color": "untagged-srgb"}}}
+_ASSET = {**_FILE, "provenance": {"kind": "uploaded"}, "rights": {"usage": {"kind": "unknown"}, "redistribution": {"kind": "unknown"}}}
+_SHOWN = {"id": _HANDLE, "milestone_ref": "6d", "duration_ms": "10000", "elapsed_ms": "9999"}
+_SCENE_LINK = {"scene_ref": "5c", "state": "active", "generation": "1", "changed_utc_ms": "-1"}
+_LIVE = {"publication_ref": "9b", "revision_ref": "7e"}
+_HEAD = {"draft_ref": "d1", "revision_ref": "7e", "base": None, "usage_confirmed": False}
+_SCENE_COMMAND = {"operation_id": "01", "scene_ref": "5c", "revision_ref": "7e", "expected_revision": None}
+_SCENES = {
+    "SceneState": {"version": "subathon.overlay-scene-state.v1", "page": "0.1.0-a", "revision": _SHA, "scene_bytes": "8388608",
+                   "timer": None, "progress": None, "presentation": None},
+    "SceneFrozen": {"version": "subathon.overlay-scene.v1", "content": _CONTENT, "bindings": _BINDINGS, "publication": {
+        "kind": "publication", "modelVersion": "subathon.scene-document.v1", "sceneId": "5c", "publicationId": "9b", "targetRevisionId": "7e"},
+                    "assets": {"version": "subathon.scene-assets-packages.v1", "revisions": [_FILE]}},
+    "SceneLinks": {"overlays": [_SCENE_LINK]},
+    "SceneLinkCommand": {"scene_ref": "5c", "operation_id": "01", "expected_revision": "0"},
+    "SceneLinkIssued": {"scene_ref": "5c", "generation": "1", "link": "https://a.example/overlay/scene#credential=ov1." + "0" * 64},
+    "SceneLinkRevoked": {"scene_ref": "5c", "generation": "0", "disposition": "unchanged"},
+    "SceneHeads": {"live": None, "draft": None}, "ScenePublications": {"live": None, "entries": [], "next": None},
+    "SceneUpload": {"version": "subathon.scene-upload.v1", "content": _CONTENT, "bindings": _BINDINGS,
+                    "files": [{"asset": _ASSET, "notices": ["n"]}]},
+    "SceneBegin": {"operation_id": "01", "scene_ref": "5c", "scene_bytes": "1", "scene_sha256": _SHA, "file_count": "0", "file_bytes": "0"},
+    "SceneBegun": {"upload": _HANDLE, "item": "scene", "part": "127"}, "ScenePart": {"data": "AA=="},
+    "SceneNext": {"item": None, "part": None}, "SceneCancel": {"operation_id": "01", "upload": _HANDLE}, "SceneCancelled": {},
+    "SceneSave": {"operation_id": "01", "scene_ref": "5c", "draft_ref": "d1", "upload": _HANDLE, "expected_revision": None,
+                  "base": None, "confirm_usage": True},
+    "SceneDraft": _HEAD, "ScenePublish": {**_SCENE_COMMAND, "draft_ref": "d1"}, "SceneLive": _LIVE,
+    "SceneRestore": {**_SCENE_COMMAND, "publication_ref": "9b"}}
+_LONG = "ff" * 256
+_SCENE_VALID = (
+    ("SceneState", {"scene_bytes": "1", "page": "a" * 64, "presentation": _SHOWN, "timer": {
+        "lifecycle": "active", "phase": "main", "main_ms": "60000", "grace_ms": "0", "awaiting_confirmation": False,
+        "pause_reasons": [], "observed_utc_ms": "1"}, "progress": {
+            "track_ref": "74", "score_micro_points": "0", "milestones": [], "completed_count": "0", "deficit_micro_points": "0",
+            "remaining_micro_points": None, "interval": None}}),
+    ("SceneLinks", {"overlays": [{**_SCENE_LINK, "scene_ref": _LONG, "state": "none", "generation": "0", "changed_utc_ms": None}]}),
+    ("SceneHeads", {"live": _LIVE, "draft": {**_HEAD, "base": _LONG, "usage_confirmed": True}}),
+    ("ScenePublications", {"live": _LIVE, "entries": [{**_LIVE, "publication_ref": f"{i:02x}"} for i in range(16)], "next": "0f"}),
+    ("SceneBegin", {"scene_bytes": "8388608", "file_count": "256", "file_bytes": "260046848"}),
+    ("SceneBegun", {"item": "255", "part": "4095"}), ("SceneBegun", {"item": None, "part": None}),
+    ("ScenePart", {"data": "A" * 87384}), ("ScenePart", {"data": "A" * 87382 + "8="}), ("SceneNext", {"item": "0", "part": "0"}),
+    ("SceneSave", {"expected_revision": _LONG, "base": _LONG, "confirm_usage": False}))
+_SCENE_INVALID = (
+    *(("SceneState", change) for change in (
+        {"version": "subathon.overlay-scene-state.v2"}, {"page": ""}, {"page": "A"}, {"page": "a" * 65}, {"revision": "0F" * 32},
+        {"scene_bytes": "0"}, {"scene_bytes": "8388609"}, {"scene_bytes": 1}, {"timer": {}}, {"progress": []}, {"presentation": {}},
+        *({"presentation": {**_SHOWN, **wrong}} for wrong in ({"id": "a0" * 15}, {"duration_ms": "0"}, {"elapsed_ms": -1}, {"name": ""})))),
+    ("SceneFrozen", {"assets": {"version": "subathon.scene-assets-packages.v1", "revisions": [_ASSET]}}),
+    ("SceneFrozen", {"assets": {"version": "subathon.scene-assets-packages.v1", "revisions": [{**_FILE, "byteLength": "0"}]}}),
+    *(("SceneLinks", {"overlays": rows}) for rows in ([], [_SCENE_LINK, _SCENE_LINK], [{**_SCENE_LINK, "generation": "0"}], [{**_SCENE_LINK, "state": "none"}])),
+    ("SceneLinkCommand", {"scene_ref": _LONG + "ff"}), ("SceneLinkCommand", {"expected_revision": 0}),
+    ("SceneLinkIssued", {"generation": "0"}), ("SceneLinkIssued", {"link": "https://a.example/overlay/timer#credential=ov1." + "0" * 64}),
+    ("SceneLinkRevoked", {"disposition": "issued"}), ("SceneHeads", {"draft": _LIVE}),
+    ("ScenePublications", {"entries": [{**_LIVE, "publication_ref": f"{i:02x}"} for i in range(17)]}), ("ScenePublications", {"next": ""}),
+    ("SceneUpload", {"version": "subathon.overlay-scene.v1"}), ("SceneUpload", {"files": [_ASSET]}),
+    *(("SceneBegin", change) for change in (
+        {"scene_bytes": "0"}, {"scene_bytes": "8388609"}, {"scene_bytes": "01"}, {"scene_sha256": "0f" * 31}, {"file_count": "1"},
+        {"file_bytes": "1"}, {"file_count": "257", "file_bytes": "257"}, {"file_count": "1", "file_bytes": "268435456"})),
+    *((target, {"item": item, "part": part}) for target in ("SceneBegun", "SceneNext") for item, part in (
+        ("scene", "128"), ("256", "0"), ("0", "4096"), ("00", "0"), ("0", None), (None, "0"), ("other", "0"), (0, 0))),
+    ("SceneBegun", {"upload": _HANDLE + "a0"}), ("SceneCancel", {"upload": "A0" * 16}),
+    *(("ScenePart", {"data": data}) for data in ("", "AA", "AA=", "AB==", "AAB=", "AA==AAAA", "AAA\n", "AA-_", "A" * 87388, 1)),
+    ("SceneSave", {"confirm_usage": None}), ("SceneSave", {"expected_revision": ""}), ("SceneDraft", {"usage_confirmed": "true"}),
+    ("ScenePublish", {"expected_revision": "0"}), ("SceneLive", {"publication_ref": None}), ("SceneRestore", {"draft_ref": "d1"}))
+
 API_V1_CASES = (
+    *((f"scene.{target}", target, value, True) for target, value in _SCENES.items()),
+    *((f"scene.{target}_missing_{name}", target, {key: kept for key, kept in value.items() if key != name}, False)
+      for target, value in _SCENES.items() for name in value),
+    *((f"scene.{target}_extra", target, {**value, "extra": ""}, False) for target, value in _SCENES.items()),
+    *((f"scene.valid_{index}", target, {**_SCENES[target], **change}, True) for index, (target, change) in enumerate(_SCENE_VALID)),
+    *((f"scene.invalid_{index}", target, {**_SCENES[target], **change}, False) for index, (target, change) in enumerate(_SCENE_INVALID)),
     ("providers.unknown", "ProviderStatus", _providers(), True),
     ("providers.full", "ProviderStatus", _providers(_LOSS, _LOSS), True),
     ("providers.order", "ProviderStatus", _providers(_SE, _TWITCH), False),

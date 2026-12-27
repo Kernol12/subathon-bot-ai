@@ -1,8 +1,9 @@
-# HTTP API — v1, revision 27
+# HTTP API — v1, revision 28
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
 details read and the overlay progress label there. Revision 27 (#1834) adds the setup milestones there.
+Revision 28 (#1849) adds the overlay scenes, their links and the scene commands in §§4–6 and 8.
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -95,6 +96,8 @@ Every application-generated api.v1 response uses the reference §1 headers:
 Set-Cookie, credential-bearing Location, access-control allow header, ETag or
 Last-Modified unless a later revision states one for a named route.
 `X-Subathon-Correlation-Id` follows reference §1 on every api.v1 route.
+For GET `/api/v1/overlay/scene-part` only, a 200 response carries uncompressed original bytes
+with `Content-Type: application/octet-stream` and refusals remain JSON.
 
 Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per status:
 
@@ -168,8 +171,9 @@ permission rows cover the raw permission results only.
   link credentials are separate from accounts. Decision 982.1 settles C1 for
   overlays. Viewer links remain open under #984.
 - Overlay link exception (#1649, owner decision HG = A): the 200 body of POST
-  `/api/v1/overlay-links/issue` carries the new overlay link once
-  ([http-api-overlay-links-v1](http-api-overlay-links-v1.md)). No request, other
+  `/api/v1/overlay-links/issue` or POST `/api/v1/scene-links/issue` carries the new overlay link once
+  ([http-api-overlay-links-v1](http-api-overlay-links-v1.md),
+  [http-api-overlay-scenes-v1](http-api-overlay-scenes-v1.md)). No request, other
   response, URL of this API, log or audit row carries it.
 
 ## 5. Command conventions
@@ -203,6 +207,10 @@ host. This schema implies no idempotency, durability or authority.
   including stored-operation retries (wire §4, WP25; specification §10). A command
   never accepts a client preview, another resource's revision or a negotiation
   response as current server state.
+- Of the scene commands, only POST `/api/v1/scenes/part` omits `operation_id`. The upload, item
+  and part in `X-Subathon-Part` identify the write and every retry, including after 503 or loss.
+  The same bytes return the same acknowledgement while the upload is active. Changed bytes or a
+  gap give 409/conflict.
 
 ## 6. Capability registry and supported combinations
 
@@ -228,13 +236,17 @@ after that family's implementation is accepted and while it is enabled.
 | `api.setup-rules.v1` | Setup rules, [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.milestone-details.v1` | Milestone details read, [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) §2.1 | Registered, advertised only with the verified edge when enabled |
 | `api.setup-milestones.v1` | Setup milestones, [http-api-setup-milestones-v1](http-api-setup-milestones-v1.md) | Registered, advertised only with the verified edge when enabled |
+| `api.scenes.v1` | Scene commands, [http-api-scenes-v1](http-api-scenes-v1.md) | Registered, advertised only with the verified edge when enabled and scenes with PNG work |
+| `api.scene-links.v1` | Scene links, [http-api-overlay-scenes-v1](http-api-overlay-scenes-v1.md) §2.1 | Registered, advertised only with the verified edge when enabled and the page `/overlay/scene` is built into the same release |
 
 Supported combinations:
 
 - A server serves the browser pages that were built into its own release and no
   other. In the MVP these are the two overlay pages `/overlay/timer` and
   `/overlay/progress` (GET, `text/html; charset=utf-8`, `Cache-Control: no-store`,
-  `X-Content-Type-Options: nosniff`). A page not built into the release answers
+  `X-Content-Type-Options: nosniff`). When built, the scene page `/overlay/scene`
+  ([overlay scenes](http-api-overlay-scenes-v1.md)) is one more page of its release, served in
+  the same way. A page not built into the release answers
   503/unavailable. Browser management and viewer pages follow with #461 and #984.
 - Browser management negotiates before its first other api.v1 request.
 - A desktop client negotiates before its first other api.v1 request. On 409 or 422
@@ -307,14 +319,15 @@ and imports §§1–6 unchanged.
 | Setup milestones | §8, §16 | [#1834](https://github.com/Kernol12/subathon-bot-ai/issues/1834), [http-api-setup-milestones-v1](http-api-setup-milestones-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305); changes after the Start stay with [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) | after-mvp |
 | Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | after-mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | after-mvp |
-| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer, progress and the progress label (#1793). Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
-| Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
+| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer, progress and the progress label (#1793). Published scenes, their files and links: [overlay scenes](http-api-overlay-scenes-v1.md) ([#1849](https://github.com/Kernol12/subathon-bot-ai/issues/1849), [#1517](https://github.com/Kernol12/subathon-bot-ai/issues/1517), [#1521](https://github.com/Kernol12/subathon-bot-ai/issues/1521)); the implementation remains open | mvp |
+| Publishing, restoring and listing the live revisions of one scene | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below, [scene commands](http-api-scenes-v1.md) | after-mvp |
+| Scene drafts and revisions, file and font uploads, theme import and export | §11 | [#1185](https://github.com/Kernol12/subathon-bot-ai/issues/1185) | Scene schemas below, [scene-assets-packages](scene-assets-packages-v1.md), [scene commands](http-api-scenes-v1.md) in part. Further editing, uploads and themes remain open | after-mvp |
 | Viewer pages, links, statistics, exports | §13 | [#984](https://github.com/Kernol12/subathon-bot-ai/issues/984) | None merged | after-mvp |
 | Chat commands and delivery review | §10 | [#985](https://github.com/Kernol12/subathon-bot-ai/issues/985) | None merged | after-mvp |
 | User interface preferences | §12 | [#986](https://github.com/Kernol12/subathon-bot-ai/issues/986) | None merged | after-mvp |
 
-The scene families (#982, #983) will reference these CONTRACT-008 schema
-resources by their `$id`. Revision 1 has no `$ref` to them:
+The scene families (#982, #983, #1185) use these CONTRACT-008 schema resources by
+their `$id`. The package has no `$ref` to them and names them in its descriptions:
 
 - `https://schemas.subathon.invalid/scene/v1/document.schema.json`
 - `https://schemas.subathon.invalid/scene/v1/revision.schema.json`
