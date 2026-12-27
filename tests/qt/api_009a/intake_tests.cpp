@@ -232,14 +232,47 @@ core::ContributionState waits(Credit &c, const Blockers &reasons, int receipt = 
     return *state;
 }
 // Tips that a file with a Cheer rule only does not reward. `passes` of them could run.
-bool unrewarded(Providers &p, int tips, int passes) {
+// Every tip has one entry with the live proof, linked to its contribution, and no hold is stored
+// except for the repeated payment of receipt `repeated`.
+bool unrewarded(Providers &p, int tips, int passes, int repeated = 0) {
     p.drive();
-    return p.c.r.count("subathon_receipts") == tips &&
+    const auto entries = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+    if (entries.size() != tips)
+        return false;
+    for (const auto &row : entries) {
+        const auto captured = ci::owner::decode_capture(row[0].toByteArray());
+        if (!captured || !captured->item.position.isEmpty() ||
+            captured->item.disjointness_proof != "streamelements.astro:channel.tips.v1")
+            return false;
+    }
+    const auto holds = p.c.r.inspect("SELECT reason,receipt_id FROM subathon_intake_holds");
+    if (holds !=
+            (repeated ? SqlRows{{0, encode_receipt_uint64(std::uint64_t(repeated))}} : SqlRows{}) ||
+        (repeated && phase(p.c, repeated) != 3))
+        return false;
+    return p.c.r.count("subathon_intake_entries e JOIN subathon_rule_intake r "
+                       "USING(receipt_id,contribution_id) WHERE e.phase=3") == tips &&
+           p.c.r.count("subathon_receipts") == tips &&
            p.c.r.count("subathon_contributions") == tips &&
            p.c.r.count("subathon_rule_intake") == tips &&
            p.c.r.count("subathon_rule_intake WHERE phase=4") == passes &&
            p.c.r.count("subathon_app_operations") == passes &&
            !p.c.r.count("subathon_app_effects") && p.c.follows(80000);
+}
+// The rule host holds only this tip, whose stored data contradict each other, and offers nothing.
+void contradicted(Providers &p, int receipt) {
+    const auto result = p.drive();
+    require(result.state == IntakeState::held && result.review && result.review->held &&
+                result.review->held->size() == 1,
+            "one held item");
+    const auto &item = result.review->held->front();
+    require(!item.chain && item.receipt == core::ReceiptId{std::uint64_t(receipt)} &&
+                item.reason == rs::HoldReason::no_root_capture && item.offers.empty(),
+            "held without an offer");
+    for (const auto *table : {"app_operations", "rule_chain_units"})
+        require(!p.c.r.count(QString("subathon_") + table + " WHERE receipt_id=" + blob(receipt)),
+                "no award of the damaged tip");
+    require(components(p.c, receipt).empty() && p.opens == 1, "no effect, and connected once");
 }
 
 // The real owners on the enrollment of `p`, for one stored step beside the program.
@@ -630,7 +663,7 @@ class IntakeTests final : public QObject {
             QVERIFY(
                 p.activate() && p.ack() && p.final(tip(), 1, Verdict::admitted) &&
                 p.final(tip("two"), 2, Verdict::held, ci::HoldReason::repeated_payment_reference));
-            QVERIFY(unrewarded(p, 2, 1));
+            QVERIFY(unrewarded(p, 2, 1, 2));
             p.c.work([](auto &s) {
                 auto a = read_receipt(s, {1}), b = read_receipt(s, {2});
                 require(
@@ -1264,6 +1297,66 @@ class IntakeTests final : public QObject {
             earned(p.c);
             QVERIFY(p.c.r.count("subathon_rule_chain_attempts") == 1 &&
                     !p.c.r.count("subathon_rule_chain_closures"));
+        });
+    }
+    // T18 and T19: stored data that contradict each other never credit a tip.
+    void T18_lost_hold() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::admitted));
+            p.astroSink(ws::Text{p.connection, tip("two")});
+            p.detach();
+            const auto id = [](int receipt) {
+                return encode_receipt_uint64(std::uint64_t(receipt));
+            };
+            QCOMPARE(phase(p.c, 2), 0);
+            QCOMPARE(p.c.r.inspect("SELECT payment_opaque_id,receipt_id FROM "
+                                   "subathon_intake_payment_keys"),
+                     (SqlRows{{QByteArray("shared"), id(1)}}));
+            QCOMPARE(p.c.r.inspect("SELECT reason,receipt_id FROM subathon_intake_holds"),
+                     (SqlRows{{0, id(2)}}));
+            p.relaunch({"DELETE FROM subathon_intake_holds WHERE receipt_id=" + blob(2)});
+            QCOMPARE(p.c.r.count("subathon_intake_holds"), 0);
+            QVERIFY(p.activate() && p.ack());
+            earned(p.c);
+            contradicted(p, 2);
+            QVERIFY(p.final(paid("three"), 1, Verdict::admitted));
+            QCOMPARE(phase(p.c, 3), 4);
+            QVERIFY(p.c.follows(82000, 5000000));
+            awards(p.c, 2, 4);
+            QCOMPARE(components(p.c, 1), (SqlRows{{0, 2000}, {1, 0}, {2, 2500000}, {5, 3000}}));
+            QCOMPARE(components(p.c, 3), (SqlRows{{0, 0}, {1, 0}, {2, 2500000}, {5, 5000}}));
+            reached(p.c, tipTargets, {{1, 2500000, 2}, {3, 5000000, 1}});
+            contradicted(p, 2);
+        });
+    }
+    void T19_changed_review() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            p.c.manual(true);
+            stopAfter(p, 0);
+            QCOMPARE(phase(p.c), 0);
+            const auto custody = p.c.r.inspect("SELECT capture_ref FROM subathon_rule_intake");
+            p.c.work([&](auto &s) {
+                const auto context = SqliteRetainedContextStore(s).find(
+                    {RetainedKind::arrival_context,
+                     custody.front()[0].toByteArray().toStdString()});
+                require(context && context->document.startsWith(QByteArray("RI1\1", 4)),
+                        "paused at the receipt");
+            });
+            const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+            auto kept = ci::owner::decode_capture(entry.front()[0].toByteArray()).value();
+            auto &review = kept.support.conditions.review;
+            QCOMPARE(review, core::ContributionReview::pending);
+            review = core::ContributionReview::not_required;
+            p.relaunch({"UPDATE subathon_intake_entries SET provenance=X'" +
+                        QString::fromLatin1(ci::owner::encode_capture(kept).toHex()) + "'"});
+            QVERIFY(p.activate());
+            p.c.manual(false);
+            p.drive();
+            unpaid(p.c, 0);
+            contradicted(p, 1);
         });
     }
     // Today's review list is only for Twitch. The held tip beside it changes nothing there.

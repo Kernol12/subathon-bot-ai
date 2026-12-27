@@ -145,11 +145,16 @@ struct Providers final : twitch::HttpPort {
             qFatal("Intake did not drain");
         intake.reset();
     }
-    // The next server process on the same store. It connects again after its start.
-    void relaunch() {
+    // The next server process on the same store. It connects again after its start. `damage`
+    // changes the closed store.
+    void relaunch(const QStringList &damage = {}) {
         if (intake)
             detach();
-        c.reopen();
+        c.rules.reset();
+        c.r.stop();
+        if (!damage.empty())
+            account_sessions_fixture::corrupt(c.r.db, damage);
+        c.launch();
         opens = 0;
         attach();
     }
