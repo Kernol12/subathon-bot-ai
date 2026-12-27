@@ -28,6 +28,8 @@ class QDateTime;
 //
 // All come from the records at the end of the call, in the order of their numbers. A fact is
 // unknown if the lock or the list fails. They do not say that a file is still there or readable.
+// Every call reads the UTC once, directly after it has the lock and before the capture. Decision,
+// names, records and facts all use it.
 //
 // main.cpp calls it before Qt sees the arguments. It runs as the user of the service, never as
 // root, in one thread. DB alone names the store. Its folder and every folder above must belong to

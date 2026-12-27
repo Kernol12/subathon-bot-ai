@@ -30,7 +30,7 @@ class BackupSchedule final : public QObject {
     QStringList paths_;
     QByteArray out_, err_;
     const char *ended_ = nullptr; // The line for a child that this class killed.
-    bool first_ = true, stopping_ = false, draining_ = false;
+    bool first_ = true, draining_ = false;
     std::function<void()> drained_; // Waits for the end of the child.
     QProcess process_{this};        // The last member, because its end still uses the others.
 };

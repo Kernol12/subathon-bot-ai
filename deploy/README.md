@@ -196,6 +196,34 @@ these records.
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.
 
+### Daily automatic backup
+
+The running server makes a backup by itself every 24 hours and keeps the newest 14 complete ones.
+Both numbers are fixed for now. It needs the [public backup key](#public-backup-key-on-the-server).
+If you set that key later, the first backup follows within an hour, without a restart.
+
+Five minutes after the start and then every hour the server runs its own `make-backup` with a new
+ID and `--kind automatic --keep 14 --every 24`. `--every HOURS`, from 1 to 8760, saves only when the
+newest automatic backup is that old (five minutes less are enough). The records hold this time. So a
+restart does not move it, and several missed days give one backup. The log of the server shows the
+result of the first run, of every backup and of every failure, with three facts in UTC:
+
+```text
+backup.last_complete=20270101T120000Z
+backup.last_failure=none
+backup.next_due=20270102T120000Z
+```
+
+- **`last_failure`** names the newest backup that is `failed`, `incomplete` or `pending`, which means
+  stopped before its result. It stays after a later success. An error before a backup begins, such as
+  a missing public key, has only its own line. `unknown` means that the records could not be read.
+- **After a failure** the server tries again an hour later. An incomplete backup counts as made.
+- **The server ends a backup** that takes an hour, and a running one when it stops itself.
+- **These lines do not say that a file is still there or can be read.** Check a copy as below.
+- **After a new installation under the same paths** the first automatic backup can come up to 24
+  hours later. Make one by hand.
+- **Keep room** for 14 backups and twice the size of the database.
+
 ### Check a backup with the recovery key
 
 Do this on your own computer, never on the server. It needs Linux on x86-64, the program and its
