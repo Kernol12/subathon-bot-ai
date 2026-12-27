@@ -16,6 +16,7 @@
 #include "public_reply.hpp"
 #include "rule_draft.hpp"
 #include "session_host.hpp"
+#include "setup_milestones.hpp"
 #include "setup_rules.hpp"
 #include "setup_status.hpp"
 #include "setup_time.hpp"
@@ -74,8 +75,9 @@ constexpr std::string_view twitch_complete_target = "/api/v1/providers/twitch/li
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
                         setup_time_index = 7, setup_rules_index = 8, details_index = 9,
-                        start_index = 10, pause_index = 11, trial_index = 12,
-                        twitch_enter_index = 13, twitch_complete_index = 15, token_enter_index = 16;
+                        setup_milestones_index = 10, start_index = 11, pause_index = 12,
+                        trial_index = 13, twitch_enter_index = 14, twitch_complete_index = 16,
+                        token_enter_index = 17;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -180,6 +182,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     std::optional<overlay_links::Dispatcher> link_routes;
     std::optional<setup_time::Dispatcher> time_route;
     std::optional<setup_rules::Dispatcher> rules_route;
+    std::optional<setup_milestones::Dispatcher> milestones_route;
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
@@ -465,6 +468,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return time_route->execute(std::move(handle), view);
     if (rules_route && rules_route->handles(view))
         return rules_route->execute(std::move(handle), view);
+    if (milestones_route && milestones_route->handles(view))
+        return milestones_route->execute(std::move(handle), view);
     if (input && review_index && input->command.route >= review_index) {
         review::Request request;
         if (review::decode(review::Route(input->command.route - review_index), input->body,
@@ -779,13 +784,21 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
     std::vector<std::string_view> enabled;
     if (d.edge)
-        enabled = {progress_capability,     tl::capability,
-                   owner_setup_capability,  login_capability,
-                   setup_capability,        trial_capability,
-                   provider_capability,     overlay_links::capability,
-                   twitch_capability,       streamelements_setup::capability,
-                   review::capability,      setup_time::capability,
-                   setup_rules::capability, details_capability};
+        enabled = {progress_capability,
+                   tl::capability,
+                   owner_setup_capability,
+                   login_capability,
+                   setup_capability,
+                   trial_capability,
+                   provider_capability,
+                   overlay_links::capability,
+                   twitch_capability,
+                   streamelements_setup::capability,
+                   review::capability,
+                   setup_time::capability,
+                   setup_rules::capability,
+                   details_capability,
+                   setup_milestones::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -816,7 +829,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(streamelements_setup::state_target), false},
                                      {std::string(setup_time::state_target), false},
                                      {std::string(setup_rules::target), false},
-                                     {std::string(details_target), false}};
+                                     {std::string(details_target), false},
+                                     {std::string(setup_milestones::target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
@@ -844,13 +858,17 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             {std::string(setup_rules::draft_target), false, rule_draft::check_body});
         composition.posts.push_back(
             {std::string(setup_rules::save_target), false, rule_draft::check_save_body});
+        const setup_milestones::Routes milestones_routes{setup_milestones_index,
+                                                         rules_routes.save + 1};
+        composition.posts.push_back(
+            {std::string(setup_milestones::save_target), false, setup_milestones::check_body});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
-        access.publish = [&i, logout_index, link_routes, time_routes,
-                          rules_routes](session_ingress::Binding &b, const sp::Facts &f) {
+        access.publish = [&i, logout_index, link_routes, time_routes, rules_routes,
+                          milestones_routes](session_ingress::Binding &b, const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
             const auto pin =
                 sh::publish(*i.policy, &b, f, ids, {{ids.foundation}, {ids.abi}, {ids.grammar}},
@@ -860,7 +878,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = rules_routes.save + 1;
+                i.timer->review_index = milestones_routes.save + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -897,6 +915,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                              setup_rules::Ports{i.installation, configuration,
                                                                 publish, utc_clock(i.grant_clock),
                                                                 current, owner, trial_body});
+                i.timer->milestones_route.emplace(
+                    milestones_routes, setup_time::Ports{i.installation, configuration, publish,
+                                                         utc_clock(i.grant_clock), current, owner});
             }
             return pin;
         };

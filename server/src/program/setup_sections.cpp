@@ -76,13 +76,15 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
                          {id}})
                 .size() != 1)
         return {};
-    // In the primary key every other name sorts before, between or after the two known ones.
+    // In the primary key every other name sorts before, between or after the three known ones.
     const auto unknown = session.execute(
         {"SELECT EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE installation_ref=? AND "
-         "section<'rules') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
-         "installation_ref=? AND section>'rules' AND section<'timer') OR EXISTS(SELECT 1 FROM "
-         "main.subathon_setup_sections WHERE installation_ref=? AND section>'timer')",
-         {id, id, id}});
+         "section<'milestones') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
+         "installation_ref=? AND section>'milestones' AND section<'rules') OR EXISTS(SELECT 1 FROM "
+         "main.subathon_setup_sections WHERE installation_ref=? AND section>'rules' AND "
+         "section<'timer') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
+         "installation_ref=? AND section>'timer')",
+         {id, id, id, id}});
     if (unknown.front().front().toLongLong() != 0)
         return {};
     auto timer = newest(session, id, "timer");
@@ -91,7 +93,10 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
     auto rules = newest(session, id, "rules");
     if (!rules)
         return {};
-    return SavedSections{std::move(*timer), std::move(*rules)};
+    auto milestones = newest(session, id, "milestones");
+    if (!milestones)
+        return {};
+    return SavedSections{std::move(*timer), std::move(*rules), std::move(*milestones)};
 }
 
 std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &session,
@@ -102,12 +107,12 @@ std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &sessio
         return {};
     // The sections in force, applied again, give the same bytes. Without any the settings
     // themselves come back.
-    const auto applied =
-        apply_saved_sections(current, saved->timer.document, saved->rules.document);
+    const auto applied = apply_saved_sections(current, saved->timer.document, saved->rules.document,
+                                              saved->milestones.document);
     const auto *same = std::get_if<ServerFileConfiguration>(&applied);
     if (!same || same->file_document != current.file_document)
         return {};
-    return SavedRevisions{saved->timer.revision, saved->rules.revision};
+    return SavedRevisions{saved->timer.revision, saved->rules.revision, saved->milestones.revision};
 }
 
 TimerSave save_timer(const SqliteWorkSession &session, const std::string &installation,
@@ -146,15 +151,17 @@ std::optional<RulesSave> refused_base(const SqliteWorkSession &session,
     return {};
 }
 
-RulesSave save_rules(const SqliteWorkSession &session, const std::string &installation,
-                     const ServerFileConfiguration &current, const RulesChange &change,
-                     const RulesCheck &check,
-                     std::unique_ptr<const ServerFileConfiguration> &next) {
+// Both saves of a change. `counter` is the revision of `section`.
+static RulesSave save_section(const char *section, std::int64_t SavedRevisions::*counter,
+                              const SqliteWorkSession &session, const std::string &installation,
+                              const ServerFileConfiguration &current, const RulesChange &change,
+                              const RulesCheck &check,
+                              std::unique_ptr<const ServerFileConfiguration> &next) {
     const auto revisions = revisions_in_force(session, installation, current);
     if (!revisions)
         return RulesSave::unavailable;
     if (const auto refused = refused_base(session, current, change.configuration_ref,
-                                          change.expected_revision, revisions->rules))
+                                          change.expected_revision, (*revisions).*counter))
         return *refused;
     if (!change.utc_ms || *change.utc_ms < 0)
         return RulesSave::unavailable;
@@ -162,10 +169,25 @@ RulesSave save_rules(const SqliteWorkSession &session, const std::string &instal
     RulesCandidate candidate;
     if (const auto checked = check(candidate); checked != RulesSave::staged)
         return checked;
-    append(session, installation, "rules", revisions->rules + 1, candidate.document,
+    append(session, installation, section, (*revisions).*counter + 1, candidate.document,
            change.account_ref, *change.utc_ms);
     next = std::move(candidate.settings);
     return RulesSave::staged;
+}
+
+RulesSave save_rules(const SqliteWorkSession &session, const std::string &installation,
+                     const ServerFileConfiguration &current, const RulesChange &change,
+                     const RulesCheck &check,
+                     std::unique_ptr<const ServerFileConfiguration> &next) {
+    return save_section("rules", &SavedRevisions::rules, session, installation, current, change,
+                        check, next);
+}
+RulesSave save_milestones(const SqliteWorkSession &session, const std::string &installation,
+                          const ServerFileConfiguration &current, const RulesChange &change,
+                          const RulesCheck &check,
+                          std::unique_ptr<const ServerFileConfiguration> &next) {
+    return save_section("milestones", &SavedRevisions::milestones, session, installation, current,
+                        change, check, next);
 }
 
 } // namespace subathon::server::program

@@ -2979,14 +2979,14 @@ jobs:
           count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
           run_deployment_ctest --no-tests=error --output-on-failure
-          # API-009a final assembly (#1306), F01–F14.
+          # API-009a final assembly (#1306), F01–F15.
           run_assembly_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-final-host$' "$@"
           }
           count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 14 || { echo "Expected exactly 14 API-009a final Host tests, found $count"; exit 1; }
+          test "$count" = 15 || { echo "Expected exactly 15 API-009a final Host tests, found $count"; exit 1; }
           run_assembly_ctest --no-tests=error --output-on-failure
           # Milestone progress (#1331).
           run_milestone_ctest() {
@@ -3044,7 +3044,7 @@ jobs:
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 20 || { echo "Expected 20 time settings tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
-      - name: Run owner setup rules (#1729, #1761)
+      - name: Run owner setup rules and milestones (#1729, #1761, #1834)
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_setup_rules() {
@@ -3053,7 +3053,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1729-host$' "$@"
           }
           count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 68 || { echo "Expected 68 setup rules tests, found $count"; exit 1; }
+          test "$count" = 84 || { echo "Expected 84 setup rules and milestones tests, found $count"; exit 1; }
           run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         if: github.event_name != 'pull_request'
