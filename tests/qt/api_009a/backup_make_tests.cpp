@@ -1763,6 +1763,8 @@ class BackupMakeTests final : public QObject {
             s.ends(Result::incomplete, {{{}, {}, {{jan(2), Reason::incomplete}}, jan(3)}});
             s.helper("1", facts("unknown", "unknown", "unknown"));
             s.ends(Result::failed);
+            s.helper("1", facts(jan(1), jan(3) + " pending", jan(4)));
+            s.ends(Result::failed, {{{}, jan(1), {{jan(3), Reason::pending}}, jan(4)}});
         });
     }
     void B04_a_success_after_a_recorded_failure() {

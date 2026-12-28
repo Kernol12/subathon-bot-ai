@@ -158,6 +158,18 @@ std::string unseen(const char *key) {
         R"("next_due":"unknown","public_key":")"s +
         key + R"(","running":true,"last_check":"unknown"})");
 }
+// The package example with other records or another result.
+std::string known(const std::string &records, const std::string &result) {
+    return ok_reply(R"({"observed_at":"20270103T120000Z",)" + records +
+                    R"(,"next_due":"20270102T120000Z","public_key":"present","running":false,)"
+                    R"("last_check":{"utc":"20270103T120000Z","result":")" +
+                    result + R"("}})");
+}
+std::string failed_as(const std::string &reason) {
+    return R"("last_complete":"20270101T120000Z","last_failure":{"utc":"20270102T120000Z",)"
+           R"("reason":")" +
+           reason + R"("})";
+}
 } // namespace
 
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
@@ -658,9 +670,26 @@ class SetupTimeTests final : public QObject {
                          Status::Check{jan(3), Status::Result::ok}};
         REPLY(r.status(),
               ok_reply(readFile(SETUP_EXAMPLES "/backup-status.json").trimmed().toStdString()));
+        using Result = Status::Result;
+        using Reason = Status::Failure::Reason;
+        for (const auto &[result, word] :
+             {std::pair{Result::incomplete, "incomplete"}, std::pair{Result::failed, "failed"},
+              std::pair{Result::start_failed, "start_failed"},
+              std::pair{Result::crashed, "crashed"}, std::pair{Result::timed_out, "timed_out"}}) {
+            r.state->last_check->result = result;
+            REPLY(r.status(), known(failed_as("failed"), word));
+        }
+        for (const auto &[reason, word] :
+             {std::pair{Reason::incomplete, "incomplete"}, std::pair{Reason::pending, "pending"}}) {
+            r.state->facts->last_failure->reason = reason;
+            REPLY(r.status(), known(failed_as(word), "timed_out"));
+        }
+        r.state->facts->last_complete = std::nullopt;
+        r.state->facts->last_failure = std::nullopt;
+        REPLY(r.status(), known(R"("last_complete":"none","last_failure":"none")", "timed_out"));
         r.state = {}; // no schedule
         REPLY(r.status(), unavailable);
-        QVERIFY(r.keys == 5 && r.states == 5 && r.threads);
+        QVERIFY(r.keys == 13 && r.states == 13 && r.threads);
     }
     void W03() {
         BackupRig r;
