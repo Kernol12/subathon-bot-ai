@@ -151,6 +151,7 @@ bool creditable_tip(const SqliteWorkSession &s, const core::ReceiptRecord &recor
 
 // #1847: whether the transaction of a held tip is a repeated one. Else the tip owns the
 // registration. A repeated one has its own hold and an earlier owner, a receipt or an overflow.
+// That owner has the same origin and transaction, but its receipt can come from any intake path.
 bool repeated_payment(const SqliteWorkSession &s, const core::ReceiptRecord &record,
                       const QByteArray &installation, const SqlRow &entry) {
     const auto owner = registration(s, record);
@@ -164,36 +165,47 @@ bool repeated_payment(const SqliteWorkSession &s, const core::ReceiptRecord &rec
         return false;
     if (holds != SqlRows{{0, installation, entry[3], entry[4], entry[5], entry[2]}})
         invalid();
+    const auto &origin = record.identity.origin;
+    const auto &payment = *record.original_facts.payment_reference;
     if (!by[0].isNull()) {
-        if (decode_receipt_uint64(by[0].toByteArray()) >= record.id.value)
+        const core::ReceiptId id{decode_receipt_uint64(by[0].toByteArray())};
+        if (id.value >= record.id.value)
+            invalid();
+        const auto earlier = read_receipt(s, id);
+        if (!earlier || earlier->identity.origin != origin ||
+            earlier->original_facts.payment_reference != payment)
             invalid();
         return true;
     }
-    const auto &payment = *record.original_facts.payment_reference;
     if (s.execute({"SELECT 1 FROM main.subathon_intake_holds WHERE installation=? AND provider=? "
                    "AND account=? AND stream=? AND intake_ref=? AND reason=1 AND "
-                   "payment_namespace=? AND payment_opaque_id=? LIMIT 2",
+                   "payment_namespace=? AND payment_opaque_id=? AND origin_provider=? AND "
+                   "origin_account=? LIMIT 2",
                    {by[1], by[2], by[3], by[4], by[5], blob(payment.identifier_namespace),
-                    blob(payment.opaque_id)}})
+                    blob(payment.opaque_id), blob(origin.provider), blob(origin.source_account)}})
             .size() != 1)
         invalid();
     return true;
 }
 
-// #1847: compares the current state and plan 1 of a held tip with what its receipt captured, and
-// names every reason that holds it. Review is open only for a pause or a repeated transaction.
+// #1847: compares the current state, the support observation and plan 1 of a held tip with what its
+// receipt captured, and names every reason that holds it. Review is open only for a pause or a
+// repeated transaction.
 std::vector<Arrivals::TipReason> held_reasons(const Tip &tip, bool paused, bool repeated,
                                               const ApplicationBundleInputs &inputs) {
     using enum core::ContributionBlocker;
     using Reason = Arrivals::TipReason;
     using Review = core::ContributionReview;
     const auto &captured = inputs.selected_plan.captured;
+    const auto &observed = inputs.current_contribution->support_anchor.observation;
     auto expected = tip.state;
     if (expected.conditions.review != (paused ? Review::pending : Review::not_required))
         invalid();
     if (repeated)
         expected.conditions.review = Review::pending;
     if (inputs.current_contribution->contribution.state != expected ||
+        observed.evidence != expected.payment_evidence ||
+        observed.support_conditions != expected.conditions ||
         captured.contribution_state != expected || captured.valuation != tip.valuation)
         invalid();
     std::vector<Reason> reasons;
@@ -361,7 +373,9 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     const auto cut = read_cut(s, *record);
     const auto &arrival = record->original_arrival;
     const auto entry = s.execute(
-        {"SELECT e.input,e.provenance,e.intake_ref,e.provider,e.account,e.stream,e.disposition "
+        {"SELECT e.input,e.provenance,e.intake_ref,e.provider,e.account,e.stream,e.disposition,"
+         "e.activity_namespace IS NULL AND e.activity_id IS NULL AND e.verification_ref IS NULL "
+         "AND e.operation_ref IS NULL AND e.page_ordinal IS NULL AND e.item_ordinal IS NULL "
          "FROM main.subathon_rule_intake r "
          "JOIN main.subathon_intake_entries e "
          "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
@@ -421,8 +435,10 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     if (!is_tip)
         return {normalize(*record, cut, twitch_input(*record, entry.front()[0].toByteArray())),
                 std::move(capture), *cut.author, std::move(*selected.inputs)};
-    // A tip is its own original without an activity, as the evidence unit wrote it.
-    if (current.activity_identity ||
+    // A tip is its own original, as its first attempt created it, live and without an activity.
+    if (record->attempts.front() != core::ReceiptAttempt{arrival, record->original_facts,
+                                                         core::ReceiptDisposition::created} ||
+        !entry.front()[7].toBool() || current.activity_identity ||
         s.execute({"SELECT 1 FROM main.subathon_contribution_observations WHERE receipt_id=? AND "
                    "contribution_id=? AND kind=0 AND activity_provider IS NULL",
                    {encode_receipt_uint64(id.value), encode_contribution_id(cid)}})
