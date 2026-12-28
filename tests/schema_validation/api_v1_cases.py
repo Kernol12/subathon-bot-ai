@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 30,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 31,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -10,7 +10,7 @@ http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
-http-api-contribution-review-v1 revision 1 to 2 (#1847),
+http-api-contribution-review-v1 revision 1 to 3 (#1847),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 (#1874)).
 
@@ -165,6 +165,12 @@ _AWARD = {**_TOTALS, "track_ref": "676f616c73", "crossings": [_CROSSING]}
 _REVIEW_READY = {**_CHOICE, "status": "ready", "blockers": [], "award": _AWARD, "expected_revision": "0" * 64}
 _HELD = {**_REVIEW_READY, "status": "held", "blockers": ["settlement"], "award": None, "expected_revision": None}
 _DECIDE = {**_CHOICE, "operation_id": "01", "expected_revision": "0" * 64, "reason": "checked"}
+_PAUSED_CHOICE, _LABEL_CHOICE = "paused", "accept_labelled_completion"
+_SETTLES = [("pause", [_PAUSED_CHOICE], True), ("completion", [_LABEL_CHOICE], True),
+            ("both", [_PAUSED_CHOICE, _LABEL_CHOICE], True), ("unknown", ["pause"], False),
+            ("twice", [_PAUSED_CHOICE] * 2, False), ("reversed", [_LABEL_CHOICE, _PAUSED_CHOICE], False),
+            ("empty", [], False), ("scalar", _PAUSED_CHOICE, False),
+            ("third", [_PAUSED_CHOICE, _LABEL_CHOICE, _PAUSED_CHOICE], False)]
 _APPLIED = {**_CHOICE, "operation_id": "01", "status": "applied", "actual": _TOTALS}
 _REJECTED = {**_APPLIED, "intent": "reject", "status": "rejected", "actual": None}
 _NOT_DECIDED = {**_CHOICE, "status": "held", "blockers": ["settlement"]}
@@ -484,6 +490,12 @@ API_V1_CASES = (
     ("review.preview_request", "ReviewPreviewRequest", _CHOICE, True),
     ("review.preview_request_missing", "ReviewPreviewRequest", _PAIR, False),
     ("review.preview_request_extra", "ReviewPreviewRequest", {**_CHOICE, "operation_id": "01"}, False),
+    *((f"review.{name}_{case}", component, {**request, "settle": settle}, valid)
+      for name, component, request in (("preview_settle", "ReviewPreviewRequest", _CHOICE),
+                                       ("decision_settle", "ReviewDecisionRequest", _DECIDE))
+      for case, settle, valid in _SETTLES),
+    ("review.preview_settle_reject", "ReviewPreviewRequest", {**_CHOICE, "intent": "reject", "settle": ["paused"]}, False),
+    ("review.decision_settle_reject", "ReviewDecisionRequest", {**_DECIDE, "intent": "reject", "settle": ["paused"]}, False),
     ("review.totals", "ReviewTotals", {**_TOTALS, "cap_loss_ms": "-1"}, True),
     ("review.totals_missing", "ReviewTotals", {"main_added_ms": "0"}, False),
     ("review.award_64", "ReviewAward", {**_AWARD, "crossings": [_CROSSING] * 64}, True),
