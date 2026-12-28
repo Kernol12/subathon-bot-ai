@@ -1276,8 +1276,7 @@ std::optional<Rule> withCondition(Rule rule, const Condition &one) {
     return withTriggers(rule, triggers);
 }
 
-// `word` with the first number from 1 that is not `taken`, as the server spells a reference.
-static QString freeReference(const QByteArray &word, const QStringList &taken) {
+QString freeReference(const QByteArray &word, const QStringList &taken) {
     QString ref;
     int number = 0;
     do
@@ -1380,9 +1379,8 @@ static QJsonObject changeOf(const Rules &rules, const Edit &edit) {
     return change;
 }
 
-// `request` for this path, unless it is empty or the server would not read all of it.
-static Request sized(const QJsonObject &request, QByteArrayView path,
-                     const QByteArray &authorization, const QByteArray &host) {
+Request sized(const QJsonObject &request, QByteArrayView path, const QByteArray &authorization,
+              const QByteArray &host) {
     if (!request.contains("kind"))
         return {{}, "guided.trial_invalid"};
     const auto body = QJsonDocument(request).toJson(QJsonDocument::Compact);

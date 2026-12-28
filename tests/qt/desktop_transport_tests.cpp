@@ -470,6 +470,45 @@ class DesktopTransportTests : public QObject {
         QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/milestones HTTP/1.1", peer.serverPort()));
     }
 
+    // #1515 BX: the save after that read, and the next read after its answer.
+    void MilestonesBX_save() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", "api.setup-milestones.v1"}), loginSuccess(),
+                        targetsReply("G"), targetsSaved("true 1 62"),
+                        targetsAt("62 1 6d31 2000000 First;6d32 250500000")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *model = desktop.milestoneSetup();
+        model->enter();
+        QVERIFY(QTest::qWaitFor([&] { return !model->display().isEmpty(); }, 2000));
+        QVERIFY2(model->canEdit(), "no edit is offered");
+        model->edit();
+        model->change("2", "First");
+        model->save();
+        QVERIFY(QTest::qWaitFor(
+            [&] { return model->display()["targets"].toStringList().value(0) == "2"; }, 2000));
+        QVERIFY(model->messageIds() == QStringList{"time.saved"} && model->draft().isEmpty());
+        QCOMPARE(peer.requests.size(), 5);
+        const auto &save = peer.requests.at(3);
+        QVERIFY(protectedEnvelope(save, "POST /api/v1/setup/milestones/save HTTP/1.1",
+                                  peer.serverPort()));
+        QVERIFY(peer.requests.at(4).line == "GET /api/v1/setup/milestones HTTP/1.1");
+        QVERIFY(save.fields.values("accept") == QByteArrayList{"application/json"});
+        QVERIFY(save.fields.values("accept-language") == QByteArrayList{"*"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!save.fields.contains(key));
+        auto body = QJsonDocument::fromJson(save.body).object();
+        QCOMPARE(body.take("operation_id").toString().size(), 32);
+        QCOMPARE(body, (QJsonObject{{"configuration_ref", "61"},
+                                    {"expected_revision", "0"},
+                                    {"kind", "set"},
+                                    {"milestone_ref", "6d31"},
+                                    {"target_micro_points", "2000000"},
+                                    {"name", "First"}}));
+    }
+
     // #1785 (R1784-2, D5 through the real port): the largest body arrives whole, one more byte ends
     // the read without a reply.
     void RulesX2_size_data() {

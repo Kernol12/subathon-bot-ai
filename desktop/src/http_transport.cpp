@@ -222,6 +222,20 @@ class MilestoneHttp final : public MilestoneTransport, public MilestoneSetupTran
     void readTargets(const QByteArray &authorization, Completion completion) override {
         read("/api/v1/setup/milestones", authorization, std::move(completion));
     }
+    // As a change of the rules, whose size is counted in the same way.
+    void saveTargets(const QByteArray &authorization, const QByteArray &body,
+                     Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/setup/milestones/save",
+                         {{"Authorization", authorization}, {"Accept-Language", "*"}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+    QByteArray targetsHost() const override {
+        return origin_.authority(QUrl::FullyEncoded).toLatin1();
+    }
 
     void cancelProgress() override { cancelProtected(pending_); }
     void cancelTargets() override { cancelProtected(pending_); }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1179 examples and fixed data: tests/fixtures/desktop/milestone/README.md.
 #include "../../desktop/src/milestone_progress_json.hpp"
+#include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
+#include "desktop_time_setup_fixture.hpp"
 #include "subathon/desktop/milestone_command_preview_model.hpp"
 
 #include <QFile>
@@ -415,6 +417,141 @@ QByteArray entry(int i, const QByteArray &points, const QByteArray &name) {
         .replace("POINTS", points)
         .replace("NAME", name);
 }
+
+// #1515: the page with a draft, numbers as in this place, and the three other reads that can say
+// that the event has started. Every row of B is a list of steps.
+struct EditRig : test::TargetsRig, test::TimePeer, test::SetupPeer {
+    QLocale before;
+    test::FakeClock clock;
+    TimeSetupModel time{clock, [this] { return clock.now(); }, [] { return QTimeZone::utc(); }};
+    test::FakeClock other;
+    GuidedSetupModel guide{other, [this] { return other.now(); }};
+    const QList<TransportResult> offer = server.replies;
+    QStringList ids; // of every save
+
+    explicit EditRig(const QLocale &numbers)
+        : TargetsRig("api.setup-milestones.v1",
+                     {"api.timer-lifecycle.v1", test::kTime, "api.setup-status.v1"}) {
+        QLocale::setDefault(numbers);
+        time.bind(connection, login, *this);
+        guide.bind(connection, login, *this);
+        model.bind(connection, login, *this, {&timer, nullptr, &time, &guide});
+    }
+    ~EditRig() {
+        model.detach();
+        QLocale::setDefault(before);
+    }
+    // Says what is missing before a draft can begin, or nothing.
+    QString opened(const QString &read) {
+        const auto missing = begin();
+        const bool answered = targetsAnswer(test::targetsAt(read)) && wire.read(test::ready()) &&
+                              timeAnswer(test::timeReply("G")) && get.deliver(test::setupSample());
+        return !missing.isEmpty() ? missing
+               : !answered        ? "no answer"
+               : !model.canEdit() ? "no edit is offered"
+                                  : "";
+    }
+    // What can begin, and the draft with what can be done with it. Then every message and what is
+    // wrong. Then the milestones, the chosen one with a star, or why there are none.
+    QString said() const {
+        const auto draft = model.draft(), shown = model.display();
+        const auto text = [&draft](const char *key) { return draft[key].toString(); };
+        QStringList words{login.canSignIn() ? "signed out"
+                          : model.canAdd()  ? "canAdd"
+                          : model.canEdit() ? "canEdit"
+                                            : ""};
+        if (!draft.isEmpty())
+            words << text("kind") + " [" + text("points") + "][" + text("name") + ']';
+        for (auto state : {"saving", "compared", "canSave"})
+            words << (draft[state].toBool() ? state : "");
+        words << model.messageIds() << text("field") << text("problem")
+              << (model.stateId() == u"time.locked" ? "locked" : "") << "/" << model.statusId();
+        const auto points = shown["targets"].toStringList(), names = shown["names"].toStringList();
+        for (int i = 0; i < points.size(); ++i)
+            words << (i == model.selected() ? "*" : "") + points[i] << names[i];
+        words.removeAll("");
+        return words.join(' ');
+    }
+    // Presses Save twice. True if that sent one save with a new ID, or the last one `again`, and
+    // these members: the configuration, the revision, the kind, the reference, points and a name.
+    bool sends(const QString &members, bool again) {
+        model.save();
+        model.save();
+        if (!targetsSavePending || targetsSaves.size() != ids.size() + 1)
+            return false;
+        const QStringList keys{"configuration_ref", "expected_revision", "kind", "milestone_ref",
+                               "target_micro_points"};
+        const auto words = members.split(' ');
+        QJsonObject expected;
+        for (int i = 0; i < std::min(words.size(), keys.size()); ++i)
+            expected[keys[i]] = words[i];
+        if (words[2] == u"set")
+            expected["name"] = words.size() > 5 ? members.section(' ', 5) : QJsonValue();
+        // Qt drops a raw U+FEFF at the start of a string. No name here has a colon, so a member
+        // that is there twice shows as one too many.
+        const auto last = targetsSaves.last();
+        const auto object =
+            QJsonDocument::fromJson(QByteArray(last).replace("\xEF\xBB\xBF", "\\uFEFF")).object();
+        const auto id = object["operation_id"].toString();
+        expected["operation_id"] = id;
+        const bool good = again ? last == targetsSaves[ids.size() - 1] : !ids.contains(id);
+        ids << id;
+        static const QRegularExpression hex("^[0-9a-f]{32}\\z");
+        return good && object == expected && last.count(':') == expected.size() &&
+               hex.match(id).hasMatch();
+    }
+    // What the owner does or the server answers, and then said(). Nothing else may be sent.
+    QString perform(const QString &step) {
+        using Model = MilestoneSetupModel;
+        static const QHash<QString, void (Model::*)()> presses{
+            {"edit", &Model::edit},      {"add", &Model::add},     {"remove", &Model::remove},
+            {"save", &Model::save},      {"leave", &Model::leave}, {"enter", &Model::enter},
+            {"discard", &Model::discard}};
+        const auto word = step.section(' ', 0, 0), rest = step.section(' ', 1);
+        const auto press = presses.value(word);
+        bool done = press || word == u"change";
+        if (press)
+            (model.*press)();
+        if (rest.contains('|')) {
+            model.change(rest.section('|', 0, 0), rest.section('|', 1));
+        } else if (word == u"sends" || word == u"again") {
+            done = sends(rest, word == u"again");
+        } else if (word == u"answer") {
+            done = targetsSaveAnswer(rest == u"401"   ? test::challenge()
+                                     : rest == u"403" ? test::reply(403, {})
+                                     : rest == u"409" ? test::timeRefused(409, "conflict")
+                                     : rest == u"503" ? test::unavailable()
+                                                      : test::targetsSaved(rest));
+        } else if (word == u"later" || word == u"read") {
+            if (word == u"later") // otherwise the read is out already
+                poll.advance(1s);
+            done = targetsAnswer(test::targetsAt(rest));
+        } else if (word == u"after") {
+            // The press comes 3 s after a read, which expires once the model has looked at the
+            // clock so many times, or directly after the press.
+            ahead += 3000ms;
+            looks = rest.section(' ', 0, 0).toInt();
+            (model.*presses.value(rest.section(' ', 1)))();
+            if (std::exchange(looks, 0) > 0)
+                ahead += 1ms;
+            done = true;
+        } else if (word == u"lost") {
+            server.replies.clear();
+            done = targetsSaveAnswer(TransportFailure{});
+        } else if (word == u"back") {
+            server.replies = offer;
+            reconnect.advance(2000ms);
+            done = true;
+        } else if (word == u"started") {
+            for (auto *wakes : {&wake, &clock, &other})
+                wakes->advance(1s);
+            done = rest == u"timer"  ? wire.read(test::active())
+                   : rest == u"Time" ? timeAnswer(test::timeReply("G locked"))
+                                     : get.deliver(test::setupSample(true));
+        }
+        return done && targetsValid && targetsSaves.size() == ids.size() ? said() : "failed";
+    }
+};
 
 } // namespace
 
@@ -1152,6 +1289,172 @@ class DesktopMilestoneTests : public QObject {
             QCOMPARE(f.model.display(), saved(points, names));
             QCOMPARE(f.model.selected(), 63);
             QCOMPARE(f.model.stateId(), "time.locked");
+        }
+    }
+
+    // #1515 B1 to B15: one draft of one milestone, and its save. After "=>" stands what is said.
+    void B_edit_data() {
+        QTest::addColumn<QStringList>("steps");
+        QTest::addColumn<QString>("read");
+        QTest::addColumn<QLocale>("numbers");
+        const QString two = "6d31 100000000 First;6d32 250500000", G = "61 0 " + two,
+                      g = " / *100 First 250.5", first = "sends 61 0 set 6d31 ",
+                      typed = "edit 2|First => edit [2][First] canSave" + g,
+                      save = first + "2000000 First", saved = "answer true 1 62";
+        const auto row = [&](const QString &tag, const QStringList &steps, const QString &read,
+                             const QLocale &numbers = QLocale::c()) {
+            QTest::newRow(qPrintable(tag)) << steps << read << numbers;
+        };
+        for (const auto &[place, entered, half, again] :
+             {std::array{"de", "251.25", "250,5", "251,25"}, {"en", "251,25", "250.5", "251.25"}}) {
+            const auto shown = QString(" / %1 *%2 First").arg(half, again);
+            row(QString("B1 ") + place,
+                {QString("edit %1|First => edit [%1][First] canSave / *100 First %2")
+                     .arg(entered, half),
+                 first + "251250000 First => edit [" + entered + "][First] saving / time.saving",
+                 saved + " => time.saved / time.loading",
+                 "read 62 1 6d32 250500000;6d31 251250000 First => canAdd time.saved" + shown,
+                 QString("edit => edit [%1][First]").arg(again) + shown},
+                G, QLocale(place));
+        }
+        const auto literal = QChar(0xFEFF) + QStringLiteral(" <b>猫</b> ");
+        row("B2 literal",
+            {"edit 100|" + literal, first + "100000000 " + literal, saved,
+             "read 62 1 6d31 100000000 " + literal +
+                 ";6d32 250500000 => canAdd time.saved / *100 " + literal + " 250.5",
+             "edit => edit [100][" + literal + "] / *100 " + literal + " 250.5"},
+            G);
+        row("B2 none",
+            {"edit 100|", first + "100000000", saved,
+             "read 62 1 6d31 100000000;6d32 250500000 => canAdd time.saved / *100 250.5",
+             "edit => edit [100][] / *100 250.5"},
+            G);
+        for (const auto &[entered, sent, points, list, shown] :
+             {std::array{"0,000001", "1", "0.000001", "%1;6d32 250500000", "*%1 250.5"},
+              {"9223372036854.775807", "9223372036854775807", "9223372036854.775807",
+               "6d32 250500000;%1", "250.5 *%1"},
+              {"1,000", "1000000", "1", "%1;6d32 250500000", "*%1 250.5"}}) {
+            const auto target = QString("6d31 ") + sent + ' ', now = QString(points) + ' ';
+            const auto a = " / " + QString(shown).arg(now + "First"),
+                       b = " / " + QString(shown).arg(now + "B");
+            row(QString("B3 ") + entered,
+                {QString("edit %1|First").arg(entered), first + sent + " First", saved,
+                 "read 62 1 " + QString(list).arg(target + "First") + " => canAdd time.saved" + a,
+                 QString("edit => edit [%1][First]").arg(points) + a,
+                 QString("change %1|B").arg(points), "sends 62 1 set " + target + "B",
+                 "answer true 2 63",
+                 "read 63 2 " + QString(list).arg(target + "B") + " => canAdd time.saved" + b},
+                G);
+        }
+        for (const QString entered : {"0", "9223372036854.775808", "1.0000000", "250,500000"})
+            row("B4 " + entered,
+                {QString("edit %1|First").arg(entered),
+                 QString("save => edit [%1][First] canSave milestonePoints %2")
+                         .arg(entered, entered.contains(',') ? "milestone.duplicate"
+                                                             : "rules.invalid_value") +
+                     g},
+                G);
+        const QString longest(80, QChar(0x00E9));
+        for (const auto &name :
+             {longest + 'x', QString(QChar(0x00A0)), 'A' + QString(QChar(0x2028)) + 'B'})
+            row("B5 " + QString::number(name.size()),
+                {"edit 2|" + name,
+                 "save => edit [2][" + name + "] canSave milestoneName rules.invalid_value" + g,
+                 "change 2|" + longest + " => edit [2][" + longest + "] canSave" + g,
+                 first + "2000000 " + longest},
+                G);
+        const QString one = "6d696c6573746f6e652f302f31 ", next = "6d696c6573746f6e652f302f32 ";
+        row("B6 to none",
+            {"add 2| => add [2][] canSave / scene.track.position.empty",
+             "sends 61 0 set " + one + "2000000", saved,
+             "read 62 1 " + one + "2000000 => canAdd time.saved / *2"},
+            "61 0");
+        row("B6 beside the first",
+            {"add 2| => add [2][] canSave / *1", "sends 61 0 set " + next + "2000000", saved,
+             "read 62 1 " + one + "1000000;" + next + "2000000 => canAdd time.saved / 1 *2"},
+            "61 0 " + one + "1000000");
+        row("B7",
+            {"remove => remove [100][First] canSave / *100 First", "sends 61 0 remove 6d31", saved,
+             "read 62 1 => canAdd time.saved / scene.track.position.empty"},
+            "61 0 6d31 100000000 First");
+        for (const QString answer :
+             {"lost", "answer 503", "answer true 2 62", "answer false invalid_value targets"})
+            row("B8 " + answer,
+                {typed, save,
+                 answer + " => edit [2][First] time.unsure / time." +
+                     (answer == u"lost" ? "unavailable" : "loading"),
+                 "back", "read " + G + " => edit [2][First] canSave time.unsure" + g,
+                 "after 1 save => edit [2][First] time.unsure / time.unavailable",
+                 "later " + G + " => edit [2][First] canSave time.unsure" + g,
+                 "again" + save.mid(5), saved,
+                 "read 62 1 6d31 2000000 First;6d32 250500000 => canAdd time.saved / *2 First "
+                 "250.5"},
+                G);
+        const QString conflict = "answer 409 => edit [2][First] time.conflict / time.loading",
+                      changed = " => edit [2][First] compared time.changed" + g,
+                      locked = " => edit [2][First] compared locked" + g;
+        row("B9 another change",
+            {typed, "after 1 save => edit [2][First] / time.unavailable",
+             "later " + G + " => edit [2][First] canSave" + g, save, conflict,
+             "read 62 0 " + two + changed, "save"},
+            G);
+        row("B9 the Start",
+            {typed, save, conflict, "read locked " + G + locked, "save", "discard => locked" + g},
+            G);
+        row("B10 401", {typed, save, "answer 401 => signed out /", "save"}, G);
+        row("B10 403",
+            {typed, save, "answer 403 => edit [2][First] time.forbidden / time.loading", "save",
+             "read " + G, save},
+            G);
+        // Edit and Remove also when the read expires between two looks at the clock.
+        for (const auto &[version, edits, removes] :
+             {std::array<QString, 3>{"62 0 ", "2", "3"}, {"61 1 ", "3", "2"}})
+            row("B11 " + version,
+                {typed, "later " + version + two + changed, "save", "discard => canAdd" + g,
+                 "edit => edit [100][First]" + g, "discard",
+                 "after " + edits + " edit => edit [100][First] / time.unavailable", "discard",
+                 "later " + version + two + " => canAdd" + g,
+                 "after " + removes + " remove => remove [100][First] / time.unavailable"},
+                G);
+        for (const QString answer : {"resource_limit milestones", "invalid_value name"})
+            row("B12 " + answer,
+                {typed, save, "answer false " + answer,
+                 "read " + G + " => edit [2][First] canSave " +
+                     (answer.endsWith("name") ? "milestoneName rules.invalid_value"
+                                              : "rules.resource_limit") +
+                     g},
+                G);
+        row("B13",
+            {"edit 002,00| A ", "leave", "save", "enter",
+             "save => edit [002,00][ A ] / time.loading",
+             "read " + G + " => edit [002,00][ A ] canSave" + g, first + "2000000  A "},
+            G);
+        QStringList many, all;
+        for (int i = 1; i <= 64; ++i) {
+            many << QString("%1 %2 %3").arg(i + 15, 0, 16).arg(i * 1000000).arg(longest);
+            all << QString::number(i) + ' ' + longest;
+        }
+        const auto full = " / *" + all.join(' ');
+        row("B14",
+            {"add => canEdit" + full, "edit => edit [1][" + longest + "]" + full, "discard",
+             "later " + QString(514, '6') + " 0 " + two + " => canAdd" + g, "edit 2|First",
+             "save => edit [2][First] canSave time.large" + g},
+            "61 0 " + many.join(';'));
+        for (const QString sign : {"timer", "Time", "setup"})
+            row("B15 " + sign,
+                {typed, "started " + sign + locked, "save", "later " + G + locked, "save"}, G);
+    }
+    void B_edit() {
+        QFETCH(QStringList, steps);
+        QFETCH(QString, read);
+        QFETCH(QLocale, numbers);
+        EditRig f(numbers);
+        QCOMPARE(f.opened(read), "");
+        for (const auto &step : steps) {
+            const auto todo = step.section(" => ", 0, 0), said = f.perform(todo);
+            QVERIFY2(said != u"failed", qPrintable(todo));
+            if (todo != step)
+                QCOMPARE(todo + " => " + said, step);
         }
     }
 

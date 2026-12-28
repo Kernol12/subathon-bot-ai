@@ -985,6 +985,13 @@
         "text": "Username"
       }
     },
+    "milestone.add": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add milestone"
+      }
+    },
     "milestone.before": {
       "parameters": {},
       "plural": null,
@@ -1011,6 +1018,27 @@
       "plural": null,
       "forms": {
         "text": "Access to milestone progress denied."
+      }
+    },
+    "milestone.duplicate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Another milestone already has these points."
+      }
+    },
+    "milestone.edit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit milestone"
+      }
+    },
+    "milestone.file_time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The console steps explain how to edit the time settings in the file."
       }
     },
     "milestone.loading": {
@@ -1041,6 +1069,13 @@
         "text": "Reached"
       }
     },
+    "milestone.name_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The name is visible on stream. Leave it blank for no name. Use one line of up to 160 UTF-8 bytes. Spaces alone are not enough."
+      }
+    },
     "milestone.next": {
       "parameters": {},
       "plural": null,
@@ -1053,6 +1088,13 @@
       "plural": null,
       "forms": {
         "text": "Editing and actions are unavailable."
+      }
+    },
+    "milestone.points_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a positive number with up to six decimal places and without thousands separators. Use a dot or comma."
       }
     },
     "milestone.previous": {
@@ -1087,11 +1129,32 @@
         "text": "Points to go"
       }
     },
+    "milestone.remove": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove milestone"
+      }
+    },
+    "milestone.remove_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check your rules before saving. Removing this milestone leaves any rules that refer to it unchanged."
+      }
+    },
     "milestone.score": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Score"
+      }
+    },
+    "milestone.source": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Before the first Start, edit milestones on the Milestones page. Saved milestones override the server file."
       }
     },
     "milestone.title": {
