@@ -83,8 +83,9 @@ struct Arrival {
     std::vector<core::RuleCapturedFact> facts;
     // The root's arrival-time modifier context, decoded by its owner (MODIFIER-005).
     std::vector<std::string> context_modifiers = {};
-    // #1577: a newly converted StreamElements root supplies the rates frozen at its receipt, also
-    // on each reopen. Other roots leave this empty, and a child takes none.
+    // #1577, #1957: a converted StreamElements root, or one in the file currency that froze rates
+    // for a comparison, supplies those of its receipt, also on each reopen. Other roots leave this
+    // empty, and a child takes none.
     std::optional<core::EffectiveRateSnapshot> arrival_rates = {};
 };
 struct RootCapture {
