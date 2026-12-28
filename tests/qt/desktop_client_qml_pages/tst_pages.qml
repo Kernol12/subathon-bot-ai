@@ -3121,23 +3121,29 @@ TestCase {
     // #1911: one condition of one rule added or changed. Rows FV1 and FV2 are the brief's table.
     readonly property var conditionWords: ({
         en: {tool: "Edit conditions", hint: "Change one condition at a time. When you add a second condition to the first, both must be met.", common: ["Required for every event", "None"],
-             trigger: "Trigger ", add: "Add condition", change: "Change condition", all: "All", fields: ["Field", "Bits", "Paused", "Display name", "Person"], value: "Value",
+             trigger: "Trigger ", add: "Add condition", change: "Change condition", all: "All", fields: ["Field", "Bits", "Paused", "Display name", "Person", "Arrival time", "Original amount"], value: "Value",
              remove: "Remove condition", readonly: "You cannot edit this condition here yet.", count: "Enter 0 to 18446744073709551615 using digits only, without leading zeros.",
              payment: "Payment received", status: "1.1 Payment status equal to Confirmed", named: "1.2 Display name equal to “", empty: "Empty text",
              nameHint: "Capital letters and spaces count. With a tip, anyone can enter any name. An event without a name never meets this condition.",
              person: "1 Equal to (Provider “twitch”, Source account “42”, Person ID “7”)", ids: ["Source account", "Person ID"], provider: "Provider: Twitch",
              personHint: "Enter the numeric IDs of your Twitch channel and of the person. This program does not show them. Anonymous gifts and Bits never meet this condition.",
-             refused: ["Invalid value.", "1. Alpha, Trigger 1, Condition 1, Person ID"],
+             refused: ["Invalid value.", "1. Alpha, Trigger 1, Condition 1, Person ID"], arrived: "Arrival time at least", tipped: "Original amount at least ",
+             arrival: ["Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm.", "Date", "Time", "Enter a valid date from 1970 to 9999 and a local time.", "31 March 2024, 03:30 (UTC+2)"],
+             tip: ["Use up to 256 digits, a decimal point and no thousands separators. A tip in another currency can meet this condition only if the rates available for that tip cover both currencies.",
+                   "Amount", "Currency", "Enter a number such as 12.50 without thousands separators."],
              orders: ["Comparison", "equal to", "not equal to", "less than", "at most", "greater than", "at least"], least: "Bits at least ", most: "Bits at most 500",
              hit: ["100", "1", "+0:01:00", "1:01:00", "0", "No", "1. Alpha", "Selected", "Time: Requested +0:01:00, Applied +0:01:00, Time limited by the cap: No"]},
         de: {tool: "Bedingungen bearbeiten", hint: "Ändern Sie jeweils eine Bedingung. Wenn Sie zu einer einzelnen Bedingung eine zweite hinzufügen, müssen beide erfüllt sein.",
-             common: ["Für jedes Ereignis erforderlich", "Keine"], trigger: "Auslöser ", add: "Bedingung hinzufügen", change: "Bedingung ändern", all: "Alle", fields: ["Feld", "Bits", "Pausiert", "Anzeigename", "Person"], value: "Wert",
+             common: ["Für jedes Ereignis erforderlich", "Keine"], trigger: "Auslöser ", add: "Bedingung hinzufügen", change: "Bedingung ändern", all: "Alle", fields: ["Feld", "Bits", "Pausiert", "Anzeigename", "Person", "Eingangszeit", "Ursprungsbetrag"], value: "Wert",
              remove: "Bedingung entfernen", readonly: "Diese Bedingung können Sie hier noch nicht bearbeiten.", count: "Geben Sie 0 bis 18446744073709551615 ein. Verwenden Sie nur Ziffern ohne führende Nullen.",
              payment: "Zahlung eingegangen", status: "1.1 Zahlungsstatus gleich Bestätigt", named: "1.2 Anzeigename gleich „", empty: "Leerer Text",
              nameHint: "Groß- und Kleinschreibung und Leerzeichen zählen. Bei einem Tip kann jeder einen beliebigen Namen angeben. Ein Ereignis ohne Namen erfüllt diese Bedingung nie.",
              person: "1 Gleich (Anbieter „twitch“, Quellkonto „42“, Personenkennung „7“)", ids: ["Quellkonto", "Personenkennung"], provider: "Anbieter: Twitch",
              personHint: "Geben Sie die numerischen IDs Ihres Twitch-Kanals und der Person ein. Dieses Programm zeigt sie nicht an. Anonyme Geschenkabos und Bits erfüllen diese Bedingung nie.",
-             refused: ["Ungültiger Wert.", "1. Alpha, Auslöser 1, Bedingung 1, Personenkennung"],
+             refused: ["Ungültiger Wert.", "1. Alpha, Auslöser 1, Bedingung 1, Personenkennung"], arrived: "Eingangszeit mindestens", tipped: "Ursprungsbetrag mindestens ",
+             arrival: ["JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm.", "Datum", "Zeit", "Geben Sie ein gültiges Datum von 1970 bis 9999 und die Ortszeit ein.", "31. März 2024, 03:30 (UTC+2)"],
+             tip: ["Verwenden Sie bis zu 256 Ziffern, ein Dezimalkomma und keine Tausendertrennzeichen. Ein Tip in einer anderen Währung kann diese Bedingung nur erfüllen, wenn die für diesen Tip verfügbaren Kurse beide Währungen abdecken.",
+                   "Betrag", "Währung", "Geben Sie eine Zahl wie 12,50 ohne Tausendertrennzeichen ein."],
              orders: ["Vergleich", "gleich", "ungleich", "kleiner als", "höchstens", "größer als", "mindestens"], least: "Bits mindestens ", most: "Bits höchstens 500",
              hit: ["100", "1", "+0:01:00", "1:01:00", "0", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:01:00, Angewendet +0:01:00, Zeit durch Höchstzeit begrenzt: Nein"]}})
     // The draft of the conditions of Alpha: what is done, these lines about the triggers, the form, then what is said of it.
@@ -3165,7 +3171,7 @@ TestCase {
     function test_RulesFV1_range_data() { return test_RulesGV1_edit_data() }
     function test_RulesFV1_range(row) {
         const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = conditionWords[language], use = name => dark ? click(name) : press(name)
-        const fields = [0, 1, 2, 3].map(i => "rulesConditionField" + i), orders = [0, 1, 2, 3, 4, 5].map(i => "rulesConditionComparison" + i), entries = [...fields, ...orders, "rulesConditionValue"]
+        const fields = [0, 1, 2, 3, 4].map(i => "rulesConditionField" + i), orders = [0, 1, 2, 3, 4, 5].map(i => "rulesConditionComparison" + i), entries = [...fields, ...orders, "rulesConditionValue"]
         begin("One cheer", "G", {language, darkTheme: dark})
         const open = shown("rulesConditions")
         compare([orbit.nameOf(open), orbit.roleOf(open), trialTexts()], [words.tool, Accessible.Button, switchOf(language, "off")])
@@ -3177,7 +3183,7 @@ TestCase {
         use("rulesConditionAdd1-1")
         reached(fields[0])
         const how = said => "1.2 · " + conditionWords[said].add
-        compare(trialTexts("condition-blank-" + row.tag), conditionsOf(language, how(language), ["1 " + words.least + 100], words.fields))
+        compare(trialTexts("condition-blank-" + row.tag), conditionsOf(language, how(language), ["1 " + words.least + 100], words.fields.slice(0, 6)))
         type("rulesBits", "100")
         keyClick(Qt.Key_Return)
         settle()
@@ -3187,10 +3193,10 @@ TestCase {
         use(orders[3])
         type("rulesConditionValue", "500")
         const lines = said => ["1 " + conditionWords[said].all, "1.1 " + conditionWords[said].least + 100, "1.2 " + conditionWords[said].most]
-        const formOf = (said, ...outcome) => conditionsOf(said, how(said), lines(said), [...conditionWords[said].fields, ...conditionWords[said].orders, conditionWords[said].value], ...outcome)
+        const formOf = (said, ...outcome) => conditionsOf(said, how(said), lines(said), [...conditionWords[said].fields.slice(0, 6), ...conditionWords[said].orders, conditionWords[said].value], ...outcome)
         compare([trialTexts("condition-full-" + row.tag), orbit.survey(win.contentItem).problems], [formOf(language), ""])
-        compare(namedOf(language, "1.2", entries), [...words.fields.slice(1).map(name => words.fields[0] + " · " + name), ...words.orders.slice(1).map(name => words.orders[0] + " · " + name), words.value])
-        compare([entries.map(name => orbit.roleOf(item(name))), chosenOf(entries.slice(0, -1))], [[...Array(10).fill(Accessible.RadioButton), Accessible.EditableText], [fields[0], orders[3]]])
+        compare(namedOf(language, "1.2", entries), [...words.fields.slice(1, 6).map(name => words.fields[0] + " · " + name), ...words.orders.slice(1).map(name => words.orders[0] + " · " + name), words.value])
+        compare([entries.map(name => orbit.roleOf(item(name))), chosenOf(entries.slice(0, -1))], [[...Array(11).fill(Accessible.RadioButton), Accessible.EditableText], [fields[0], orders[3]]])
         const order = [...entries, "rulesDiscard", ...trialStops], ink = dark ? "#52bfe0" : "#0b6685"
         compare(stops(), rulesStops.concat("rule1", order))
         const plain = entries.map(name => orbit.framePixels(item(name), ink))
@@ -3210,7 +3216,7 @@ TestCase {
             settle()
             reached("rulesBits")
         }
-        compare([orbit.draftPending(), item("rulesBits").readOnly, ...["rulesDiscard", "rulesRun", ...fields, ...orders].map(name => item(name).enabled), item("rulesConditionValue").readOnly], [true, true, ...Array(12).fill(false), true])
+        compare([orbit.draftPending(), item("rulesBits").readOnly, ...["rulesDiscard", "rulesRun", ...fields, ...orders].map(name => item(name).enabled), item("rulesConditionValue").readOnly], [true, true, ...Array(13).fill(false), true])
         compare([chosenOf(entries.slice(0, -1)), trialTexts("condition-running-" + row.tag)], [[fields[0], orders[3]], formOf(language, switchWords[language].running)])
         verify(orbit.draftAnswer("e2"))
         settle()
@@ -3340,7 +3346,7 @@ TestCase {
         const formOf = (said, ...outcome) => {
             const now = conditionWords[said], second = now.trigger + "2 · " + now.payment
             const all = conditionsOf(said, "", ["1 " + now.least + 100, second, "1 " + now.all, now.status, now.named + own + (said === "en" ? "”" : "“")],
-                    [now.fields[0], now.fields[3], ...now.orders.slice(0, 3), now.nameHint, now.value, now.empty], ...outcome)
+                    [now.fields[0], now.fields[3], ...now.fields.slice(5), ...now.orders.slice(0, 3), now.nameHint, now.value, now.empty], ...outcome)
             all[6] = second + " · 1.2 · " + now.add
             return all
         }
@@ -3410,7 +3416,7 @@ TestCase {
         const ids = ["rulesConditionText0", "rulesConditionText1"], move = (key, name) => { keyClick(key); settle(); return reached(name) }
         const formOf = (said, ...outcome) => {
             const now = conditionWords[said]
-            return conditionsOf(said, "1 · " + now.change, [now.person], [...now.fields, ...now.orders.slice(0, 3), now.personHint, now.provider, ...now.ids], ...outcome)
+            return conditionsOf(said, "1 · " + now.change, [now.person], [...now.fields.slice(0, 6), ...now.orders.slice(0, 3), now.personHint, now.provider, ...now.ids], ...outcome)
         }
         begin("One cheer", "G")
         press("rulesConditions")
@@ -3462,6 +3468,133 @@ TestCase {
         verify(trialTexts().includes("1 " + conditionWords.en.least + 100), "the condition is back")
         press("rulesDiscard")
         compare([trialTexts(), orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), [], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
+    }
+
+    // #1956: the arrival or the amount of a tip as line `at` of the form, with both inputs after their hint and what they say.
+    readonly property var pairInputs: ["rulesConditionText0", "rulesConditionText1"]
+    function pairOf(language, names, ...entries) {
+        const words = conditionWords[language]
+        return [words.fields[0], ...names.map(i => words.fields[i]), ...words.orders, ...entries]
+    }
+    // Both inputs of the form by keyboard, forwards and backwards, each with its name, its role and its focus mark.
+    function checkPair(language, dark, place, names) {
+        const [first, second] = pairInputs, ink = dark ? "#52bfe0" : "#0b6685", order = ["rulesConditionComparison5", first, second, "rulesDiscard"]
+        const move = (key, name) => { keyClick(key); settle(); return reached(name) }
+        compare(pairInputs.map(name => [orbit.nameOf(shown(name)), orbit.roleOf(item(name))]), names.map(name => [place + name, Accessible.EditableText]))
+        compare([orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], ["", true])
+        shown(order[0]).forceActiveFocus(Qt.TabFocusReason)
+        const plain = pairInputs.map(name => orbit.framePixels(item(name), ink))
+        order.slice(1).forEach(name => move(Qt.Key_Tab, name))
+        for (const i of [1, 0])
+            verify(orbit.framePixels(move(Qt.Key_Backtab, pairInputs[i]), ink) > plain[i], "focus mark")
+        move(Qt.Key_Backtab, order[0])
+    }
+
+    // An arrival in place of the Bits by keyboard. The clock change moves it, but not what was typed.
+    function test_RulesFV7_arrival() {
+        const at = said => conditionWords[said].change, bits = said => "1 " + conditionWords[said].least + 100, [date, clock] = pairInputs
+        const formOf = (said, line, below, ...outcome) => {
+            const now = conditionWords[said], [hint, day, time] = now.arrival
+            return conditionsOf(said, "1 · " + at(said), [line], pairOf(said, [1, 2, 3, 4, 5], hint, day, time, ...below), ...outcome)
+        }
+        const right = said => "1 " + conditionWords[said].arrived + " 2024-03-31 01:30:00.000 UTC"
+        begin("One cheer", "G")
+        orbit.timeZone(true)
+        press("rulesConditions")
+        press("rulesConditionChange1-1")
+        reached("rulesConditionValue")
+        compare(trialTexts(), conditionsOf("en", "1 · " + at("en"), [bits("en")], pairOf("en", [1, 2, 3, 4, 5], conditionWords.en.value)))
+        press("rulesConditionField4")
+        press("rulesConditionComparison5")
+        type(date, "2024-03-31")
+        type(clock, "24:00")
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        for (const language of ["de", "en"]) {
+            choose(language, language === "de")
+            compare(trialTexts("condition-arrival-wrong-" + language), formOf(language, bits(language), [conditionWords[language].arrival[3]]))
+            drawn(conditionWords[language].arrival[3])
+        }
+        compare([orbit.drafts(), item("rulesRun").enabled], [[], false])
+        type(clock, "02:30")
+        for (const language of ["de", "en"]) {
+            const [hint, day, time, , moment] = conditionWords[language].arrival
+            choose(language, language === "de")
+            compare([trialTexts("condition-arrival-" + language), item(date).text, item(clock).text], [formOf(language, right(language), [moment]), "2024-03-31", "02:30"])
+            checkPair(language, language === "de", conditionWords[language].trigger + "1 · Cheer · 1 · ", [day, time])
+            drawn(hint)
+            drawn(moment)
+        }
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        reached("rulesBits")
+        compare([orbit.draftPending(), item(date).readOnly, item(clock).readOnly, item("rulesDiscard").enabled], [true, true, true, false])
+        verify(orbit.draftAnswer("a6"))
+        settle()
+        compare([trialTexts("condition-arrival-tried"), item(clock).text], [formOf("en", right("en"), [conditionWords.en.arrival[4]], trialWords.en.missing_fact, saveWords.en.save), "02:30"])
+        press("rulesDiscard")
+        reached("rulesConditions")
+        press("rulesConditions")
+        verify(trialTexts().includes(bits("en")), "the condition is back")
+        press("rulesDiscard")
+        compare([trialTexts(), orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), [], ["100 1. Alpha on"], []])
+    }
+
+    // An amount beside a condition that can only be read, in German. A refused save keeps what was entered.
+    function test_RulesFV8_amount() {
+        const [amount, currency] = pairInputs, place = said => conditionWords[said].trigger + "2 · " + conditionWords[said].payment
+        // With this amount as the page lists it, or none, what is wrong with it, and then what is said.
+        const formOf = (said, sum, why, ...outcome) => {
+            const now = conditionWords[said], [hint, ...names] = now.tip
+            const all = conditionsOf(said, "", ["1 " + now.least + 100, place(said), ...(sum ? ["1 " + now.all, now.status, "1.2 " + now.tipped + sum] : ["1 " + now.status.slice(4)])],
+                                     pairOf(said, [3, 5, 6], hint, names[0], ...why, names[1]), ...outcome)
+            all[6] = place(said) + " · 1.2 · " + now.add
+            return all
+        }
+        begin("Tips", "G", {language: "de", darkTheme: true})
+        press("rulesConditions")
+        press("rulesConditionAdd2-1")
+        reached("rulesConditionField0")
+        compare(trialTexts().filter(text => conditionWords.de.fields.includes(text)), [0, 3, 5, 6, 1].map(i => conditionWords.de.fields[i]))
+        press("rulesConditionField2")
+        press("rulesConditionComparison5")
+        compare(item(currency).text, "EUR")
+        type(amount, "1.000")
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare([trialTexts("condition-tip-wrong"), orbit.drafts(), item("rulesRun").enabled], [formOf("de", "", [conditionWords.de.tip[3]]), [], false])
+        drawn(conditionWords.de.tip[3])
+        orbit.setByTool(shown(amount), "12,50")
+        settle()
+        for (const [language, text] of [["en", "12.50"], ["de", "12,50"]]) {
+            choose(language, language === "de")
+            compare([trialTexts("condition-tip-" + language), item(amount).text, item(currency).text], [formOf(language, "12.50 EUR", []), text, "EUR"])
+            checkPair(language, language === "de", place(language) + " · 1.2 · ", conditionWords[language].tip.slice(1, 3))
+            drawn(conditionWords[language].tip[0])
+        }
+        press("rulesRun")
+        compare([orbit.draftPending(), item(amount).readOnly, item(currency).readOnly], [true, true, true])
+        verify(orbit.draftAnswer("a5"))
+        settle()
+        choose("en")
+        compare([trialTexts("condition-tip-tried"), item(amount).text, shown("rulesSave").enabled], [formOf("en", "12.50 EUR", [], saidOf("en", conditionWords.en.hit), saveWords.en.save), "12.50", true])
+        orbit.rules("hold")
+        press("rulesSave")
+        compare([item(amount).readOnly, item("rulesDiscard").enabled], [true, false])
+        verify(orbit.ruleSaveAnswer("invalid_value rules.definitions[0].triggers[1].condition[2].money.currency") && orbit.rulesPending())
+        answerRules("Tips")
+        for (const [language, text] of [["en", "12.50"], ["de", "12,50"]]) {
+            const words = conditionWords[language], where = "1. Alpha, " + words.trigger + "2, " + words.refused[1].split(", ")[2].replace("1", "1.2") + ", " + words.tip[2]
+            choose(language, language === "de")
+            compare([trialTexts("condition-tip-refused-" + language), orbit.survey(win.contentItem).problems], [formOf(language, "12.50 EUR", [], [words.refused[0], where]), ""])
+            compare([amount, currency, "rulesBits"].map(name => item(name).text).concat(hidden("rulesSave")), [text, "EUR", "100", true])
+        }
+        press("rulesDiscard")
+        reached("rulesConditions")
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
     }
 
     // #1926. What an assistive tool sets in a field is in the draft at once, as if it were typed.

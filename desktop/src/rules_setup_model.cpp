@@ -126,8 +126,9 @@ struct RulesSetupModel::Draft {
     }
 };
 
-RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now)
-    : wake_(wake), now_(std::move(now)) {}
+RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now,
+                                 std::function<QTimeZone()> zone)
+    : wake_(wake), now_(std::move(now)), askZone_(std::move(zone)) {}
 
 RulesSetupModel::~RulesSetupModel() { clear(); }
 

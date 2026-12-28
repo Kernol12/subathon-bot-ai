@@ -6,6 +6,7 @@
 
 #include <QLocale>
 #include <QPointer>
+#include <QTimeZone>
 #include <QVariantMap>
 #include <memory>
 
@@ -123,7 +124,8 @@ class RulesSetupModel final : public QObject {
 
   public:
     using Time = std::chrono::milliseconds;
-    RulesSetupModel(Clock &wake, std::function<Time()> now);
+    RulesSetupModel(Clock &wake, std::function<Time()> now,
+                    std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~RulesSetupModel() override;
     void setLanguageModel(LanguageModel &language);
     // `time` and `guided` say whether the event has started. Without them no rule can be switched.
@@ -245,6 +247,7 @@ class RulesSetupModel final : public QObject {
 
     Clock &wake_;
     std::function<Time()> now_;
+    std::function<QTimeZone()> askZone_;
     QLocale locale_{QLocale::English};
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;

@@ -900,6 +900,7 @@ QString completed(DraftRig &r, const HttpReply &rules, const QJsonArray &trigger
 // #1911: one condition of a rule added or changed. Rows FC1-FC18 are those of the brief's table: B
 // is Bits at least 100 and D Bits at most 500.
 struct EnglishRig : DraftRig {
+    using DraftRig::DraftRig;
     LanguageModel language{"en_US", std::nullopt};
 };
 const QString kConditions = "rules.edit_conditions";
@@ -987,13 +988,18 @@ QString ordersOf(const QString &chosen, int count = 6) {
     return said.first(count).join(", ");
 }
 const QString kPaused = "timer.status.paused";
-// The fields for all events, of a cheer, of gifts, of a subscription and of a payment.
+// The fields for all events, of a cheer, of gifts and of a subscription, then those for all events
+// of payments alone and of a payment.
 const QString kNamed = "rules.actor_display_name", kActor = "rules.person";
-const QString kCommonFields = kPaused + ", " + kNamed + ", " + kActor;
+const QString kArrived = "rules.arrival_utc_ms", kTipped = "rules.source_amount";
+const QString kSharedFields = kPaused + ", " + kNamed + ", " + kActor;
+const QString kCommonFields = kSharedFields + ", " + kArrived;
 const QString kCheerFields = "guided.bits, " + kCommonFields;
-const QString kGiftFields = "rules.gift_count, " + kCommonFields + ", rules.subscription_tier";
+const QString kGiftFields =
+    "rules.gift_count, " + kSharedFields + ", rules.subscription_tier, " + kArrived;
 const QString kSubscriptionFields =
-    kCommonFields + ", rules.subscription_tier, rules.subscription_classification";
+    kSharedFields + ", rules.subscription_tier, rules.subscription_classification, " + kArrived;
+const QString kPaidFields = kNamed + ", " + kArrived, kPaymentFields = kPaidFields + ", " + kTipped;
 // These with one of them chosen.
 QString marked(const QString &all, const QString &one) {
     return QString(all).replace(one, '[' + one + ']');
@@ -1182,6 +1188,73 @@ const QString kPersonLine = " rules.provider twitch rules.source_account 42 rule
 const QString kSoloClosed = kSoloLeft + " (1 guided.bits rules.at_least 100) / closed";
 const QString kPersonTrees =
     "rules.common (1 rules.actor_equal" + kPersonLine + "7) | " + kSoloClosed.section(" | ", 1);
+
+// #1956: the arrival or the amount of a tip in one condition. Rows FA1-FA10 are those of the
+// brief's table.
+const QString kArrival = "arrival_utc_ms", kTip = "source_amount";
+QJsonObject arrivalOf(const QString &op, const QString &value) {
+    return leaf("integer", kArrival, op, value);
+}
+QJsonObject tipOf(const QString &op, const QString &amount, const QString &currency) {
+    return money(kTip, op, amount, currency);
+}
+// Every order as the server spells it, and in English.
+const QStringList kOrders{"equal", "not_equal", "less", "at_most", "greater", "at_least"},
+    kOrderWords{"equal to", "not equal to", "less than", "at most", "greater than", "at least"};
+// Begins this change there, unless one has begun, and gives it this field, unless it has it. Says
+// that it cannot be entered, or nothing.
+QString goTo(DraftRig &r, int tree, int node, const QString &what, const QString &field) {
+    r.model.startCondition(tree, node, what);
+    r.model.editCondition("field", field);
+    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    for (const auto &entry : form["fields"].toList())
+        if (entry.toMap()["word"] == field && entry.toMap()["on"].toBool())
+            return {};
+    return "this cannot be entered: " + field;
+}
+// The same in the only trigger of these rules, the first thing after signing in.
+QString firstTo(EnglishRig &r, const HttpReply &rules, const QString &field, bool add) {
+    r.model.setLanguageModel(r.language);
+    const auto why = first(r, rules, kConditions);
+    return why.isEmpty() ? goTo(r, 0, add ? -1 : 0, add ? kAdd : kChange, field) : why;
+}
+// The conditions, the form with its inputs, then what they mean as a moment, or the number that no
+// input can show.
+QString pairAt(const DraftRig &r) {
+    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (const auto no = missing(form, {"moment", "momentId"}); !no.isEmpty())
+        return "a form: " + no;
+    return conditionsAt(r) + " - " + textsAt(r) + " / " + form["momentId"].toString() + ": " +
+           form["moment"].toString();
+}
+// The same with this condition of the only trigger, as the page lists it, or none, and one of the
+// `fields` chosen.
+QString pairWith(const QString &trigger, const QString &shown, bool add, const QString &fields,
+                 const QString &field, const QString &op, const QString &rest) {
+    return "rules.common | rules." + trigger + (shown.isEmpty() ? "" : " (1 " + shown + ')') +
+           " / closed - " + (add ? kAdd : kChange) + " 1:1 / " + marked(fields, field) + " / " +
+           ordersOf(op) + " / " + rest;
+}
+// An input as textsAt tells it. After a "]" the `text` says what is wrong with it.
+QString inputWith(const QString &name, const QString &text) {
+    return " / " + name + " [" + text + (text.contains(']') ? "" : "]");
+}
+QString arrivalWith(const QString &date, const QString &clock, const QString &moment = ": ") {
+    return inputWith("time.day", date) + inputWith("page.time", clock) +
+           " / rules.arrival_format / " + moment;
+}
+QString tipWith(const QString &amount, const QString &currency) {
+    return inputWith("rules.tip_amount", amount) + inputWith("rules.currency", currency) +
+           " / rules.tip_hint / : ";
+}
+const QString kDone = " / done", kWaiting = " / waiting";
+const QString kBadArrival = "]rules.bad_arrival", kBadTip = "]rules.bad_tip_amount";
+HttpReply cheerOnly(const QJsonArray &condition = {}) {
+    return soloWith({trigger("cheer", condition)});
+}
+HttpReply tipOnly(const QJsonArray &condition = {}) {
+    return soloWith({trigger("payment_received", condition)});
+}
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -7512,7 +7585,8 @@ class DesktopClientTests : public QObject {
     }
 
     // Only a confirmed payment that came without a pause reaches a rule. So a payment offers
-    // neither its status nor Paused, only the name.
+    // neither its status nor Paused, only the name, the arrival and, not for all events, the
+    // amount.
     void RulesFC5_payment() {
         EnglishRig r;
         const auto paid = trigger("payment_received", {state("payment_evidence", "confirmed")});
@@ -7525,7 +7599,8 @@ class DesktopClientTests : public QObject {
             const bool add = !place.isEmpty();
             const int at = place == u" 0:1" ? -1 : 0;
             const QString expected = add ? "rules.common" + line + ") / closed" + kAdd + place +
-                                               " / " + kNamed + " /  /  / waiting"
+                                               " / " + (at < 0 ? kPaidFields : kPaymentFields) +
+                                               " /  /  / waiting"
                                          : open + "an empty form";
             QCOMPARE(conditionsAt(r), open);
             for (const QString field : {"payment_evidence", "paused", "bits"})
@@ -7633,7 +7708,8 @@ class DesktopClientTests : public QObject {
             r.model.discard();
             QCOMPARE(begun(r, kConditions), "");
         }
-        QStringList expected{kCommonFields, kSubscriptionFields, kGiftFields, kCheerFields, kNamed};
+        QStringList expected{kCommonFields, kSubscriptionFields, kGiftFields, kCheerFields,
+                             kPaymentFields};
         expected.resize(16); // all kinds that do not arrive offer nothing
         QCOMPARE(offers, expected);
         const auto cheer = trigger("cheer"), gifts = trigger("gift_bundle");
@@ -8125,7 +8201,7 @@ class DesktopClientTests : public QObject {
             marked(kTypes, "rules.resub") + done + " / ", kTypeField + " rules.not_equal resub",
             kMiss, "* Subscription | Subscription type not equal to [resub]");
         rows["FT5 tip"] =
-            Row({trigger("payment_received")}, kNamed, "", textOf(name, "equal", ownText()),
+            Row({trigger("payment_received")}, kPaymentFields, "", textOf(name, "equal", ownText()),
                 wait + nameWith(""), "comparison=equal\tvalue=" + ownText(),
                 done + nameWith(ownText()), kNamed + " rules.equal " + ownText(), kMiss,
                 "* Payment received | Display name equal to [" + ownText() + ']');
@@ -8174,7 +8250,8 @@ class DesktopClientTests : public QObject {
                                             "New subscription.Renewal shared in chat."
                                           : "");
         for (const auto &step : row.steps.split('\t')) {
-            QCOMPARE(unsent(r), kUnsent);
+            const auto before = textsAt(r);
+            QCOMPARE(unsentWith(r, textsAt), before + kUnsent);
             r.model.editCondition(step.section('=', 0, 0), step.section('=', 1));
         }
         QCOMPARE(textsAt(r), form(part["op"].toString(), row.done));
@@ -8283,9 +8360,9 @@ class DesktopClientTests : public QObject {
                 QStringList taken, shown;
                 for (const QString field :
                      {"bits", "gift_count", "paused", "actor_display_name", "actor",
-                      "subscription_tier", "subscription_classification", "provider",
-                      "source_account", "connection_ref", "payment_evidence", "source_utc_ms",
-                      "chat_vip", "future"}) {
+                      "subscription_tier", "subscription_classification", "arrival_utc_ms",
+                      "source_amount", "provider", "source_account", "connection_ref",
+                      "payment_evidence", "source_utc_ms", "chat_vip", "future"}) {
                     r.model.startCondition(tree, bare ? -1 : 0, kAdd);
                     const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
                     shown = form.isEmpty() ? QStringList{"none"} : QStringList();
@@ -8304,16 +8381,18 @@ class DesktopClientTests : public QObject {
             }
             return said.join(" | ");
         };
-        const QString all = " | paused actor_display_name actor", cheer = " | bits" + all.mid(2),
-                      tip = " | actor_display_name",
-                      gifts = " | gift_count" + all.mid(2) + " subscription_tier",
-                      subscribed = all + " subscription_tier subscription_classification";
+        const QString shared = " paused actor_display_name actor", arrival = " arrival_utc_ms",
+                      all = " |" + shared + arrival, cheer = " | bits" + shared + arrival,
+                      paid = " | actor_display_name" + arrival, tip = paid + " source_amount",
+                      gifts = " | gift_count" + shared + " subscription_tier" + arrival,
+                      subscribed = " |" + shared +
+                                   " subscription_tier subscription_classification" + arrival;
         QCOMPARE(offers(allKinds()),
                  all + subscribed + gifts + cheer + tip + QString(" | none").repeated(11));
         QCOMPARE(offers({trigger("cheer"), trigger("payment_received")}), all + cheer + tip);
         QCOMPARE(offers(cheerWith({bitsOf("at_least", "100")})), all + subscribed + cheer);
         QCOMPARE(offers({trigger("cheer"), trigger("cheer")}), all + cheer + cheer);
-        QCOMPARE(offers({trigger("payment_received")}), tip + tip);
+        QCOMPARE(offers({trigger("payment_received")}), paid + tip);
         QCOMPARE(offers({trigger("schedule")}), " | none | none");
 
         // Saved conditions with the three that are not offered can only be read.
@@ -8471,6 +8550,469 @@ class DesktopClientTests : public QObject {
         }
         r.model.editCondition("value", "true");
         QCOMPARE(saveAt(r) + sentBy(r), kSoloDraft + "0 1 0");
+    }
+
+    // #1956: one condition with the arrival or the amount of a tip, tried and saved.
+    void RulesFA1_moment_data() {
+        QTest::addColumn<QTimeZone>("zone");
+        QTest::addColumn<QString>("typed"); // the date and the time of day
+        QTest::addColumn<QString>("utc");
+        QTest::addColumn<QString>("moment"); // in English and in German
+        QTest::addColumn<QString>("listed");
+        QTest::newRow("equal") << QTimeZone(QTimeZone::UTC) << "1970-01-01 00:00" << "0"
+                               << "1 January 1970, 00:00 (UTC+0)|1. Januar 1970, 00:00 (UTC+0)"
+                               << "1970-01-01 00:00:00.000 UTC";
+        QTest::newRow("not_equal")
+            << berlin() << "2024-10-27 02:30" << "1729989000000"
+            << "27 October 2024, 02:30 (UTC+2)|27. Oktober 2024, 02:30 (UTC+2)"
+            << "2024-10-27 00:30:00.000 UTC";
+        QTest::newRow("less") << berlin() << "2024-03-31 02:30" << "1711848600000"
+                              << "31 March 2024, 03:30 (UTC+2)|31. März 2024, 03:30 (UTC+2)"
+                              << "2024-03-31 01:30:00.000 UTC";
+        QTest::newRow("at_most")
+            << quarterToSix() << "1970-01-01 05:45:00,123" << "123"
+            << "1 January 1970, 05:45:00.123 (UTC+5:45)|1. Januar 1970, 05:45:00.123 (UTC+5:45)"
+            << "1970-01-01 00:00:00.123 UTC";
+        QTest::newRow("greater")
+            << QTimeZone(QTimeZone::UTC) << "9999-12-31 23:59:59.999" << "253402300799999"
+            << "31 December 9999, 23:59:59.999 (UTC+0)|31. Dezember 9999, 23:59:59.999 (UTC+0)"
+            << "9999-12-31 23:59:59.999 UTC";
+        QTest::newRow("at_least")
+            << QTimeZone::fromSecondsAheadOfUtc(-3600) << "9999-12-31 23:00" << "253402300800000"
+            << "31 December 9999, 23:00 (UTC-1)|31. Dezember 9999, 23:00 (UTC-1)"
+            << "253402300800000";
+    }
+    void RulesFA1_moment() {
+        QFETCH(QTimeZone, zone);
+        QFETCH(QString, typed);
+        QFETCH(QString, utc);
+        QFETCH(QString, moment);
+        QFETCH(QString, listed);
+        const QString op = QTest::currentDataTag();
+        const auto at = kOrders.indexOf(op);
+        const bool add = at < 3, number = listed == utc;
+        const auto rules = cheerOnly(add ? QJsonArray() : QJsonArray{arrivalOf("equal", "1000")});
+        const auto date = typed.section(' ', 0, 0), clock = typed.section(' ', 1);
+        EnglishRig r;
+        r.zone = zone;
+        QCOMPARE(firstTo(r, rules, kArrival, add), "");
+        r.model.editCondition("comparison", op);
+        r.model.editCondition("date", date);
+        r.model.editCondition("clock", clock);
+        for (const QString in : {"de", "en"}) {
+            r.language.setLanguage(in);
+            QCOMPARE(
+                pairAt(r),
+                pairWith(
+                    "cheer", kArrived + (number ? "_number" : "") + " rules." + op + ' ' + listed,
+                    add, kCheerFields, kArrived, op,
+                    kDone + arrivalWith(date, clock,
+                                        ": " + moment.section('|', in == u"de", in == u"de"))));
+        }
+        QCOMPARE(carried(r, rules, {trigger("cheer", {arrivalOf(op, utc)})}, soloUnknown("b1")),
+                 kUnknownFact + kSoloKept + "* Cheer | Arrival time " +
+                     (number ? "(UTC ms) " : "") + kOrderWords[at] + ' ' + listed);
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // Blank inputs that nobody touched only wait. The first one that is wrong says so.
+    void RulesFA2_wrong_data() {
+        QTest::addColumn<QTimeZone>("zone");
+        QTest::newRow("UTC") << QTimeZone(QTimeZone::UTC);
+        QTest::newRow("UTC+5:45") << quarterToSix();
+        QTest::newRow("no zone") << QTimeZone();
+    }
+    void RulesFA2_wrong() {
+        QFETCH(QTimeZone, zone);
+        const QString day = "1970-01-01";
+        EnglishRig r;
+        r.zone = zone;
+        QCOMPARE(first(r, cheerOnly(), kConditions), "");
+        QCOMPARE(goTo(r, -1, -1, kAdd, kArrival), "");
+        r.model.editCondition("comparison", "equal");
+        const auto form = [](const QString &shown, const QString &rest) {
+            return "rules.common" + shown + " | rules.cheer / closed - " + kAdd + " 0:1 / " +
+                   marked(kCommonFields, kArrived) + " / " + ordersOf("equal") + " / " + rest;
+        };
+        QCOMPARE(unsentWith(r, pairAt), form("", kWaiting + arrivalWith("", "")) + kUnsent);
+        QList<std::pair<QString, QString>> steps{{day, "05:44:59.999" + kBadArrival}};
+        if (!zone.isValid())
+            steps = {{day, "12:00]time.zone_error"}};
+        if (zone == QTimeZone(QTimeZone::UTC)) {
+            steps = {{day, kBadArrival},
+                     {kBadArrival, "00:00"},
+                     {day, "00:00"}, // the only right one
+                     {kBadArrival, ""},
+                     {"1969-12-31" + kBadArrival, "23:59:59.999"},
+                     {"10000-01-01" + kBadArrival, "00:00"},
+                     {"2023-02-29" + kBadArrival, "12:00"}};
+            for (const QString clock :
+                 {"1:00", "24:00", "00:60", "00:00:60", "00:00:00.1", "00:00:00.0001"})
+                steps << std::pair(day, clock + kBadArrival);
+        }
+        for (const auto &[date, clock] : steps) {
+            r.model.editCondition("date", date.section(']', 0, 0));
+            r.model.editCondition("clock", clock.section(']', 0, 0));
+            if (date + clock == day + "00:00")
+                QCOMPARE(pairAt(r),
+                         form(" (1 " + kArrived + " rules.equal 1970-01-01 00:00:00.000 UTC)",
+                              kDone + arrivalWith(day, clock, ": 1 January 1970, 00:00 (UTC+0)")));
+            else
+                QVERIFY2(unsentWith(r, pairAt) ==
+                             form("", kWaiting + arrivalWith(date, clock)) + kUnsent,
+                         "a wrong moment, or what is said of it");
+        }
+        QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // The second of two equal hours stays the second one, also when the computer gets another zone.
+    void RulesFA3_repeated() {
+        EnglishRig r;
+        r.zone = berlin();
+        const auto rules = cheerOnly({arrivalOf("equal", "1729992600123")});
+        QCOMPARE(firstTo(r, rules, kArrival, false), "");
+        const auto form = [](const QString &op, const QString &rest) {
+            return pairWith("cheer", kArrived + " rules." + op + " 2024-10-27 01:30:00.123 UTC",
+                            false, kCheerFields, kArrived, op,
+                            rest + arrivalWith("2024-10-27", "02:30:00.123",
+                                               ": 27 October 2024, 02:30:00.123 (UTC+1)"));
+        };
+        QCOMPARE(pairAt(r), form("equal", kWaiting));
+        r.model.editCondition("comparison", "not_equal");
+        QCOMPARE(pairAt(r), form("not_equal", kDone));
+        r.zone = quarterToSix();
+        QCOMPARE(r.next(rules), "offered | [Alpha]");
+        r.language.setLanguage("de");
+        r.language.setLanguage("en");
+        QCOMPARE(pairAt(r), form("not_equal", kDone));
+        QCOMPARE(carried(r, rules, {trigger("cheer", {arrivalOf("not_equal", "1729992600123")})},
+                         soloUnknown("b3")),
+                 kUnknownFact + kSoloKept +
+                     "* Cheer | Arrival time not equal to 2024-10-27 01:30:00.123 UTC");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // A moment that the inputs cannot show stands there as its number and stays exactly that.
+    void RulesFA4_outside() {
+        const auto shown = [](const QString &op, const QString &value) {
+            return kArrived + "_number rules." + op + ' ' + value;
+        };
+        for (const QString value :
+             {"-9223372036854775808", "-1", "253402300800000", "9223372036854775807"}) {
+            EnglishRig r;
+            const auto rules = cheerOnly({arrivalOf("equal", value)});
+            const auto rest = arrivalWith("", "", kArrived + "_number: " + value);
+            QCOMPARE(firstTo(r, rules, kArrival, false), "");
+            QCOMPARE(pairAt(r), pairWith("cheer", shown("equal", value), false, kCheerFields,
+                                         kArrived, "equal", kWaiting + rest));
+            r.model.editCondition("comparison", "greater");
+            QCOMPARE(pairAt(r), pairWith("cheer", shown("greater", value), false, kCheerFields,
+                                         kArrived, "greater", kDone + rest));
+            QCOMPARE(carried(r, rules, {trigger("cheer", {arrivalOf("greater", value)})},
+                             soloUnknown("b4")),
+                     kUnknownFact + kSoloKept + "* Cheer | Arrival time (UTC ms) greater than " +
+                         value);
+            QCOMPARE(sentBy(r), "0 1 1");
+        }
+        EnglishRig r;
+        const auto rules = cheerOnly({arrivalOf("equal", "-1")});
+        QCOMPARE(firstTo(r, rules, kArrival, false), "");
+        r.model.editCondition("date", "1970-01-01");
+        QCOMPARE(unsentWith(r, pairAt),
+                 pairWith("cheer", shown("equal", "-1"), false, kCheerFields, kArrived, "equal",
+                          kWaiting + arrivalWith("1970-01-01", kBadArrival)) +
+                     kUnsent);
+        r.model.editCondition("clock", "00:00");
+        QCOMPARE(
+            carried(r, rules, {trigger("cheer", {arrivalOf("equal", "0")})}, soloUnknown("b5")),
+            kUnknownFact + kSoloKept +
+                "* Cheer | Arrival time equal to 1970-01-01 00:00:00.000 UTC");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    void RulesFA5_amount_data() {
+        QTest::addColumn<QString>("in");
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QString>("wire");
+        const auto most = '1' + QString(255, '0');
+        QTest::newRow("equal") << "en" << "1.000" << "1.000";
+        QTest::newRow("not_equal") << "en" << "0.40" << "0.40";
+        QTest::newRow("less") << "en" << "0" << "0";
+        QTest::newRow("at_most") << "de" << "1,000" << "1.000";
+        QTest::newRow("greater") << "de" << "12,340" << "12.340";
+        QTest::newRow("at_least") << "de" << most << most;
+    }
+    void RulesFA5_amount() {
+        QFETCH(QString, in);
+        QFETCH(QString, typed);
+        QFETCH(QString, wire);
+        const QString op = QTest::currentDataTag();
+        const auto at = kOrders.indexOf(op);
+        const bool add = at < 3;
+        const auto rules = tipOnly(add ? QJsonArray() : QJsonArray{tipOf("equal", "2", "USD")});
+        EnglishRig r;
+        QCOMPARE(firstTo(r, rules, kTip, add), "");
+        r.language.setLanguage(in);
+        r.model.editCondition("comparison", op);
+        r.model.editCondition("amount", typed);
+        r.model.editCondition("currency", "EUR");
+        const auto form = [&](const QString &text) {
+            return pairWith("payment_received", kTipped + " rules." + op + ' ' + wire + " EUR", add,
+                            kPaymentFields, kTipped, op, kDone + tipWith(text, "EUR"));
+        };
+        QCOMPARE(pairAt(r), form(typed));
+        r.language.setLanguage("en");
+        QCOMPARE(pairAt(r), form(wire));
+        QCOMPARE(carried(r, rules, {trigger("payment_received", {tipOf(op, wire, "EUR")})},
+                         soloMiss("b6")),
+                 kMiss + kSoloKept + "* Payment received | Original amount " + kOrderWords[at] +
+                     ' ' + wire + " EUR");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // The sign of the other language is wrong and stays so in both. Nothing that is wrong is sent.
+    void RulesFA6_wrong_data() {
+        QTest::addColumn<QString>("sign");
+        QTest::newRow("en") << ".";
+        QTest::newRow("de") << ",";
+    }
+    void RulesFA6_wrong() {
+        QFETCH(QString, sign);
+        const QString in = QTest::currentDataTag(), other = in == u"en" ? "de" : "en";
+        const QString foreign = sign == u"." ? "1,000" : "1.000";
+        EnglishRig r;
+        QCOMPARE(firstTo(r, tipOnly(), kTip, true), "");
+        r.language.setLanguage(in);
+        const auto form = [](const QString &op, const QString &amount, const QString &currency) {
+            return pairWith("payment_received", "", true, kPaymentFields, kTipped, op,
+                            kWaiting + tipWith(amount, currency)) +
+                   kUnsent;
+        };
+        QCOMPARE(unsentWith(r, pairAt), form("", "", ""));
+        r.model.editCondition("comparison", "equal");
+        r.model.editCondition("currency", "EUR");
+        QCOMPARE(unsentWith(r, pairAt), form("equal", "", "EUR"));
+        r.model.editCondition("amount", foreign);
+        for (const auto &now : {in, other, in}) {
+            r.language.setLanguage(now);
+            QVERIFY2(unsentWith(r, pairAt) == form("equal", foreign + kBadTip, "EUR"),
+                     "the sign of the other language");
+        }
+        for (const QString &text :
+             {QString("1,000.5"), '1' + sign + '0' + sign + '0', QString(" 1"), QString("1 "),
+              QString("+1"), QString("-1"), QString("01"), QString("-"), sign,
+              QString(QChar(0x661)), sign + '5', '5' + sign, QString("1e3"), QString("1e256"),
+              QString("1e257"), QString()}) {
+            r.model.editCondition("amount", text);
+            QVERIFY2(unsentWith(r, pairAt) == form("equal", text + kBadTip, "EUR"),
+                     "a wrong amount");
+        }
+        const auto digits = '0' + sign + QString(256, '0');
+        r.model.editCondition("amount", digits);
+        QVERIFY2(unsentWith(r, pairAt) == form("equal", digits + "]rules.amount_limit", "EUR"),
+                 "257 digits");
+        r.model.editCondition("amount", "1");
+        for (const QString text : {"", "EU", "EURO", "eur", "E1R", "ÉUR", "EUR "}) {
+            r.model.editCondition("currency", text);
+            QVERIFY2(unsentWith(r, pairAt) == form("equal", "1", text + "]rules.bad_currency"),
+                     "a wrong currency");
+        }
+    }
+
+    // What is not edited goes back byte for byte, also where it could not be typed.
+    void RulesFA7_saved() {
+        const QString code(64, 'X'), zeros = "1e" + QString(510, '0');
+        struct Row {
+            QString amount, currency, entry, value;
+        };
+        for (const auto &[amount, currency, entry, value] :
+             {Row{"1.20e+03", code, "comparison", "not_equal"},
+              {"-0.40", "X", "currency", "EUR"},
+              {"1e-256", "X", "amount", "3.00"},
+              {"1e256", "X", "comparison", "not_equal"},
+              {zeros, "X", "comparison", "not_equal"}}) {
+            EnglishRig r;
+            const auto rules = tipOnly({tipOf("equal", amount, currency)});
+            QCOMPARE(firstTo(r, rules, kTip, false), "");
+            const auto form = [](const QString &op, const QString &sum, const QString &unit,
+                                 const QString &text, const QString &rest) {
+                return pairWith("payment_received",
+                                kTipped + " rules." + op + ' ' + sum + ' ' + unit, false,
+                                kPaymentFields, kTipped, op, rest + tipWith(text, unit));
+            };
+            r.language.setLanguage("de");
+            QCOMPARE(pairAt(r),
+                     form("equal", amount, currency, QString(amount).replace('.', ','), kWaiting));
+            r.language.setLanguage("en");
+            r.model.editCondition(entry, value);
+            const auto op = entry == u"comparison" ? value : "equal";
+            const auto sum = entry == u"amount" ? value : amount;
+            const auto unit = entry == u"currency" ? value : currency;
+            QCOMPARE(pairAt(r), form(op, sum, unit, sum, kDone));
+            QCOMPARE(carried(r, rules, {trigger("payment_received", {tipOf(op, sum, unit)})},
+                             soloMiss("b7")),
+                     kMiss + kSoloKept + "* Payment received | Original amount " +
+                         (op == u"equal" ? "" : "not ") + "equal to " + sum + ' ' + unit);
+            QCOMPARE(sentBy(r), "0 1 1");
+        }
+        EnglishRig r;
+        QCOMPARE(firstTo(r, tipOnly({tipOf("equal", "2", "USD")}), kTip, false), "");
+        for (const auto &[text, currency] :
+             {std::pair<QString, QString>{zeros + '0' + kBadTip, "USD"},
+              {"1e257" + kBadTip, "USD"},
+              {"1e-257" + kBadTip, "USD"},
+              {"3", code + "X]rules.bad_currency"}}) {
+            r.model.editCondition("amount", text.section(']', 0, 0));
+            r.model.editCondition("currency", currency.section(']', 0, 0));
+            QVERIFY2(unsentWith(r, pairAt) == pairWith("payment_received",
+                                                       kTipped + " rules.equal 2 USD", false,
+                                                       kPaymentFields, kTipped, "equal",
+                                                       kWaiting + tipWith(text, currency)) +
+                                                  kUnsent,
+                     "an edit that a saved condition could hold");
+        }
+    }
+
+    // The currency of the settings is filled in once, if it is known then.
+    void RulesFA8_currency() {
+        const QStringList both{kTime, "api.setup-status.v1"};
+        const auto form = [](const QString &shown, const QString &op, const QString &rest) {
+            return pairWith("payment_received", shown, true, kPaymentFields, kTipped, op, rest);
+        };
+        EnglishRig r(both);
+        QCOMPARE(first(r, tipOnly(), kConditions), "");
+        r.model.setLanguageModel(r.language);
+        QVERIFY(r.get.deliver(setupSample()));
+        QCOMPARE(goTo(r, 0, -1, kAdd, kTip), "");
+        QCOMPARE(pairAt(r), form("", "", kWaiting + tipWith("", "EUR")));
+        r.model.editCondition("comparison", "equal");
+        r.model.editCondition("amount", "12.50");
+        const auto alpha =
+            triggered(tipOnly(), {trigger("payment_received", {tipOf("equal", "12.50", "EUR")})});
+        QCOMPARE(answered(r, tipOnly(), 0, alpha, acceptedBody(soloMiss("b8"))), "");
+        QCOMPARE(orderAt(r).section(" / ", 2), kMiss);
+        QCOMPARE(r.get.sent, 1);
+        r.language.setLanguage("de");
+        r.statusPoll.advance(ms(3001));
+        QVERIFY(r.guide.status().isEmpty() && r.model.canSave());
+        QCOMPARE(pairAt(r), form(kTipped + " rules.equal 12.50 EUR", "equal",
+                                 kDone + tipWith("12,50", "EUR")));
+        QCOMPARE(kept(r, tipOnly(), 0, alpha, "b8") + " / " + whenOf(r.model),
+                 kSoloKept.mid(3) + "* Zahlung eingegangen | Ursprungsbetrag gleich 12.50 EUR");
+        QCOMPARE(sentBy(r), "0 1 1");
+        QCOMPARE(r.get.sent, 2);
+
+        const auto blank = form("", "", kWaiting + tipWith("", ""));
+        EnglishRig absent;
+        QCOMPARE(firstTo(absent, tipOnly(), kTip, true), "");
+        QCOMPARE(pairAt(absent), blank);
+        QCOMPARE(absent.get.sent, 0);
+
+        EnglishRig late(both);
+        QCOMPARE(first(late, tipOnly(), kConditions), "");
+        QVERIFY(late.get.deliver(setupSample()));
+        late.statusPoll.advance(ms(3001));
+        QVERIFY(late.guide.status().isEmpty());
+        QCOMPARE(goTo(late, 0, -1, kAdd, kTip), "");
+        QCOMPARE(pairAt(late), blank);
+        QVERIFY(late.get.deliver(setupSample()));
+        QCOMPARE(late.guide.status()["currency"].toString(), "EUR");
+        QCOMPARE(pairAt(late), blank);
+        QCOMPARE(late.get.sent, 2);
+    }
+
+    // The arrival takes nothing of the amount along, and nothing comes back with the amount.
+    void RulesFA9_switch() {
+        EnglishRig r;
+        const auto rules = tipOnly({tipOf("equal", "1.20e+03", "EUR")});
+        const auto form = [](const QString &shown, const QString &field, const QString &op,
+                             const QString &rest) {
+            return pairWith("payment_received", shown, false, kPaymentFields, field, op, rest);
+        };
+        const QString saved = kTipped + " rules.equal 1.20e+03 EUR";
+        QCOMPARE(firstTo(r, rules, kTip, false), "");
+        QCOMPARE(goTo(r, 0, 0, kChange, kArrival), "");
+        QCOMPARE(pairAt(r), form(saved, kArrived, "", kWaiting + arrivalWith("", "")));
+        r.model.editCondition("comparison", "equal");
+        r.model.editCondition("date", "1970-01-01");
+        r.model.editCondition("clock", "00:00");
+        QCOMPARE(
+            answered(r, rules, 0,
+                     triggered(rules, {trigger("payment_received", {arrivalOf("equal", "0")})}),
+                     acceptedBody(soloMiss("b9"))),
+            "");
+        const auto now = [&r] { return pairAt(r) + orderAt(r).section(" / ", 2) + sentBy(r); };
+        const auto accepted =
+            form(kArrived + " rules.equal 1970-01-01 00:00:00.000 UTC", kArrived, "equal",
+                 kDone + arrivalWith("1970-01-01", "00:00", ": 1 January 1970, 00:00 (UTC+0)")) +
+            kMiss + "0 1 0";
+        QCOMPARE(now(), accepted);
+        for (const auto &[entry, value] : {std::pair<QString, QString>{"amount", "1"},
+                                           {"currency", "EUR"},
+                                           {"value", "5"},
+                                           {"empty", "true"},
+                                           {"actor_id", "7"},
+                                           {"comparison", ""},
+                                           {"comparison", "under"},
+                                           {"field", "bits"},
+                                           {"field", ""},
+                                           {"future", "x"},
+                                           {"clock", "00:00"}}) {
+            r.model.editCondition(entry, value);
+            QCOMPARE(now(), accepted);
+        }
+        r.model.editCondition("field", kTip);
+        QCOMPARE(pairAt(r), form(saved, kTipped, "", kWaiting + tipWith("", "")));
+        r.model.save();
+        QCOMPARE(saveAt(r) + sentBy(r), kSoloDraft + "0 1 0");
+    }
+
+    // A refusal names the entry that is wrong. A place that is not there is not believed.
+    void RulesFA10_cited_data() {
+        QTest::addColumn<bool>("saving");
+        QTest::addColumn<QString>("said"); // the entry, or what is said instead
+        QTest::newRow("integer.value") << false << kArrived;
+        QTest::newRow("money.amount") << false << "rules.tip_amount";
+        QTest::newRow("money.currency") << true << "rules.currency";
+        QTest::newRow("money.value try") << false << "guided.trial_invalid /  // ";
+        QTest::newRow("money.value save") << true << " /  // time.unsure";
+    }
+    void RulesFA10_cited() {
+        QFETCH(bool, saving);
+        QFETCH(QString, said);
+        const auto place = QByteArray(QTest::currentDataTag()).split(' ').first();
+        const bool arrival = place.startsWith("integer"), known = said.startsWith("rules.");
+        const auto refused =
+            refusedBody("invalid_value", "rules.definitions[0].triggers[0].condition[0]." + place);
+        const auto rules = arrival ? cheerOnly() : tipOnly();
+        const QString kind = arrival ? "cheer" : "payment_received";
+        EnglishRig r;
+        QCOMPARE(firstTo(r, rules, arrival ? kArrival : kTip, true), "");
+        r.model.editCondition("comparison", "equal");
+        r.model.editCondition(arrival ? "date" : "amount", arrival ? "1970-01-01" : "12.50");
+        r.model.editCondition(arrival ? "clock" : "currency", arrival ? "00:00" : "EUR");
+        const auto form = pairWith(
+            kind,
+            arrival ? kArrived + " rules.equal 1970-01-01 00:00:00.000 UTC"
+                    : kTipped + " rules.equal 12.50 EUR",
+            true, arrival ? kCheerFields : kPaymentFields, arrival ? kArrived : kTipped, "equal",
+            kDone + (arrival ? arrivalWith("1970-01-01", "00:00", ": 1 January 1970, 00:00 (UTC+0)")
+                             : tipWith("12.50", "EUR")));
+        const auto alpha = triggered(
+            rules,
+            {trigger(kind, {arrival ? arrivalOf("equal", "0") : tipOf("equal", "12.50", "EUR")})});
+        QCOMPARE(answered(r, rules, 0, alpha, saving ? acceptedBody(soloMiss("ba")) : refused), "");
+        if (saving) {
+            QCOMPARE(orderAt(r).section(" / ", 2), kMiss);
+            QCOMPARE(savedOf(r, orderOf(rules, "replace", 0, alpha)).size(), 32);
+            QVERIFY(r.saveAnswer(reply(200, refused)) && r.rulesPending && r.rulesAnswer(rules));
+        }
+        if (known)
+            QCOMPARE(citedAt(r), "0 false 1 1 " + said);
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 / " +
+                                (known ? " / no selection / Invalid value. @0.0 // " : said));
+        QCOMPARE(pairAt(r), form);
+        QCOMPARE(sentBy(r), saving ? "0 1 1" : "0 1 0");
     }
 };
 
