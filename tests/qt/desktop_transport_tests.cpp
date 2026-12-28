@@ -1091,6 +1091,37 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!key.startsWith("if-"));
     }
 
+    // #1794 N2: with both capabilities the details, and nothing else, as G3 reads the progress.
+    void N2_protectedDetailsRead() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedWith({"api.login.v1", "api.milestone-progress.v1",
+                                        "api.milestone-details.v1"}),
+                        loginSuccess()};
+        peer.beforeAnswer = [&peer] {
+            if (peer.requests.size() == 3)
+                peer.answers = {reply(200, example(peer.requests[2].line.contains("/details ")
+                                                       ? "milestone-details.json"
+                                                       : "milestone-progress-between.json"))};
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QTRY_COMPARE(peer.requests.size(), 3);
+        const auto &[line, fields, body] = peer.requests.at(2);
+        QCOMPARE(line, "GET /api/v1/milestones/details HTTP/1.1");
+        QVERIFY(body.isEmpty());
+        QVERIFY(fields.values("host") ==
+                QByteArrayList{"127.0.0.1:" + QByteArray::number(peer.serverPort())});
+        QVERIFY(fields.values("authorization") == QByteArrayList{timerAuthorization()});
+        QVERIFY(fields.values("accept") == QByteArrayList{"application/json"});
+        for (const auto &key : {"content-type", "origin", "x-subathon-csrf", "cookie", "range"})
+            QVERIFY(!fields.contains(key));
+        for (const auto &key : fields.keys())
+            QVERIFY(!key.startsWith("if-"));
+    }
+
     void T19_protectedTimerRequests() {
         Peer peer;
         QVERIFY2(peer.start(), qPrintable(peer.errorString()));

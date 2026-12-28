@@ -331,6 +331,8 @@ class MilestoneScenario : public QObject {
         }
         if (row >= 100 && row <= 165)
             return shell->server.answer(manyTargets(row));
+        if (row >= 200 && row <= 208)
+            return shell->server.answer(namedTargets(row));
         return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
     }
 
@@ -359,6 +361,46 @@ class MilestoneScenario : public QObject {
             body["interval"] = QJsonObject{{"earned_micro_points", QString::number(score - last)},
                                            {"span_micro_points", QString::number(step)}};
         return test::reply(200, QJsonDocument(body).toJson());
+    }
+
+    // #1794: 200 is the example of the details, 207 a refusal with its body and 208 as 140 with the
+    // longest names; the others have "Karaoke <3" and a second name. The progress route gets the
+    // same numbers alone.
+    HttpReply namedTargets(int row) const {
+        const bool details = shell->server.routes.last() == "details";
+        const QJsonValue none;
+        if (row == 207)
+            return test::reply(403, test::example("failure-not-authorized.json"));
+        if (row == 200 && details)
+            return test::reply(200, test::example("milestone-details.json"));
+        if (row == 208) {
+            QJsonArray names, times;
+            for (int i = 0; i < 64; ++i) {
+                names.append(QString(160, 'W'));
+                times.append(i < 40 ? QJsonValue("0") : none);
+            }
+            return details ? test::detailed(manyTargets(140), names, times) : manyTargets(140);
+        }
+        // N10: a byte order mark, a space, a direction mark, 76 letters and a space are 160 bytes.
+        const QString markup = QStringLiteral("<b>{score}</b> & 猫"), dance = "Dance",
+                      marks = QChar(0xFEFF) + QString(" ") + QChar(0x200F) +
+                              QString(76, QChar(0xE9)) + " ",
+                      largest = "9223372036854775807";
+        struct Row {
+            int progress = 2;
+            QString second;
+            QJsonValue first, last;
+        };
+        const auto named =
+            QHash<int, Row>{
+                {201, {2, markup, none, none}},      {202, {3, markup, none, none}},
+                {203, {2, dance, "0", none}},        {204, {3, dance, "0", "0"}},
+                {205, {3, dance, largest, largest}}, {206, {2, marks, "-20700001", none}}}
+                .value(row);
+        const auto progress = test::progressExample(named.progress);
+        return details ? test::detailed(progress, {"Karaoke <3", named.second},
+                                        {named.first, named.last})
+                       : progress;
     }
 
   private:
@@ -500,7 +542,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1924/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1794/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");

@@ -392,6 +392,17 @@ QJsonObject interval(const QString &earned, const QString &span) {
     return {{"earned_micro_points", earned}, {"span_micro_points", span}};
 }
 
+// #1794: the example of the details read, "Karaoke <3" reached at 1100 and then an unnamed target.
+HttpReply detailsExample() { return test::reply(200, test::example("milestone-details.json")); }
+
+// The example with one member of an entry changed; an undefined value removes it.
+QJsonObject detailsWith(int index, const QString &key, const QJsonValue &value) {
+    const auto body = QJsonDocument::fromJson(detailsExample().body).object();
+    auto entries = body.value("milestones").toArray();
+    entries[index] = changed(entries.at(index).toObject(), key, value);
+    return changed(body, "milestones", entries);
+}
+
 } // namespace
 
 class DesktopMilestoneTests : public QObject {
@@ -868,6 +879,130 @@ class DesktopMilestoneTests : public QObject {
                  (QStringList{"0", "-0.000001", "0.000001"}));
         QCOMPARE((QStringList{german->next, german->score, german->remaining}),
                  (QStringList{"0", "-0,000001", "0,000001"}));
+    }
+
+    // #1794: the read with names and times, wherever the server offers it.
+    void N1_detailsAlone() {
+        test::ProgressRig f(test::negotiatedWith(
+            {"api.login.v1", "api.milestone-details.v10", "api.milestone-details.v1"}));
+        QCOMPARE(QJsonDocument::fromJson(f.server.calls.first().body),
+                 QJsonDocument::fromJson(test::example("negotiate-minimum.json")));
+        QCOMPARE(f.connection.capabilities(),
+                 (QStringList{"api.login.v1", "api.milestone-details.v1"}));
+        QVERIFY(f.begin());
+        QCOMPARE(f.progress.routes, QByteArrayList{"details"});
+        QVERIFY(f.progress.answer(detailsExample()));
+        const auto view = f.model.view();
+        QVERIFY(view && f.model.statusId().isEmpty());
+        const MilestoneDisplay numbers{
+            view->positionId, view->score,   view->count, view->previous, view->next,
+            view->remaining,  view->deficit, view->fill,  view->targets,  view->reached};
+        QCOMPARE(numbers, expectedProgress(2));
+        QCOMPARE(f.progress.calls, 1);
+    }
+
+    void N3_expiryAndOtherRoute() {
+        test::ProgressRig f(test::detailsCapabilities());
+        QVERIFY(f.begin());
+        QCOMPARE(f.progress.routes, QByteArrayList{"details"});
+        QVERIFY(f.progress.answer(detailsExample()));
+        f.poll.advance(1s);
+        QVERIFY(f.progress.pending);
+        f.poll.advance(2s);
+        QVERIFY(f.model.view());
+        f.poll.advance(1ms);
+        QVERIFY(!f.model.view());
+        QCOMPARE(f.model.statusId(), "milestone.unavailable");
+        f.server.replies = {test::progressCapabilities()};
+        f.connection.transportLost();
+        QVERIFY(f.progress.pending && f.progress.late);
+        std::exchange(f.progress.late, {})(detailsExample());
+        QVERIFY(!f.model.view() && f.progress.pending);
+        QVERIFY(f.deliver(2));
+        QCOMPARE(f.model.view(), expectedProgress(2)); // and nothing of the details
+        QCOMPARE(f.progress.routes, (QByteArrayList{"details", "details", "progress"}));
+    }
+
+    void N4_refusedDetails_data() {
+        QTest::addColumn<HttpReply>("refusal");
+        QTest::addColumn<QString>("status");
+        QTest::newRow("403") << test::reply(403, test::example("failure-not-authorized.json"))
+                             << "milestone.denied";
+        QTest::newRow("503") << test::unavailable() << "milestone.unavailable";
+        QTest::newRow("401") << test::challenge() << "";
+    }
+
+    void N4_refusedDetails() {
+        QFETCH(HttpReply, refusal);
+        QFETCH(QString, status);
+        test::ProgressRig f(test::detailsCapabilities());
+        QVERIFY(f.begin());
+        QCOMPARE(f.progress.routes, QByteArrayList{"details"});
+        QVERIFY(f.progress.answer(detailsExample()));
+        QVERIFY(f.model.view());
+        QVERIFY(f.next(refusal));
+        QVERIFY(!f.model.view());
+        QCOMPARE(f.model.statusId(), status);
+        const bool over = refusal.status == 401;
+        QCOMPARE(f.login.canSignIn(), over);
+        QCOMPARE(f.model.visible(), !over);
+        f.poll.advance(1s);
+        QCOMPARE(f.progress.routes, QByteArrayList(over ? 2 : 3, "details"));
+    }
+
+    void N5_invalidDetails_data() {
+        QTest::addColumn<QJsonObject>("body");
+        const auto name = [](const char *tag, const QJsonValue &value) {
+            QTest::newRow(tag) << detailsWith(0, "name", value);
+        };
+        const auto time = [](const char *tag, const QJsonValue &value, int index = 0) {
+            QTest::newRow(tag) << detailsWith(index, "reached_utc_ms", value);
+        };
+        name("name missing", QJsonValue::Undefined);
+        time("time missing", QJsonValue::Undefined);
+        QTest::newRow("extra field") << detailsWith(0, "extra", true);
+        name("name empty", "");
+        name("name of spaces", QString(QChar(0x00A0)));
+        name("name of 162 bytes", QString(81, QChar(0x00E9)));
+        name("name with LF", "a\nb");
+        name("name with DEL", "a\177b");
+        for (const int mark : {0x0085, 0x2028, 0x2029})
+            name(qPrintable("name with U+" + QString::number(mark, 16)),
+                 QString("a%1b").arg(QChar(mark)));
+        name("name a number", 1);
+        time("time a number", 1100);
+        time("time 01", "01");
+        time("time too large", "9223372036854775808");
+        time("time of the next", "1100", 1);
+        QTest::newRow("progress body") << sampleBody(2);
+        const auto partly = test::detailed(test::progressExample(3), {"Karaoke <3", QJsonValue()},
+                                           {"1100", QJsonValue()});
+        QTest::newRow("one of two times") << QJsonDocument::fromJson(partly.body).object();
+    }
+
+    void N5_invalidDetails() {
+        QFETCH(QJsonObject, body);
+        test::ProgressRig f(test::detailsCapabilities());
+        QVERIFY(f.begin());
+        QCOMPARE(f.progress.routes, QByteArrayList{"details"});
+        QVERIFY(f.progress.answer(detailsExample()));
+        QVERIFY(f.model.view());
+        QVERIFY(f.next(success(body)));
+        QVERIFY(f.model.visible() && !f.model.view());
+        QCOMPARE(f.model.statusId(), "milestone.protocol");
+    }
+
+    // An older server: a capability that only looks like the one of the details changes nothing.
+    void N6_progressStaysClosed() {
+        test::ProgressRig f(test::negotiatedWith(
+            {"api.login.v1", "api.milestone-details.v10", "api.milestone-progress.v1"}));
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(2));
+        QCOMPARE(f.model.view(), expectedProgress(2));
+        QVERIFY(f.next(detailsExample()));
+        QVERIFY(!f.model.view());
+        QCOMPARE(f.model.statusId(), "milestone.protocol");
+        QCOMPARE(f.progress.routes, QByteArrayList(2, "progress"));
     }
 
     void snapshots_data() {
