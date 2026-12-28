@@ -14,6 +14,12 @@ inline HttpReply bothCapabilities() {
     return negotiatedWith({"api.login.v1", "api.timer-lifecycle.v1", "api.milestone-progress.v1"});
 }
 
+// #1794: a server with both reads.
+inline HttpReply detailsCapabilities() {
+    return negotiatedWith(
+        {"api.login.v1", "api.milestone-progress.v1", "api.milestone-details.v1"});
+}
+
 inline HttpReply progressExample(int row) {
     static const char *const names[]{"milestone-progress-before-first.json",
                                      "milestone-progress-between.json",
@@ -26,6 +32,21 @@ inline HttpReply progressExample(int row) {
     return reply(200, bytes);
 }
 
+// The same numbers as the details route sends them, with a name and a time in every entry.
+inline HttpReply detailed(HttpReply progress, const QJsonArray &names, const QJsonArray &times) {
+    auto body = QJsonDocument::fromJson(progress.body).object();
+    auto entries = body["milestones"].toArray();
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        auto entry = entries[i].toObject();
+        entry["name"] = names.at(i);
+        entry["reached_utc_ms"] = times.at(i);
+        entries[i] = entry;
+    }
+    body["milestones"] = entries;
+    progress.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    return progress;
+}
+
 inline HttpReply challenge() {
     return reply(401, example("failure-not-authorized.json"), "application/json",
                  {R"(WWW-Authenticate: Bearer realm="subathon")"});
@@ -34,13 +55,21 @@ inline HttpReply challenge() {
 // Retain cancelled callbacks so tests can deliver them after another sign-in.
 struct ProgressPeer : MilestoneTransport {
     int calls = 0;
+    QByteArrayList routes; // of every call
     bool valid = true;
     QByteArray bearer = timerAuthorization();
     Completion pending;
     Completion late;
 
     void readProgress(const QByteArray &authorization, Completion completion) override {
+        read("progress", authorization, std::move(completion));
+    }
+    void readDetails(const QByteArray &authorization, Completion completion) override {
+        read("details", authorization, std::move(completion));
+    }
+    void read(const char *route, const QByteArray &authorization, Completion completion) {
         ++calls;
+        routes.append(route);
         valid = valid && !pending && authorization == bearer;
         pending = std::move(completion);
     }

@@ -19,10 +19,10 @@ OrbitCase {
     function test_O1_next_data() {
         const unknown = (tag, progress) => ({tag, progress, en: ["Unknown"], de: ["Unbekannt"]})
         return [
-            {tag: "before-first", progress: 1, place: 0.25, en: ["25%", "250 of 1000 points, 750 to go"], de: ["25%", "250 von 1000 Punkten, noch 750"]},
-            {tag: "between", progress: 2, place: 0.5, en: ["50%", "1500 of 2000 points, 500 to go"], de: ["50%", "1500 von 2000 Punkten, noch 500"]},
+            {tag: "before-first", progress: 1, place: 0.25, en: ["Milestone 1", "25%", "250 of 1000 points, 750 to go"], de: ["Meilenstein 1", "25%", "250 von 1000 Punkten, noch 750"]},
+            {tag: "between", progress: 2, place: 0.5, en: ["Milestone 2", "50%", "1500 of 2000 points, 500 to go"], de: ["Meilenstein 2", "50%", "1500 von 2000 Punkten, noch 500"]},
             {tag: "all-completed", progress: 3, en: ["All targets completed"], de: ["Alle Ziele erreicht"]},
-            {tag: "deficit", progress: 4, place: 0, en: ["0%", "800 of 2000 points, 1200 to go"], de: ["0%", "800 von 2000 Punkten, noch 1200"]},
+            {tag: "deficit", progress: 4, place: 0, en: ["Milestone 2", "0%", "800 of 2000 points, 1200 to go"], de: ["Meilenstein 2", "0%", "800 von 2000 Punkten, noch 1200"]},
             {tag: "empty", progress: 5, en: ["No targets"], de: ["Keine Ziele"]},
             unknown("loading", null), unknown("denied", 403), unknown("invalid", 400), unknown("unavailable", 503)
         ]
@@ -92,7 +92,7 @@ OrbitCase {
     // O5. A refused read takes its own card's value at once, and only that.
     function test_O5_refused() {
         enter()
-        const next = ["Next milestone", "50%", "1500 of 2000 points, 500 to go"]
+        const next = ["Next milestone", "Milestone 2", "50%", "1500 of 2000 points, 500 to go"]
         const facts = (twitch, elements) => ["Connections", "Twitch", twitch, "StreamElements", elements]
         compare(beside(), [next, facts("Connected", "Not set up")])
         tell({progress: 503})
@@ -101,7 +101,7 @@ OrbitCase {
         tell({services: ["403"]})
         compare(beside(), [next, facts("Unknown", "Unknown")])
         tell({progress: 4, services: ["connecting", "disconnected"]})
-        compare(beside(), [["Next milestone", "0%", "800 of 2000 points, 1200 to go"], facts("Connecting", "Disconnected")])
+        compare(beside(), [["Next milestone", "Milestone 2", "0%", "800 of 2000 points, 1200 to go"], facts("Connecting", "Disconnected")])
     }
 
     // O6. After a loss the last values stay for three seconds, under the word that the connection is gone.
@@ -127,7 +127,7 @@ OrbitCase {
         settle()
         compare(beside(), unknown, "nothing before the first answers")
         tell({setup: 1, progress: 4, services: ["disconnected", "connected"]})
-        compare(beside(), [["Next milestone", "0%", "800 of 2000 points, 1200 to go"],
+        compare(beside(), [["Next milestone", "Milestone 2", "0%", "800 of 2000 points, 1200 to go"],
                            ["Connections", "Twitch", "Disconnected", "StreamElements", "Connected"]])
     }
 
@@ -188,7 +188,7 @@ OrbitCase {
     function sixtyFour(reached) {
         const all = ["Targets"]
         for (let i = 0; i < 64; ++i)
-            all.push(i < reached ? "Reached" : i > reached ? "Later" : "Next", (i + 1) + "000")
+            all.push(i < reached ? "Reached" : i > reached ? "Later" : "Next", (i + 1) + "000", "Milestone " + (i + 1))
         return all
     }
     // From the choice of the language, the last stop of the menu, into the list.
@@ -200,11 +200,14 @@ OrbitCase {
         compare(win.activeFocusItem.objectName, expected)
     }
     function test_S1_states_data() {
-        const next = {en: ["Targets", "Reached", "1000", "Next", "2000"], de: ["Ziele", "Erreicht", "1000", "Als Nächstes", "2000"]}
+        const next = {en: ["Targets", "Reached", "1000", "Milestone 1", "Next", "2000", "Milestone 2"],
+                      de: ["Ziele", "Erreicht", "1000", "Meilenstein 1", "Als Nächstes", "2000", "Meilenstein 2"]}
         return [
-            {tag: "before-first", progress: 1, en: ["Targets", "Next", "1000", "Later", "2000"], de: ["Ziele", "Als Nächstes", "1000", "Später", "2000"]},
+            {tag: "before-first", progress: 1, en: ["Targets", "Next", "1000", "Milestone 1", "Later", "2000", "Milestone 2"],
+             de: ["Ziele", "Als Nächstes", "1000", "Meilenstein 1", "Später", "2000", "Meilenstein 2"]},
             {tag: "between", progress: 2, en: next.en, de: next.de},
-            {tag: "all-reached", progress: 3, en: ["Targets", "Reached", "1000", "Reached", "2000"], de: ["Ziele", "Erreicht", "1000", "Erreicht", "2000"]},
+            {tag: "all-reached", progress: 3, en: ["Targets", "Reached", "1000", "Milestone 1", "Reached", "2000", "Milestone 2"],
+             de: ["Ziele", "Erreicht", "1000", "Meilenstein 1", "Erreicht", "2000", "Meilenstein 2"]},
             {tag: "deficit", progress: 4, en: next.en, de: next.de},
             {tag: "none", progress: 5}, {tag: "open", progress: null}, {tag: "denied", progress: 403},
             {tag: "invalid", progress: 400}, {tag: "unavailable", progress: 503}
@@ -236,8 +239,8 @@ OrbitCase {
     }
 
     function test_S3_names_data() {
-        return [{tag: "en", list: "Targets", lines: ["Reached: 1000", "Next: 2000"]},
-                {tag: "de", list: "Ziele", lines: ["Erreicht: 1000", "Als Nächstes: 2000"]}]
+        return [{tag: "en", list: "Targets", lines: ["Reached: 1000, Milestone 1", "Next: 2000, Milestone 2"]},
+                {tag: "de", list: "Ziele", lines: ["Erreicht: 1000, Meilenstein 1", "Als Nächstes: 2000, Meilenstein 2"]}]
     }
 
     function test_S3_names(row) {
@@ -249,7 +252,7 @@ OrbitCase {
         compare(lines.map(line => orbit.roleOf(line)), [Accessible.ListItem, Accessible.ListItem])
         compare(lines.map(line => orbit.nameOf(line)), row.lines)
         for (const line of lines)
-            compare(labels(line).map(label => label.Accessible.ignored), [true, true], "not read twice")
+            compare(labels(line).map(label => label.Accessible.ignored), [true, true, true], "not read twice")
     }
 
     function test_S4_keys() {
@@ -367,6 +370,174 @@ OrbitCase {
         picture("list-long-top")
         scrollTo(item("milestoneTarget32"), 100)
         picture("list-long-next")
+    }
+
+    // N. #1794: every milestone has its name and, where the server knows it, the time it was reached. The local
+    // zone is 5:45 hours ahead of UTC. Texts and rows are the table of the pull request.
+    readonly property var words: ({
+        en: {list: "Targets", reached: "Reached", next: "Next", later: "Later", numbered: "Milestone ", epoch: "1 January 1970, 05:45",
+             title: "Milestones", between: "Between targets", all: "All targets completed", none: "No targets", target: "Next target",
+             score: "Score", completed: "Completed", last: "Last target reached", left: "Points to go",
+             notice: "Editing and actions are unavailable.", upcoming: "Next milestone", way: "1500 of 2000 points, 500 to go", unknown: "Unknown",
+             lost: "Milestone progress unavailable.", denied: "Access to milestone progress denied."},
+        de: {list: "Ziele", reached: "Erreicht", next: "Als Nächstes", later: "Später", numbered: "Meilenstein ", epoch: "1. Januar 1970, 05:45",
+             title: "Meilensteine", between: "Zwischen zwei Zielen", all: "Alle Ziele erreicht", none: "Keine Ziele", target: "Nächstes Ziel",
+             score: "Punktestand", completed: "Erreicht", last: "Zuletzt erreichtes Ziel", left: "Noch benötigte Punkte",
+             notice: "Bearbeitung und Aktionen sind nicht verfügbar.", upcoming: "Nächster Meilenstein", way: "1500 von 2000 Punkten, noch 500", unknown: "Unbekannt",
+             lost: "Meilensteinfortschritt nicht verfügbar.", denied: "Zugriff auf den Meilensteinfortschritt verweigert."}})
+    readonly property var karaoke: w => [[w.reached, "1000", "Karaoke <3", w.epoch], [w.next, "2000", w.numbered + 2]]
+
+    function enterDetails(options = {}) {
+        enter(Object.assign({capabilities: everything.concat("api.milestone-details.v1"), page: "Milestones", progress: null}, options))
+        orbit.timeZone(false)
+    }
+    // Every text that says exactly this is plain, and a screen reader gets it whole where `spoken`.
+    function plain(root, text, spoken = true) {
+        const found = labels(root).filter(label => label.text === text)
+        verify(found.length > 0, text)
+        for (const label of found)
+            compare([label.textFormat, spoken ? orbit.nameOf(label) : text], [Text.PlainText, text])
+    }
+    // All that both pages say in one language. A line is its mark, its amount, its name and its time if known.
+    function says(language, lines, score = "1500", way = words[language].way, darkTheme = false) {
+        choose(language, darkTheme)
+        const w = words[language], reached = lines.filter(line => line[0] === w.reached), next = lines[reached.length], last = reached[reached.length - 1]
+        compare(hidden("milestoneList") ? [] : listed(), lines.length ? [w.list].concat(...lines) : [])
+        lines.forEach((line, i) => {
+            compare(orbit.nameOf(item("milestoneTarget" + i)), line[0] + ": " + line.slice(1).join(", "))
+            plain(item("milestoneTarget" + i), line[2], false)
+        })
+        const state = next ? w.between : last ? w.all : w.none, card = shown("milestonePanel")
+        compare(texts(card), [w.title, state].concat(next ? [w.target, next[1], next[2], "50%"] : [],
+            [w.score, score, w.completed, reached.length + "/" + lines.length], last ? [w.last].concat(last.slice(1)) : [],
+            next ? [w.left, "500"] : [], w.notice))
+        for (const line of [next, last].filter(line => line))
+            line.slice(2).forEach(text => plain(card, text))
+        verify(hidden("milestoneBar") === !next, "bar")
+        go("Timer")
+        compare(texts(shown("nextMilestone")), [w.upcoming].concat(next ? [next[2], "50%", way] : [state]))
+        if (next)
+            plain(item("nextMilestone"), next[2])
+        verify(hidden("nextBar") === !next, "bar beside the dial")
+        go("Milestones")
+    }
+    function bothSay(lines, score) {
+        for (const language of ["en", "de"])
+            says(language, lines(words[language]), score)
+    }
+
+    function test_N7_details() {
+        enterDetails()
+        tell({progress: 200})
+        const reads = orbit.reads()
+        compare(listed(), ["Targets", "Reached", "1000", "Karaoke <3", "1 January 1970, 05:45", "Next", "2000", "Milestone 2"])
+        choose("de", false)
+        compare(listed(), ["Ziele", "Erreicht", "1000", "Karaoke <3", "1. Januar 1970, 05:45", "Als Nächstes", "2000", "Meilenstein 2"])
+        compare(orbit.reads(), reads, "another language asks for nothing")
+        compare(orbit.nameOf(item("milestoneTarget0")), "Erreicht: 1000, Karaoke <3, 1. Januar 1970, 05:45")
+        bothSay(karaoke)
+    }
+
+    // N8. A name is never markup or a placeholder, and an unknown time leaves nothing behind.
+    function test_N8_literal() {
+        const literal = "<b>{score}</b> & 猫"
+        enterDetails()
+        tell({progress: 201})
+        bothSay(w => [[w.reached, "1000", "Karaoke <3"], [w.next, "2000", literal]])
+        tell({progress: 202})
+        bothSay(w => [[w.reached, "1000", "Karaoke <3"], [w.reached, "2000", literal]], "2000")
+        tell({progress: 5})
+        bothSay(w => [], "500")
+    }
+
+    // N9. The epoch is a time like any other; one beyond the calendar is left out.
+    function test_N9_crossing() {
+        enterDetails()
+        tell({progress: 203})
+        bothSay(w => [[w.reached, "1000", "Karaoke <3", w.epoch], [w.next, "2000", "Dance"]])
+        tabIn("milestoneTarget1")
+        const line = win.activeFocusItem
+        tell({progress: 204})
+        verify(win.activeFocusItem === line && item("milestoneTarget1") === line, "the same line has the focus")
+        bothSay(w => [[w.reached, "1000", "Karaoke <3", w.epoch], [w.reached, "2000", "Dance", w.epoch]], "2000")
+        tell({progress: 205})
+        bothSay(w => [[w.reached, "1000", "Karaoke <3"], [w.reached, "2000", "Dance"]], "2000")
+    }
+
+    // N10. One millisecond before the local midnight, and a name of 160 bytes with marks that nobody sees.
+    function test_N10_marks() {
+        enterDetails()
+        tell({progress: 206})
+        bothSay(w => [[w.reached, "1000", "Karaoke <3", w === words.en ? "31 December 1969, 23:59" : "31. Dezember 1969, 23:59"],
+                      [w.next, "2000", "\uFEFF \u200F" + "é".repeat(76) + " "]])
+    }
+
+    // N11. The longest names of all 64 targets, each drawn whole in its own line.
+    function test_N11_longest_data() {
+        return test_O7_fit_data().filter(row => (row.language === "en") === ((row.width === 940) !== row.darkTheme))
+    }
+
+    function test_N11_longest(row) {
+        const w = words[row.language], name = "W".repeat(160), picture = part => frame("names-" + part, null, row.language, row.darkTheme)
+        enterDetails({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme})
+        tell({progress: 208})
+        const mark = i => i < 40 ? w.reached : i > 40 ? w.later : w.next
+        says(row.language, Array.from({length: 64}, (none, i) => [mark(i), (i + 1) + "000", name].concat(i < 40 ? w.epoch : [])), "40500",
+             row.language === "en" ? "40500 of 41000 points, 500 to go" : "40500 von 41000 Punkten, noch 500", row.darkTheme)
+        picture("top")
+        for (let i = 0; i < 64; ++i) {
+            const line = item("milestoneTarget" + i), parts = labels(line).slice(1)
+            scrollTo(line, 60)
+            let end = 0
+            for (const part of parts) {
+                const top = part.mapToItem(line, 0, 0).y
+                verify(top >= end && part.contentHeight <= part.height, "below the text before it: " + i)
+                end = top + part.height
+                compare(orbit.look(part), "", "line " + i)
+            }
+            verify(end <= line.height, "inside its line: " + i)
+        }
+        readAll("Milestones")
+        tabIn("milestoneTarget40")
+        inWindow(win.activeFocusItem, "next")
+        picture("focus")
+        for (const [key, last] of [[Qt.Key_End, "milestoneTarget63"], [Qt.Key_Home, "milestoneTarget0"]]) {
+            keyClick(key)
+            settle()
+            compare(win.activeFocusItem.objectName, last)
+            inWindow(win.activeFocusItem, "after the key")
+            verify(marked(win.activeFocusItem), "focus mark: " + last)
+        }
+        readAll("Timer")
+        view().contentY = 0
+        picture("timer")
+    }
+
+    // N12. A refused read takes the names and the times too, and the next good one brings them back.
+    function test_N12_refused() {
+        const without = status => {
+            for (const language of ["en", "de"]) {
+                const w = words[language]
+                choose(language, false)
+                verify(hidden("milestoneList"), "no list")
+                compare(texts(shown("milestonePanel")), [w.title, w[status], w.notice])
+                go("Timer")
+                compare(texts(shown("nextMilestone")), [w.upcoming, w.unknown])
+                go("Milestones")
+            }
+        }
+        enterDetails()
+        tell({progress: 200})
+        bothSay(karaoke)
+        tell({progress: 503})
+        without("lost")
+        tell({progress: 200})
+        bothSay(karaoke)
+        tell({progress: 207})
+        without("denied")
+        orbit.expireSession()
+        settle()
+        verify(hidden("milestonePage", "milestoneList", "milestonePanel", "nextMilestone"), "signed out")
     }
 
     // Q. #1666: the ring's line is the share of the maximum, and a caption names the maximum. Without a

@@ -211,17 +211,23 @@ class MilestoneHttp final : public MilestoneTransport {
     ~MilestoneHttp() override { cancelProgress(); }
 
     void readProgress(const QByteArray &authorization, Completion completion) override {
-        if (pending_ || authorization.isEmpty())
-            return completion(TransportFailure{});
-        auto *reply =
-            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
-                         "/api/v1/milestones/progress", {{"Authorization", authorization}}, {});
-        finishProtected(pending_, reply, std::move(completion));
+        read("/api/v1/milestones/progress", authorization, std::move(completion));
+    }
+    void readDetails(const QByteArray &authorization, Completion completion) override {
+        read("/api/v1/milestones/details", authorization, std::move(completion));
     }
 
     void cancelProgress() override { cancelProtected(pending_); }
 
   private:
+    void read(const QString &path, const QByteArray &authorization, Completion completion) {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET", path,
+                                   {{"Authorization", authorization}}, {});
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
     QUrl origin_;
     QPointer<QNetworkReply> pending_;
     QNetworkAccessManager network_;

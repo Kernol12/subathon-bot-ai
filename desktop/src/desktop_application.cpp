@@ -61,7 +61,7 @@ struct DesktopApplication::Models {
     ElementsSetupModel elements{elementsWake, monotonicNow};
     std::unique_ptr<MilestoneTransport> progressHttp;
     QTimerClock progressWake;
-    MilestoneViewModel milestones{progressWake, monotonicNow};
+    MilestoneViewModel milestones{progressWake, monotonicNow, [this] { return zone(); }};
     std::unique_ptr<TimeSetupTransport> timeHttp;
     QTimerClock timeWake;
     TimeSetupModel time{timeWake, monotonicNow, [this] { return zone(); }};
@@ -100,6 +100,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
     models_->language = std::make_unique<LanguageModel>(QLocale::system().name(), std::nullopt);
     models_->guided.setLanguageModel(*models_->language);
     models_->overlays.setLanguageModel(*models_->language);
+    models_->milestones.setLanguageModel(*models_->language);
     models_->time.setLanguageModel(*models_->language);
     models_->rules.setLanguageModel(*models_->language);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},

@@ -18,6 +18,20 @@ bool validRef(const QString &hex) {
            });
 }
 
+// Any text of 1 to 160 bytes in one line that is not only spaces.
+bool validName(const QString &name) {
+    const auto bytes = name.toUtf8().size();
+    return bytes >= 1 && bytes <= 160 && name.isValidUtf16() &&
+           std::none_of(name.begin(), name.end(),
+                        [](QChar c) {
+                            return c.category() == QChar::Other_Control ||
+                                   c.category() == QChar::Separator_Line ||
+                                   c.category() == QChar::Separator_Paragraph;
+                        }) &&
+           !std::all_of(name.begin(), name.end(),
+                        [](QChar c) { return c.category() == QChar::Separator_Space; });
+}
+
 std::optional<qint64> signedValue(const QJsonValue &value) {
     const auto text = value.toString();
     bool ok = false;
@@ -87,11 +101,15 @@ MilestoneFill fill(quint64 numerator, quint64 denominator) {
 }
 } // namespace
 
-std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale) {
+std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale,
+                                       bool details) {
     if (reply.status != 200 || reply.body.size() > 65536 ||
         !hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive))
         return std::nullopt;
-    const auto body = strictObject(reply.body);
+    auto body = strictObject(reply.body);
+    // Qt drops U+FEFF at the start of a string unless it is escaped, but it can belong to a name.
+    if (body && reply.body.contains("\xEF\xBB\xBF"))
+        body = strictObject(QByteArray(reply.body).replace("\xEF\xBB\xBF", "\\uFEFF"));
     if (!body ||
         !hasExactMembers(*body, {"track_ref", "score_micro_points", "milestones", "completed_count",
                                  "deficit_micro_points", "remaining_micro_points", "interval"}) ||
@@ -106,17 +124,29 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
         *count > static_cast<quint64>(entries.size()))
         return std::nullopt;
 
+    MilestoneDisplay result;
+    QStringList members{"milestone_ref", "target_micro_points"};
+    if (details)
+        members << "name" << "reached_utc_ms";
     QSet<QString> refs;
     QList<qint64> targets;
     for (const auto &entry : entries) {
         const auto object = entry.toObject();
         const auto ref = object.value("milestone_ref").toString();
         const auto target = signedValue(object.value("target_micro_points"));
-        if (!hasExactMembers(object, {"milestone_ref", "target_micro_points"}) || !validRef(ref) ||
-            refs.contains(ref) || !target || (!targets.isEmpty() && *target <= targets.last()))
+        if (!hasExactMembers(object, members) || !validRef(ref) || refs.contains(ref) || !target ||
+            (!targets.isEmpty() && *target <= targets.last()))
             return std::nullopt;
         refs.insert(ref);
         targets.append(*target);
+        if (details) {
+            const auto name = object.value("name"), time = object.value("reached_utc_ms");
+            const auto utc = signedValue(time);
+            if ((!name.isNull() && !validName(name.toString())) || (!time.isNull() && !utc))
+                return std::nullopt;
+            result.names.append(name.toString());
+            result.reachedUtcMs.append(utc);
+        }
     }
 
     // The server owns the prefix. Check its projection identities without advancing it.
@@ -124,7 +154,11 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
     const bool hasNext = k < targets.size();
     const auto remaining = body->value("remaining_micro_points");
     const auto interval = body->value("interval");
-    MilestoneDisplay result;
+    // All that are reached have a time or, without a history on the server, none. No other has one.
+    const auto &times = result.reachedUtcMs;
+    for (qsizetype i = 0; i < times.size(); ++i)
+        if (times[i].has_value() != (i < k && times[0].has_value()))
+            return std::nullopt;
     result.score = signedPoints(*score, locale);
     for (const auto target : targets)
         result.targets.append(signedPoints(target, locale));

@@ -15,6 +15,11 @@ Column {
     visible: offered
     spacing: 10
 
+    // As in the list, the name of the server file or the number.
+    function nameOf(index) {
+        return sample.names?.[index] || qsTrId("rules.milestone_ref") + " " + (index + 1)
+    }
+
     component Metric: Row {
         required property string caption
         property string amount
@@ -43,6 +48,12 @@ Column {
         font.pixelSize: 16
     }
 
+    component Detail: Line {
+        visible: text.length > 0
+        textFormat: Text.PlainText
+        font.pixelSize: 14
+    }
+
     Line {
         text: qsTrId("milestone.title")
         font.weight: Font.DemiBold
@@ -57,6 +68,7 @@ Column {
     }
     Line { visible: panel.targeted; font.pixelSize: 14; text: qsTrId("milestone.next") }
     Line { visible: panel.targeted; font.pixelSize: 28; font.bold: true; text: panel.sample.next ?? "" }
+    Detail { text: panel.targeted ? panel.nameOf(panel.sample.reached) : "" }
     MilestoneBar {
         width: panel.width
         barName: "milestoneBar"
@@ -66,6 +78,8 @@ Column {
     Metric { caption: qsTrId("milestone.score"); amount: panel.sample.score ?? "" }
     Metric { caption: qsTrId("milestone.completed"); amount: panel.sample.count ?? "" }
     Metric { caption: qsTrId("milestone.previous"); amount: panel.sample.previous ?? "" }
+    Detail { text: panel.sample.previous ? panel.nameOf(panel.sample.reached - 1) : "" }
+    Detail { text: panel.sample.times?.[panel.sample.reached - 1] ?? "" }
     Metric { caption: qsTrId("milestone.remaining"); amount: panel.sample.remaining ?? "" }
     Metric { caption: qsTrId("milestone.deficit"); amount: panel.sample.deficit ?? "" }
 

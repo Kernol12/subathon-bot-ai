@@ -44,6 +44,10 @@ seconds from receipt. Denial or an invalid response clears it immediately. A 401
 ends the shared session if the request belongs to the present one. Editing and
 actions remain unavailable. At the left stands every target of the read (#1667), marked as reached,
 next or later by the server's count alone; the list goes with the other values.
+With `api.milestone-details.v1` (#1794) the same poll reads the names and the times instead, never both
+reads. The list, the card and Timer show the name whole and as plain text; one without a name, and every
+one of an older server, is "Milestone 3" by its place. The list and the card add when a milestone was
+reached, to the minute and in the time zone of this computer. A time that the server does not know is left out.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
 Milestones, Connections, Overlay links, Time, Rules and Server; all but Connections and Server only if
@@ -53,7 +57,7 @@ and go on reading, except Rules, which reads only while it is open.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
 is whole and the text missing. The grace period has neither, because the main time has run out.
-Beside the dial, Timer repeats the next milestone and the state of the two services
+Beside the dial, Timer repeats the next milestone with its name and the state of the two services
 (#1665) from the same reads as their pages. Without a current read a card says "Unknown"; it is
 missing if the server does not offer the read. The menu shows the dial's time and
 state on every page but Timer, and "Time unknown" without a current read. A red mark at Connections

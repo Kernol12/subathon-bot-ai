@@ -174,7 +174,7 @@ OrbitCase {
             compare(words.includes(phase), phase === row.phase, phase)
         compare(words.filter(text => ["Manual pause", "Stream offline", "Scheduled pause"].includes(text)), row.reasons)
         compare(usable(), row.enabled)
-        compare(texts(item("timerBeside")), ["Next milestone", "50%", "1500 of 2000 points, 500 to go",
+        compare(texts(item("timerBeside")), ["Next milestone", "Milestone 2", "50%", "1500 of 2000 points, 500 to go",
                                              "Connections", "Twitch", "Connected", "StreamElements", "Not set up"])
         const dial = shown("timerDial")
         verify(dial.Accessible.ignored && !dial.enabled, "decoration")

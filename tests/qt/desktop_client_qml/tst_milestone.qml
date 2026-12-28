@@ -82,17 +82,17 @@ TestCase {
     function test_U1_liveReadOnlyPanel() {
         signedInPanel()
         const pair = ["Score", "Completed", "1/2", "Between targets", "Last target reached",
-                      points(1000), "Next target", points(2000), "Points to go"]
+                      points(1000), "Milestone 1", "Next target", points(2000), "Milestone 2", "Points to go"]
         deliver(2)
         check(pair.concat([points(1500), points(500), "50%"]), 0.5)
         deliver(4)
         check(pair.concat([points(800), points(1200), "Deficit", points(200), "0%"]), 0)
         deliver(1)
         check(["Score", points(250), "Completed", "0/2", "Before first target",
-               "Next target", points(1000), "Points to go", points(750), "25%"], 0.25)
+               "Next target", points(1000), "Milestone 1", "Points to go", points(750), "25%"], 0.25)
         deliver(3)
         check(["Score", points(2000), "Completed", "2/2", "All targets completed",
-               "Last target reached", points(2000)])
+               "Last target reached", points(2000), "Milestone 2"])
         deliver(5)
         check(["Score", points(500), "Completed", "0/0", "No targets"])
     }
@@ -111,10 +111,10 @@ TestCase {
         bilingual(["Loading progress…"], ["Fortschritt wird geladen…"])
         deliver(4)
         const values = [points(800), "1/2", points(1000), points(2000), points(1200), points(200), "0%"]
-        const german = values.concat(["Punktestand", "Erreicht", "Zwischen zwei Zielen",
+        const german = values.concat(["Punktestand", "Erreicht", "Zwischen zwei Zielen", "Meilenstein 1", "Meilenstein 2",
             "Zuletzt erreichtes Ziel", "Nächstes Ziel", "Noch benötigte Punkte", "Fehlbetrag"])
         bilingual(values.concat(["Score", "Completed", "Between targets", "Last target reached",
-                  "Next target", "Points to go", "Deficit"]), german, 0)
+                  "Next target", "Points to go", "Deficit", "Milestone 1", "Milestone 2"]), german, 0)
         const reads = milestoneScenario.reads()
         milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         verify(win.color.hslLightness < 0.4)
@@ -127,10 +127,10 @@ TestCase {
         compare(milestoneScenario.reads(), reads)
         deliver(1)
         check(["Punktestand", points(250), "Erreicht", "0/2", "Vor dem ersten Ziel",
-               "Nächstes Ziel", points(1000), "Noch benötigte Punkte", points(750), "25%"], 0.25)
+               "Nächstes Ziel", points(1000), "Meilenstein 1", "Noch benötigte Punkte", points(750), "25%"], 0.25)
         deliver(3)
         check(["Punktestand", points(2000), "Erreicht", "2/2", "Alle Ziele erreicht",
-               "Zuletzt erreichtes Ziel", points(2000)])
+               "Zuletzt erreichtes Ziel", points(2000), "Meilenstein 2"])
         deliver(5)
         check(["Punktestand", points(500), "Erreicht", "0/0", "Keine Ziele"])
         deliver(403)

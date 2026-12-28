@@ -2,8 +2,8 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Every target of the read, each as reached, next or later. Only the server's count says which; no
-// target is compared with the score here. The list is one Tab stop, and the arrow keys, Home and
+// Every target of the read, each as reached, next or later, with its name and, if known, the local time
+// it was reached. Only the server's count says which; no target is compared with the score here. The list is one Tab stop, and the arrow keys, Home and
 // End go from line to line.
 Column {
     id: list
@@ -49,16 +49,19 @@ Column {
             id: line
             required property int index
             readonly property string target: list.sample.targets?.[index] ?? ""
+            // The name of the server file, or the number of the milestone in the list.
+            readonly property string name: list.sample.names?.[index] || qsTrId("rules.milestone_ref") + " " + (index + 1)
+            readonly property string time: list.sample.times?.[index] ?? ""
             readonly property bool done: index < list.reached
             readonly property bool next: index === list.reached
             objectName: "milestoneTarget" + index
             width: list.width
-            height: Math.max(36, amount.height + 12)
+            height: (time ? moment.y + moment.height : title.y + title.height) + 8
             // Qt takes the Tab stop only from a line that has lost the focus.
             activeFocusOnTab: index === list.stop || activeFocus
             onActiveFocusChanged: if (activeFocus) list.held = index
             Accessible.role: Accessible.ListItem
-            Accessible.name: word.text + ": " + target
+            Accessible.name: word.text + ": " + [target, name].concat(time || []).join(", ")
             Keys.onPressed: event => {
                 const to = {[Qt.Key_Up]: index - 1, [Qt.Key_Down]: index + 1,
                             [Qt.Key_Home]: 0, [Qt.Key_End]: list.count - 1}[event.key]
@@ -77,7 +80,7 @@ Column {
             }
             Rectangle {
                 id: mark
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: amount.verticalCenter
                 width: 18
                 height: 18
                 radius: 9
@@ -99,19 +102,40 @@ Column {
             }
             Label {
                 id: word
-                anchors { left: mark.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                anchors { left: mark.right; leftMargin: 10; verticalCenter: amount.verticalCenter }
                 text: qsTrId(line.done ? "milestone.mark.reached" : line.next ? "milestone.mark.next" : "milestone.mark.later")
                 font.pixelSize: 14
                 Accessible.ignored: true
             }
             Label {
                 id: amount
-                anchors { left: word.right; leftMargin: 10; right: parent.right; verticalCenter: parent.verticalCenter }
+                anchors { left: word.right; leftMargin: 10; right: parent.right; top: parent.top; topMargin: 8 }
                 text: line.target
                 horizontalAlignment: Text.AlignRight
                 wrapMode: Text.Wrap
                 font.pixelSize: 14
                 font.weight: Font.DemiBold
+                Accessible.ignored: true
+            }
+            // Labels of their own, so that marks for the direction in a name move nothing beside it.
+            Label {
+                id: title
+                anchors { left: word.left; right: parent.right; top: amount.bottom; topMargin: 2 }
+                text: line.name
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.pixelSize: 14
+                Accessible.ignored: true
+            }
+            Label {
+                id: moment
+                anchors { left: word.left; right: parent.right; top: title.bottom; topMargin: 2 }
+                visible: text.length > 0
+                text: line.time
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.pixelSize: 13
+                color: palette.placeholderText
                 Accessible.ignored: true
             }
         }
