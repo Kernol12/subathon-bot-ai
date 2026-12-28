@@ -148,6 +148,7 @@ class DesktopElementsTests : public QObject {
             r.type(typed);
             QCOMPARE(r.posts(wire), "token");
             QVERIFY(r.answer("pending a") && r.answer("accepted A A 4096"));
+            QVERIFY(r.elementOpen(true));
             QCOMPARE(r.posts(wire), "token, check a, save A 4096");
         }
     }
@@ -512,8 +513,8 @@ class DesktopElementsTests : public QObject {
         QVERIFY(r.first("none 7"));
         // At every request, and only at the second one another channel or the token in its place.
         const QStringList answers{
-            "stored 8",       "stored " + kToken,           "again", "503", "silence",
-            "accepted B A 7", "accepted " + kToken + " A 7"};
+            "stored 8", "stored " + kToken, "again",          "503",
+            "silence",  "503 unavailable",  "accepted B A 7", "accepted " + kToken + " A 7"};
         int sent = 0;
         for (const auto &answer : answers)
             for (int request = 1; request <= 4; ++request) {
@@ -582,9 +583,11 @@ class DesktopElementsTests : public QObject {
 
     // #1817. D01: the first channel needs no question, also when another session has saved this one
     // meanwhile. Each phase asks a second after the last answer, and no state is read meanwhile.
+    // Without a channel in force one read between them says whether that is still so.
     void D01_first_data() {
-        table({"result", "save", "next"},
-              {{"accepted B - 4096", "save B 4096", "4097"}, {"accepted B B 7", "save B 7", "8"}});
+        table({"result", "save", "next", "reads"},
+              {{"accepted B - 4096", "save B 4096", "4097", "3"},
+               {"accepted B B 7", "save B 7", "8", "2"}});
     }
     void D01_first() {
         ElementsRig r;
@@ -597,11 +600,15 @@ class DesktopElementsTests : public QObject {
         r.poll.advance(1ms);
         QCOMPARE(r.posts(), "token, check a");
         QVERIFY(r.answer("pending a") && r.answer(cell("result")));
+        if (cell("reads") == u"3") {
+            QCOMPARE(r.posts(), "token, check a, check a");
+            QVERIFY(r.read("channel"));
+        }
         const auto posts = "token, check a, check a, " + cell("save");
         QCOMPARE(r.posts(), posts);
         QCOMPARE(r.at(), "channel off running id B");
         QVERIFY(r.answer("pending b") && r.answer("stored " + cell("next")));
-        QCOMPARE(r.elementCalls.count(QByteArray()), 2);
+        QCOMPARE(r.elementCalls.count(QByteArray()), cell("reads").toInt());
         QVERIFY(r.read("stored " + cell("next")));
         QCOMPARE(r.at(), "stored on saved id B");
         QCOMPARE(r.posts(), posts + ", check b");
@@ -887,6 +894,91 @@ class DesktopElementsTests : public QObject {
         }
     }
 
+    // D09: no channel is in force for the check, and none was saved at the last read. The next read
+    // decides, since another session can have saved one that the server cannot name.
+    void D09_firstRead_data() {
+        table({"now", "seen"}, {{"channel", "channel off running id B"},
+                                {"none 4096", "none asks - B"},
+                                {"stored 4096", "stored asks - B"},
+                                {"stored 4097", "stored on elsewhere"},
+                                {"unreadable 4096", "unreadable"},
+                                {"503", "unavailable failed"},
+                                {"403", "denied failed"},
+                                {"leaving", "channel on cancelled"},
+                                {"minute", "channel on cancelled"}});
+    }
+    void D09_firstRead() {
+        const auto now = cell("now");
+        ElementsRig r;
+        QVERIFY(r.first("channel"));
+        r.type();
+        QVERIFY(r.answer("pending a") && r.answer("accepted B - 4096"));
+        QCOMPARE(r.posts(), "token, check a");
+        if (now == u"leaving")
+            r.model.dismiss();
+        if (now == u"channel" || now == u"minute") // One of the 60 seconds is over.
+            r.poll.advance(now == u"minute" ? 59000ms : 58999ms);
+        const bool state = now.contains(' ');
+        QVERIFY(now.toInt() ? r.read(reply(now.toInt(), {})) : r.read(state ? now : "channel"));
+        QCOMPARE(r.at(), cell("seen"));
+        if (now != u"channel")
+            QVERIFY(r.read(state ? now : "channel") && r.read(state ? now : "channel"));
+        QCOMPARE(r.posts(), now == u"channel" ? "token, check a, save B 4096" : "token, check a");
+    }
+
+    // D10: its save names yet another channel. Nothing is saved, and still that needs a yes.
+    void D10_firstChanged() {
+        ElementsRig r;
+        QVERIFY(r.first("channel"));
+        r.type();
+        QVERIFY(r.answer("pending a") && r.answer("accepted B - 4096"));
+        QVERIFY(r.elementOpen(true) || r.read("channel")); // D09 has this read
+        QVERIFY(r.answer("pending b") && r.answer("accepted C - 4096") && r.read("channel"));
+        QCOMPARE(r.at(), "channel asks - C");
+        QVERIFY(r.read("channel") && r.read("channel"));
+        const QString posts = "token, check a, save B 4096, check b";
+        QCOMPARE(r.posts(), posts);
+        r.model.useChannel();
+        QVERIFY(r.answer("pending c") && r.answer("stored 4097") && r.read("stored 4097"));
+        QCOMPARE(r.at(), "stored on saved id C");
+        QCOMPARE(r.posts(), posts + ", save C 4096, check c");
+    }
+
+    // D11: a first handle that is the entry itself proves nothing, and neither a read nor an end
+    // sends it. Another one of the same form is as good as ever.
+    void D11_reflected_data() {
+        table({"step", "event", "seen"}, {{"check", "", "none on failed"},
+                                          {"check", "leaving", "none on cancelled"},
+                                          {"save", "", "none on unsure"},
+                                          {"save", "leaving", "none on unsure"},
+                                          {"none", "", "stored on saved id A"}});
+    }
+    void D11_reflected() {
+        const QString entry(32, 'f');
+        const auto step = cell("step");
+        ElementsRig r;
+        QVERIFY(r.first("none 7"));
+        r.type(entry);
+        QString posts = "token";
+        if (step != u"check") {
+            QVERIFY(r.answer("pending a") && r.answer("accepted A A 7"));
+            posts += ", check a, save A 7";
+        }
+        if (step == u"none") {
+            QVERIFY(r.answer("pending b") && r.answer("stored 8") && r.read("stored 8"));
+            posts += ", check b";
+        } else {
+            if (cell("event") == u"leaving")
+                r.model.dismiss();
+            QVERIFY(r.answer("pending f"));
+            r.poll.advance(1s);
+            QCOMPARE(r.posts(entry.toLatin1()), posts);
+            QVERIFY(r.read("none 7") && r.read("none 7"));
+        }
+        QCOMPARE(r.at(), cell("seen"));
+        QCOMPARE(r.posts(entry.toLatin1()), posts);
+    }
+
     // #1723. K1: the button asks for the password in place of the form, which then opens empty.
     void K1_button() {
         ElementsRig r;
@@ -896,6 +988,7 @@ class DesktopElementsTests : public QObject {
         QVERIFY(r.password());
         QCOMPARE(r.at(), "none form");
         r.model.save(kToken);
+        QVERIFY(r.elementOpen(true));
         QCOMPARE(r.posts(), "token");
     }
 

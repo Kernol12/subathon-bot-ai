@@ -302,6 +302,10 @@ class MilestoneScenario : public QObject {
         login->signIn(QString(8, 'u'), QString(8, 'p'));
         return login->state() == LoginModel::State::SignedIn;
     }
+    // The password is entered again on another card.
+    Q_INVOKABLE bool renew() {
+        return shell->desktop.login()->renew(QString(8, 'p')) == LoginModel::Renewal::Renewed;
+    }
     Q_INVOKABLE int reads() const {
         return static_cast<const test::ProgressPeer &>(shell->server).calls;
     }

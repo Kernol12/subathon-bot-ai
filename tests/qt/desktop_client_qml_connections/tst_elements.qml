@@ -258,7 +258,7 @@ TestCase {
 
     // E03. Whatever closes the form leaves no trace of the token, and it opens empty.
     function test_E03_wiped_data() {
-        return ["save", "unusable", "cancel", "escape", "page", "loss", "session", "moved"].map(tag => ({tag}))
+        return ["save", "unusable", "cancel", "escape", "page", "loss", "session", "moved", "renewed"].map(tag => ({tag}))
     }
     function test_E03_wiped(row) {
         enter("none 7")
@@ -267,12 +267,12 @@ TestCase {
         verify(shown("elementsToken").displayText !== shown("elementsToken").text, "covered")
         const acts = {save: () => press("elementsSave"), unusable: () => press("elementsSave"), cancel: () => press("elementsCancel"),
                       escape: () => keyClick(Qt.Key_Escape), page: () => press("menuServer"), loss: () => orbit.loseServer(),
-                      session: () => orbit.expireSession(), moved: () => { now = "none 8"; until(() => hidden("elementsToken")) }}
+                      session: () => orbit.expireSession(), renewed: () => verify(orbit.renew()), moved: () => { now = "none 8"; until(() => hidden("elementsToken")) }}
         now = ""
         acts[row.tag]()
         compare(orbit.linkTraces(token), [])
         settle()
-        compare(hidden("elementsToken"), row.tag !== "unusable")
+        compare(hidden("elementsToken"), !["unusable", "renewed"].includes(row.tag))
         compare(orbit.elementsSent(token), row.tag === "save" ? ["token"] : [])
         if (["cancel", "escape", "moved"].includes(row.tag))
             press("elementsEnter")
@@ -411,7 +411,7 @@ TestCase {
     // E13. The results word for word: the first channel, another one at the save, and after Start.
     function test_E13_results_data() {
         const again = ["pending b", "accepted C A 7"]
-        return [{tag: "first", now: "channel", answers: ["pending a", "accepted B - 4096", "pending b", "stored 4097"], then: "stored 4097", id: "B",
+        return [{tag: "first", now: "channel", answers: ["pending a", "accepted B - 4096"], first: ["pending b", "stored 4097"], then: "stored 4097", id: "B",
                  lines: ["stored", "saved", "id", "replace"], sent: ["token", "check a", "save B 4096", "check b"]},
                 {tag: "changed again", now: "none 7", answers: ["pending a", "accepted B A 7"], again: again, then: "none 7", id: "C",
                  lines: ["none", "in force", "id", "use"], sent: ["token", "check a", "save B 7", "check b"]},
@@ -422,7 +422,15 @@ TestCase {
     }
     function test_E13_results(row) {
         enter(row.now)
-        send(row.answers, row.then)
+        send(row.answers, row.first ? "" : row.then)
+        if (row.first) { // One more read says that there is still no channel.
+            compare(orbit.elementsSent(token), ["token", "check a"])
+            now = row.now
+            settle()
+            now = ""
+            reply(...row.first)
+            now = row.then
+        }
         if (row.again) {
             until(() => !hidden("elementsUse"))
             press("elementsUse")

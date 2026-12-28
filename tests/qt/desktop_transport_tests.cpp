@@ -202,11 +202,11 @@ bool connectWithSetup(DesktopApplication &desktop, Peer &peer) {
 
 // #1653: the token's model on the real port, put together as DesktopApplication does it. The peer
 // answers each request by its route, and the commands (#1817) with `checks` in turn, as
-// elementsCheck reads them. A command after the last of these gets no answer.
+// elementsCheck reads them, or each with `answer`. A command after the last gets no answer.
 struct ElementsProgram {
     static constexpr auto kRoute = "POST /api/v1/providers/streamelements/token/check HTTP/1.1";
     QStringList checks;
-    std::optional<HttpReply> answer; // of TwitchProgram
+    std::optional<HttpReply> answer;
     bool closes = false;
     QString state = "none 4096";
     Peer peer;
@@ -231,8 +231,9 @@ struct ElementsProgram {
             if (command && checks.isEmpty() && closes)
                 peer.findChildren<QTcpSocket *>().last()->disconnectFromHost();
             peer.answers.clear();
-            if (!command || !checks.isEmpty())
-                peer.answers << (command ? std::get<HttpReply>(elementsCheck(checks.takeFirst()))
+            if (!command || answer || !checks.isEmpty())
+                peer.answers << (command && answer ? *answer
+                                 : command ? std::get<HttpReply>(elementsCheck(checks.takeFirst()))
                                  : line.contains("/negotiate")
                                      ? negotiatedWith({"api.login.v1", kElements})
                                  : line.contains("/login") ? loginSuccess()
@@ -835,7 +836,7 @@ class DesktopTransportTests : public QObject {
     void W04_elementsTooOld() {
         const QByteArrayList header{"X-Subathon-Reauthenticate: 1"};
         ElementsProgram p;
-        p.checks = {"again"};
+        p.answer = elementsFailure(403, "not_authorized", header);
         QVERIFY2(p.start(), "No state of StreamElements is read");
         QVERIFY(p.send({"elements.refused"}) && p.model.confirming());
         QCOMPARE(p.posts(), 1);
