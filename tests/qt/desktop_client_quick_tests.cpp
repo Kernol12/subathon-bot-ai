@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml. That folder is run
-// by the CTest entry quick; quick-pages, quick-main, quick-timer, quick-connections, quick-elements
-// and quick-password run desktop_client_qml_pages/, _main/, _timer/, _connections/, _elements/ and
-// _password/ instead, see main().
+// by the CTest entry quick; quick-pages, quick-rules, quick-main, quick-timer, quick-connections,
+// quick-elements and quick-password run desktop_client_qml_pages/, _rules/, _main/, _timer/,
+// _connections/, _elements/ and _password/ instead, see main().
 #include "desktop_client_fake_server.hpp"
 #include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
