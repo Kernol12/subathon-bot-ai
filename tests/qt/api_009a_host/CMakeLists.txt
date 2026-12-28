@@ -317,7 +317,7 @@ if(SUBATHON_BUILD_API_290_HOST_TESTS)
     endforeach()
 endif()
 
-# #1716 reads the time settings; the save (#1678) adds its rows to the same label.
+# #1716 reads the time settings; the save (#1678) and the backup status (#1874) add their rows.
 if(SUBATHON_BUILD_API_1678_HOST_TESTS)
     set(target server_api_009a_host_setup_time)
     add_executable(${target} setup_time_tests.cpp)
@@ -331,7 +331,8 @@ if(SUBATHON_BUILD_API_1678_HOST_TESTS)
         subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
-    foreach(row V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12 V13 V14 V15 V16 V17 V18 V19 V20)
+    foreach(row V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12 V13 V14 V15 V16 V17 V18 V19 V20
+            W01 W02 W03 W04)
         add_test(NAME api-1678-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1678-host.${row} PROPERTIES
             LABELS "api-1678-host;acceptance;qt;server;loopback" TIMEOUT 240

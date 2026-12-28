@@ -3062,7 +3062,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1678-host$' "$@"
           }
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 20 || { echo "Expected 20 time settings tests, found $count"; exit 1; }
+          test "$count" = 24 || { echo "Expected 24 time settings and backup status tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
       - name: Run owner setup rules and milestones (#1729, #1761, #1834)
         run: |

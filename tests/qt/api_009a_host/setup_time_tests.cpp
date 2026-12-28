@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-time-v1, examples V01–V09 of the read (#1716) and V10–V20 of the save (#1678).
+// http-api-backups-v1, examples W01–W04 of the backup status (#1874).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 
@@ -120,6 +121,43 @@ struct TimeRig : AssemblyRig {
              "FROM subathon_account_sessions LIMIT 1");
     }
 };
+
+// The server with both ports of the backup status (#1874) and the calls that they got.
+struct BackupRig : TimeRig {
+    std::optional<pg::BackupStatus> state = pg::BackupStatus{};
+    std::atomic<int> keys = 0, states = 0;
+    std::atomic<bool> threads = true; // the key off Qt, the state on Qt
+    void open(std::function<pg::BackupPublicKeyStatus()> key = [] {
+        return pg::BackupPublicKeyStatus::usable;
+    }) {
+        auto d = deployment(true);
+        const auto *qt = QThread::currentThread();
+        d.backups.key = [this, key, qt] {
+            ++keys;
+            threads = threads && QThread::currentThread() != qt;
+            return key();
+        };
+        d.backups.status = [this, qt] {
+            ++states;
+            threads = threads && QThread::currentThread() == qt;
+            return state;
+        };
+        launch_scripted(std::move(d));
+        require(ready() && owner(), "signed-in owner");
+    }
+    static std::string get(std::string_view lines) {
+        return request("GET", "/api/v1/backups/status", lines);
+    }
+    std::string status(std::string_view lines) { return wire(get(lines)).bytes; }
+    std::string status() { return status(auth()); }
+};
+// No facts yet, while the first check runs.
+std::string unseen(const char *key) {
+    return ok_reply(
+        R"({"observed_at":"unknown","last_complete":"unknown","last_failure":"unknown",)"
+        R"("next_due":"unknown","public_key":")"s +
+        key + R"(","running":true,"last_check":"unknown"})");
+}
 } // namespace
 
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
@@ -297,7 +335,7 @@ class SetupTimeTests final : public QObject {
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                     R"("api.setup-milestones.v1"]})"));
+                     R"("api.setup-milestones.v1","api.backup-status.v1"]})"));
     }
     void V10() {
         TimeRig r;
@@ -564,6 +602,93 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.rows(), 1);
         QCOMPARE(r.program->configuration()->file_document, before);
         REPLY(r.time(), unavailable);
+    }
+    void W01() {
+        const auto offer = [](const std::string &required) {
+            return post("/api/v1/negotiate",
+                        R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required +
+                            "]}",
+                        false);
+        };
+        const auto old = offer(""), required = offer(R"("api.backup-status.v1")");
+        {
+            TimeRig r;
+            r.configure();
+            QVERIFY(r.boot(false));
+            REPLY(r.wire(old).bytes,
+                  ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
+            REPLY(r.wire(required).bytes,
+                  failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                          "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+            QVERIFY(r.shutdown());
+        }
+        TimeRig r;
+        r.open();
+        for (const auto &text : {old, required})
+            REPLY(r.exchange(text),
+                  ok_reply(
+                      R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                      R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
+                      R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
+                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
+                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
+                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
+                      R"("api.setup-milestones.v1","api.backup-status.v1"]})"));
+    }
+    void W02() {
+        using Status = pg::BackupStatus;
+        BackupRig r;
+        pending_store(r.db);
+        const auto folder = r.dir.filePath("settings"), saved = folder + "/backup-public.key";
+        r.open(
+            [file = folder + "/server.json"] { return pg::read_backup_public_key(file).status; });
+        r.state->running = true;
+        REPLY(r.status(), unseen("unreadable"));
+        QVERIFY(QDir().mkdir(folder));
+        REPLY(r.status(), unseen("missing"));
+        TimeRig::writeOnce(saved, "damaged\n");
+        REPLY(r.status(), unseen("invalid"));
+        QVERIFY(QFile::remove(saved));
+        const QByteArray key(32, 'k'); // synthetic
+        const auto check = QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex();
+        TimeRig::writeOnce(saved, "SBK1-" + key.toHex() + '-' + check.first(8) + '\n');
+        const auto jan = [](int day) { return "2027010" + QByteArray::number(day) + "T120000Z"; };
+        const Status::Failure failed{jan(2), Status::Failure::Reason::failed};
+        r.state = Status{Status::Facts{jan(3), jan(1), failed, jan(2)}, false,
+                         Status::Check{jan(3), Status::Result::ok}};
+        REPLY(r.status(),
+              ok_reply(readFile(SETUP_EXAMPLES "/backup-status.json").trimmed().toStdString()));
+        r.state = {}; // no schedule
+        REPLY(r.status(), unavailable);
+        QVERIFY(r.keys == 5 && r.states == 5 && r.threads);
+    }
+    void W03() {
+        BackupRig r;
+        r.open();
+        r.state->running = true;
+        const std::string token(64, 'b');
+        r.other(token);
+        REPLY(r.status(""), unauthorized);
+        REPLY(r.status(bearer(token)), forbidden);
+        REPLY(r.status(r.auth() + origin_line), forbidden);
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1");
+        REPLY(r.status(), unseen("present"));
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        REPLY(r.status(), unauthorized);
+        QVERIFY(r.keys == 1 && r.states == 1 && r.threads);
+    }
+    void W04() {
+        BackupRig r;
+        r.open();
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(r.ending(BackupRig::get(r.auth())), refused_at_once);
+        QVERIFY(queue.drain());
+        QVERIFY(r.keys == 0 && r.states == 0);
+        r.lose_next_commit();
+        QCOMPARE(r.ending(BackupRig::get(r.auth())), closed_at_once);
+        QVERIFY(r.keys == 1 && r.states == 0);
     }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)

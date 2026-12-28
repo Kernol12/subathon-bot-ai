@@ -642,6 +642,33 @@ sys.exit(int(end))
                 "One end and one hourly wake");
     }
 };
+// #1874, what the schedule says about its checks (docs/contracts/http-api-backups-v1.md §2).
+using Result = BackupStatus::Result;
+using Reason = BackupStatus::Failure::Reason;
+struct Checked : Served {
+    using Served::Served;
+    // The next check has this result. It brings `now`, seen at its end, or keeps the facts.
+    void ends(Result result, std::optional<BackupStatus::Facts> now = {}) {
+        const auto prior = schedule->status().facts;
+        const auto begun = utc();
+        settles();
+        const auto after = utc();
+        const auto status = schedule->status();
+        require(status.last_check && status.last_check->result == result,
+                "The result of the newest check");
+        require(status.last_check->utc >= begun && status.last_check->utc <= after,
+                "The time of the newest check");
+        require(!status.running, "No check runs after its end");
+        if (now)
+            now->observed_at = status.last_check->utc;
+        require(status.facts == (now ? now : prior),
+                now ? "The facts of this check" : "Kept facts");
+    }
+    void recovers() {
+        helper("0", facts(jan(1), "none", jan(2)));
+        ends(Result::ok, {{{}, jan(1), {}, jan(2)}});
+    }
+};
 
 class BackupMakeTests final : public QObject {
     Q_OBJECT
@@ -1704,6 +1731,88 @@ class BackupMakeTests final : public QObject {
                 require(s.log.holds(at < 0 ? QByteArray() : lines, QtInfoMsg),
                         QString("With date %1 the log holds: ").arg(at) + s.log.text);
             }
+        });
+    }
+    // #1874
+    void B01_before_the_first_check() {
+        for (int i = 0; i < 2; ++i)
+            row([] {
+                Served s;
+                QVERIFY(s.schedule->status() == BackupStatus{});
+                s.helper("0", facts(jan(1), "none", jan(2)));
+                s.settles(); // The next schedule knows nothing of it.
+            });
+    }
+    void B02_skips_and_a_backup() {
+        row([] {
+            Checked s;
+            s.recovers();
+            s.recovers();
+            QCOMPARE(s.log.text, facts(jan(1), "none", jan(2))); // The second one is quiet.
+            s.helper("0", first_line("b.sbke", 0) + facts(jan(2), "none", jan(3)));
+            s.ends(Result::ok, {{{}, jan(2), {}, jan(3)}});
+        });
+    }
+    void B03_failures_and_an_incomplete_backup() {
+        row([] {
+            Checked s;
+            s.helper("1", facts("none", "none", jan(1)));
+            s.ends(Result::failed, {{{}, {}, {}, jan(1)}});
+            s.helper("2", first_line("b-incomplete.sbke", 2) +
+                              facts("none", jan(2) + " incomplete", jan(3)));
+            s.ends(Result::incomplete, {{{}, {}, {{jan(2), Reason::incomplete}}, jan(3)}});
+            s.helper("1", facts("unknown", "unknown", "unknown"));
+            s.ends(Result::failed);
+        });
+    }
+    void B04_a_success_after_a_recorded_failure() {
+        row([] {
+            Checked s;
+            s.helper("1", facts(jan(1), jan(2) + " failed", jan(2)), no_space);
+            s.ends(Result::failed, {{{}, jan(1), {{jan(2), Reason::failed}}, jan(2)}});
+            s.helper("0", first_line("b.sbke", 0) + facts(jan(3), jan(2) + " failed", jan(4)));
+            s.ends(Result::ok, {{{}, jan(3), {{jan(2), Reason::failed}}, jan(4)}});
+        });
+    }
+    void B08_checks_without_readable_facts() {
+        for (const auto &[end, result] :
+             {std::pair{"missing", Result::start_failed}, std::pair{"crash", Result::crashed},
+              std::pair{"pause", Result::timed_out}})
+            row([end, result] {
+                const bool missing = end == QByteArray("missing"),
+                           pause = end == QByteArray("pause");
+                Checked s({}, missing ? "/nonexistent/program" : QString());
+                s.helper(end);
+                bool ran = false;
+                if (pause)
+                    QObject::connect(
+                        s.child, &QProcess::started, s.child,
+                        [&] {
+                            ran = s.schedule->status().running;
+                            s.fire();
+                        },
+                        Qt::SingleShotConnection);
+                s.ends(result);
+                QCOMPARE(ran, pause);
+                s.child->setProgram(s.wake.dir.filePath("helper"));
+                s.recovers();
+            });
+        row([] {
+            Checked s;
+            s.recovers();
+            s.helper("0", facts(jan(2), "none", jan(3)), QByteArray(257, 'x') + '\n');
+            s.ends(Result::failed);
+            s.recovers();
+            for (const int at : {0, 1, 2}) {
+                std::array dates{jan(2), jan(3), jan(4)};
+                dates[at] = "20270230T120000Z";
+                s.helper("0", facts(dates[0], dates[1] + " failed", dates[2]));
+                s.ends(Result::failed);
+                s.recovers();
+            }
+            s.helper("0", facts("unknown", "unknown", "unknown"));
+            s.ends(Result::failed);
+            s.recovers();
         });
     }
 };

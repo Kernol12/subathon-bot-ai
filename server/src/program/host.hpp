@@ -34,6 +34,7 @@
 //   dispatcher gives them no state effect and no reply payload (Q5 = A).
 #pragma once
 #include "auth_budget.hpp"
+#include "backup_routes.hpp"
 #include "program.hpp"
 #include "provider_status.hpp"
 #include "review_routes.hpp"
@@ -77,6 +78,7 @@ struct Deployment {
     review::Port review{};
     // The Twitch callback address in use, bound with the deployment (#1844).
     std::optional<std::string> twitch_callback{};
+    backup_routes::Ports backups{};
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

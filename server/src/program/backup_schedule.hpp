@@ -3,8 +3,38 @@
 
 #include "live_clock.hpp"
 #include <QProcess>
+#include <optional>
 
 namespace subathon::server::program {
+// What the hourly checks of this server run brought (#1874, http-api-backups-v1.md §2). Every time
+// is a QByteArray YYYYMMDDThhmmssZ.
+struct BackupStatus {
+    struct Failure {
+        enum class Reason { failed, incomplete, pending };
+        QByteArray utc;
+        Reason reason;
+        bool operator==(const Failure &) const = default;
+    };
+    // The three lines of the newest check that gave them, and the end of that check.
+    struct Facts {
+        QByteArray observed_at;
+        std::optional<QByteArray> last_complete;
+        std::optional<Failure> last_failure;
+        QByteArray next_due;
+        bool operator==(const Facts &) const = default;
+    };
+    enum class Result { ok, incomplete, failed, start_failed, crashed, timed_out };
+    struct Check {
+        QByteArray utc;
+        Result result;
+        bool operator==(const Check &) const = default;
+    };
+    std::optional<Facts> facts;
+    bool running = false;
+    std::optional<Check> last_check;
+    bool operator==(const BackupStatus &) const = default;
+};
+
 // The daily automatic backup (#1873, OPS-01). The server starts itself as `make-backup --every 24`,
 // five minutes after it is ready and then every hour. The command decides whether a backup is due
 // (backup_make.hpp). Never two at a time: the next wake ends a child that still runs. All of it
@@ -20,6 +50,8 @@ class BackupSchedule final : public QObject {
     void stop();
     // `next`, but only after the end of the child. Without a schedule or a child at once.
     static Drain drain(const std::unique_ptr<BackupSchedule> &schedule, Drain next);
+    // Kept in memory only, so a restart begins without facts.
+    [[nodiscard]] const BackupStatus &status() const { return status_; }
 
   private:
     void arm(std::int64_t delay_ms);
@@ -28,6 +60,7 @@ class BackupSchedule final : public QObject {
 
     detail::LiveScheduler &wake_;
     QStringList paths_;
+    BackupStatus status_;
     QByteArray out_, err_;
     const char *ended_ = nullptr; // The line for a child that this class killed.
     bool first_ = true, draining_ = false;

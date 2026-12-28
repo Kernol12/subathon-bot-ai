@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 28,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 29,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -11,7 +11,8 @@ http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
 http-api-contribution-review-v1 revision 1,
-http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849)).
+http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
+http-api-backups-v1 (#1874)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -92,6 +93,14 @@ _UNSET = {**_COMMAND, "configuration_ref": "52", "kind": "remove", "milestone_re
 _SET = {**_UNSET, "kind": "set", "target_micro_points": "1", "name": None}
 _GOAL_SAVED = {"accepted": True, "revision": "1", "configuration_ref": "52"}
 _GOAL_REFUSED = {"accepted": False, "code": "invalid_value", "place": "name"}
+# #1874: the backup status before the first check and after a good one.
+_UNSEEN = {**dict.fromkeys(("observed_at", "last_complete", "last_failure", "next_due", "last_check"), "unknown"),
+           "public_key": "missing", "running": True}
+_NOON, _NO_TIME = "20270101T120000Z", ("20271301T120000Z", "20270132T120000Z", "20270101T240000Z", "20270101T126000Z",
+                                       "20270101T120060Z", "2027-01-01T12:00:00Z", "20270101T120000Z\n", 0, None)
+_FAILED, _CHECKED = {"utc": _NOON, "reason": "failed"}, {"utc": _NOON, "result": "ok"}
+_BACKUP = {"observed_at": _NOON, "last_complete": _NOON, "last_failure": _FAILED, "next_due": _NOON,
+           "public_key": "present", "running": False, "last_check": _CHECKED}
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -709,6 +718,26 @@ API_V1_CASES = (
     *((f"goal_saved.{index}", "SetupMilestoneSaveResult", {**result, **change}, False) for index, (result, change) in enumerate((
         (_GOAL_SAVED, {"revision": "0"}), (_GOAL_SAVED, {"version_ref": None}), (_GOAL_REFUSED, {"detail": None}),
         (_GOAL_REFUSED, {"place": "milestones"}), (_GOAL_REFUSED, {"code": "resource_limit"})))),
+    ("backup.unseen", "BackupStatus", _UNSEEN, True),
+    *((f"backup.valid_{index}", "BackupStatus", {**_BACKUP, **change}, True) for index, change in enumerate((
+        {}, {"last_complete": "none", "last_failure": "none"}, {"last_check": "unknown"},
+        *({"public_key": state} for state in ("missing", "unreadable", "invalid")),
+        *({"last_failure": {**_FAILED, "reason": reason}} for reason in ("incomplete", "pending")),
+        *({"last_check": {**_CHECKED, "result": result}} for result in (
+            "incomplete", "failed", "start_failed", "crashed", "timed_out"))))),
+    *((f"backup.{index}", "BackupStatus", {**_BACKUP, **change}, False) for index, change in enumerate((
+        {"path": "p"}, {"public_key": "unknown"}, {"public_key": "usable"}, {"running": "unknown"}, {"observed_at": "none"},
+        {"next_due": "none"}, {"last_check": "none"}, {"last_failure": {**_FAILED, "reason": "crashed"}},
+        {"last_failure": {**_FAILED, "id": "1"}}, {"last_check": {**_CHECKED, "result": "stopped"}},
+        {"last_check": {**_CHECKED, "output": ""}},
+        *({name: wrong} for name in ("observed_at", "last_complete", "next_due") for wrong in _NO_TIME),
+        *({name: {**value, "utc": wrong}} for name, value in (("last_failure", _FAILED), ("last_check", _CHECKED))
+          for wrong in (*_NO_TIME, "unknown", "none"))))),
+    *((f"backup.missing_{name}", "BackupStatus",
+       {key: value for key, value in _BACKUP.items() if key != name}, False) for name in _BACKUP),
+    *((f"backup.{name}_missing_{part}", "BackupStatus", {**_BACKUP, name: {
+        key: value for key, value in _BACKUP[name].items() if key != part}}, False)
+      for name in ("last_failure", "last_check") for part in _BACKUP[name]),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",
