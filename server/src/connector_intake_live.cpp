@@ -335,7 +335,8 @@ std::optional<Entry> read_entry(const SqliteWorkSession &session, const Scope &s
                  observed->attempt.disposition,
                  r[10].isNull() ? std::nullopt
                                 : std::optional{decode_contribution_id(r[10].toByteArray())},
-                 load_capture(session, r[3].toByteArray(), &observed->attempt.observed_facts)};
+                 load_capture(session, r[3].toByteArray(), &observed->attempt.observed_facts,
+                              &observed->attempt.arrival)};
 }
 
 Status state_status(const core::ContributionState &state) {
@@ -1673,7 +1674,8 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                         const auto capture =
                             captures.size() == 1
                                 ? load_capture(session, captures[0][0].toByteArray(),
-                                               receipt ? &receipt->original_facts : nullptr)
+                                               receipt ? &receipt->original_facts : nullptr,
+                                               receipt ? &receipt->original_arrival : nullptr)
                                 : std::nullopt;
                         if (!receipt || !capture)
                             return {};

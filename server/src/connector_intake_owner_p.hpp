@@ -78,10 +78,12 @@ struct RetainedCapture {
 // The 37-byte column value of a document with an exact valuation (#1162).
 [[nodiscard]] QByteArray capture_key(const QByteArray &document);
 // Reads a capture column: old bytes inline, a key through its retained arrival context. Nothing if
-// any part is missing or damaged, or if an exact valuation contradicts the receipt's `facts`.
+// any part is missing or damaged, or if an exact valuation contradicts the receipt's `facts` or
+// belongs to another `arrival` than the receipt observed.
 [[nodiscard]] std::optional<RetainedCapture> load_capture(const SqliteWorkSession &,
                                                           const QByteArray &stored,
-                                                          const core::ReceiptFacts *facts = {});
+                                                          const core::ReceiptFacts *facts = {},
+                                                          const core::ReceiptArrival *arrival = {});
 // Whether an exact valuation, if any, stands alone and matches its conditions and `money`.
 [[nodiscard]] bool exact_agrees(const CapturedSupport &,
                                 const std::optional<core::ReceiptMoney> &money);

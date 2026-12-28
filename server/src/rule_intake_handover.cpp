@@ -74,8 +74,8 @@ Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt,
     identity.b(tips::identifier_namespace);
     const auto bytes = [](std::string_view v) { return QByteArray(v.data(), qsizetype(v.size())); };
     const auto &origin = receipt.identity.origin;
-    const auto kept =
-        intake::owner::load_capture(s, entry[1].toByteArray(), &receipt.original_facts);
+    const auto kept = intake::owner::load_capture(
+        s, entry[1].toByteArray(), &receipt.original_facts, &receipt.original_arrival);
     if (!kept || entry[3].toByteArray() != bytes(origin.provider) ||
         entry[4].toByteArray() != bytes(origin.source_account) ||
         entry[5].toByteArray() != bytes(tips::stream) || entry[6].toInt() != 0 ||

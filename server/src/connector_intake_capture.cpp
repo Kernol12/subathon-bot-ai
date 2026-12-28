@@ -419,7 +419,8 @@ QByteArray capture_key(const QByteArray &document) {
 
 std::optional<RetainedCapture> load_capture(const SqliteWorkSession &session,
                                             const QByteArray &stored,
-                                            const core::ReceiptFacts *facts) {
+                                            const core::ReceiptFacts *facts,
+                                            const core::ReceiptArrival *arrival) {
     if (!stored.startsWith(exact_prefix))
         return decode_capture(stored);
     if (stored.size() != exact_prefix.size() + 32)
@@ -431,7 +432,8 @@ std::optional<RetainedCapture> load_capture(const SqliteWorkSession &session,
         return {};
     auto capture = decode_capture(kept->document);
     if (!capture || kept->configuration->reference != capture->support.arrival.configuration_ref ||
-        (facts && !exact_agrees(capture->support, facts->money)))
+        (facts && !exact_agrees(capture->support, facts->money)) ||
+        (arrival && capture->support.arrival != *arrival))
         return {};
     return capture;
 }
