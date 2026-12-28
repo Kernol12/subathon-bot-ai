@@ -1012,7 +1012,7 @@ OrbitCase {
                            server: "On the server", points: "Points"}, words.en),
         de: Object.assign({before: "Der Fortschritt erscheint nach dem ersten Start.", locked: "Der Timer wurde gestartet. Diese Einstellungen stehen fest.",
                            server: "Auf dem Server", points: "Punkte"}, words.de)})
-    readonly property string half: "250" + Qt.locale().decimalPoint + "5"
+    readonly property string secondPoints: "250" + Qt.locale().decimalPoint + "5"
 
     function enterTargets(more = []) {
         enter({capabilities: everything.concat("api.setup-milestones.v1", more), timer: "ready", setup: 0, progress: 503, page: "Milestones"})
@@ -1028,9 +1028,9 @@ OrbitCase {
     // The page with the saved milestones while this one is chosen, under this word on their state.
     function savedPage(w, chosen, state = w.before) {
         const second = w.numbered + 2, lines = [0, 1].map(i => shown("savedTarget" + i))
-        compare(texts(shown("targetsPage")), [state, w.list, "100", "First", half, second, w.server].concat(
-            chosen ? [second, w.points, half] : ["First", w.points, "100"], w.notice))
-        compare(lines.map(line => orbit.nameOf(line)), ["100, First", half + ", " + second])
+        compare(texts(shown("targetsPage")), [state, w.list, "100", "First", secondPoints, second, w.server].concat(
+            chosen ? [second, w.points, secondPoints] : ["First", w.points, "100"], w.notice))
+        compare(lines.map(line => orbit.nameOf(line)), ["100, First", secondPoints + ", " + second])
         compare(lines.map(line => orbit.selectedOf(line)), [!chosen, !!chosen])
         compare([orbit.nameOf(shown("savedTargets")), orbit.roleOf(item("savedTargets")), orbit.roleOf(lines[0])], [w.list, Accessible.List, Accessible.ListItem])
         verify(labels(item("targetsPage")).filter(label => label.text === "First").every(label => label.textFormat === Text.PlainText))
@@ -1086,7 +1086,7 @@ OrbitCase {
         tryVerify(() => !hidden("milestoneList"), 5000, "the progress")
         settle()
         pictures("targets-started", w => {
-            compare(listed(), [w.list, w.next, "100", "First", w.later, half, w.numbered + 2])
+            compare(listed(), [w.list, w.next, "100", "First", w.later, secondPoints, w.numbered + 2])
             const all = texts(view().contentItem)
             compare([w.locked, w.notice, w.before].map(text => all.filter(other => other === text).length), [1, 1, 0])
             compare([shown("milestoneBar").position, hidden("savedTargets"), stops()], [0, true, ["milestoneTarget0"]], "nothing to edit")
