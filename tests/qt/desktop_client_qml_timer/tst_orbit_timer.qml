@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The page Timer (#1665), the list of the milestones (#1667), the share of the maximum (#1666) and the
-// warning before the Start (#1844): rows O, S, Q and H1-H12 are the examples tables of their pull requests.
+// warning before the Start (#1844): rows O, S, Q and H1-H13 are the examples tables of their pull requests.
 // They stood in tst_orbit_main.qml until #1905; both files share OrbitCase.qml.
 import QtQuick
 import QtTest
@@ -505,8 +505,11 @@ OrbitCase {
     // H. #1844: until the event has started, the pages Timer and Connections say what a Start without a
     // healthy Twitch link means. Texts and rows are the table of the pull request.
     readonly property var withTwitch: everything.concat("api.twitch-setup.v1")
-    readonly property var missing: ({en: "Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.",
-                                     de: "Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen."})
+    readonly property var missing: ({en: "You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either.",
+                                     de: "Twitch ist auch nach dem Start verknüpfbar. Bis dahin zählen keine Subs, Geschenkabos und Bits, je nach Server auch keine Tips."})
+    // What stood there until #1924. It must not come back.
+    readonly property var former: ["Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.",
+                                   "Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen."]
     readonly property var renew: ({en: "If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.",
                                    de: "Nach dem Start läuft der Timer, aber Subs, Bits und Tips zählen erst, wenn der Twitch-Kanal wieder verknüpft ist."})
     readonly property string again: "ready 7 with link_again application_changed example_login"
@@ -518,7 +521,7 @@ OrbitCase {
     }
     // The open page shows this warning once, or none; its line says the same and is no Tab stop.
     function warned(page, words) {
-        const all = Object.values(missing).concat(Object.values(renew))
+        const all = Object.values(missing).concat(Object.values(renew), former)
         compare(texts().filter(text => all.includes(text)), words ? [words] : [], "warning on " + page)
         const line = item(hintOn[page])
         compare([line.visible, line.text, orbit.nameOf(line), line.activeFocusOnTab], [!!words, words, words, false], page)
@@ -564,6 +567,18 @@ OrbitCase {
     function test_H1_missing(row) {
         enterTwitch(Object.assign({twitch: "none 7"}, row))
         pictured("missing", missing[row.language], row)
+        win.width = 1300
+        win.height = 800
+        for (const page of ["Timer", "Connections"]) {
+            go(page)
+            compare(orbit.look(item(hintOn[page])), "", "wide " + page)
+            frame("twitch-missing-" + page.toLowerCase(), null, row.language, row.darkTheme)
+        }
+        win.width = 940
+        win.height = 600
+        tryVerify(() => win.contentItem.width === 940 && win.contentItem.height === 600)
+        settle()
+        compare([win.width, win.height], [940, 600], "small again")
         orbit.setClipboard("before")
         press("twitchCopy")
         compare(orbit.copiedLine(), "https://timer.example/twitch")
@@ -723,6 +738,87 @@ OrbitCase {
             warned("Connections", "")
         }
         compare([hidden("menuTimer", "timerPage"), usable(), sent()], [true, [], []])
+    }
+
+    // H13. #1924: Twitch is linked while the event runs. The link, the state of both connections and their gaps
+    // come from separate reads, and no text says that Twitch joined.
+    function test_H13_live_data() { return [{tag: "en-light", language: "en", darkTheme: false}, {tag: "de-dark", language: "de", darkTheme: true}] }
+    function test_H13_live(row) {
+        const say = (en, de) => row.language === "de" ? de : en
+        const unlinkedHere = say("No channel linked.", "Kein Kanal verknüpft.")
+        const both = health => {
+            warns("", ["timerPause"])
+            const lines = ["Twitch", health, "StreamElements", health]
+            compare(services(), [say("Services", "Dienste")].concat(lines))
+            go("Timer")
+            compare(texts(shown("timerServices")), [say("Connections", "Verbindungen")].concat(lines))
+            go("Connections")
+        }
+        // The whole card once linked, and all that stands between the title of the services and text C: an
+        // extra text such as "Twitch joined" fails here. One text, C, stands before the note.
+        const unknown = say("Unknown", "Unbekannt"), yes = say("Yes", "Ja"), can = say("Supported", "Unterstützt"), cannot = say("Unsupported", "Nicht unterstützt")
+        const linkedCard = ["Twitch"].concat(say(["A Twitch application is set up.", "Broadcaster linked", "Stored Twitch login", "example_login", "Return address"],
+                                                 ["Eine Twitch-Anwendung ist eingerichtet.", "Kanal verknüpft", "Gespeicherter Twitch-Anmeldename", "example_login", "Rücksprungadresse"]),
+                                             "https://timer.example/twitch", say(["Copy", "Change application", "Link Twitch"], ["Kopieren", "Anwendung ändern", "Twitch verknüpfen"]))
+        const features = say(["History", "Gap replay", "Refunds", "Application registration", "API key setup", "Webhook setup", "Browser link", "Public client setup", "Send chat"],
+                             ["Verlauf", "Nachlieferung fehlender Ereignisse", "Rückerstattungen", "Anwendungsregistrierung", "Einrichtung per API-Schlüssel", "Webhook-Einrichtung",
+                              "Verknüpfung im Browser", "Einrichtung eines öffentlichen Clients", "Chatnachrichten senden"])
+        const service = (name, link, health, grants, support, coverage) =>
+            [name, say("Configured", "Konfiguriert"), yes, link, yes, say("Connection", "Verbindung"), health, say("Missing permissions", "Fehlende Berechtigungen"), grants]
+                .concat(...features.map((feature, i) => [feature, support[i]]), coverage)
+        const noGaps = say(["Coverage gaps", "Unknown", "Total gaps", "Unknown"], ["Erfassungslücken", "Unbekannt", "Lücken insgesamt", "Unbekannt"])
+        const stands = (health, twitch, elements) => {
+            compare(texts(shown("twitchPanel")), linkedCard, "card")
+            const status = service("Twitch", say("Broadcaster linked", "Kanal verknüpft"), health, say("None missing", "Keine fehlen"),
+                                   [unknown, cannot, unknown, can, unknown, unknown, can, cannot, unknown], twitch)
+                .concat(service("StreamElements", say("Token stored", "Token gespeichert"), health, unknown, Array(9).fill(unknown), elements))
+            const all = texts(shown("providerPanel"))
+            compare(all.slice(0, status.length), status, "status")
+            compare(all[status.length + 1], say("StreamElements is optional. This server does not offer its setup here.",
+                                                "StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an."), "one text before the note")
+        }
+        enterTwitch(Object.assign({capabilities: ["api.login.v1", "api.timer-lifecycle.v1", "api.twitch-setup.v1", "api.provider-status.v1"],
+                                   timer: "running", services: null, twitch: "ready 8 start done try own", page: "Connections"}, row))
+        verify(cardSays(unlinkedHere))
+        compare(texts(shown("twitchPanel")).slice(0, 4), ["Twitch"].concat(say(["A Twitch application is set up.", "No channel linked.", "Return address"],
+                                                                               ["Eine Twitch-Anwendung ist eingerichtet.", "Kein Kanal verknüpft.", "Rücksprungadresse"])))
+        press("twitchPaste")
+        item("twitchAddress").text = "https://timer.example/twitch?code=example&state=example"
+        holdTwitch()
+        press("twitchFinish")
+        take(orbit.twitchAnswer("accepted 9"))
+        verify(cardSays(unlinkedHere), "accepted is not linked")
+        warns("", ["timerPause"])
+        tell({twitch: "ready 9 complete done with linked - example_login", services: ["live", "unknown"]})
+        verify(cardSays(say("Broadcaster linked", "Kanal verknüpft")) && !cardSays(unlinkedHere))
+        compare(shown("twitchLoginValue").text, "example_login")
+        both(say("Unknown", "Unbekannt"))
+        stands(unknown, noGaps, noGaps)
+        tell({services: ["live", "connecting"]})
+        both(say("Connecting", "Verbindung wird hergestellt"))
+        stands(say("Connecting", "Verbindung wird hergestellt"), noGaps, noGaps)
+        tell({services: ["live", "connected"]})
+        both(say("Connected", "Verbunden"))
+        compare([orbit.twitchLinks(), orbit.twitchOpened()], [["finish 8"], 0])
+
+        const facts = texts(shown("providerPanel")), elements = facts.indexOf("StreamElements")
+        const gaps = say(["Coverage gaps", "None", "Total gaps", "0"], ["Erfassungslücken", "Keine", "Lücken insgesamt", "0"])
+        const lost = say(["Coverage gaps", "Unrecoverable", "Total gaps", "1", "Restart", "Closed", "Start (UTC ms)", "Unknown", "End (UTC ms)", "1000"],
+                         ["Erfassungslücken", "Nicht wiederherstellbar", "Lücken insgesamt", "1", "Neustart", "Geschlossen", "Beginn (UTC in ms)", "Unbekannt", "Ende (UTC in ms)", "1000"])
+        const from = facts.indexOf(lost[0], elements)
+        compare(facts.slice(facts.indexOf(gaps[0]), elements), gaps, "Twitch")
+        compare(facts.slice(from, from + lost.length), lost, "StreamElements")
+        stands(say("Connected", "Verbunden"), gaps, lost)
+        const coverage = say("Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.",
+                             "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, kann sich StreamElements einmal neu verbinden, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen.")
+        compare(facts[from + lost.length], coverage)
+        compare(facts.filter(text => text === coverage).length, 1, "once")
+        for (const [width, height] of [[940, 600], [1300, 800]]) {
+            win.width = width
+            win.height = height
+            legible(shown("providerPanel"), coverage)
+            frame("live-coverage", null, row.language, row.darkTheme)
+        }
     }
 
     function test_H11_retry() {

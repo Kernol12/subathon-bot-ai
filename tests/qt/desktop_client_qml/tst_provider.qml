@@ -72,7 +72,10 @@ TestCase {
     }
 
     function test_I_status() {
+        const coverage = ["Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.",
+                          "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, kann sich StreamElements einmal neu verbinden, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen."]
         const en = known()
+        compare(en.split("\n").filter(line => line.includes("16 ")), [coverage[0]])
         ordered(en, ["Twitch", "Configured\nYes", "Broadcaster linked\nYes", "Connection\nConnected",
                      "Missing permissions\nNone missing", "History\nUnknown", "Gap replay\nUnsupported",
                      "Refunds\nUnknown", "Application registration\nSupported", "API key setup\nUnknown",
@@ -81,7 +84,7 @@ TestCase {
                      "Restart\nClosed", "Start (UTC ms)\nUnknown", "End (UTC ms)\n1000",
                      "StreamElements", "Configured\nYes", "Token stored\nNo", "Connection\nNot set up",
                      "Missing permissions\nUnknown", "Coverage gaps\nUnknown", "Total gaps\nUnknown",
-                     "Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.",
+                     coverage[0],
                      "Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here.",
                      "Removal and recovery reset are unavailable. This server offers neither action to the desktop.",
                      "Source selection, catch-up and import settings are unavailable. This server does not share or edit them here.",
@@ -90,7 +93,7 @@ TestCase {
         milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         verify(win.dark)
         ordered(read(), ["Konfiguriert\nJa", "Verbindung\nVerbunden", "Neustart", "Token gespeichert\nNein",
-                         "Verbindung\nNicht eingerichtet", "Bevor Sie beginnen", "Twitch 1.", "StreamElements 1."])
+                         "Verbindung\nNicht eingerichtet", coverage[1], "Bevor Sie beginnen", "Twitch 1.", "StreamElements 1."])
         tryVerify(() => milestoneScenario.providersPending())
         verify(milestoneScenario.answerProviders(false))
         const de = read()
@@ -102,6 +105,14 @@ TestCase {
     function test_J_consoleSteps() {
         const commands = []
         const text = known(commands)
+        // Steps 1 and Twitch 3 as whole lines.
+        const guide = all => {
+            const lines = all.split("\n"), first = lines.indexOf("sudo cat /etc/subathon/server/server.json"), third = lines.findIndex(line => line.startsWith("Twitch 3."))
+            return [lines[first + 1], lines[first + 3], lines[third + 1]]
+        }
+        compare(guide(text), ['Look for "revision": 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.',
+                              "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.",
+                              "Under OAuth Redirect URLs enter the exact return address shown in Connections or confirmed by the administrator. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications."])
         ordered(text, ["Before you begin", "1. In a terminal on the server", '"revision": 2', "If the Twitch entry of step 5 is already correct",
                        "2. Only before the first timer Start", "3. Check that both services have stopped.",
                        "4. Open the server file", "5. For Twitch", "6. For StreamElements, leave the existing entry and its settlement_policy alone.",
@@ -138,6 +149,10 @@ TestCase {
             item.copy()
             compare(milestoneScenario.copiedLine(), expected[i])
         })
+        verify(milestoneScenario.languageModel().setLanguage("de"))
+        compare(guide(read()), ['Suchen Sie nach "revision": 2 und einem Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits oder steht bei Twitch unter „Konfiguriert“ „Ja“, lassen Sie den Server laufen und gehen Sie zu Schritt 11.',
+                                "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Steht sie in dieser Datei, zählen vor der ersten Verknüpfung mit Twitch auch keine Tips. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator.",
+                                "Tragen Sie unter OAuth Redirect URLs die genaue Rücksprungadresse aus „Verbindungen“ oder die vom Administrator bestätigte Adresse ein. Wählen Sie Add, bestätigen Sie, dass Sie ein Mensch sind, und wählen Sie Create. Suchen Sie die App unter Developer Applications."])
     }
 
     // K. StreamElements is optional: steps without a command, and nobody looks for or enters an ID.

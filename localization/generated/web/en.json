@@ -1581,7 +1581,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries."
+        "text": "Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too."
       }
     },
     "provider.create_failed": {
@@ -1791,14 +1791,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The file shows \"revision\": 2 and a providers section. If the Twitch entry of step 5 is already correct, leave the server running and go to step 11."
+        "text": "Look for \"revision\": 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11."
       }
     },
     "provider.guide.shared1.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If the Twitch entry is missing then, stop and ask the administrator."
+        "text": "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator."
       }
     },
     "provider.guide.shared1.instruction": {
@@ -2169,7 +2169,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Under OAuth Redirect URLs add the exact return address from the server file. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications."
+        "text": "Under OAuth Redirect URLs enter the exact return address shown in Connections or confirmed by the administrator. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications."
       }
     },
     "provider.guide.twitch3.help": {
@@ -4551,7 +4551,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends."
+        "text": "You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either."
       }
     },
     "twitch.before_start_again": {
@@ -4593,7 +4593,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Set the return address in the server file first."
+        "text": "The server has no return address for Twitch. Before the first Start, enter it in the server file. After that, leave the file unchanged and ask the administrator."
       }
     },
     "twitch.change": {
@@ -4663,7 +4663,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private."
+        "text": "Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private. If the subathon is already running, StreamElements can reconnect once after the link. A tip sent in that moment may not count."
       }
     },
     "twitch.hint": {
