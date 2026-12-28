@@ -1636,6 +1636,19 @@ void validate(const ScenarioInputs &inputs) {
             throw Refusal{Completion::conflict};
     }
 }
+
+// The simulator does not read exact valuations yet (#1162). One in any capture or in any
+// revision of a prepared plan ends the run, also where no turn would use it.
+bool has_exact_valuation(const ScenarioInputs &inputs) {
+    const auto exact = [](const auto &capture) { return capture.valuation.exact.has_value(); };
+    return std::ranges::any_of(inputs.captures, exact) ||
+           std::ranges::any_of(inputs.turns, [&](const OwnerTurn &turn) {
+               const auto *event = std::get_if<EventTurn>(&turn.input);
+               return event && event->prepared &&
+                      std::ranges::any_of(event->prepared->selected_history.revisions, exact,
+                                          &CapturedPlanRevision::captured);
+           });
+}
 } // namespace
 
 SimulationResult inspect_simulation(const Scenario &scenario, const Limits &limits) {
@@ -1657,6 +1670,8 @@ SimulationResult inspect_simulation(const Scenario &scenario, const Limits &limi
             throw Refusal{Completion::invalid_input};
         if (inputs.turns.size() > limits.turns)
             throw BudgetExceeded{};
+        if (has_exact_valuation(inputs))
+            throw Refusal{Completion::unavailable};
         Budget budget{limits.owned_bytes, limits.rows};
         budget.entry(scenario);
         budget.entry(result.scenario);
