@@ -211,6 +211,25 @@ core::ContributionConditions se_accept(core::SettlementGate gate) {
     return c;
 }
 
+// #1162 (decision 1162.3 B): the capture of legacy_capture() at gate `gate` as AIC1\4, written
+// literally: the presence byte with its section after the gate, then resolved and B(ERV1) in
+// place of the state and the historical group.
+QByteArray framed(const QList<QByteArray> &values) {
+    QByteArray b;
+    for (const auto &v : values) {
+        const auto size = qToBigEndian(quint32(v.size()));
+        b.append(reinterpret_cast<const char *>(&size), 4);
+        b.append(v);
+    }
+    return b;
+}
+QByteArray capture_v4(int gate, const QByteArray &presence, const QByteArray &rate) {
+    auto b = capture_v3(gate, presence);
+    b[4] = 4;
+    b.chop(2 + 3 * 8); // the two valuation tags and the three zero counts
+    return b + '\2' + framed({rate}) + QByteArray(3 * 8, '\0');
+}
+
 bool wire_decode_refuses(const QByteArray &doc) {
     try {
         (void)review::decode_manifest(doc);
@@ -429,6 +448,68 @@ class Acct012CodecSettlementTests final : public QObject {
                     "The canonical AIC1\\3 capture decodes to the exact SE-accept conditions");
             require(!owner::decode_capture(capture_v3(gate, settlement)),
                     "The non-canonical or unknown settlement section is refused");
+        });
+    }
+
+    void exactCapture_data() {
+        QTest::addColumn<int>("row");
+        for (int row = 1; row <= 3; ++row)
+            QTest::addRow("C%d", row) << row;
+    }
+
+    // C1-C3 (#1162, intended red): an exact valuation is kept in full as AIC1\4. C1 has the default
+    // settlement and the identity rate, C2 a settlement section and a manual rate.
+    void exactCapture() {
+        QFETCH(int, row);
+        check([&] {
+            const bool manual = row == 2;
+            const auto rate = "ERV1" +
+                              framed({"valuation-1", "4.20", "USD", manual ? "CHF" : "USD",
+                                      manual ? "2" : "1", "1"}) +
+                              (manual ? '\2' + framed({"USD", "CHF", "2", "d", "a", "x"}) + '\0'
+                                      : QByteArray(1, '\0'));
+            require(rate.size() == (manual ? 87 : 52), "The literal ERV1 has its calculated size");
+            const auto document = manual ? capture_v4(0, '\1' + section(1, r2, 1), rate)
+                                         : capture_v4(1, QByteArray(1, '\0'), rate);
+            auto expected = capture(manual ? se_accept(core::SettlementGate::unresolved)
+                                           : legacy_default(core::SettlementGate::clear));
+            core::ExactRetainedValuationInput input{"valuation-1",
+                                                    {"4.20", "USD"},
+                                                    manual ? "CHF" : "USD",
+                                                    manual ? "2" : "1",
+                                                    "1",
+                                                    {}};
+            if (manual)
+                input.basis = core::ManualValuationBasis{"USD", "CHF", "2", "d", "a", "x", {}};
+            expected.support.valuation = {
+                core::PlanValuationState::resolved, {}, core::make_exact_retained_valuation(input)};
+            if (row < 3)
+                require(owner::encode_capture(expected) == document,
+                        "An exact valuation encodes the whole literal AIC1\\4 document");
+            const auto decoded = owner::decode_capture(document);
+            require(decoded && decoded->item == expected.item &&
+                        decoded->support.arrival == expected.support.arrival &&
+                        decoded->support.conditions == expected.support.conditions &&
+                        decoded->support.valuation == expected.support.valuation &&
+                        decoded->support.rules.empty() && decoded->support.modifiers.empty() &&
+                        decoded->support.requests.empty(),
+                    "The literal document decodes to the complete capture");
+            if (row < 3)
+                return;
+            // Presence 2, state 1, ERV1 magic, 4.21 against the conditions, one byte too long.
+            const auto at = document.indexOf("ERV1"), amount = document.indexOf("4.20", at) + 3;
+            for (const auto &[offset, value] : {std::pair{at - 6, 2},
+                                                {at - 5, 1},
+                                                {at + 3, int('2')},
+                                                {amount, int('1')},
+                                                {at - 1, 53}}) {
+                auto bad = document;
+                bad[offset] = char(value);
+                require(!owner::decode_capture(bad), "One changed part refuses the document");
+            }
+            require(!owner::decode_capture(document.chopped(1)) &&
+                        !owner::decode_capture(document + '\0'),
+                    "Truncation and a suffix refuse the document");
         });
     }
 

@@ -65,15 +65,17 @@ Input twitch_input(const core::ReceiptRecord &receipt, const QByteArray &bytes) 
 
 // #1587, streamelements-live-tips-v1.md section 5. `entry` is that of read_arrival. The stored item
 // must still have the whole live shape and agree with the receipt and the captured support.
-Input tip_input(const core::ReceiptRecord &receipt, const SqlRow &entry) {
+Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt,
+                const SqlRow &entry) {
     namespace tips = streamelements_intake;
     review_detail::Encode identity;
     identity.b(tips::stream);
     identity.b(tips::item_role);
     identity.b(tips::identifier_namespace);
-    const auto bytes = [](std::string_view s) { return QByteArray(s.data(), qsizetype(s.size())); };
+    const auto bytes = [](std::string_view v) { return QByteArray(v.data(), qsizetype(v.size())); };
     const auto &origin = receipt.identity.origin;
-    const auto kept = intake::owner::decode_capture(entry[1].toByteArray());
+    const auto kept = intake::owner::load_capture(
+        s, entry[1].toByteArray(), &receipt.original_facts, &receipt.original_arrival);
     if (!kept || entry[3].toByteArray() != bytes(origin.provider) ||
         entry[4].toByteArray() != bytes(origin.source_account) ||
         entry[5].toByteArray() != bytes(tips::stream) || entry[6].toInt() != 0 ||
@@ -142,7 +144,7 @@ rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
         invalid();
     const bool tip = record->identity.origin.provider == streamelements_intake::provider;
     return normalize(*record, read_cut(s, *record),
-                     tip ? tip_input(*record, entry.front())
+                     tip ? tip_input(s, *record, entry.front())
                          : twitch_input(*record, entry.front()[0].toByteArray()));
 }
 
