@@ -33,9 +33,9 @@
       <translation>Speichern</translation>
     </message>
     <message id="configuration.changed_after_start">
-      <source>The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start.</source>
-      <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.</extracomment>
-      <translation>Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.</translation>
+      <source>The server file changed after the first Start, so the application is unavailable. The server does not say which entry changed. Restore the server file as it was at the first Start.</source>
+      <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names none.</extracomment>
+      <translation>Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Der Server sagt nicht, welcher Eintrag geändert wurde. Stellen Sie die Serverdatei wieder so her, wie sie beim ersten Start war.</translation>
     </message>
     <message id="confirm.attempt">
       <source>The Twitch link you have started ends with this. Start it again afterwards.</source>
@@ -117,15 +117,30 @@
       <extracomment>Heading of the card with the server address.</extracomment>
       <translation>Mit dem Server verbinden</translation>
     </message>
+    <message id="elements.cancelled">
+      <source>The check was cancelled.</source>
+      <extracomment>StreamElements token card, the check: cancelled.</extracomment>
+      <translation>Die Prüfung wurde abgebrochen.</translation>
+    </message>
     <message id="elements.channel">
-      <source>The server has no StreamElements Account ID yet. Enter it in the server file first.</source>
+      <source>StreamElements is optional.</source>
       <extracomment>StreamElements token card, channel.</extracomment>
-      <translation>Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein.</translation>
+      <translation>StreamElements ist optional.</translation>
+    </message>
+    <message id="elements.current">
+      <source>Current channel: {id}</source>
+      <extracomment>StreamElements token card, the check: the ID of the channel in use.</extracomment>
+      <translation>Aktueller Kanal: {id}</translation>
     </message>
     <message id="elements.denied">
       <source>Only the signed-in owner can see and change this.</source>
       <extracomment>StreamElements token card, denied.</extracomment>
       <translation>Nur der angemeldete Inhaber kann das sehen und ändern.</translation>
+    </message>
+    <message id="elements.different_after_start">
+      <source>After Start you can only replace the token for the current channel.</source>
+      <extracomment>StreamElements token card, the check: another channel after Start.</extracomment>
+      <translation>Nach dem Start können Sie nur das Token für den aktuellen Kanal ersetzen.</translation>
     </message>
     <message id="elements.elsewhere">
       <source>This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.</source>
@@ -137,10 +152,20 @@
       <extracomment>StreamElements token card, enter.</extracomment>
       <translation>Token eingeben</translation>
     </message>
+    <message id="elements.failed">
+      <source>The token could not be checked. Nothing was saved.</source>
+      <extracomment>StreamElements token card, the check: it could not run.</extracomment>
+      <translation>Das Token konnte nicht geprüft werden. Es wurde nichts gespeichert.</translation>
+    </message>
     <message id="elements.field">
       <source>StreamElements token (JWT)</source>
       <extracomment>StreamElements token card, field.</extracomment>
       <translation>StreamElements-Token (JWT)</translation>
+    </message>
+    <message id="elements.first_after_start">
+      <source>You can only add StreamElements before the first Start.</source>
+      <extracomment>StreamElements token card, the check: a first token after Start.</extracomment>
+      <translation>Sie können StreamElements nur vor dem ersten Start hinzufügen.</translation>
     </message>
     <message id="elements.hint">
       <source>Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.</source>
@@ -148,9 +173,24 @@
       <translation>Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt.</translation>
     </message>
     <message id="elements.invalid">
-      <source>This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent.</source>
+      <source>This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent.</source>
       <extracomment>StreamElements token card, invalid.</extracomment>
-      <translation>Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet.</translation>
+      <translation>Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Es wurde nichts gesendet.</translation>
+    </message>
+    <message id="elements.invalid_reply">
+      <source>The server could not verify the StreamElements reply.</source>
+      <extracomment>StreamElements token card, the check: invalid reply.</extracomment>
+      <translation>Der Server konnte die Antwort von StreamElements nicht prüfen.</translation>
+    </message>
+    <message id="elements.lost">
+      <source>The server lost its connection to StreamElements.</source>
+      <extracomment>StreamElements token card, the check: lost.</extracomment>
+      <translation>Der Server hat die Verbindung zu StreamElements verloren.</translation>
+    </message>
+    <message id="elements.missing_channel">
+      <source>StreamElements did not name a channel.</source>
+      <extracomment>StreamElements token card, the check: no channel named.</extracomment>
+      <translation>StreamElements hat keinen Kanal genannt.</translation>
     </message>
     <message id="elements.none">
       <source>No token is stored.</source>
@@ -172,6 +212,11 @@
       <extracomment>StreamElements token card, refused.</extracomment>
       <translation>Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert.</translation>
     </message>
+    <message id="elements.rejected">
+      <source>StreamElements refused the token or access to tips.</source>
+      <extracomment>StreamElements token card, the check: rejected.</extracomment>
+      <translation>StreamElements hat das Token oder den Zugriff auf Tips abgelehnt.</translation>
+    </message>
     <message id="elements.replace">
       <source>Replace token</source>
       <extracomment>StreamElements token card, replace.</extracomment>
@@ -186,6 +231,11 @@
       <source>A token is stored. That does not say whether StreamElements accepts it.</source>
       <extracomment>StreamElements token card, stored.</extracomment>
       <translation>Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt.</translation>
+    </message>
+    <message id="elements.timeout">
+      <source>StreamElements did not answer in time.</source>
+      <extracomment>StreamElements token card, the check: timeout.</extracomment>
+      <translation>StreamElements hat nicht rechtzeitig geantwortet.</translation>
     </message>
     <message id="elements.unavailable">
       <source>The StreamElements state is temporarily unavailable.</source>
@@ -211,6 +261,11 @@
       <source>The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again.</source>
       <extracomment>StreamElements token card, unsure.</extracomment>
       <translation>Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein.</translation>
+    </message>
+    <message id="elements.use">
+      <source>Save the channel shown by StreamElements?</source>
+      <extracomment>StreamElements token card, the check: question whether to save another channel.</extracomment>
+      <translation>Den von StreamElements genannten Kanal speichern?</translation>
     </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>
@@ -313,9 +368,9 @@
       <translation>In der Serverdatei festgelegt.</translation>
     </message>
     <message id="guided.file_help">
-      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
+      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the one in step 5. The installation guide has a complete example.</source>
       <extracomment>Guided setup, file help.</extracomment>
-      <translation>Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.</translation>
+      <translation>Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle des Eintrags aus Schritt 5. Die Installationsanleitung enthält ein vollständiges Beispiel.</translation>
     </message>
     <message id="guided.hide">
       <source>Hide setup</source>
@@ -358,9 +413,9 @@
       <translation>Zeit durch Höchstzeit begrenzt</translation>
     </message>
     <message id="guided.link">
-      <source>Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing.</source>
+      <source>Check Connections to link Twitch. If that option is missing, use the server console. StreamElements is optional. If Connections offers it, you can enter the token there.</source>
       <extracomment>Guided setup, link.</extracomment>
-      <translation>Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole.</translation>
+      <translation>Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen. Fehlt diese Option, verwenden Sie die Serverkonsole. StreamElements ist optional. Wird es unter „Verbindungen“ angeboten, können Sie das Token dort eingeben.</translation>
     </message>
     <message id="guided.local">
       <source>The language selector changes this desktop only.</source>
@@ -1053,14 +1108,14 @@
       <translation>Verbindung geschlossen</translation>
     </message>
     <message id="provider.console">
-      <source>Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.</source>
+      <source>Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here.</source>
       <extracomment>Desktop provider panel, console.</extracomment>
-      <translation>Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole.</translation>
+      <translation>Hier können Sie Twitch nicht verknüpfen. Verwenden Sie dafür die Serverkonsole. StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an.</translation>
     </message>
     <message id="provider.console_elements">
-      <source>Enter the StreamElements token in the server console.</source>
+      <source>StreamElements is optional. This server does not offer its setup here.</source>
       <extracomment>Desktop provider panel, console elements.</extracomment>
-      <translation>Geben Sie das StreamElements-Token in der Serverkonsole ein.</translation>
+      <translation>StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an.</translation>
     </message>
     <message id="provider.console_twitch">
       <source>Linking Twitch is unavailable here. Use the server console.</source>
@@ -1128,19 +1183,19 @@
       <translation>Bevor Sie beginnen · Lesen Sie die Schritte 1 bis 10, bevor Sie den Server anhalten. Wenn Sie den Server selbst betreiben, sind Sie der Administrator. Die Prüfungen finden Sie in der Installationsanleitung.</translation>
     </message>
     <message id="provider.guide.elements1.expected">
-      <source>The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</source>
+      <source>If Connection shows “Connected”, keep the setup as it is. Before the first entry, Configured or Token stored shows “No”.</source>
       <extracomment>Server console guide, elements1 expected.</extracomment>
-      <translation>Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen.</translation>
+      <translation>Steht unter „Verbindung“ „Verbunden“, lassen Sie die Einrichtung unverändert. Vor der ersten Eingabe steht unter „Konfiguriert“ oder unter „Token gespeichert“ „Nein“.</translation>
     </message>
     <message id="provider.guide.elements1.help">
-      <source>If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access.</source>
+      <source>If a token is already stored, go to step 4 first. Entry can replace existing access. If Configured shows “Yes” but storage is unknown, stop and ask the administrator.</source>
       <extracomment>Server console guide, elements1 help.</extracomment>
-      <translation>Ist bereits ein Token gespeichert, gehen Sie zu Schritt 4. Bei unbekanntem Speicherstatus oder falschem Kanal halten Sie an und fragen den Administrator. Die Eingabe kann einen bestehenden Zugriff ersetzen.</translation>
+      <translation>Ist bereits ein Token gespeichert, gehen Sie zuerst zu Schritt 4. Die Eingabe kann einen bestehenden Zugriff ersetzen. Steht unter „Konfiguriert“ „Ja“, der Speicherstatus ist aber unbekannt, halten Sie an und fragen den Administrator.</translation>
     </message>
     <message id="provider.guide.elements1.instruction">
-      <source>StreamElements 1. Check the channel before entering a token.</source>
+      <source>StreamElements 1. This service is optional. If you do not use it, skip these steps.</source>
       <extracomment>Server console guide, elements1 instruction.</extracomment>
-      <translation>StreamElements 1. Prüfen Sie den Kanal vor der Eingabe eines Tokens.</translation>
+      <translation>StreamElements 1. Dieser Dienst ist optional. Überspringen Sie diese Schritte, wenn Sie ihn nicht nutzen.</translation>
     </message>
     <message id="provider.guide.elements2.expected">
       <source>You have copied one long line. Keep it private.</source>
@@ -1158,19 +1213,19 @@
       <translation>StreamElements 2. Klicken Sie im StreamElements-Dashboard oben rechts auf Ihr Profilbild, wählen Sie Ihren Kanalnamen, dann den richtigen Kanal und kopieren Sie das JWT.</translation>
     </message>
     <message id="provider.guide.elements3.expected">
-      <source>Expect stored. This confirms the server saved the token. StreamElements may still refuse it.</source>
+      <source>Expect “The token was saved.” This confirms the server saved the token. StreamElements may still refuse it. If the page asks about the channel first, agree only if it is the right one.</source>
       <extracomment>Server console guide, elements3 expected.</extracomment>
-      <translation>Sie sollten stored sehen. Damit bestätigt der Server die Speicherung des Tokens. StreamElements kann es weiterhin ablehnen.</translation>
+      <translation>Sie sollten „Das Token wurde gespeichert.“ sehen. Damit bestätigt der Server die Speicherung des Tokens. StreamElements kann es weiterhin ablehnen. Fragt die Seite vorher nach dem Kanal, stimmen Sie nur zu, wenn es der richtige ist.</translation>
     </message>
     <message id="provider.guide.elements3.help">
-      <source>On busy, unavailable or no clear reply, stop. Check step 4 before considering another entry.</source>
+      <source>If the page offers neither, this server does not take the token here. On any other message or no clear reply, stop. Check step 4 before considering another entry.</source>
       <extracomment>Server console guide, elements3 help.</extracomment>
-      <translation>Bei busy, unavailable oder einer unklaren Antwort halten Sie an. Prüfen Sie Schritt 4, bevor Sie eine erneute Eingabe erwägen.</translation>
+      <translation>Bietet die Seite beides nicht an, nimmt dieser Server das Token hier nicht entgegen. Bei jeder anderen Meldung oder einer unklaren Antwort halten Sie an. Prüfen Sie Schritt 4, bevor Sie eine erneute Eingabe erwägen.</translation>
     </message>
     <message id="provider.guide.elements3.instruction">
-      <source>StreamElements 3. Run the command. Paste only the JWT as one line into the waiting program and press Enter.</source>
+      <source>StreamElements 3. If this page offers “Enter token” or “Replace token”, choose it. Paste only the JWT into the field and choose Save.</source>
       <extracomment>Server console guide, elements3 instruction.</extracomment>
-      <translation>StreamElements 3. Führen Sie den Befehl aus. Fügen Sie nur das JWT als eine Zeile in das wartende Programm ein und drücken Sie die Eingabetaste.</translation>
+      <translation>StreamElements 3. Bietet diese Seite „Token eingeben“ oder „Token ersetzen“ an, wählen Sie es. Fügen Sie nur das JWT in das Feld ein und wählen Sie „Speichern“.</translation>
     </message>
     <message id="provider.guide.elements4.expected">
       <source>After the server loads the token, Token stored shows “Yes”. Check Connection separately for “Connected”.</source>
@@ -1218,14 +1273,14 @@
       <translation>Zum Abschluss · Schließen Sie das private Browserfenster und leeren Sie die Zwischenablage. Verlassen Sie dann das Serverkonto.</translation>
     </message>
     <message id="provider.guide.shared1.expected">
-      <source>The file shows &quot;revision&quot;: 2 and a providers section. If the entries of steps 5 and 6 are already correct, leave the server running and go to step 11.</source>
+      <source>The file shows &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct, leave the server running and go to step 11.</source>
       <extracomment>Server console guide, shared1 expected.</extracomment>
-      <translation>Die Datei enthält &quot;revision&quot;: 2 und einen Abschnitt providers. Stimmen die Einträge aus Schritt 5 und 6 bereits, lassen Sie den Server laufen und gehen Sie zu Schritt 11.</translation>
+      <translation>Die Datei enthält &quot;revision&quot;: 2 und einen Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits, lassen Sie den Server laufen und gehen Sie zu Schritt 11.</translation>
     </message>
     <message id="provider.guide.shared1.help">
-      <source>If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If an entry is missing then, stop and ask the administrator.</source>
+      <source>If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If the Twitch entry is missing then, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared1 help.</extracomment>
-      <translation>Wurde der Timer schon einmal gestartet, darf sich kein einziges Byte ändern. Eine Änderung nach dem ersten Start kann den Serverstart verhindern. Fehlt dann ein Eintrag, halten Sie an und fragen Sie den Administrator.</translation>
+      <translation>Wurde der Timer schon einmal gestartet, darf sich kein einziges Byte ändern. Eine Änderung nach dem ersten Start kann den Serverstart verhindern. Fehlt dann der Twitch-Eintrag, halten Sie an und fragen Sie den Administrator.</translation>
     </message>
     <message id="provider.guide.shared1.instruction">
       <source>1. In a terminal on the server, in your normal account, look at the server file.</source>
@@ -1233,14 +1288,14 @@
       <translation>1. Sehen Sie sich die Serverdatei in einem Terminal auf dem Server unter Ihrem normalen Konto an.</translation>
     </message>
     <message id="provider.guide.shared10.expected">
-      <source>Configured shows “Yes” for the service. Leave the server running.</source>
+      <source>Under Twitch, Configured shows “Yes”. Leave the server running.</source>
       <extracomment>Server console guide, shared10 expected.</extracomment>
-      <translation>Unter „Konfiguriert“ steht für den Dienst „Ja“. Lassen Sie den Server laufen.</translation>
+      <translation>Bei Twitch steht unter „Konfiguriert“ „Ja“. Lassen Sie den Server laufen.</translation>
     </message>
     <message id="provider.guide.shared10.help">
-      <source>For “No”, check the entry of step 5 or 6. For “Unknown”, stop and ask the administrator.</source>
+      <source>For “No”, check the entry of step 5. For “Unknown”, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared10 help.</extracomment>
-      <translation>Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5 oder 6. Halten Sie bei „Unbekannt“ an und fragen Sie den Administrator.</translation>
+      <translation>Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5. Halten Sie bei „Unbekannt“ an und fragen Sie den Administrator.</translation>
     </message>
     <message id="provider.guide.shared10.instruction">
       <source>10. Sign in to this desktop again.</source>
@@ -1368,19 +1423,19 @@
       <translation>5. Fügen Sie für Twitch diesen Eintrag in den Abschnitt providers ein. Ersetzen Sie die Adresse durch Ihre eigene.</translation>
     </message>
     <message id="provider.guide.shared6.expected">
-      <source>The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file.</source>
+      <source>The entry is the same as in step 1. StreamElements needs nothing new in this file.</source>
       <extracomment>Server console guide, shared6 expected.</extracomment>
-      <translation>Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei.</translation>
+      <translation>Der Eintrag ist derselbe wie in Schritt 1. Für StreamElements ist in dieser Datei nichts Neues nötig.</translation>
     </message>
     <message id="provider.guide.shared6.help">
-      <source>The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.</source>
+      <source>If the entry changed by mistake, close the editor without saving and start again at step 4. Keep tokens and other secrets out of this file.</source>
       <extracomment>Server console guide, shared6 help.</extracomment>
-      <translation>Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei.</translation>
+      <translation>Wurde der Eintrag versehentlich geändert, schließen Sie den Editor ohne zu speichern und beginnen Sie wieder bei Schritt 4. Tokens und andere Geheimnisse gehören nicht in diese Datei.</translation>
     </message>
     <message id="provider.guide.shared6.instruction">
-      <source>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID.</source>
+      <source>6. For StreamElements, leave the existing entry and its settlement_policy alone.</source>
       <extracomment>Server console guide, shared6 instruction.</extracomment>
-      <translation>6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID.</translation>
+      <translation>6. Lassen Sie den vorhandenen Eintrag für StreamElements und seinen Wert settlement_policy unverändert.</translation>
     </message>
     <message id="provider.guide.shared7.expected">
       <source>The shell prompt returns without an error.</source>
@@ -1632,6 +1687,11 @@
       <extracomment>Desktop provider panel, none.</extracomment>
       <translation>Keine</translation>
     </message>
+    <message id="provider.not_set_up">
+      <source>Not set up</source>
+      <extracomment>Desktop provider panel, StreamElements without a setup, which is optional.</extracomment>
+      <translation>Nicht eingerichtet</translation>
+    </message>
     <message id="provider.open">
       <source>Open</source>
       <extracomment>Desktop provider panel, open.</extracomment>
@@ -1678,9 +1738,9 @@
       <translation>StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
     </message>
     <message id="provider.refusal.channel_mismatch">
-      <source>StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.</source>
+      <source>StreamElements named a different channel ID than that of the channel in use. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The channel can be changed only before the first Start.</source>
       <extracomment>Desktop connection summary, why the connection was closed: StreamElements accepted another channel.</extracomment>
-      <translation>StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern.</translation>
+      <translation>StreamElements hat eine andere Kanal-ID genannt als die des verwendeten Kanals. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Der Kanal lässt sich nur vor dem ersten Start ändern.</translation>
     </message>
     <message id="provider.refusal.deadline">
       <source>StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself.</source>

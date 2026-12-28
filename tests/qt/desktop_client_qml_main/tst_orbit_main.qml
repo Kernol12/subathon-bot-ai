@@ -153,8 +153,8 @@ TestCase {
     }
     function texts(root = win.contentItem) { return labels(root).map(label => label.text) }
     function commands() { return labels(item("consoleGuide")).filter(label => label instanceof TextEdit) }
-    // The guide's Loader stays "visible" when empty, so its 19 commands tell whether it shows.
-    function guided() { return commands().length === 19 }
+    // The guide's Loader stays "visible" when empty, so its 17 commands tell whether it shows.
+    function guided() { return commands().length === 17 }
     function names(controls) { return controls.map(name => orbit.nameOf(shown(name))) }
     function sent() { return Array.from(orbit.commands()) }
     function usable() { return actions.filter(name => item(name).visible && item(name).enabled) }
@@ -431,7 +431,7 @@ TestCase {
         compare(words.filter(text => ["Manual pause", "Stream offline", "Scheduled pause"].includes(text)), row.reasons)
         compare(usable(), row.enabled)
         compare(texts(item("timerBeside")), ["Next milestone", "50%", "1500 of 2000 points, 500 to go",
-                                             "Connections", "Twitch", "Connected", "StreamElements", "Setup required"])
+                                             "Connections", "Twitch", "Connected", "StreamElements", "Not set up"])
         const dial = shown("timerDial")
         verify(dial.Accessible.ignored && !dial.enabled, "decoration")
         scrollTo(dial)
@@ -753,7 +753,7 @@ TestCase {
     // H. The short list repeats the two connections of the full rows and nothing else.
     function test_H_services_data() {
         return [
-            {tag: "known", services: known, health: ["Connected", "Setup required"], guide: true},
+            {tag: "known", services: known, health: ["Connected", "Not set up"], guide: true},
             {tag: "unknown", services: ["unknown"], health: ["Unknown", "Unknown"], guide: true},
             {tag: "changing", services: ["connecting", "disconnected"], health: ["Connecting", "Disconnected"], guide: true},
             {tag: "both", services: ["disconnected", "connected"], health: ["Disconnected", "Connected"], guide: true},
@@ -771,11 +771,11 @@ TestCase {
         enter({capabilities: row.capabilities, page: "Connections", services: row.services})
         const panel = shown("providerPanel"), words = texts(panel)
         compare(words.filter((word, i) => words[i - 1] === "Connection"), row.health)
-        compare(commands().length, row.guide ? 19 : 0)
+        compare(commands().length, row.guide ? 17 : 0)
         if (row.notice) {
             once(row.notice)
             legible(win.contentItem, row.notice)
-            verify(!services().some(word => ["Connected", "Connecting", "Disconnected", "Unknown", "Setup required"].includes(word)))
+            verify(!services().some(word => ["Connected", "Connecting", "Disconnected", "Unknown", "Setup required", "Not set up"].includes(word)))
         } else {
             const summary = shown("connectionSummary")
             compare(services(), ["Services", "Twitch", row.health[0], "StreamElements", row.health[1]])
@@ -933,7 +933,7 @@ TestCase {
             scrollTo(command, 100)
             compare(orbit.look(command), "", command.text)
         }
-        legible(shown("connectionSummary"), "Einrichtung erforderlich")
+        legible(shown("connectionSummary"), "Nicht eingerichtet")
         go("Server")
         const bits = enterBits("1000000")
         compare(orbit.look(bits), "")
@@ -1295,7 +1295,7 @@ TestCase {
 
     function test_O2_services(row) {
         const german = {"Connected": "Verbunden", "Connecting": "Verbindung wird hergestellt", "Disconnected": "Nicht verbunden",
-                        "Setup required": "Einrichtung erforderlich", "Unknown": "Unbekannt"}
+                        "Not set up": "Nicht eingerichtet", "Unknown": "Unbekannt"}
         const health = row.notice ? ["Unknown", "Unknown"] : row.health
         enter({services: row.services})
         for (const [language, heading, words] of [["en", "Connections", health], ["de", "Verbindungen", health.map(word => german[word])]]) {
@@ -1344,9 +1344,9 @@ TestCase {
         enter()
         const next = ["Next milestone", "50%", "1500 of 2000 points, 500 to go"]
         const facts = (twitch, elements) => ["Connections", "Twitch", twitch, "StreamElements", elements]
-        compare(beside(), [next, facts("Connected", "Setup required")])
+        compare(beside(), [next, facts("Connected", "Not set up")])
         tell({progress: 503})
-        compare(beside(), [["Next milestone", "Unknown"], facts("Connected", "Setup required")])
+        compare(beside(), [["Next milestone", "Unknown"], facts("Connected", "Not set up")])
         tell({progress: 2})
         tell({services: ["403"]})
         compare(beside(), [next, facts("Unknown", "Unknown")])

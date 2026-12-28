@@ -26,6 +26,7 @@ using Profile = std::shared_ptr<const StartupProfile>;
 
 constexpr qsizetype cohort_limit = 256;
 constexpr qsizetype selection_limit = 16;
+constexpr qint64 joined_policy = 3; // #1924
 
 QByteArray frame(const QByteArray &value) {
     const auto length = qToBigEndian(static_cast<quint32>(value.size()));
@@ -434,6 +435,8 @@ StartupAction action_for(const Transition &request) {
         return StartupAction::register_first;
     if (std::holds_alternative<ActivateRequest>(request))
         return StartupAction::activate_first;
+    if (std::holds_alternative<JoinRequest>(request))
+        return StartupAction::enroll_source;
     return StartupAction::checkpoint_first;
 }
 
@@ -572,6 +575,22 @@ std::optional<Status> request_shape(const StartupConfiguration &config,
     return {};
 }
 
+std::optional<Status> request_shape(const StartupConfiguration &config,
+                                    const JoinRequest &request) {
+    if (over_ref(request.configuration_revision) || over_ref(request.activation_ref) ||
+        over_ref(request.join_ref) || exceeds_scope(request.existing) ||
+        exceeds_scope(request.incoming))
+        return Status::limit_exceeded;
+    const auto *existing = lane_for(config, request.existing);
+    const auto *incoming = lane_for(config, request.incoming);
+    if (config.lanes.size() != 2 || !existing || !incoming || existing == incoming ||
+        !existing->member.primary || !incoming->member.primary ||
+        request.configuration_revision != config.revision || request.activation_ref.isEmpty() ||
+        request.join_ref.isEmpty() || request.activation_ref == request.join_ref)
+        return Status::invalid_input;
+    return {};
+}
+
 qint64 policy_head(const SqliteWorkSession &session, const QByteArray &installation) {
     const auto rows =
         session.execute({"SELECT revision FROM main.subathon_intake_policies WHERE installation=? "
@@ -672,6 +691,13 @@ qsizetype source_count(const SqliteWorkSession &session, const QByteArray &insta
     return rows.size();
 }
 
+qsizetype operation_count(const SqliteWorkSession &session, const QByteArray &installation) {
+    return session
+        .execute({"SELECT 1 FROM main.subathon_intake_operations WHERE installation=? LIMIT 3",
+                  {installation}})
+        .size();
+}
+
 constexpr auto operation_scope = " WHERE installation=? AND provider=? AND account=? AND stream=?";
 
 QList<QVariant> operation_args(const Scope &scope, const QByteArray &key) {
@@ -744,8 +770,8 @@ const ActivationSource &activation_for(const ActivateRequest &request, const Sco
                                  [&](const auto &source) { return source.scope == scope; });
 }
 
-CutRequest first_cut_request(const StartupLane &lane) {
-    return {{lane.member.scope, {2, 2, 2, lane.planned_generation}, lane.profile_revision},
+CutRequest first_cut_request(const StartupLane &lane, qint64 policy = 2) {
+    return {{lane.member.scope, {2, 2, policy, lane.planned_generation}, lane.profile_revision},
             CutPurpose::first_connect,
             {}};
 }
@@ -1589,14 +1615,164 @@ Evaluation evaluate(const EvaluationContext &context, const CheckpointRequest &r
     return Plan{std::move(projection), context.permits, chain, std::move(profile)};
 }
 
+bool attested(const Owner &owner, const StartupLane &lane, const Fence &before,
+              const CutRequest &request, const Boundary &boundary) {
+    const auto profile = select_profile(owner.profiles, lane, lane.planned_generation);
+    const CutObservation observed{request, boundary.cut, boundary.endpoint};
+    return profile && profile->attest_cut && !exceeds_cut(observed) &&
+           profile->attest_cut(before, request, observed);
+}
+
+// The exact policies 1 and 2 of `lane` alone, as they were directly after its activation. No
+// operation keeps the evidence of the registration, so the authority, which reads the unchanged
+// facts of the program in this transaction, repeats that decision.
+std::variant<Status, StartupProjection> read_activation(const EvaluationContext &context,
+                                                        const JoinRequest &request,
+                                                        const StartupLane &lane) {
+    const auto &session = context.session;
+    const auto &config = context.owner.configuration;
+    const QList<PolicyMember> alone{lane.member};
+    StartupProjection projection{2, {}, alone, {}, {}};
+    const auto registration =
+        authorize(session, context.owner, StartupAction::register_first, {request.existing});
+    if (const auto *failure = std::get_if<Status>(&registration))
+        return *failure;
+    QByteArray decision;
+    for (const qint64 revision : {1, 2}) {
+        projection.policy = read_policy(session, config.installation, revision);
+        const auto policy = decode_policy(projection.policy);
+        const auto members = read_members(session, config.installation, revision);
+        if (!policy || !members)
+            return Status::unavailable;
+        if (policy->configuration != config.revision || policy->mode != mode_token(config.mode) ||
+            !same_members(alone, *members))
+            return Status::conflict;
+        if (revision == 1 && policy->decision != std::get<Permits>(registration).front().decision)
+            return Status::unavailable;
+        decision = policy->decision;
+    }
+    const auto record = read_operation(session, request.existing, request.activation_ref);
+    const auto history = record ? activation_history(*record, lane) : std::nullopt;
+    if (!history || history->decision != decision ||
+        !attested(context.owner, lane, pending_source(lane).fence, first_cut_request(lane),
+                  *decode_cut(*record->cut)))
+        return Status::unavailable;
+    projection.sources.append(
+        {request.existing, history->after.fence, 1, record->cut, {}, lane.cursor_contract});
+    projection.operations.append(*record);
+    return projection;
+}
+
+// Policy 3 after `before`. The intent of the join holds the existing source before and after, the
+// new source with its cursor contract, the decision and the proof of the first cut.
+StartupProjection join_projection(const StartupConfiguration &config, const JoinRequest &request,
+                                  const StartupProjection &before, const QByteArray &decision,
+                                  const CutObservation &cut) {
+    const auto &lane = *lane_for(config, request.incoming);
+    auto after = before;
+    after.policy_head = joined_policy;
+    after.policy = frame(mode_token(config.mode)) + frame(config.revision) + frame(decision);
+    after.members = configured_members(config);
+    auto &existing = after.sources.front();
+    ++existing.fence.revision;
+    existing.fence.policy_revision = joined_policy;
+    const StartupSource joined{request.incoming,
+                               first_cut_request(lane, joined_policy).source.fence,
+                               1,
+                               cut_document(cut),
+                               {},
+                               lane.cursor_contract};
+    after.operations.append({request.join_ref, request.incoming, 2, joined.fence.epoch,
+                             joined_policy, joined.fence.generation, 1, 1,
+                             "TJ1" + encode_head(head(before.sources.front())) +
+                                 encode_head(head(existing)) + encode_head(head(joined)) +
+                                 frame(joined.cursor_contract) + frame(decision) +
+                                 frame(cut.cut.proof),
+                             std::nullopt, joined.cut});
+    after.sources.append(joined);
+    return after;
+}
+
+// A retry and a restart. The stored rows must be exactly those that the join writes after `before`.
+Evaluation replay_join(const EvaluationContext &context, const JoinRequest &request,
+                       const StartupProjection &before) {
+    const auto &session = context.session;
+    const auto &config = context.owner.configuration;
+    const auto &lane = *lane_for(config, request.incoming);
+    const auto document = read_policy(session, config.installation, joined_policy);
+    const auto policy = decode_policy(document);
+    const auto members = read_members(session, config.installation, joined_policy);
+    if (!policy || !members)
+        return StartupResult{Status::unavailable};
+    if (!same_members(configured_members(config), *members))
+        return StartupResult{Status::conflict};
+    const auto existing = read_source(session, request.existing);
+    const auto incoming = read_source(session, request.incoming);
+    const auto record = read_operation(session, request.incoming, request.join_ref);
+    const auto boundary = record && record->cut ? decode_cut(*record->cut) : std::nullopt;
+    if (!existing || !incoming || !boundary)
+        return StartupResult{Status::unavailable};
+    const auto cut = first_cut_request(lane, joined_policy);
+    auto expected = join_projection(config, request, before, policy->decision,
+                                    {cut, boundary->cut, boundary->endpoint});
+    if (expected.policy != document ||
+        expected.sources != QList<StartupSource>{*existing, *incoming} ||
+        expected.operations.back() != *record || !attested(context.owner, lane, {}, cut, *boundary))
+        return StartupResult{Status::unavailable};
+    return applied(context.inspecting, std::move(expected));
+}
+
+Evaluation evaluate(const EvaluationContext &context, const JoinRequest &request) {
+    const auto &session = context.session;
+    const auto &config = context.owner.configuration;
+    const auto &lane = *lane_for(config, request.existing);
+    const bool replay = context.policy_head == joined_policy;
+    if (context.policy_head < 2)
+        return stale(context.inspecting);
+    if (context.policy_head > joined_policy)
+        return StartupResult{Status::conflict};
+    if (replay)
+        if (const auto refusal = context.replay_gate())
+            return StartupResult{*refusal};
+    for (const auto &entry : config.lanes)
+        if (entry.member.document != configured_member_document(config, entry))
+            return StartupResult{Status::invalid_input};
+
+    auto original = read_activation(context, request, lane);
+    if (const auto *failure = std::get_if<Status>(&original))
+        return StartupResult{*failure};
+    auto &before = std::get<StartupProjection>(original);
+    const qsizetype entries = replay ? 2 : 1;
+    if (source_count(session, config.installation) != entries ||
+        operation_count(session, config.installation) != entries)
+        return StartupResult{Status::conflict};
+    if (request.before && *request.before != before)
+        return stale(context.inspecting);
+    if (replay)
+        return replay_join(context, request, before);
+    const auto source = read_source(session, request.existing);
+    if (!source || *source != before.sources.front())
+        return StartupResult{Status::unavailable};
+    if (context.inspecting)
+        return stale(true, StartupReadback::absent_at_before);
+    if (request.refusal)
+        if (const auto refusal = request.refusal(session))
+            return StartupResult{*refusal};
+    return Plan{std::move(before), context.permits, {}};
+}
+
 Evaluation evaluate(const SqliteWorkSession &session, const Owner &owner, const Transition &request,
                     bool inspecting, Preparation prepared) {
     const auto &config = owner.configuration;
     const auto scopes = authorized_scopes(config, request);
-    auto authorization = authorize(session, owner, action_for(request), scopes);
+    // Reading a join needs no right to write one.
+    const bool join = std::holds_alternative<JoinRequest>(request);
+    auto authorization =
+        authorize(session, owner, join && inspecting ? StartupAction::inspect : action_for(request),
+                  scopes, join ? std::optional(joined_policy) : std::nullopt);
     if (const auto *status = std::get_if<Status>(&authorization))
         return StartupResult{*status};
-    if (inspecting) {
+    if (inspecting && !join) {
         const auto inspection = authorize(session, owner, StartupAction::inspect, scopes);
         if (const auto *status = std::get_if<Status>(&inspection))
             return StartupResult{*status};
@@ -1667,41 +1843,63 @@ bool documents_fit(const StartupProjection &projection) {
 
 using PreparedResult = std::variant<Status, Preparation>;
 
+// Observes and qualifies the cut of the first connection of `lane`, outside every transaction.
+std::variant<Status, PreparedCut> first_cut(const Owner &owner, const StartupLane &lane,
+                                            const QByteArray &key, const Fence &before,
+                                            const CutRequest &expected) {
+    if (!lane.fresh_lane || lane.enrollment_generation == lane.planned_generation)
+        return Status::unproved;
+    auto profile = select_profile(owner.profiles, lane, lane.planned_generation);
+    if (!profile || !profile->validate_cut)
+        return Status::unproved;
+    if (encode_head({expected.source.scope, expected.source.fence, {}}).size() +
+            frame(expected.source.profile).size() + 1 >
+        document_limit)
+        return Status::limit_exceeded;
+    auto observed = profile->history.observe_cut(expected);
+    if (const auto *failure = std::get_if<HistoryFailure>(&observed))
+        return history_failure(*failure);
+    auto &observation = std::get<CutObservation>(observed);
+    if (exceeds_cut(observation))
+        return Status::limit_exceeded;
+    auto proof =
+        RegistryProofs::qualify(std::move(profile), before, expected, std::move(observation));
+    if (!proof)
+        return Status::unproved;
+    return PreparedCut{key, std::move(proof)};
+}
+
 PreparedResult prepare(const Owner &owner, const ActivateRequest &request, const Plan &plan) {
     const auto &config = owner.configuration;
     QList<PreparedCut> cuts;
     for (qsizetype i = 0; i < config.lanes.size(); ++i) {
         const auto &lane = config.lanes[i];
         const auto &entry = activation_for(request, lane.member.scope);
-        if (!lane.fresh_lane || lane.enrollment_generation == lane.planned_generation)
-            return Status::unproved;
-        auto profile = select_profile(owner.profiles, lane, lane.planned_generation);
-        if (!profile || !profile->validate_cut)
-            return Status::unproved;
-        const auto expected = first_cut_request(lane);
-        if (encode_head({expected.source.scope, expected.source.fence, {}}).size() +
-                frame(expected.source.profile).size() + 1 >
-            document_limit)
-            return Status::limit_exceeded;
-        auto observed = profile->history.observe_cut(expected);
-        if (const auto *failure = std::get_if<HistoryFailure>(&observed))
-            return history_failure(*failure);
-        auto &observation = std::get<CutObservation>(observed);
-        if (exceeds_cut(observation))
-            return Status::limit_exceeded;
-        auto proof = RegistryProofs::qualify(std::move(profile), plan.before.sources[i].fence,
-                                             expected, std::move(observation));
-        if (!proof)
-            return Status::unproved;
-        if (entry.candidate && !same_cut(*entry.candidate, proof->observation))
+        auto cut = first_cut(owner, lane, entry.history_ref, plan.before.sources[i].fence,
+                             first_cut_request(lane));
+        if (const auto *failure = std::get_if<Status>(&cut))
+            return *failure;
+        auto &prepared = std::get<PreparedCut>(cut);
+        if (entry.candidate && !same_cut(*entry.candidate, prepared.proof->observation))
             return Status::invalid_input;
-        cuts.append({entry.history_ref, std::move(proof)});
+        cuts.append(std::move(prepared));
     }
     if (!documents_fit(activation_projection(config, plan, cuts)))
         return Status::limit_exceeded;
     return std::make_shared<const PreparedStartupIntent>(config.revision, config.mode,
                                                          config.execution_principal, plan.before,
                                                          std::move(cuts), nullptr, QByteArray{});
+}
+
+PreparedResult prepare(const Owner &owner, const JoinRequest &request, const Plan &plan) {
+    const auto &config = owner.configuration;
+    const auto &lane = *lane_for(config, request.incoming);
+    auto cut = first_cut(owner, lane, request.join_ref, {}, first_cut_request(lane, joined_policy));
+    if (const auto *failure = std::get_if<Status>(&cut))
+        return *failure;
+    return std::make_shared<const PreparedStartupIntent>(
+        config.revision, config.mode, config.execution_principal, plan.before,
+        QList<PreparedCut>{std::get<PreparedCut>(std::move(cut))}, nullptr, QByteArray{});
 }
 
 PreparedResult prepare(const Owner &owner, const CheckpointRequest &request, const Plan &plan) {
@@ -1813,6 +2011,22 @@ void advance_frontier(const SqliteWorkSession &session, const StartupSource &bef
     detail::require_changed_one(session);
 }
 
+// The live source moves to the next policy. Its generation, cut and empty frontier stay.
+void advance_policy(const SqliteWorkSession &session, const StartupSource &before,
+                    const StartupSource &after) {
+    QList<QVariant> args{after.fence.revision, after.fence.policy_revision};
+    args.append(scope_bindings(before.scope));
+    args.append({before.fence.epoch, before.fence.generation, before.fence.revision,
+                 before.fence.policy_revision, before.cursor_contract, sql_blob(before.cut)});
+    (void)session.execute(
+        {"UPDATE main.subathon_intake_sources SET revision=?,policy_revision=? "
+         "WHERE installation=? AND provider=? AND account=? AND stream=? AND epoch=? "
+         "AND generation=? AND revision=? AND policy_revision=? AND document=? AND cut=? "
+         "AND baseline_state=1 AND frontier IS NULL",
+         args});
+    detail::require_changed_one(session);
+}
+
 StartupResult stage(const SqliteWorkSession &session, const Owner &owner,
                     const RegisterRequest &request, const Plan &plan, const Preparation &) {
     auto projection = registration_projection(owner.configuration, plan);
@@ -1846,6 +2060,28 @@ StartupResult stage(const SqliteWorkSession &session, const Owner &owner, const 
         activate_source(session, plan.before.sources[i], projection.sources[i]);
         insert_operation(session, projection.operations[i]);
     }
+    return {Status::committed, std::move(projection)};
+}
+
+StartupResult stage(const SqliteWorkSession &session, const Owner &owner,
+                    const JoinRequest &request, const Plan &plan, const Preparation &prepared) {
+    const auto &config = owner.configuration;
+    const auto &lane = *lane_for(config, request.incoming);
+    if (!prepared || !same_configuration(config, *prepared) || prepared->before != plan.before)
+        return {Status::stale};
+    const auto &proof = *prepared->cuts.front().proof;
+    const auto &seen = proof.observation;
+    if (select_profile(owner.profiles, lane, lane.planned_generation) != proof.profile ||
+        !attested(owner, lane, {}, seen.request, {seen.boundary, seen.cut}))
+        return {Status::stale};
+    auto projection = join_projection(config, request, plan.before,
+                                      permit_for(plan.permits, request.incoming).decision, seen);
+    if (!documents_fit(projection))
+        return {Status::limit_exceeded};
+    insert_policy(session, config.installation, projection);
+    advance_policy(session, plan.before.sources.front(), projection.sources.front());
+    insert_source(session, projection.sources.back());
+    insert_operation(session, projection.operations.back());
     return {Status::committed, std::move(projection)};
 }
 
@@ -2091,6 +2327,8 @@ class Submission final : public std::enable_shared_from_this<Submission> {
             try {
                 if (const auto *activation = std::get_if<ActivateRequest>(&selector.transition))
                     return prepare(owner, *activation, plan);
+                if (const auto *join = std::get_if<JoinRequest>(&selector.transition))
+                    return prepare(owner, *join, plan);
                 return prepare(owner, std::get<CheckpointRequest>(selector.transition), plan);
             } catch (...) {
                 return Status::unavailable;
@@ -2225,6 +2463,11 @@ StorageError activate_first(StartupOwner &owner, ActivateRequest request,
 
 StorageError checkpoint_first(StartupOwner &owner, CheckpointRequest request,
                               StartupCompletion complete, StartupFaults faults) {
+    return submit(owner, {std::move(request)}, std::move(complete), std::move(faults), false);
+}
+
+StorageError join_source(StartupOwner &owner, JoinRequest request, StartupCompletion complete,
+                         StartupFaults faults) {
     return submit(owner, {std::move(request)}, std::move(complete), std::move(faults), false);
 }
 

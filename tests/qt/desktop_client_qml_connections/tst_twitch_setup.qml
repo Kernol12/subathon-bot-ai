@@ -445,14 +445,23 @@ TestCase {
     function test_Q4_offer(row) {
         enter("none 7", served.slice(0, 2).concat(row.twitch ? served[2] : [], row.elements ? "api.streamelements-setup.v1" : []))
         compare([hidden("twitchPanel"), hidden("elementsPanel")], [!row.twitch, !row.elements])
-        const neither = "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.",
-              twitch = "Linking Twitch is unavailable here. Use the server console.", elements = "Enter the StreamElements token in the server console."
-        const said = texts(shown("providerPanel"))
-        compare([neither, twitch, elements].map(note => said.includes(note)),
-                [!row.twitch && !row.elements, !row.twitch && !!row.elements, !!row.twitch && !row.elements])
-        win.reveal(shown("providerPanel"))
-        settle()
-        verify(orbit.capture("twitch-note-" + row.tag.toLowerCase()), "picture")
+        // Neither service, Twitch alone, StreamElements alone. Only Twitch has another way.
+        const notes = {
+            en: ["Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here.",
+                 "Linking Twitch is unavailable here. Use the server console.",
+                 "StreamElements is optional. This server does not offer its setup here."],
+            de: ["Hier können Sie Twitch nicht verknüpfen. Verwenden Sie dafür die Serverkonsole. StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an.",
+                 "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole.",
+                 "StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an."]}
+        for (const language in notes) {
+            choose(language, false)
+            const said = texts(shown("providerPanel"))
+            compare(notes[language].map(note => said.includes(note)),
+                    [!row.twitch && !row.elements, !row.twitch && !!row.elements, !!row.twitch && !row.elements])
+            win.reveal(shown("providerPanel"))
+            settle()
+            verify(orbit.capture(["twitch-note", row.tag.toLowerCase(), language].join("-")), "picture")
+        }
     }
     // The page is left before the read after the answer; the next visit shows the outcome, and the
     // one after it no longer.

@@ -57,8 +57,9 @@ Beside the dial, Timer repeats the next milestone and the state of the two servi
 (#1665) from the same reads as their pages. Without a current read a card says "Unknown"; it is
 missing if the server does not offer the read. The menu shows the dial's time and
 state on every page but Timer, and "Time unknown" without a current read. A red mark at Connections
-means that a service is disconnected or needs its setup. While the connection is lost, every page
-says so at the top.
+means that a service is disconnected or that Twitch needs its setup. StreamElements is optional
+(#1817): without a setup it shows "Not set up" and causes no mark. While the
+connection is lost, every page says so at the top.
 
 Time (#1762) shows the six time settings of the first Start and whether they are fixed, when the
 server advertises `api.setup-time.v1`. The server alone says that they are fixed. No refused, lost or
@@ -157,6 +158,11 @@ program, not after a crash or a kill. The model overwrites its argument as soon 
 built, and the request body after the call. Not wiped are short-lived copies in QML and `QString`,
 Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
 and its history, swap and crash files.
+
+StreamElements is optional (#1817), and its card and the guide say so. The guide has no console
+command for it and nobody has to look for or enter a channel ID. A server that does not offer the
+entry gets no card, and the program names no other way. The texts for a check of the token are in
+the catalog, but the program does not run one yet.
 
 When StreamElements refuses the connection (#1801), the summary on Connections says why and what
 to do, also without the form for the token. The program knows only the eight fixed words of

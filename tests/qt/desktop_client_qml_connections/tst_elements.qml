@@ -18,8 +18,7 @@ TestCase {
     readonly property var served: ["api.login.v1", "api.provider-status.v1", "api.streamelements-setup.v1"]
     // English and German.
     readonly property var words: ({
-        channel: ["The server has no StreamElements Account ID yet. Enter it in the server file first.",
-                  "Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein."],
+        channel: ["StreamElements is optional.", "StreamElements ist optional."],
         403: ["Only the signed-in owner can see and change this.", "Nur der angemeldete Inhaber kann das sehen und ändern."],
         503: ["The StreamElements state is temporarily unavailable.", "Der StreamElements-Stand ist vorübergehend nicht verfügbar."],
         404: ["The server sent an invalid StreamElements state.", "Der Server hat einen ungültigen StreamElements-Stand gesendet."],
@@ -34,8 +33,8 @@ TestCase {
         enter: ["Enter token", "Token eingeben"],
         replace: ["Replace token", "Token ersetzen"],
         running: ["Please wait…", "Bitte warten…"],
-        invalid: ["This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent.",
-                  "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet."],
+        invalid: ["This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent.",
+                  "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Es wurde nichts gesendet."],
         saved: ["The token was saved.", "Das Token wurde gespeichert."],
         elsewhere: ["This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.",
                     "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."],
@@ -49,7 +48,9 @@ TestCase {
         unread: ["The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected.",
                  "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt erneut nach, sobald es verbunden ist."],
         console: ["Linking Twitch is unavailable here. Use the server console.",
-                  "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."]})
+                  "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."],
+        neither: ["Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here.",
+                  "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie dafür die Serverkonsole. StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an."]})
     readonly property var en: wordsIn(0)
 
     function wordsIn(language) {
@@ -313,14 +314,17 @@ TestCase {
         compare(orbit.elementsSent(token), ["7"])
     }
 
-    // E07. Without the capability there is no card, and the note is the old one.
+    // E07. Without the capability there is no card, and the note names no other way to enter a token.
     function test_E07_offer_data() { return [{tag: "without"}, {tag: "with"}] }
     function test_E07_offer(row) {
         const offered = row.tag === "with"
         enter("none 7", offered ? served : served.slice(0, 2))
-        const notes = texts(shown("providerPanel"))
-        compare([!hidden("elementsPanel"), notes.includes(en.console)], [offered, offered])
-        compare(notes.includes("Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."), !offered)
+        for (const [i, language] of ["en", "de"].entries()) {
+            choose(language, false)
+            const say = wordsIn(i), notes = texts(shown("providerPanel"))
+            compare([!hidden("elementsPanel"), notes.includes(say.console)], [offered, offered])
+            compare(notes.includes(say.neither), !offered)
+        }
     }
 
     // E08. Where no token can be entered there is no button for it.
@@ -393,8 +397,8 @@ TestCase {
     function test_E11_channel_data() { return test_E01_look_data() }
     function test_E11_channel(row) {
         const [text, line] = row.tag.startsWith("de")
-            ? ["StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern.", "Kanal-ID von StreamElements: "]
-            : ["StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.", "Channel ID from StreamElements: "]
+            ? ["StreamElements hat eine andere Kanal-ID genannt als die des verwendeten Kanals. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Der Kanal lässt sich nur vor dem ersten Start ändern.", "Kanal-ID von StreamElements: "]
+            : ["StreamElements named a different channel ID than that of the channel in use. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The channel can be changed only before the first Start.", "Channel ID from StreamElements: "]
         const id = "a".repeat(64), mismatch = ["connected", "disconnected", "channel_mismatch"]
         services = [...mismatch, id]
         enter("stored 7")
