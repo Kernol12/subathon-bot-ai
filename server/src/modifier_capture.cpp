@@ -543,6 +543,9 @@ ModifierRecalculationResult retain_modifier_recalculation(
     try {
         require_capture(authority.authority == OverrideAuthority::authorized, Refusal::denied);
         require_capture(cut.has_value(), Refusal::unresolved);
+        // A recalculation cannot carry an exact valuation yet, alone or beside a legacy one
+        // (#1162).
+        require_capture(!next.captured.valuation.exact);
         auto remaining = limits;
         stack::Budget input(remaining);
         const auto &event = next.captured.event;

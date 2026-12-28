@@ -1241,7 +1241,8 @@ class ExactPlanStore final : public QObject {
                 "WHERE plan_ref=X'50' AND revision=X'0000000000000002'");
         });
     }
-    // #1162 owns these two private readers, so they still refuse exact plans on a live ticket.
+    // v1 reference disclosure stays without money (exact-valuation-storage-v1 l.485-491), so
+    // these two private reads still refuse exact plans, on a live ticket.
     void P_privateRead_data() {
         QTest::addColumn<bool>("hold");
         QTest::newRow("PA") << false;

@@ -187,11 +187,13 @@ struct OverrideCase {
     core::ContributionId cid{0};
     core::ApplicationPlan plan;
 
-    OverrideCase() {
+    explicit OverrideCase(std::optional<core::ReceiptMoney> money = {}) {
         c.config("cfg-A");
         c.initial_main();
         c.live_original();
-        receipt = c.original(input, award());
+        auto facts = award();
+        facts.money = std::move(money);
+        receipt = c.original(input, facts);
         auto [id, state] = c.support(receipt);
         cid = id;
         plan = initial_plan(
@@ -463,12 +465,15 @@ class ModifierCaptureTests final : public QObject {
         QTest::newRow("conflicting-key") << 3;
         QTest::newRow("caller-rollback") << 4;
         QTest::newRow("unbound-request") << 5;
+        QTest::newRow("exact-valuation") << 6;
+        QTest::newRow("legacy-and-exact-valuation") << 7;
     }
 
     void a3_refusalsAndCallerRollback() {
         QFETCH(int, branch);
         scenario([&] {
-            OverrideCase x;
+            const core::ReceiptMoney money{"1", "U"};
+            OverrideCase x(branch < 6 ? std::optional<core::ReceiptMoney>{} : std::optional{money});
             auto cut = std::optional{override_cut()};
             auto authority = authorized;
             auto expected = std::optional<Failure>{};
@@ -494,6 +499,22 @@ class ModifierCaptureTests final : public QObject {
                 // Otherwise valid revision shape, but it asserted the original
                 // request rather than the amount from the override's admitted base.
                 next.captured.requested_effects = x.plan.revisions[0].captured.requested_effects;
+                expected = Failure::invalid;
+            }
+            if (branch >= 6) {
+                // #1162: the legacy twin is staged first, then the same successor with the
+                // exact identity value 1/1 instead of the legacy quote or beside it.
+                next.captured.contribution_state.conditions.valuation = {true, money, "r", false};
+                auto &valuation = next.captured.valuation;
+                valuation = {
+                    core::PlanValuationState::resolved,
+                    core::HistoricalValuation{"r", money, "U", "1", {}, "s", {}, {}, {}, {}},
+                    {}};
+                x.stage(authority, cut, next, {}, true);
+                valuation.exact = core::make_exact_retained_valuation(
+                    {"r", money, "U", "1", "1", core::IdentityValuationBasis{}});
+                if (branch == 6)
+                    valuation.historical.reset();
                 expected = Failure::invalid;
             }
             x.stage(authority, cut, next, expected, branch == 4);

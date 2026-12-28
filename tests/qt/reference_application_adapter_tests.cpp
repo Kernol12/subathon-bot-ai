@@ -21,6 +21,27 @@ void unavailable(const ReferenceConfigurationResolution &r, ReferenceGate g) {
                                       : "reference.configuration-unsupported.v1"),
             "Exact unknown/unsupported gate and reason");
 }
+// 3600000 cap leaves 120000 room: 600000 = 120000 Main + 480000 capped.
+ApplicationCalculatedProposal capped_proposal() {
+    ApplicationCalculatedProposal q;
+    q.clock_advanced_timer = committed().snapshot.timer;
+    q.timer_after = {TimerLifecycle::Active, CountdownPhase::Main, 3600000, 120000, false};
+    q.observation = committed().observation;
+    q.effects = {{1,
+                  ApplicationArithmeticRole::time_addition,
+                  RequestedUnit::milliseconds,
+                  Exact{600000},
+                  600000,
+                  Exact{0},
+                  3600000,
+                  {},
+                  {},
+                  "literal",
+                  {{ApplicationComponentKind::main_delta, 120000, {}},
+                   {ApplicationComponentKind::debt_delta, 0, {}},
+                   {ApplicationComponentKind::cap_limited_time, 480000, {}}}}};
+    return q;
+}
 } // namespace
 class ReferenceApplicationAdapterTests final : public QObject {
     Q_OBJECT
@@ -742,23 +763,7 @@ class ReferenceApplicationAdapterTests final : public QObject {
         scenario([] {
             Rig r;
             const auto i = r.file.inputs();
-            ApplicationCalculatedProposal q;
-            q.clock_advanced_timer = committed().snapshot.timer;
-            q.timer_after = {TimerLifecycle::Active, CountdownPhase::Main, 3600000, 120000, false};
-            q.observation = committed().observation;
-            q.effects = {{1,
-                          ApplicationArithmeticRole::time_addition,
-                          RequestedUnit::milliseconds,
-                          Exact{600000},
-                          600000,
-                          Exact{0},
-                          3600000,
-                          {},
-                          {},
-                          "literal",
-                          {{ApplicationComponentKind::main_delta, 120000, {}},
-                           {ApplicationComponentKind::debt_delta, 0, {}},
-                           {ApplicationComponentKind::cap_limited_time, 480000, {}}}}};
+            const auto q = capped_proposal();
             r.probe([&](const auto &v, const auto &c) {
                 const auto got = r.adapters.prepare(v, c, i, policy(r, v, c, i), q);
                 const auto *a = std::get_if<PreparedApplicationActions>(&got);
@@ -766,6 +771,70 @@ class ReferenceApplicationAdapterTests final : public QObject {
                             a->explanation == "reference.no-external-actions.v1",
                         "Proven empty, not missing action producer default");
             });
+        });
+    }
+    void exactCapturedValuationIsRefusedByEachPort_data() {
+        QTest::addColumn<int>("port");
+        QTest::newRow("resolve") << 0;
+        QTest::newRow("observe") << 1;
+        QTest::newRow("prepare") << 2;
+    }
+    // #1162: only the selected capture differs from the clean twin. The same healthy checks
+    // run on both calls, so the changed call can fail only through the typed refusal.
+    void exactCapturedValuationIsRefusedByEachPort() {
+        QFETCH(int, port);
+        scenario([&] {
+            Rig r(port == 0 ? "lower_cap" : "standard");
+            const auto clean = r.file.inputs();
+            auto exact = clean;
+            const ReceiptMoney money{"1", "U"};
+            auto &captured = exact.selected_plan.captured;
+            captured.event.facts.money = money;
+            captured.contribution_state.conditions.valuation = {true, money, "r", false};
+            captured.valuation = {PlanValuationState::resolved,
+                                  {},
+                                  make_exact_retained_valuation(
+                                      {"r", money, "U", "1", "1", IdentityValuationBasis{}})};
+            if (port == 1) {
+                r.sampler.next = ReferenceClockSample{100, 1000};
+                require(!r.adapters.reserve(committed(), command(), ReferenceZeroStep::fresh),
+                        "Live reservation admitted");
+            }
+            const auto sampled = r.sampler.calls;
+            r.probe([&](const auto &v, const auto &c) {
+                const auto p = policy(r, v, c, clean);
+                const auto healthy = [&](const ApplicationBundleInputs &i) {
+                    if (port == 0) {
+                        const auto got = r.adapters.resolve(
+                            v, c, i, ApplicationAccessAllowed{p.permission_revision_ref});
+                        const auto *bound = std::get_if<BoundApplicationPolicy>(&got);
+                        require(bound &&
+                                    bound->admission.disposition ==
+                                        ApplicationPolicyAdmission::allow_active &&
+                                    bound->checked_state_token == "a" &&
+                                    bound->configuration_ref == "D" &&
+                                    bound->policy_revision_ref == "W" &&
+                                    bound->maximum_main_ms == 3540000,
+                                "Current policy of the lower cap");
+                    } else if (port == 1) {
+                        const auto got = r.adapters.observe(v, c, i, p);
+                        const auto *o = std::get_if<ApplicationClockObservation>(&got);
+                        require(o && o->observed_utc_ms == 1000 && o->segments.size() == 1 &&
+                                    o->segments[0].elapsed_ms == 0,
+                                "Reserved observation with one zero step");
+                    } else {
+                        const auto got = r.adapters.prepare(v, c, i, p, capped_proposal());
+                        const auto *a = std::get_if<PreparedApplicationActions>(&got);
+                        require(a && a->jobs.empty() &&
+                                    a->explanation == "reference.no-external-actions.v1",
+                                "No external action");
+                    }
+                };
+                healthy(clean);
+                input_failure([&] { healthy(exact); }, ReferenceInputError::invalid_shape);
+            });
+            require(r.sampler.calls == sampled && r.entropy.calls == (port == 1 ? 1u : 0u),
+                    "No call samples or draws again");
         });
     }
     void disclosureApplicationRechecksActualHistoricalRecord() {

@@ -214,6 +214,16 @@ struct Tags {
         std::visit([&](const auto &x) { one(x); }, v);
     }
     template <class... T> void operator()(const T &...v) { (one(v), ...); }
+    // The outer call of resolve, observe and prepare.
+    template <class... T>
+    void operator()(const OriginalApplicationCommand &c, const ApplicationBundleInputs &i,
+                    const T &...v) {
+        one(c);
+        one(i);
+        (one(v), ...);
+        // An exact value is refused by its presence and therefore not measured (SC l.485-491).
+        require(!i.selected_plan.captured.valuation.exact, Error::invalid_shape);
+    }
 };
 // Imported service optionals charge no presence. New wrappers and R6 facts keep
 // their own presence accounting; never impose the wrapper rule recursively.
