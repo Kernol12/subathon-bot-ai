@@ -219,7 +219,7 @@ micro-points, m1 and m2, and then an empty list. Every request that decides noth
 | B08–B14 | An unknown name, [P,P], [S,P], an empty list, a text, [P,S,P], and [P] with a Reject | 400 `invalid_primitive` for preview and decision |
 | B15, B16 (x4) | T09 and T38: alone, paused with [P], each also under `require_settlement_review` with [S] and [P,S] | `held` with `valuation` |
 | B17 (x2) | T07 under `record_only`, alone and paused, also with [S] and [P,S] | `held` with `settlement` |
-| B18 (x4) | T10 alone and paused with [P], K15 under `require_settlement_review` with [S] and [P,S] | `held` with `repeated_payment`, also the Reject |
+| B18 (x4) | T10 alone and paused with [P], K15 under `require_settlement_review` with [S] and [P,S] | `held` with `repeated_payment`. The Reject too; under `require_settlement_review` it also names the open `settlement` |
 | B19 (x2) | T06, alone and paused, also with [S] and [P,S] | `held` with `evidence` and `settlement`. The Reject still decides |
 | B20 | T08 with [P,S] | `held` with `evidence`, `valuation` and `settlement` |
 | B21 | B03 whose reply is lost, its repeat, a restart, the repeat | The same totals. Only [P], another reason or another revision: 409. The same for B01 with [P,S] |

@@ -3064,16 +3064,17 @@ class IntakeTests final : public QObject {
             for (const auto &settle : settles)
                 held.answers({settle.toStdString(), pair}, "held", names(blockers));
             if (again) {
-                held.review->previews(pair, reject, "held", names(blockers));
+                const auto all = names((open ? "settlement " : "") + blockers);
+                held.review->previews(pair, reject, "held", all);
                 held.review->reads(rejecting(pair),
-                                   Reviewing::undecided(pair, reject, "held", names(blockers)));
+                                   Reviewing::undecided(pair, reject, "held", all));
             }
             QCOMPARE(p.c.r.count("subathon_intake_holds WHERE reason=0"), again);
             QCOMPARE(p.c.r.inspect("SELECT payment_evidence,original_decimal,currency,missing_rate,"
                                    "resolution_ref IS NULL,settlement FROM subathon_contributions "
                                    "WHERE original_receipt_id=" +
                                    blob(int(pair.receipt.value))),
-                     (SqlRows{{int(reported), QByteArray::fromStdString(amount),
+                     (SqlRows{{reported ? 2 : 0, QByteArray::fromStdString(amount),
                                QByteArray::fromStdString(currency),
                                int(foreign && kind != resolution), int(foreign), 0}}));
             if (later) {
