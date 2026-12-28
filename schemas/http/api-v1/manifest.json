@@ -343,6 +343,11 @@
       "schema_pointer": "/components/schemas/SetupMilestoneSaveResult"
     },
     {
+      "path": "examples/backup-status.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/BackupStatus"
+    },
+    {
       "path": "examples/scene-state.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SceneState"

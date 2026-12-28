@@ -9,10 +9,10 @@
 //   api.timer-lifecycle.v1, api.owner-setup.v1, api.login.v1, api.setup-status.v1,
 //   api.setup-trial.v1, api.provider-status.v1, api.overlay-links.v1, api.twitch-setup.v1,
 //   api.streamelements-setup.v1, api.contribution-review.v1, api.setup-time.v1,
-//   api.setup-rules.v1, api.milestone-details.v1 and api.setup-milestones.v1. Setup status,
-//   provider status, setup trials, overlay links, the Twitch and StreamElements setup, the
-//   contribution review, the time settings, the rules and the milestones of the setup check the
-//   enrolled owner on every request.
+//   api.setup-rules.v1, api.milestone-details.v1, api.setup-milestones.v1 and
+//   api.backup-status.v1. Setup status, provider status, setup trials, overlay links, the Twitch
+//   and StreamElements setup, the contribution review, the time settings, the rules and the
+//   milestones of the setup and the backup status check the enrolled owner on every request.
 // - AUTH (#1280): with `edge`, auth_routes' transport, an AuthHost with SetupIssuer,
 //   InitialOwner, SqlIdentityProducers, random_candidate_keys() and LoginIssue, the budget of
 //   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not
@@ -34,6 +34,7 @@
 //   dispatcher gives them no state effect and no reply payload (Q5 = A).
 #pragma once
 #include "auth_budget.hpp"
+#include "backup_routes.hpp"
 #include "program.hpp"
 #include "provider_status.hpp"
 #include "review_routes.hpp"
@@ -77,6 +78,7 @@ struct Deployment {
     review::Port review{};
     // The Twitch callback address in use, bound with the deployment (#1844).
     std::optional<std::string> twitch_callback{};
+    backup_routes::Ports backups{};
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

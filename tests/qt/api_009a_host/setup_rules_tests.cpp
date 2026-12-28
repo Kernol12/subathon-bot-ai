@@ -953,7 +953,7 @@ class SetupRulesTests final : public QObject {
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                     R"("api.setup-milestones.v1"]})"));
+                     R"("api.setup-milestones.v1","api.backup-status.v1"]})"));
     }
     void Y14() {
         RulesRig r;
@@ -2084,7 +2084,7 @@ class SetupRulesTests final : public QObject {
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                     R"("api.setup-milestones.v1"]})"));
+                     R"("api.setup-milestones.v1","api.backup-status.v1"]})"));
     }
     void MS02() {
         const auto example = readFile(SETUP_EXAMPLES "/setup-milestones.json").trimmed();

@@ -235,6 +235,14 @@ int main(int argc, char **argv) {
                 }
                 deployment->host.writer_limits = host;
                 callback = deployment->twitch_callback;
+                deployment->backups = {
+                    [path =
+                         launch.arguments.value(launch.arguments.indexOf("--configuration") + 1)] {
+                        return program::read_backup_public_key(path).status;
+                    },
+                    [&backups] {
+                        return backups ? std::optional(backups->status()) : std::nullopt;
+                    }};
 #ifdef SUBATHON_SERVER_PROVIDERS
                 if (callback || bound.configuration.streamelements_channel_id)
                     deployment->providers = [&consoles] {
