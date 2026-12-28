@@ -574,6 +574,11 @@ OrbitCase {
             compare(orbit.look(item(hintOn[page])), "", "wide " + page)
             frame("twitch-missing-" + page.toLowerCase(), null, row.language, row.darkTheme)
         }
+        win.width = 940
+        win.height = 600
+        tryVerify(() => win.contentItem.width === 940 && win.contentItem.height === 600)
+        settle()
+        compare([win.width, win.height], [940, 600], "small again")
         orbit.setClipboard("before")
         press("twitchCopy")
         compare(orbit.copiedLine(), "https://timer.example/twitch")
@@ -749,9 +754,34 @@ OrbitCase {
             compare(texts(shown("timerServices")), [say("Connections", "Verbindungen")].concat(lines))
             go("Connections")
         }
+        // The whole card once linked, and all that stands between the title of the services and text C: an
+        // extra text such as "Twitch joined" fails here. One text, C, stands before the note.
+        const unknown = say("Unknown", "Unbekannt"), yes = say("Yes", "Ja"), can = say("Supported", "Unterstützt"), cannot = say("Unsupported", "Nicht unterstützt")
+        const linkedCard = ["Twitch"].concat(say(["A Twitch application is set up.", "Broadcaster linked", "Stored Twitch login", "example_login", "Return address"],
+                                                 ["Eine Twitch-Anwendung ist eingerichtet.", "Kanal verknüpft", "Gespeicherter Twitch-Anmeldename", "example_login", "Rücksprungadresse"]),
+                                             "https://timer.example/twitch", say(["Copy", "Change application", "Link Twitch"], ["Kopieren", "Anwendung ändern", "Twitch verknüpfen"]))
+        const features = say(["History", "Gap replay", "Refunds", "Application registration", "API key setup", "Webhook setup", "Browser link", "Public client setup", "Send chat"],
+                             ["Verlauf", "Nachlieferung fehlender Ereignisse", "Rückerstattungen", "Anwendungsregistrierung", "Einrichtung per API-Schlüssel", "Webhook-Einrichtung",
+                              "Verknüpfung im Browser", "Einrichtung eines öffentlichen Clients", "Chatnachrichten senden"])
+        const service = (name, link, health, grants, support, coverage) =>
+            [name, say("Configured", "Konfiguriert"), yes, link, yes, say("Connection", "Verbindung"), health, say("Missing permissions", "Fehlende Berechtigungen"), grants]
+                .concat(...features.map((feature, i) => [feature, support[i]]), coverage)
+        const noGaps = say(["Coverage gaps", "Unknown", "Total gaps", "Unknown"], ["Erfassungslücken", "Unbekannt", "Lücken insgesamt", "Unbekannt"])
+        const stands = (health, twitch, elements) => {
+            compare(texts(shown("twitchPanel")), linkedCard, "card")
+            const status = service("Twitch", say("Broadcaster linked", "Kanal verknüpft"), health, say("None missing", "Keine fehlen"),
+                                   [unknown, cannot, unknown, can, unknown, unknown, can, cannot, unknown], twitch)
+                .concat(service("StreamElements", say("Token stored", "Token gespeichert"), health, unknown, Array(9).fill(unknown), elements))
+            const all = texts(shown("providerPanel"))
+            compare(all.slice(0, status.length), status, "status")
+            compare(all[status.length + 1], say("StreamElements is optional. This server does not offer its setup here.",
+                                                "StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an."), "one text before the note")
+        }
         enterTwitch(Object.assign({capabilities: ["api.login.v1", "api.timer-lifecycle.v1", "api.twitch-setup.v1", "api.provider-status.v1"],
                                    timer: "running", services: null, twitch: "ready 8 start done try own", page: "Connections"}, row))
         verify(cardSays(unlinkedHere))
+        compare(texts(shown("twitchPanel")).slice(0, 4), ["Twitch"].concat(say(["A Twitch application is set up.", "No channel linked.", "Return address"],
+                                                                               ["Eine Twitch-Anwendung ist eingerichtet.", "Kein Kanal verknüpft.", "Rücksprungadresse"])))
         press("twitchPaste")
         item("twitchAddress").text = "https://timer.example/twitch?code=example&state=example"
         holdTwitch()
@@ -763,8 +793,10 @@ OrbitCase {
         verify(cardSays(say("Broadcaster linked", "Kanal verknüpft")) && !cardSays(unlinkedHere))
         compare(shown("twitchLoginValue").text, "example_login")
         both(say("Unknown", "Unbekannt"))
+        stands(unknown, noGaps, noGaps)
         tell({services: ["live", "connecting"]})
         both(say("Connecting", "Verbindung wird hergestellt"))
+        stands(say("Connecting", "Verbindung wird hergestellt"), noGaps, noGaps)
         tell({services: ["live", "connected"]})
         both(say("Connected", "Verbunden"))
         compare([orbit.twitchLinks(), orbit.twitchOpened()], [["finish 8"], 0])
@@ -776,8 +808,9 @@ OrbitCase {
         const from = facts.indexOf(lost[0], elements)
         compare(facts.slice(facts.indexOf(gaps[0]), elements), gaps, "Twitch")
         compare(facts.slice(from, from + lost.length), lost, "StreamElements")
-        const coverage = say("Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements reconnects once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.",
-                             "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, verbindet sich StreamElements einmal neu, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen.")
+        stands(say("Connected", "Verbunden"), gaps, lost)
+        const coverage = say("Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.",
+                             "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, kann sich StreamElements einmal neu verbinden, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen.")
         compare(facts[from + lost.length], coverage)
         compare(facts.filter(text => text === coverage).length, 1, "once")
         for (const [width, height] of [[940, 600], [1300, 800]]) {
