@@ -75,6 +75,7 @@ The immutable manifest encodes magic `SRW1`, installation ref, operation scope/r
 count, then entry records in canonical ordinal order. Each entry encodes CID, ReceiptId, verb, full expected preview
 basis, tagged verb options, decision ref and reason, in that order. Use checked integer/ref codecs, u32 big-endian lengths/counts and
 explicit presence tags for all optional fields. UTF-8 text is exact, without normalization. Ordered vectors retain order and expected sets use their owning canonical order.
+**Correction 5 (#1162).** The valuation of an embedded plan carries a one-byte body tag after its state byte, in the place of the old presence flag: 0 = no body (`not_applicable`, `missing_historical`); 1 = the historical fields as before (`resolved`); 2 = u32 length and the complete ERV1 document of exact-valuation-storage-v1 §5 (`resolved`). Every other tag, and every other pair of state and tag, is malformed. Entries, `SRW1` and the intent and live digests use the same bytes. Bytes with tag 0 or 1 do not change.
 **Correction 3 (SRW1 duplicates).** Require exact EOF. Reject malformed values and duplicates in entries, selectors and set-typed fields. Encode ordered choice vectors exactly as supplied, including repeated values.
 The row check requires exactly one choice per occurrence. A duplicate is an extra choice and yields a journaled Ineligible or Stale row without domain writes. Exclude session proofs and newly observed outcomes. Compare complete canonical bytes, including absent versus empty, before using a stored cursor.
 

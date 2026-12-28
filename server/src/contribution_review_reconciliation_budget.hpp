@@ -45,18 +45,29 @@ inline qsizetype state_read_bytes(const ApplicationStateSnapshot &state) {
     return document_excess(state.envelope.document.size() + 3 * 4096 + 512);
 }
 
+// What a plan read costs more than `plan_cost` once this entry has appended its revision.
+inline ReadCost child_reconciliation(const core::CapturedPlanRevision &plan,
+                                     qsizetype entry_bytes) {
+    // One dependent projection and, at the 64-row boundary, one page.
+    // The new scalar, possible lookahead and dependency return three rows.
+    ReadCost cost{2,
+                  3 + qsizetype(plan.rules.size() + plan.modifiers.size() +
+                                plan.captured.requested_effects.size()),
+                  document_excess(2 * entry_bytes + 8192)};
+    // An exact child also reads its settlement row, its EVK1 cells and its RSV1 snapshot. Only
+    // one of the two documents can be large. An exact former head costs the same two reads as
+    // before: its snapshot is then counted instead of read.
+    if (const auto framed = exact_framed_size(plan))
+        cost += {3, 3, document_excess(framed + 1024)};
+    return cost;
+}
+
 inline ReadCost bundle_reconciliation(const ReviewCommand &command, const ReviewEntry &entry,
                                       const Row &row, const StoredOutcome &data, ReadCost plan_cost,
                                       qsizetype config_bytes, qsizetype audit_bytes) {
     const auto entry_bytes = entry_document(entry);
-    if (entry.intent.revision && data.selected_revision != data.original_revision) {
-        const auto &plan = *entry.intent.revision;
-        const auto body = qsizetype(plan.rules.size() + plan.modifiers.size() +
-                                    plan.captured.requested_effects.size());
-        // One dependent projection and, at the 64-row boundary, one page.
-        // The new scalar, possible lookahead and dependency return three rows.
-        plan_cost += {2, 3 + body, document_excess(2 * entry_bytes.size() + 8192)};
-    }
+    if (entry.intent.revision && data.selected_revision != data.original_revision)
+        plan_cost += child_reconciliation(*entry.intent.revision, entry_bytes.size());
 
     // fixed(): operation, claim, contribution snapshot, result, audit.
     // children(): partition, counters, effects, jobs, group check, transitions,
@@ -119,12 +130,8 @@ inline ReadCost created_hold_reconciliation(const ReviewEntry &entry, const Row 
     const auto &state = row.inputs->current_state;
     const auto &plan = entry.intent.revision ? *entry.intent.revision : row.inputs->selected_plan;
     const auto document = entry_document(entry);
-    if (entry.intent.revision) {
-        plan_cost += {2,
-                      3 + qsizetype(plan.rules.size() + plan.modifiers.size() +
-                                    plan.captured.requested_effects.size()),
-                      document_excess(2 * document.size() + 8192)};
-    }
+    if (entry.intent.revision)
+        plan_cost += child_reconciliation(plan, document.size());
     // New standalone detection: metadata/owner, occurrence sizing, cause
     // and detection, original receipt and contribution/observation links,
     // and two reads of the same full persisted state. No ancestor,

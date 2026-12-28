@@ -239,6 +239,45 @@ bool wire_decode_refuses(const QByteArray &doc) {
     return false;
 }
 
+// #1162 (decision 1162.6 A): legacy_manifest() with other valuation bytes. State and body tag are
+// its offsets 357 and 358; three empty counts, no override, decision and reason follow (39 bytes).
+QByteArray wire_document(int state, int tag, const QByteArray &body = {}) {
+    return legacy_manifest().replace(357, 2, QByteArray(1, char(state)) + char(tag) + body);
+}
+// The literal ERV1 of 4.20 USD: identity, or USD to CHF entered by hand as 2.
+QByteArray wire_rate(bool manual) {
+    return "ERV1" +
+           framed({"valuation-1", "4.20", "USD", manual ? "CHF" : "USD", manual ? "2" : "1", "1"}) +
+           (manual ? '\2' + framed({"USD", "CHF", "2", "d", "a", "x"}) + '\0'
+                   : QByteArray(1, '\0'));
+}
+core::PlanValuation wire_valuation(bool manual) {
+    core::ExactRetainedValuationInput input{
+        "valuation-1", {"4.20", "USD"}, manual ? "CHF" : "USD", manual ? "2" : "1", "1", {}};
+    if (manual)
+        input.basis = core::ManualValuationBasis{"USD", "CHF", "2", "d", "a", "x", {}};
+    return {core::PlanValuationState::resolved, {}, core::make_exact_retained_valuation(input)};
+}
+void wire_keeps(
+    const core::PlanValuation &valuation, const QByteArray &document, qsizetype size,
+    const core::ContributionConditions &c = legacy_default(core::SettlementGate::clear)) {
+    require(document.size() == size, "The literal manifest has its calculated size");
+    auto expected = command(c);
+    auto &entry = expected.entries[0];
+    entry.intent.revision->captured.valuation = valuation;
+    require(review::manifest(expected) == document, "The command encodes the whole literal bytes");
+    const auto decoded = review::decode_manifest(document);
+    require(decoded.entries.size() == 1 && review::same(decoded.key, expected.key) &&
+                review::same(decoded.principal, expected.principal) &&
+                decoded.actor == expected.actor &&
+                decoded.entries[0].intent.selector == entry.intent.selector &&
+                decoded.entries[0].intent.revision == entry.intent.revision &&
+                decoded.entries[0].basis == entry.basis &&
+                decoded.entries[0].decision_ref == entry.decision_ref &&
+                decoded.entries[0].reason == entry.reason,
+            "The literal bytes decode to the whole command");
+}
+
 // Non-canonical or unknown settlement sections (C1046-L; SQL Correction 1 "the matching typed
 // decode failure in the other codecs"). The gate is the capture's; the wire keeps
 // legacy_manifest()'s clear.
@@ -510,6 +549,75 @@ class Acct012CodecSettlementTests final : public QObject {
             require(!owner::decode_capture(document.chopped(1)) &&
                         !owner::decode_capture(document + '\0'),
                     "Truncation and a suffix refuse the document");
+        });
+    }
+
+    void exactWire_data() {
+        QTest::addColumn<int>("row");
+        for (int row = 0; row <= 6; ++row)
+            QTest::addRow("T%d", row) << row;
+    }
+
+    // T0-T6 (#1162): body tag 0 has no body, 1 the historical fields and 2 the framed ERV1. T0,
+    // T1, T4 and T5 are controls; T2, T3 and T6 are intended red.
+    void exactWire() {
+        QFETCH(int, row);
+        check([&] {
+            using State = core::PlanValuationState;
+            const core::PlanValuation historical{
+                State::resolved,
+                core::HistoricalValuation{
+                    "valuation-1", {"4.20", "USD"}, "CHF", "2.00", {}, "S", {}, {}, {}, {}},
+                {}};
+            const auto old = wire_document(2, 1,
+                                           framed({"valuation-1", "4.20", "USD", "CHF", "2.00"}) +
+                                               '\0' + framed({"S"}) + QByteArray(4, '\0'));
+            const auto rate = wire_rate(false);
+            if (row == 0) {
+                wire_keeps({State::not_applicable, {}, {}}, wire_document(0, 0), 398);
+                wire_keeps({State::missing_historical, {}, {}}, wire_document(1, 0), 398);
+            } else if (row == 1) {
+                wire_keeps(historical, old, 453);
+            } else if (row == 2) {
+                wire_keeps(wire_valuation(false), wire_document(2, 2, framed({rate})), 454);
+            } else if (row == 3) {
+                auto c = legacy_default(core::SettlementGate::clear);
+                c.settlement_admission = {core::SettlementPolicy::accept_provider_settlement,
+                                          "sp-1",
+                                          core::UnresolvedSettlementReason::unclassified,
+                                          {}};
+                wire_keeps(wire_valuation(true),
+                           wire_document(2, 2, framed({wire_rate(true)})) + section(1, "sp-1", 0),
+                           500, c);
+            } else if (row == 4) {
+                for (auto document : {wire_document(0, 0), wire_document(1, 0), old})
+                    for (const char tag : {'\3', '\xff'}) {
+                        document[358] = tag;
+                        require(wire_decode_refuses(document), "Another body tag is refused");
+                    }
+            } else if (row == 5) {
+                const auto exact = [](const QByteArray &body) {
+                    return wire_document(2, 2, framed({body}));
+                };
+                auto length = exact(rate), magic = rate, amount = rate;
+                length[362] = 53;
+                magic[3] = '2';
+                amount[amount.indexOf("4.20") + 3] = '1';
+                for (const auto &document :
+                     {wire_document(1, 2, framed({rate})), length, exact(magic),
+                      exact(rate.chopped(1)), exact(amount), exact(rate + '\0')})
+                    require(wire_decode_refuses(document), "One changed part is refused");
+            } else {
+                auto value = command(legacy_default(core::SettlementGate::clear));
+                auto &valuation = value.entries[0].intent.revision->captured.valuation;
+                valuation = historical;
+                valuation.exact = wire_valuation(false).exact;
+                const bool both = wire_refuses(value);
+                valuation = wire_valuation(false);
+                valuation.state = State::missing_historical;
+                require(both && wire_refuses(value),
+                        "Two bodies, or a body without the resolved state, are not written");
+            }
         });
     }
 

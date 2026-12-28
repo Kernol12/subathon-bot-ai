@@ -508,6 +508,360 @@ void foreign_context() {
     require(c.counts() == before && c.samples == 2, "The conflicts write and sample nothing");
     c.f.no_award();
 }
+
+// #1162 part 3 (decision 1162.6): the contribution review carries the exact valuation. The head is
+// plan revision 1 with small() and one request; 12.34 CHF at 5/6 are 617/60 ms.
+core::RequestedEffect quoted(int numerator, int denominator, int units) {
+    auto request = storage::finance::request(core::RequestedUnit::milliseconds, units, "main");
+    request.requires_historical_valuation = true;
+    request.exact_requested_units = storage::finance::fraction(numerator, denominator);
+    return request;
+}
+
+auto parts(const ReviewOutcomeFacts &facts) {
+    const auto bundle = facts.bundle.value_or(ApplicationOperationKey{});
+    const auto timer = facts.timer.value_or(ReviewTimerSelector{});
+    return std::tuple{facts.verified,       facts.blockers,         bundle.operation_scope,
+                      bundle.operation_ref, timer.locator.hold_ref, timer.locator.version_ref,
+                      timer.ordinal,        timer.signed_request};
+}
+
+struct Reviewed : Case {
+    ReviewEntryIntent intent;
+    std::string plan;
+    core::CapturedPlanRevision first;
+
+    // Without a request the head keeps its historical valuation.
+    explicit Reviewed(const std::optional<core::RequestedEffect> &request) {
+        f.ordinary_review = true;
+        if (request) {
+            live = valuation(small());
+            f.inputs.capture = [capture = f.inputs.capture, request](const intake::Item &item) {
+                auto support = capture(item);
+                support.requests = {*request};
+                return support;
+            };
+        }
+        const auto captured = live;
+        received();
+        expect(step(P::evidence), S::pending_review, "The evidence waits for the review");
+        expect(step(P::capture), S::pending_review, "The plan waits for the review");
+        f.store.db.reopen(review_profile);
+        planned(captured);
+        live = valuation(small("1.25", "4", "5"));
+        f.arrival = 99000;
+        plan = f.store.db.rows("SELECT plan_ref FROM main.subathon_plan_headers")[0][0]
+                   .toByteArray()
+                   .toStdString();
+        first = revision(1).value();
+        intent.selector = {{0}, {1}};
+        intent.milestones = std::vector<MilestoneAcceptanceChoice>{};
+    }
+    std::optional<core::CapturedPlanRevision> revision(std::uint64_t number) {
+        std::optional<core::CapturedPlanRevision> found;
+        f.store.db.write([&](const auto &session) {
+            if (auto stored = SqliteApplicationPlanStore(session).find_revision(plan, number))
+                found = std::move(stored->revision);
+        });
+        return found;
+    }
+    void restart() {
+        f.store.db.reopen(review_profile);
+        require(samples == 1 &&
+                    f.attempts() == SqlRows{{be64(1), 1, 8000, QByteArray("arrival-L")}} &&
+                    revision(1) == first,
+                "The restart keeps the one sample, its arrival and the whole first revision");
+    }
+    ContributionReview::PreviewResult try_preview() {
+        auto review = f.store.service();
+        return storage::await<ContributionReview::PreviewResult>([&](auto done) {
+            review.preview({storage::principal, {intent}}, "synthetic", std::move(done));
+        });
+    }
+    std::vector<ReviewPreviewRow> preview() {
+        auto result = try_preview();
+        const auto *refusal = std::get_if<ReviewRefusal>(&result);
+        require(!refusal, "The preview refuses: " + std::to_string(refusal ? int(*refusal) : -1));
+        auto rows = std::get<std::vector<ReviewPreviewRow>>(std::move(result));
+        require(rows.size() == 1 && rows[0].facts, "The preview shows its row");
+        return rows;
+    }
+    ReviewCommand bind(const char *key) { return f.store.bind(key, {intent}, preview()); }
+    ContributionReview::Result execute(const ReviewCommand &command) {
+        auto review = f.store.service();
+        return f.store.execute(review, command);
+    }
+    ContributionReview::Result lookup(const ReviewCommand &command) {
+        auto review = f.store.service();
+        return storage::await<ContributionReview::Result>([&](auto done) {
+            review.lookup(command.key, command.principal, "synthetic", std::move(done));
+        });
+    }
+    ReviewOutcomeFacts row(const ContributionReview::Result &result, ReviewDisposition disposition,
+                           ReviewStatus status) {
+        const auto &reply = f.store.reply(result);
+        require(!reply.stop && reply.rows.size() == 1 && reply.rows[0].disposition == disposition &&
+                    reply.rows[0].outcome && reply.rows[0].outcome->facts,
+                "The review settles its one row");
+        require(reply.rows[0].outcome->status == status,
+                "The row has status " + std::to_string(int(reply.rows[0].outcome->status)));
+        return *reply.rows[0].outcome->facts;
+    }
+    // Commits the command. After a restart the lookup and the same command return the same row.
+    ReviewOutcomeFacts settled(const ReviewCommand &command, ReviewStatus status,
+                               const std::function<void()> &state) {
+        const auto facts = row(execute(command), ReviewDisposition::committed, status);
+        state();
+        restart();
+        require(parts(row(lookup(command), ReviewDisposition::existing, status)) == parts(facts) &&
+                    parts(row(execute(command), ReviewDisposition::existing, status)) ==
+                        parts(facts),
+                "Lookup and repeat return the stored row");
+        state();
+        return facts;
+    }
+    void state(int main, int claims, int entries, core::ContributionReview review) {
+        f.store.head(main, 0, 90);
+        for (const auto &[table, count] : {std::pair{"app_claims", claims},
+                                           {"app_effects", claims},
+                                           {"review_entries", entries}})
+            require(f.store.db.rows(QString("SELECT count(*) FROM main.subathon_") + table) ==
+                        SqlRows{{count}},
+                    std::string("The exact number of rows in ") + table);
+        require(f.store.db.rows("SELECT review FROM main.subathon_contributions") ==
+                    SqlRows{{int(review)}},
+                "The contribution has its review state");
+    }
+    // The one effect: revision, exact request n/d, rounded units and residual rest/d.
+    void effect(std::uint64_t number, const char *n, const char *d, int units, const char *rest) {
+        require(f.store.db.rows("SELECT plan_revision,exact_numerator,exact_denominator,"
+                                "requested_units,residual_numerator,residual_denominator "
+                                "FROM main.subathon_app_effects") ==
+                    SqlRows{{be64(number), QByteArray(n), QByteArray(d), units, QByteArray(rest),
+                             QByteArray(d)}},
+                "The effect keeps the exact request and its residual");
+    }
+    // A rejected contribution refuses a fresh Accept under another key.
+    void refused_later(int entries) {
+        intent = {intent.selector};
+        intent.milestones = std::vector<MilestoneAcceptanceChoice>{};
+        row(execute(bind("later")), ReviewDisposition::committed, ReviewStatus::ineligible);
+        state(80000, 0, entries, core::ContributionReview::rejected);
+    }
+};
+
+// An authorized replacement of the historical head: revision 2 with `n` bytes of explanation.
+struct Child : Reviewed {
+    core::CapturedPlanRevision next;
+    Child(int n, const core::RequestedEffect &request, const Table &table) : Reviewed({}) {
+        f.store.db.write([](const auto &session) {
+            require(SqliteRetainedContextStore(session).retain(
+                        {{RetainedKind::arrival_context, "independent-quote"},
+                         "synthetic authorized quote resolution",
+                         ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
+                    "The synthetic grant for the replacement is retained");
+        });
+        next = first;
+        next.revision = 2;
+        next.parent_revision = 1;
+        next.captured.valuation = valuation(table);
+        next.captured.requested_effects = {request};
+        next.rules.front().explanation = std::string(size_t(n), 'x');
+        next.override_decision = {core::OverrideAuthority::authorized, "operator",
+                                  "synthetic reason 1", "decision-1"};
+        intent.revision = next;
+    }
+};
+
+using R = core::ContributionReview;
+
+void head_accepted() {
+    Reviewed c(quoted(617, 60, 10));
+    c.settled(c.bind("accept"), ReviewStatus::applied, [&] {
+        c.state(80010, 1, 1, R::accepted);
+        c.effect(1, "617", "60", 10, "17");
+    });
+}
+
+void head_rejected() {
+    Reviewed c(quoted(617, 60, 10));
+    c.intent.verb = ReviewVerb::reject;
+    c.settled(c.bind("reject"), ReviewStatus::rejected, [&] { c.state(80000, 0, 1, R::rejected); });
+    c.refused_later(2);
+}
+
+// 66 header bytes, then the entry of 1101 + n bytes with the valuation at offset 653.
+void child_at_limit() {
+    Child c(60339, quoted(617, 60, 10), small());
+    const auto command = c.bind("review-1");
+    const auto body = hex("0202") + frame(erv1(small()));
+    require(body.size() == 190, "The calculated valuation has 190 bytes");
+    const auto state = [&] {
+        c.state(80010, 1, 1, R::accepted);
+        c.effect(2, "617", "60", 10, "17");
+        const auto manifest =
+            c.f.store.db.rows("SELECT manifest FROM main.subathon_review_work")[0][0].toByteArray();
+        require(manifest.size() == 66 + 61440 && manifest.mid(66 + 653, 190) == body,
+                "The stored proposal fills its entry and holds the whole literal valuation");
+        require(c.revision(2) == c.next, "The appended revision is the whole proposal");
+    };
+    c.settled(command, ReviewStatus::applied, state);
+    auto changed = command;
+    changed.entries[0].intent.revision->captured.valuation = valuation(small("1.2"));
+    const auto refused = c.execute(changed);
+    require(std::holds_alternative<ReviewRefusal>(refused) &&
+                std::get<ReviewRefusal>(refused) == ReviewRefusal::identity_conflict,
+            "Another source spelling of the same rate is another command");
+    state();
+}
+
+void child_above_limit() {
+    Child c(60340, quoted(617, 60, 10), small());
+    const auto refused = c.execute(c.bind("review-1"));
+    require(std::holds_alternative<ReviewRefusal>(refused) &&
+                std::get<ReviewRefusal>(refused) == ReviewRefusal::batch_too_large,
+            "An entry of 61,441 bytes is too large");
+    c.state(80000, 0, 0, R::pending);
+    require(!c.revision(2), "The refusal appends no revision");
+}
+
+void child_of_other_arrival() {
+    Child c(0, quoted(617, 60, 10), small());
+    c.intent.revision->captured.event.arrival.server_timestamp_utc_ms = 9000;
+    const auto shown = c.preview();
+    require(shown[0].facts->may_decide && !shown[0].facts->may_apply,
+            "The replacement of another arrival can be decided but not applied");
+    c.settled(c.bind("review-1"), ReviewStatus::ineligible, [&] {
+        c.state(80000, 0, 1, R::pending);
+        require(!c.revision(2), "The head stays revision 1");
+    });
+}
+
+// The selected revision has 803 + 16,216 + 45,000 = 62,019 bytes, more than one entry.
+void large_head() {
+    Child c(45000, quoted(617, 50, 12), large());
+    require(erv1(large()).size() == 16400, "The calculated ERV1 has 16,400 bytes");
+    c.f.store.db.write([&](const auto &session) {
+        require(SqliteApplicationPlanStore(session).append(c.plan, 1, c.next) ==
+                    SqlitePlanAppendDisposition::appended,
+                "The plan store commits the large revision before the review");
+    });
+    c.intent.revision.reset();
+    const auto shown = c.preview();
+    require(shown[0].facts->may_apply && shown[0].facts->blockers.empty(),
+            "The size blocks nothing");
+    c.settled(c.bind("accept"), ReviewStatus::applied, [&] {
+        c.state(80012, 1, 1, R::accepted);
+        c.effect(2, "617", "50", 12, "17");
+        require(c.revision(2) == c.next, "The large revision is unchanged");
+    });
+}
+
+void damaged_head(const QString &sql, const QList<QVariant> &bindings = {}) {
+    Reviewed c(quoted(617, 60, 10));
+    storage::mutate(c.f.store.db, sql, bindings);
+    const auto before = c.counts();
+    const auto result = c.try_preview();
+    require(std::holds_alternative<ReviewRefusal>(result) &&
+                std::get<ReviewRefusal>(result) == ReviewRefusal::unavailable,
+            "A damaged exact valuation is unavailable");
+    require(c.counts() == before && c.samples == 1, "Nothing is written or sampled again");
+    c.state(80000, 0, 0, R::pending);
+}
+
+// -80001 = -80000 - 0 - 1: the whole input waits in a timer hold, then the owner decides.
+void timer_hold(bool reject) {
+    Reviewed c(storage::finance::request(core::RequestedUnit::milliseconds, -80001, "main"));
+    c.f.store.facts.current->signed_original = {{1, core::RefundDeficitPolicy::RequireReview}};
+    const auto held = c.settled(c.bind("accept"), ReviewStatus::accepted_pending,
+                                [&] { c.state(80000, 0, 1, R::accepted); });
+    require(held.timer && held.timer->ordinal == 1 && held.timer->signed_request == -80001,
+            "The hold keeps the whole signed request at its ordinal");
+    c.intent.timer = held.timer;
+    c.intent.verb = reject ? ReviewVerb::reject_held : ReviewVerb::continue_timer;
+    if (reject) {
+        c.intent.milestones.reset();
+    } else {
+        c.intent.pending_decision_ref = "decision-1";
+        const auto reached = c.preview()[0].facts->reached_deficit;
+        require(reached && reached->ordinal == 1 && reached->signed_request == -80001 &&
+                    reached->locator.version_ref == held.timer->locator.version_ref,
+                "The continuation shows the exact deficit");
+        c.intent.deficits = {{1, -80001, core::RefundDeficitPolicy::StopAtZero}};
+    }
+    auto next = c.bind("next");
+    next.entries[0].decision_ref = "continuation-decision";
+    c.settled(next, reject ? ReviewStatus::rejected : ReviewStatus::timer_resolved, [&] {
+        c.state(reject ? 80000 : 0, reject ? 0 : 1, 2, reject ? R::rejected : R::accepted);
+        require(c.f.store.db.rows("SELECT component_kind,units FROM main.subathon_app_components "
+                                  "WHERE units<>0 ORDER BY component_kind") ==
+                    (reject ? SqlRows{} : SqlRows{{0, -80000}, {4, -1}}),
+                "Main pays 80,000 and one unit stays unapplied, or nothing moves");
+        c.f.store.db.write([&](const auto &session) {
+            const auto hold =
+                SqliteApplicationHoldStore(session).find(held.timer->locator.hold_ref);
+            require(hold && hold->current_version.state == ApplicationHoldState::resolved &&
+                        hold->current_version.parent_version_ref == held.timer->locator.version_ref,
+                    "The decision closes the exact hold version");
+        });
+    });
+    if (reject)
+        c.refused_later(3);
+}
+
+// The hold of H, then a continuation with another calculation: +10 ms and no deficit to decide. A
+// continuation settles the held request, so both an exact and a historical replacement are invalid.
+void timer_replaced() {
+    Reviewed c(storage::finance::request(core::RequestedUnit::milliseconds, -80001, "main"));
+    c.f.store.facts.current->signed_original = {{1, core::RefundDeficitPolicy::RequireReview}};
+    c.f.store.db.write([](const auto &session) {
+        require(SqliteRetainedContextStore(session).retain(
+                    {{RetainedKind::arrival_context, "independent-quote"},
+                     "synthetic authorized quote resolution",
+                     ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
+                "The synthetic grant for the replacement is retained");
+    });
+    const auto held = c.row(c.execute(c.bind("accept")), ReviewDisposition::committed,
+                            ReviewStatus::accepted_pending);
+    c.intent.timer = held.timer;
+    c.intent.verb = ReviewVerb::continue_timer;
+    c.intent.pending_decision_ref = "decision-1";
+    auto command = c.bind("next");
+    command.entries[0].decision_ref = "continuation-decision";
+    c.intent.deficits.emplace();
+    auto next = c.first;
+    next.revision = 2;
+    next.parent_revision = 1;
+    next.captured.requested_effects = {quoted(617, 60, 10)};
+    next.override_decision = {core::OverrideAuthority::authorized, "operator", "synthetic reason 1",
+                              "continuation-decision"};
+    for (const auto &value : {c.first.captured.valuation, c.legacy}) {
+        next.captured.valuation = value;
+        c.intent.revision = next;
+        const auto shown = c.try_preview();
+        const auto *rows = std::get_if<std::vector<ReviewPreviewRow>>(&shown);
+        require(!rows,
+                "The preview accepts the replacement, may apply: " +
+                    std::to_string(rows && rows->at(0).facts && rows->at(0).facts->may_apply));
+        require(std::get<ReviewRefusal>(shown) == ReviewRefusal::invalid_selection,
+                "The preview calls the replacement invalid");
+        command.entries[0].intent = c.intent;
+        const auto result = c.execute(command);
+        require(std::holds_alternative<ReviewRefusal>(result) &&
+                    std::get<ReviewRefusal>(result) == ReviewRefusal::invalid_selection,
+                "The execution calls the replacement invalid");
+    }
+    c.state(80000, 0, 1, R::accepted);
+    require(!c.revision(2) &&
+                c.f.store.db.rows("SELECT count(*) FROM main.subathon_review_work") == SqlRows{{1}},
+            "The refusals append no revision and no work");
+    c.f.store.db.write([&](const auto &session) {
+        const auto hold = SqliteApplicationHoldStore(session).find(held.timer->locator.hold_ref);
+        require(hold && hold->current_version.state == ApplicationHoldState::active &&
+                    hold->current_version.locator.version_ref == held.timer->locator.version_ref,
+                "The same hold version stays active");
+    });
+}
 } // namespace exact
 
 class Api006PolicyTests final : public QObject {
@@ -1945,6 +2299,34 @@ class Api006PolicyTests final : public QObject {
         add("W", [] { exact::foreign_context(); });
     }
     void exactCapture() {
+        QFETCH(std::function<void()>, row);
+        check(row);
+    }
+
+    // D and M are controls. The other rows need the exact valuation in the review (intended red).
+    void exactReview_data() {
+        QTest::addColumn<std::function<void()>>("row");
+        const auto add = [](const char *name, std::function<void()> row) {
+            QTest::newRow(name) << row;
+        };
+        add("R", exact::head_accepted);
+        add("F", exact::head_rejected);
+        add("B", exact::child_at_limit);
+        add("B1", exact::child_above_limit);
+        add("W", exact::child_of_other_arrival);
+        add("L", exact::large_head);
+        add("D", [] {
+            exact::damaged_head("UPDATE main.subathon_valuation_snapshots SET document=?",
+                                {"RSV2" + exact::erv1(exact::small()).last(136).sliced(4)});
+        });
+        add("M", [] {
+            exact::damaged_head("UPDATE main.subathon_plan_revisions SET exact_snapshot_ref=NULL");
+        });
+        add("H", [] { exact::timer_hold(false); });
+        add("J", [] { exact::timer_hold(true); });
+        add("K", exact::timer_replaced);
+    }
+    void exactReview() {
         QFETCH(std::function<void()>, row);
         check(row);
     }

@@ -1637,7 +1637,7 @@ jobs:
               "acct-012-refund-settlement.suite": "10",
               "acct-012-status-settlement.suite": "8",
               "acct-012-storage-settlement.suite": "52",
-              "acct-012-codec-settlement.suite": "39",
+              "acct-012-codec-settlement.suite": "46",
               "acct-012-modifier-budget-settlement.suite": "14",
               "acct-012-reference-settlement.suite": "71",
               "acct-012-reader-controls.suite": "44",

@@ -18,8 +18,10 @@ inline std::string head_token(const SqliteWorkSession &s) {
     return text_cell(rows[0][0]);
 }
 
+// The digest of what the owner sees. Only here the exact valuation of the stored plan may lie above
+// the entry limit, by its own framed length, so that its size never stops a review (#1162).
 inline std::string live_digest(const Row &row, const ApplicationStateSnapshot &state) {
-    Encode w;
+    Encode w(entry_limit + (row.inputs ? exact_framed_size(row.inputs->selected_plan) : 0));
     w.flag(bool(row.inputs));
     w.b(row.permission_revision);
     if (!row.inputs)
