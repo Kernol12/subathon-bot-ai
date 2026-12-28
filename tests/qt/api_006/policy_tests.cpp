@@ -808,6 +808,60 @@ void timer_hold(bool reject) {
     if (reject)
         c.refused_later(3);
 }
+
+// The hold of H, then a continuation with another calculation: +10 ms and no deficit to decide. A
+// continuation settles the held request, so both an exact and a historical replacement are invalid.
+void timer_replaced() {
+    Reviewed c(storage::finance::request(core::RequestedUnit::milliseconds, -80001, "main"));
+    c.f.store.facts.current->signed_original = {{1, core::RefundDeficitPolicy::RequireReview}};
+    c.f.store.db.write([](const auto &session) {
+        require(SqliteRetainedContextStore(session).retain(
+                    {{RetainedKind::arrival_context, "independent-quote"},
+                     "synthetic authorized quote resolution",
+                     ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
+                "The synthetic grant for the replacement is retained");
+    });
+    const auto held = c.row(c.execute(c.bind("accept")), ReviewDisposition::committed,
+                            ReviewStatus::accepted_pending);
+    c.intent.timer = held.timer;
+    c.intent.verb = ReviewVerb::continue_timer;
+    c.intent.pending_decision_ref = "decision-1";
+    auto command = c.bind("next");
+    command.entries[0].decision_ref = "continuation-decision";
+    c.intent.deficits.emplace();
+    auto next = c.first;
+    next.revision = 2;
+    next.parent_revision = 1;
+    next.captured.requested_effects = {quoted(617, 60, 10)};
+    next.override_decision = {core::OverrideAuthority::authorized, "operator", "synthetic reason 1",
+                              "continuation-decision"};
+    for (const auto &value : {c.first.captured.valuation, c.legacy}) {
+        next.captured.valuation = value;
+        c.intent.revision = next;
+        const auto shown = c.try_preview();
+        const auto *rows = std::get_if<std::vector<ReviewPreviewRow>>(&shown);
+        require(!rows,
+                "The preview accepts the replacement, may apply: " +
+                    std::to_string(rows && rows->at(0).facts && rows->at(0).facts->may_apply));
+        require(std::get<ReviewRefusal>(shown) == ReviewRefusal::invalid_selection,
+                "The preview calls the replacement invalid");
+        command.entries[0].intent = c.intent;
+        const auto result = c.execute(command);
+        require(std::holds_alternative<ReviewRefusal>(result) &&
+                    std::get<ReviewRefusal>(result) == ReviewRefusal::invalid_selection,
+                "The execution calls the replacement invalid");
+    }
+    c.state(80000, 0, 1, R::accepted);
+    require(!c.revision(2) &&
+                c.f.store.db.rows("SELECT count(*) FROM main.subathon_review_work") == SqlRows{{1}},
+            "The refusals append no revision and no work");
+    c.f.store.db.write([&](const auto &session) {
+        const auto hold = SqliteApplicationHoldStore(session).find(held.timer->locator.hold_ref);
+        require(hold && hold->current_version.state == ApplicationHoldState::active &&
+                    hold->current_version.locator.version_ref == held.timer->locator.version_ref,
+                "The same hold version stays active");
+    });
+}
 } // namespace exact
 
 class Api006PolicyTests final : public QObject {
@@ -2270,6 +2324,7 @@ class Api006PolicyTests final : public QObject {
         });
         add("H", [] { exact::timer_hold(false); });
         add("J", [] { exact::timer_hold(true); });
+        add("K", exact::timer_replaced);
     }
     void exactReview() {
         QFETCH(std::function<void()>, row);
