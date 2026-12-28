@@ -267,6 +267,9 @@ struct IntakeHooks {
     // A Twitch delivery is on Qt: not checked yet, or checked and not written yet (#1936). It goes
     // on with the call of Resume, and nothing waits for it.
     std::function<void(bool checked, Resume)> before_delivery{};
+    // A live check of a Twitch delivery has passed, before or in a transaction (#1936). This cannot
+    // change its answer.
+    std::function<void()> live_passed{};
     connector_intake::StartupFaults join{};
     void at(Step step) const {
         if (reached)

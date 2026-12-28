@@ -625,7 +625,12 @@ struct Intake::State : QObject {
     }
     ci::OwnerInputs inputs(const ci::Scope &scope, se::ItemCapture capture) {
         return {[this](auto action, const auto &source) {
-                    return std::get<ci::Authorization>(authority->current(action, source));
+                    const auto answer =
+                        std::get<ci::Authorization>(authority->current(action, source));
+                    if (answer == ci::Authorization::allowed && action == ci::Action::live &&
+                        source.provider == "twitch" && policy.hooks->live_passed)
+                        policy.hooks->live_passed();
+                    return answer;
                 },
                 registry.route(scope)->snapshot->history,
                 std::move(capture),

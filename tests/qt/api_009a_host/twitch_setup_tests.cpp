@@ -4442,24 +4442,28 @@ class TwitchSetup final : public QObject {
         const std::string cheer = "channel.cheer", bits = R"("is_anonymous":false,"bits":250)";
         std::vector<std::function<void()>> paused;
         int writes = 0; // deliveries that passed the check on Qt
+        // Live checks that passed after that. One delivery has three: before its transactions, in
+        // the one that reads and in the one that writes.
+        int passed = 0;
+        bool ended = false;
         MadeRig r;
         CHECKED(startJoined(r));
         const Unmoved still{r};
         r.hooks.before_delivery = [&](bool checked, auto next) {
             writes += checked;
-            // The first two wait before the check and the third after it.
-            if (paused.size() < 3 && checked == (paused.size() == 2))
+            // The first two wait before the check, the third and the fourth after it.
+            if (paused.size() < 4 && checked == (paused.size() >= 2))
                 paused.push_back(next);
             else
                 next();
         };
         r.hook();
-        for (const auto *id : {"one", "two", "three"}) {
+        for (const auto *id : {"one", "two", "three", "four"}) {
             const auto count = paused.size() + 1;
             r.notify(cheer, bits, id);
             QTRY_COMPARE(paused.size(), count);
         }
-        QCOMPARE(writes, 1);
+        QCOMPARE(writes, 2);
         const auto first = generation(r);
         // Refused on Qt by the call itself.
         const auto refused = [&](const auto &go) {
@@ -4467,10 +4471,32 @@ class TwitchSetup final : public QObject {
             go();
             const auto seen = r.consoles->intake();
             return before && seen.state == pg::IntakeState::refused &&
-                   seen.reason == pg::IntakeReason::authority && !seen.intake && writes == 1;
+                   seen.reason == pg::IntakeReason::authority && !seen.intake && writes == 2;
         };
-        CHECKED(unlinks(r));
+        // The link ends after the second check of the third delivery, which waits here for that.
+        // The end needs the writer only afterwards.
+        CHECKED(unlinks(r, [&](const auto &end) {
+            r.hooks.live_passed = [&, end] {
+                if (++passed != 2)
+                    return;
+                end();
+                const QDeadlineTimer limit(10000);
+                while (!ended && !limit.hasExpired()) {
+                    QThread::msleep(1);
+                    ended = r.consoles->providers().grant.consent != Consent::granted;
+                }
+            };
+            r.hook();
+            paused[2]();
+        }));
         QVERIFY(still());
+        // Refused in the transaction of the writer.
+        QVERIFY(ended && passed == 2);
+        QTRY_VERIFY(r.consoles->intake().intake);
+        const auto out = *r.consoles->intake().intake;
+        QVERIFY(out.admission == StorageError::none && out.completion && out.result);
+        QCOMPARE(out.result->status, denied);
+        QVERIFY(r.counted(0) && still());
         QVERIFY(refused(paused[0]) && r.counted(0));
         CHECKED(relinks(r));
         CHECKED(connects(r, joined_set));
@@ -4480,13 +4506,13 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.gaps(), "1 1");
         QTRY_VERIFY(r.consoles->intake().state == pg::IntakeState::committed);
         QVERIFY(refused(paused[1]) && r.counted(0));
-        // Refused in the transaction of the writer.
-        paused[2]();
+        // After the new link the fourth is refused before any transaction.
+        paused[3]();
         QTRY_VERIFY(r.consoles->intake().intake);
-        const auto out = *r.consoles->intake().intake;
-        QVERIFY(out.admission == StorageError::none && out.completion && out.result);
-        QCOMPARE(out.result->status, denied);
-        QVERIFY(r.counted(0) && still());
+        const auto late = *r.consoles->intake().intake;
+        QVERIFY(late.admission == StorageError::none && !late.completion && late.result);
+        QCOMPARE(late.result->status, denied);
+        QVERIFY(r.counted(0) && still() && passed == 2);
         // The first event counts once if it comes again on the new connection.
         const auto credit = [&] {
             return std::tuple(r.image("subathon_receipts"), r.image("subathon_contributions"),
@@ -4547,16 +4573,21 @@ class TwitchSetup final : public QObject {
         CHECKED(connects(r, joined_set));
         QCOMPARE(r.gaps(), "0 1");
     }
-    // The owner's session ends the link, and the running event has taken that in.
-    static void unlinks(MadeRig &r) {
+    // The owner's session ends the link, and the running event has taken that in. `when` calls the
+    // end that it gets.
+    static void unlinks(
+        MadeRig &r,
+        const std::function<void(std::function<void()>)> &when = [](auto end) { end(); }) {
         QSemaphore done;
         bool unlinked = false;
         r.script.http.reply(SetupRig::Endpoint::revoke, 200, "");
-        pg::SwitchFixture::authorization(*r.consoles, [&, who = owner978.value()](auto &auth) {
-            const auto out = auth.disconnect(who, twitch::GrantRole::broadcaster);
-            const auto *report = std::get_if<twitch::DisconnectReport>(&out);
-            unlinked = report && report->health.state == twitch::GrantState::absent;
-            done.release();
+        when([&, who = owner978.value()] {
+            pg::SwitchFixture::authorization(*r.consoles, [&, who](auto &auth) {
+                const auto out = auth.disconnect(who, twitch::GrantRole::broadcaster);
+                const auto *report = std::get_if<twitch::DisconnectReport>(&out);
+                unlinked = report && report->health.state == twitch::GrantState::absent;
+                done.release();
+            });
         });
         QVERIFY(QTest::qWaitFor([&] { return done.tryAcquire(); }, 10000) && unlinked);
         QTRY_VERIFY_WITH_TIMEOUT(!r.tw.id, 10000);

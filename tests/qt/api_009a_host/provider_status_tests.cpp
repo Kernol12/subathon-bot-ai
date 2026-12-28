@@ -255,7 +255,8 @@ struct Consoles : AssemblyRig {
                           "&state=" + state + "\n") == "linked: " + loginMarker + "\n";
     }
     QJsonObject statusOf(int i) {
-        auto reply = p::project(*program->configuration(), consoles->providers());
+        auto reply = p::project(*program->configuration(), consoles->providers(),
+                                callback_address.has_value());
         return QJsonDocument::fromJson(bytes_of(reply.body))
             .object()["providers"]
             .toArray()
