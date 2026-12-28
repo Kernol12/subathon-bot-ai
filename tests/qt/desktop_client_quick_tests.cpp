@@ -294,9 +294,12 @@ class MilestoneScenario : public QObject {
     Q_INVOKABLE void close() { shell.reset(); }
 
     // Qt 6.12.0 exposes var values from the window's other QML engine, whose memory
-    // close() frees (QTBUG-60984). Read them here and keep both models owned by C++.
+    // close() frees (QTBUG-60984). Read them here and keep the models owned by C++.
     Q_INVOKABLE QObject *appearanceModel() const { return windowModel("appearance"); }
     Q_INVOKABLE QObject *languageModel() const { return windowModel("language"); }
+    Q_INVOKABLE QObject *rulesSetup() const { return windowModel("rulesSetup"); }
+    Q_INVOKABLE QObject *timeSetup() const { return windowModel("timeSetup"); }
+    Q_INVOKABLE QObject *guidedSetup() const { return windowModel("guidedSetup"); }
 
     Q_INVOKABLE bool signIn() {
         auto *login = shell->desktop.login();

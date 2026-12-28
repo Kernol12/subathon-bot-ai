@@ -3314,7 +3314,7 @@ TestCase {
     function test_Tool_draft() {
         begin("G", "G")
         press("rulesTexts")
-        const rules = item("rulesPanel").model, time = item("timePanel").model, guide = item("guidedSetup").model
+        const rules = orbit.rulesSetup(), time = orbit.timeSetup(), guide = orbit.guidedSetup()
         orbit.setByTool(shown("rulesName"), "Tool")
         orbit.setByTool(shown("rulesDescription"), "a\nb")
         orbit.setByTool(shown("rulesBits"), "7")
@@ -3331,7 +3331,7 @@ TestCase {
     function test_Tool_filled() {
         begin("G", "G")
         press("rulesTexts")
-        const rules = item("rulesPanel").model
+        const rules = orbit.rulesSetup()
         rules.editText(1, "a\r\nb")
         compare([item("rulesDescription").text, rules.draft.texts[1].text], ["a\nb", "a\r\nb"])
     }
