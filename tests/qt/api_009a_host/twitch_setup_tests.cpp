@@ -4344,7 +4344,8 @@ class TwitchSetup final : public QObject {
 
     // --- #1936, the Twitch sign-in ends and StreamElements goes on
     // -------------------------------------------------------------------------------
-    // The stored link needs a new sign-in. Then the same account is linked again.
+    // The stored link needs a new sign-in. Then the same account is linked again. A retry that is
+    // due while a later check is uncertain opens no socket.
     void H137() {
         using enum streamelements_astro::Status;
         MadeRig r(false, true);
@@ -4373,6 +4374,9 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.tw.opens.load(), 2);
         QCOMPARE(r.gaps(), "1 0");
         QCOMPARE(MadeRig::joins(), "0 0");
+        r.tw.lose();
+        CHECKED(doubts(r, 7200000, [&r] { r.tw.resume(); }));
+        QVERIFY(still());
     }
     // The same with the address in the server file, and a restart in place of the new link.
     void H138() {
@@ -4391,9 +4395,12 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.gaps(), "0 1");
         QVERIFY(r.se.opens == still.opens + 1 && r.tw.opens == 1);
     }
-    // Another account is linked. Twitch stays out until the one that takes part is back.
+    // Another account is linked. Twitch stays out until the one that takes part is back. It also
+    // follows a change while StreamElements always has a delivery that is not finished.
     void H139() {
         using enum streamelements_astro::Status;
+        std::uint64_t sent = 2; // tips on this connection
+        bool busy = true, always = true;
         MadeRig r(false, true);
         CHECKED(startJoined(r));
         const Unmoved still{r};
@@ -4413,8 +4420,29 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.tip(2, retry) && still());
         QCOMPARE(r.tw.opens.load(), 2);
         QCOMPARE(r.gaps(), "1 1");
+        CHECKED(unlinks(r));
+        // Each finished delivery sends the next, and one more is on its way then.
+        r.hooks.reached = [&](auto step) {
+            if (step != pg::IntakeHooks::Step::delivered || !busy)
+                return;
+            const auto seen = r.consoles->intake().astro;
+            always &= seen && sent > seen->completions;
+            ++sent;
+            r.send();
+        };
+        r.hook();
+        sent += 2;
+        r.send();
+        r.send();
+        CHECKED(relinks(r));
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(r.tw.opens.load(), 3);
+        CHECKED(unlinks(r));
+        busy = false;
+        QVERIFY(always && r.tipped(sent, retry, 1) && still());
     }
-    // The server renews the sign-in. Only Twitch connects again.
+    // The server renews the sign-in. Only Twitch connects again. A reconnect message during a later
+    // uncertain check opens no socket.
     void H140() {
         using enum streamelements_astro::Status;
         MadeRig r(false, true);
@@ -4435,6 +4463,14 @@ class TwitchSetup final : public QObject {
         QVERIFY(still());
         QVERIFY(r.tip(1, admitted) && r.tip(2, retry) && still());
         QCOMPARE(r.tw.opens.load(), 2);
+        const auto reconnect = [&r] {
+            r.tw.receive(ws978::Text{
+                r.tw.id,
+                R"({"metadata":{"message_type":"session_reconnect"},"payload":{"session":{"id":"room","reconnect_url":"wss:/)"
+                R"(/eventsub.wss.twitch.tv/ws?next"}}})"}); // split, or moc reads a comment
+        };
+        CHECKED(doubts(r, 3800000, reconnect));
+        QVERIFY(still());
     }
     // Twitch events from before the end of a link never count, also after a quick new link.
     void H141() {
@@ -4606,6 +4642,29 @@ class TwitchSetup final : public QObject {
                                   10000);
         QCOMPARE(r.statusOf(0)["missing_grants"], QJsonValue(both));
         QCOMPARE(r.tw.opens.load(), 1);
+    }
+    // The hourly check at `at` cannot reach Twitch. `then` runs on the thread of Twitch directly
+    // after that check, before Qt can end the driver, and it opens no socket.
+    static void doubts(MadeRig &r, int at, std::function<void()> then) {
+        const int opens = r.tw.opens;
+        const auto ran = std::make_shared<std::atomic<bool>>();
+        r.tw.invoke([&] {
+            auto &http = r.script.http;
+            http.fail(SetupRig::Endpoint::validate, tt::TransportFailure::not_sent);
+            http.on_exchange = [&tw = r.tw, usual = http.on_exchange, ran,
+                                then = std::move(then)](const auto &request) {
+                usual(request);
+                if (tw.port && tt::endpoint_of(request.url) == SetupRig::Endpoint::validate)
+                    QMetaObject::invokeMethod(
+                        tw.port.load(), [then, ran] { then(), *ran = true; }, Qt::QueuedConnection);
+            };
+        });
+        r.tick = at;
+        QTRY_COMPARE_WITH_TIMEOUT(r.state()["link"].toObject()["state"].toString(), "unverified",
+                                  10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!r.tw.id, 10000);
+        QVERIFY(*ran);
+        QCOMPARE(r.tw.opens.load(), opens);
     }
     // The owner links the account that takes part again.
     static void relinks(MadeRig &r, bool replace = false) {
