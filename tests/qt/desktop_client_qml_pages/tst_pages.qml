@@ -3309,4 +3309,30 @@ TestCase {
         compare([win.activeFocusItem === focused, trialTexts(), hidden("rulesConditionField0")], [true, said, true])
         compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
     }
+
+    // #1926. What an assistive tool sets in a field is in the draft at once, as if it were typed.
+    function test_Tool_draft() {
+        begin("G", "G")
+        press("rulesTexts")
+        const rules = orbit.rulesSetup(), time = orbit.timeSetup(), guide = orbit.guidedSetup()
+        orbit.setByTool(shown("rulesName"), "Tool")
+        orbit.setByTool(shown("rulesDescription"), "a\nb")
+        orbit.setByTool(shown("rulesBits"), "7")
+        const drafts = [rules.draft.texts[0].text, rules.draft.texts[1].text, rules.bits]
+        press("menuTimeSettings")
+        press("timeEdit")
+        orbit.setByTool(shown("timeInitial"), "0:00:01")
+        go("Server")
+        orbit.setByTool(shown("trialBits"), "8")
+        compare(drafts.concat(time.initial, guide.bits).join("|"), "Tool|a\nb|7|0:00:01|8")
+    }
+
+    // What the program fills in is no edit: the draft keeps the line ends that the field changes.
+    function test_Tool_filled() {
+        begin("G", "G")
+        press("rulesTexts")
+        const rules = orbit.rulesSetup()
+        rules.editText(1, "a\r\nb")
+        compare([item("rulesDescription").text, rules.draft.texts[1].text], ["a\nb", "a\r\nb"])
+    }
 }

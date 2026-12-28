@@ -88,10 +88,14 @@ Row {
         readonly property string label: entry ? qsTrId(entry.nameId) : ""
         readonly property string problem: entry?.problemId ? qsTrId(entry.problemId) : ""
         property string held // as the model last had it, with line ends that the input changes
+        property bool filling: false
         function show() {
             const now = trial.model.draft.texts?.[index]?.text ?? ""
-            if (now !== held)
-                area.text = held = now
+            if (now === held)
+                return
+            filling = true
+            area.text = held = now
+            filling = false
         }
         // Its place also changes while its text grows, or the title above does.
         function follow() {
@@ -137,7 +141,10 @@ Row {
                 font.pixelSize: 16
                 Accessible.name: words.label
                 Accessible.description: words.problem
-                onTextEdited: {
+                // Not textEdited, which leaves out what an assistive tool sets.
+                onTextChanged: {
+                    if (words.filling)
+                        return
                     words.held = text
                     words.trial.model.editText(words.index, text)
                     words.show()

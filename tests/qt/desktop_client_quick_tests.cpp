@@ -294,9 +294,12 @@ class MilestoneScenario : public QObject {
     Q_INVOKABLE void close() { shell.reset(); }
 
     // Qt 6.12.0 exposes var values from the window's other QML engine, whose memory
-    // close() frees (QTBUG-60984). Read them here and keep both models owned by C++.
+    // close() frees (QTBUG-60984). Read them here and keep the models owned by C++.
     Q_INVOKABLE QObject *appearanceModel() const { return windowModel("appearance"); }
     Q_INVOKABLE QObject *languageModel() const { return windowModel("language"); }
+    Q_INVOKABLE QObject *rulesSetup() const { return windowModel("rulesSetup"); }
+    Q_INVOKABLE QObject *timeSetup() const { return windowModel("timeSetup"); }
+    Q_INVOKABLE QObject *guidedSetup() const { return windowModel("guidedSetup"); }
 
     Q_INVOKABLE bool signIn() {
         auto *login = shell->desktop.login();
@@ -441,6 +444,10 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE QString nameOf(QQuickItem *item) const {
         auto *face = QAccessible::queryAccessibleInterface(item);
         return face ? face->text(QAccessible::Name) : QString();
+    }
+    // #1926: sets the value of a field as an assistive tool does.
+    Q_INVOKABLE void setByTool(QQuickItem *item, const QString &text) const {
+        QAccessible::queryAccessibleInterface(item)->setText(QAccessible::Value, text);
     }
     // #1663: how a menu entry tells a screen reader that it is a page tab, and the open one.
     Q_INVOKABLE QString tabOf(QQuickItem *item) const {

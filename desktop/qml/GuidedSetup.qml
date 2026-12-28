@@ -177,6 +177,8 @@ Column {
                     readOnly: !!setup.model?.pending
                     text: setup.model?.bits ?? ""
                     onTextEdited: setup.model.edit(text)
+                    // As in OrbitField: set by an assistive tool.
+                    onTextChanged: if (setup.model && text !== setup.model.bits) textEdited()
                     Accessible.name: qsTrId("guided.bits")
                     background: Rectangle {
                         radius: 6
