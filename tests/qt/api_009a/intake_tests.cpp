@@ -407,7 +407,7 @@ QByteArray manyActions() {
     return QJsonDocument(root).toJson();
 }
 // What a converted tip keeps: its own money, the reduced rate to the file currency and these
-// sources, first the accepted one. All of it is written here by hand.
+// sources in any order, because each gets a random reference. All of it is written here by hand.
 struct Kept {
     core::ReceiptMoney money;
     std::string currency, numerator, denominator;
@@ -433,9 +433,12 @@ void carries(const core::CapturedPlanRevision &plan, const Kept &kept,
     const auto &data = snapshot.data();
     require(data.sources.size() == kept.replies.size() && data.overrides.size() == kept.pinned,
             "every source and every pin");
-    for (std::size_t i = 0; i < data.sources.size(); ++i) {
-        const auto &[context, quotes] = data.sources[i].data();
-        const auto &reply = kept.replies[i];
+    for (const auto &reply : kept.replies) {
+        const auto source = std::ranges::find(data.sources, reply.utc, [](const auto &s) {
+            return s.data().context.fetched_at_utc_ms;
+        });
+        require(source != data.sources.end(), "one source from each reply");
+        const auto &[context, quotes] = source->data();
         require(context.provider_ref == "Frankfurter/ECB" &&
                     context.fetched_at_utc_ms == reply.utc &&
                     context.source_rate_time.original_text == reply.date &&
