@@ -64,7 +64,7 @@ struct ProgressPeer : MilestoneTransport {
     void readProgress(const QByteArray &authorization, Completion completion) override {
         read("progress", authorization, std::move(completion));
     }
-    void readDetails(const QByteArray &authorization, Completion completion) {
+    void readDetails(const QByteArray &authorization, Completion completion) override {
         read("details", authorization, std::move(completion));
     }
     void read(const char *route, const QByteArray &authorization, Completion completion) {

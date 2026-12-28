@@ -3,6 +3,7 @@
 #include "http_json.hpp"
 #include "milestone_progress_json.hpp"
 
+#include <QDateTime>
 #include <QPointer>
 
 #include <algorithm>
@@ -10,10 +11,35 @@
 namespace subathon::desktop {
 using namespace std::chrono_literals;
 
-MilestoneViewModel::MilestoneViewModel(Clock &wake, std::function<Time()> now)
-    : wake_(wake), now_(std::move(now)) {}
+namespace {
+const QString kProgress = QStringLiteral("api.milestone-progress.v1");
+const QString kDetails = QStringLiteral("api.milestone-details.v1");
+
+// "28 December 2026, 20:45", in German with a point after the day. Only for the years 1 to 9999.
+QString moment(qint64 utc, const QTimeZone &zone, const QLocale &locale) {
+    const auto local = QDateTime::fromMSecsSinceEpoch(utc, zone);
+    const auto year = local.date().year();
+    if (!local.isValid() || year < 1 || year > 9999)
+        return {};
+    const auto day = QString(locale.language() == QLocale::German ? "d." : "d");
+    return locale.toString(local, day + " MMMM yyyy, HH:mm");
+}
+} // namespace
+
+MilestoneViewModel::MilestoneViewModel(Clock &wake, std::function<Time()> now,
+                                       std::function<QTimeZone()> zone)
+    : wake_(wake), now_(std::move(now)), zone_(std::move(zone)) {}
 
 MilestoneViewModel::~MilestoneViewModel() { cancel(); }
+
+void MilestoneViewModel::setLanguageModel(LanguageModel &language) {
+    const auto refresh = [this, &language] {
+        locale_ = QLocale(language.language());
+        emit changed();
+    };
+    connect(&language, &LanguageModel::languageChanged, this, refresh);
+    refresh();
+}
 
 void MilestoneViewModel::bind(ConnectionModel &connection, LoginModel &login,
                               MilestoneTransport &transport) {
@@ -49,7 +75,8 @@ void MilestoneViewModel::detach() {
 
 void MilestoneViewModel::sessionChanged() {
     const bool signedIn = login_->state() == LoginModel::State::SignedIn;
-    if (signedIn && connection_->hasCapability("api.milestone-progress.v1")) {
+    if (signedIn &&
+        (connection_->hasCapability(kDetails) || connection_->hasCapability(kProgress))) {
         if (connected_)
             return;
         connected_ = visible_ = true;
@@ -109,13 +136,16 @@ void MilestoneViewModel::update() {
     if (authorization.isEmpty())
         return login_->invalidateSession();
     session_ = login_->session();
-    transport_->readProgress(authorization, [self, generation](TransportResult result) {
+    const bool details = connection_->hasCapability(kDetails);
+    const auto read =
+        details ? &MilestoneTransport::readDetails : &MilestoneTransport::readProgress;
+    (transport_->*read)(authorization, [self, generation, details](TransportResult result) {
         if (self && self->generation_ == generation && self->pending_)
-            self->complete(result);
+            self->complete(result, details);
     });
 }
 
-void MilestoneViewModel::complete(const TransportResult &result) {
+void MilestoneViewModel::complete(const TransportResult &result, bool details) {
     pending_ = false;
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
@@ -128,7 +158,7 @@ void MilestoneViewModel::complete(const TransportResult &result) {
         nextPoll_ = received + 1s;
     if (reply->status == 401) // for an earlier session: it tells nothing about the state
         return update();
-    sample_ = milestone_json::decode(*reply, QLocale());
+    sample_ = milestone_json::decode(*reply, QLocale(), details);
     if (sample_) {
         expires_ = received + 3001ms;
         status_.clear();
@@ -157,6 +187,10 @@ QVariantMap MilestoneViewModel::display() const {
     const auto value = view();
     if (!value)
         return {};
+    QStringList times;
+    const auto zone = zone_();
+    for (const auto &utc : value->reachedUtcMs)
+        times.append(utc ? moment(*utc, zone, locale_) : QString());
     // Keep full-width quantities native. QML only receives text and bounded fill units.
     QVariantMap fields{{"positionId", value->positionId},
                        {"score", value->score},
@@ -166,7 +200,9 @@ QVariantMap MilestoneViewModel::display() const {
                        {"remaining", value->remaining},
                        {"deficit", value->deficit},
                        {"targets", value->targets},
-                       {"reached", value->reached}};
+                       {"reached", value->reached},
+                       {"names", value->names},
+                       {"times", times}};
     if (value->fill) {
         fields.insert("fill", value->fill->fillMillionths);
         fields.insert("percent", value->fill->percent);

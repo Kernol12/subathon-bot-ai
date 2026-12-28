@@ -24,6 +24,13 @@ Column {
         font.weight: Font.DemiBold
         color: palette.placeholderText
     }
+    Line {
+        visible: text.length > 0
+        // The name of the server file, or the number of the milestone.
+        text: !panel.sample.next ? "" : panel.sample.names?.[panel.sample.reached]
+                                        || qsTrId("rules.milestone_ref") + " " + (panel.sample.reached + 1)
+        textFormat: Text.PlainText
+    }
     MilestoneBar {
         width: panel.width
         barName: "nextBar"

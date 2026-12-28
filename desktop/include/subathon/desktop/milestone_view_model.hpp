@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/login_model.hpp"
 
+#include <QLocale>
+#include <QTimeZone>
 #include <QVariantMap>
 
 namespace subathon::desktop {
@@ -11,7 +14,9 @@ class MilestoneTransport {
   public:
     using Completion = std::function<void(TransportResult)>;
     virtual ~MilestoneTransport() = default;
+    // One of the two at a time. The details are the progress with names and times.
     virtual void readProgress(const QByteArray &authorization, Completion completion) = 0;
+    virtual void readDetails(const QByteArray &authorization, Completion completion) = 0;
     virtual void cancelProgress() = 0;
 };
 
@@ -34,6 +39,9 @@ struct MilestoneDisplay {
     std::optional<MilestoneFill> fill;
     QStringList targets{}; // every one, ascending
     int reached = 0;       // so many from the start, as the server counts them
+    // From the details alone, one for every target: empty without a name, nothing if not known.
+    QStringList names{};
+    QList<std::optional<qint64>> reachedUtcMs{};
     bool operator==(const MilestoneDisplay &) const = default;
 };
 
@@ -46,8 +54,12 @@ class MilestoneViewModel final : public QObject {
 
   public:
     using Time = std::chrono::milliseconds;
-    MilestoneViewModel(Clock &wake, std::function<Time()> now);
+    // Times are shown in the present `zone`.
+    MilestoneViewModel(Clock &wake, std::function<Time()> now,
+                       std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~MilestoneViewModel() override;
+    // The language of the dates; the points keep the number format of the system.
+    void setLanguageModel(LanguageModel &language);
     void bind(ConnectionModel &connection, LoginModel &login, MilestoneTransport &transport);
     void detach();
     bool visible() const { return visible_; }
@@ -62,10 +74,12 @@ class MilestoneViewModel final : public QObject {
     void cancel();
     void sessionChanged();
     void update();
-    void complete(const TransportResult &result);
+    void complete(const TransportResult &result, bool details);
 
     Clock &wake_;
     std::function<Time()> now_;
+    std::function<QTimeZone()> zone_;
+    QLocale locale_;
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     MilestoneTransport *transport_ = nullptr;
