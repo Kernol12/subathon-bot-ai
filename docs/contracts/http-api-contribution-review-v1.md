@@ -187,3 +187,5 @@ Reject below is its preview.
 | K11 | 17 tips of 5.04 USD during a pause, the 29 rates of T37, then G | 16 rows and next "16", then 17 and null, each "5.04" USD with `paused`. Reject for 17 `ready` without blockers: 2,000 ms added, 0 repaid, 3,000 lost, 2,500,000 micro-points, m1 and m2 |
 | K12 | A tip during a pause, Accept with the revision of its Reject, Resume of U1 | `unsupported` without blockers, 409, and the tip stays listed |
 | K13 | A tip during a pause whose stored transaction key is lost | 503 `unavailable` for list, preview and Reject |
+| K14 (x4) | T07, listed. Then one stored value is changed while the server is stopped: (a) the evidence of its support observation becomes unknown, (b) the amount of its first attempt becomes 9.00, (c) that attempt becomes a conflict, (d) its transaction key becomes that of a new tip, which then arrives and is held | 503 `unavailable` for list, preview and Reject, and no write. In (d) for the new tip |
+| K15 | A tip of 600 digits, then a tip with the same transaction | Only the second, (0, 1), with `repeated_payment_reference`. Preview `held`, blockers `repeated_payment` |

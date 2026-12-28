@@ -2244,7 +2244,7 @@ class IntakeTests final : public QObject {
                                      (void)rs::codec::encode_capture(cheer));
         });
     }
-    // #1847: K01 to K13 of http-api-contribution-review-v1.md section 7.
+    // #1847: K01 to K15 of http-api-contribution-review-v1.md section 7.
     void K01_review_list() {
         row([] {
             Providers p(tipFile(true, "require_settlement_review"), 2);
@@ -2511,6 +2511,58 @@ class IntakeTests final : public QObject {
             review.refuses(rv::ListRequest{}, 503, "unavailable");
             review.refuses(rv::PreviewRequest{firstTip, reject}, 503, "unavailable");
             review.refuses(rejecting(firstTip), 503, "unavailable");
+            unpaid(p.c, 0);
+        });
+    }
+    // One value of a held tip disagrees with its receipt. In the last case the earlier tip is
+    // registered with the transaction of a later one.
+    void K14_damaged_history_data() {
+        QTest::addColumn<QString>("table");
+        QTest::addColumn<QString>("change");
+        QTest::addColumn<bool>("later");
+        QTest::newRow("evidence") << "contribution_observations" << "evidence=0" << false;
+        QTest::newRow("amount") << "receipt_attempts"
+                                << "money_original_decimal=CAST('9.00' AS BLOB)" << false;
+        QTest::newRow("disposition") << "receipt_attempts" << "disposition=2" << false;
+        QTest::newRow("transaction") << "intake_payment_keys"
+                                     << "payment_opaque_id=CAST('paid-two' AS BLOB)" << true;
+    }
+    void K14_damaged_history() {
+        QFETCH(QString, table);
+        QFETCH(QString, change);
+        QFETCH(bool, later);
+        row([&] {
+            Providers p(tipFile(false, "require_settlement_review"));
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            Reviewing(p).lists({tipRow(firstTip, "settlement_review_required")});
+            const auto damaged = "subathon_" + table + " WHERE " + change;
+            QCOMPARE(p.c.r.count(damaged), 0);
+            p.relaunch(
+                {"UPDATE subathon_" + table + " SET " + change + " WHERE receipt_id=" + blob(1)});
+            QCOMPARE(p.c.r.count(damaged + " AND receipt_id=" + blob(1)), 1);
+            QVERIFY(p.activate() && p.ack());
+            if (later)
+                QVERIFY(p.final(paid("two"), 1, Verdict::held,
+                                ci::HoldReason::repeated_payment_reference));
+            QVERIFY(p.intake->idle_rules());
+            Reviewing review(p);
+            const auto &pair = later ? secondTip : firstTip;
+            review.refuses(rv::ListRequest{}, 503, "unavailable");
+            review.refuses(rv::PreviewRequest{pair, reject}, 503, "unavailable");
+            review.refuses(rejecting(pair), 503, "unavailable");
+            unpaid(p.c, 0);
+        });
+    }
+    void K15_repeats_an_overflow() {
+        row([] {
+            Providers p(tipFile());
+            const auto huge = tip("large", "success", "EUR", "1" + std::string(599, '0'));
+            QVERIFY(p.activate() && p.ack() &&
+                    p.final(huge, 1, Verdict::held, ci::HoldReason::numeric_overflow) &&
+                    p.final(tip(), 2, Verdict::held, ci::HoldReason::repeated_payment_reference));
+            Reviewing review(p);
+            review.lists({tipRow(firstTip, "repeated_payment_reference")});
+            review.previews(firstTip, reject, "held", names("repeated_payment"));
             unpaid(p.c, 0);
         });
     }
