@@ -69,22 +69,23 @@ class MilestoneSetupModel final : public QObject {
     QString stateId() const;
     QVariantMap display() const;
     int selected() const;
-    bool canEdit() const { return false; }
-    bool canAdd() const { return false; }
-    QVariantMap draft() const { return {}; }
-    QStringList messageIds() const { return {}; }
+    bool canEdit() const;
+    bool canAdd() const;
+    QVariantMap draft() const;
+    QStringList messageIds() const;
 
     Q_INVOKABLE void enter(); // reads from now on, as soon as the server offers it
-    Q_INVOKABLE void leave(); // ends that and forgets what was read
+    // Ends that and forgets what was read, but not the draft. A save that is out goes on.
+    Q_INVOKABLE void leave();
     Q_INVOKABLE void select(int index);
     // Begin a draft of the chosen milestone, of a new one, or of the end of the chosen one.
-    Q_INVOKABLE void edit() {}
-    Q_INVOKABLE void add() {}
-    Q_INVOKABLE void remove() {}
-    Q_INVOKABLE void change(const QString &, const QString &) {} // the points and the name as typed
+    Q_INVOKABLE void edit() { begin("edit"); }
+    Q_INVOKABLE void add() { begin("add"); }
+    Q_INVOKABLE void remove() { begin("remove"); }
+    Q_INVOKABLE void change(const QString &points, const QString &name); // as typed
     // Checks the draft and sends it once, never again by itself.
-    Q_INVOKABLE void save() {}
-    Q_INVOKABLE void discard() {}
+    Q_INVOKABLE void save();
+    Q_INVOKABLE void discard();
 
   signals:
     void changed();
@@ -96,9 +97,17 @@ class MilestoneSetupModel final : public QObject {
     void learnStart();
     void sessionChanged();
     void clear();
-    void start();
+    void start(const QString &chosen = {});
+    struct Draft;
+    void begin(const QString &kind);
+    bool sending() const;
+    bool compared() const;
+    bool matching() const;
+    bool canSave() const;
+    void settle(const HttpReply &reply);
     void update(bool news = false);
     void request();
+    MilestoneSetupTransport::Completion answer(); // of the request that goes out now
     void complete(const TransportResult &result);
 
     Clock &wake_;
@@ -117,6 +126,8 @@ class MilestoneSetupModel final : public QObject {
     Time nextPoll_{0}, expires_{0};
     QString status_, chosen_; // the latter is a reference
     std::unique_ptr<milestone_json::Saved> saved_;
+    std::unique_ptr<Draft> draft_;
+    std::pair<QString, QString> confirmed_; // configuration and revision of the last save
 };
 
 } // namespace subathon::desktop

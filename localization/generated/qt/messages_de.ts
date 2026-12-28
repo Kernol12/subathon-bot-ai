@@ -702,6 +702,11 @@
       <extracomment>Label for the local username field.</extracomment>
       <translation>Benutzername</translation>
     </message>
+    <message id="milestone.add">
+      <source>Add milestone</source>
+      <extracomment>Button that begins a new saved milestone.</extracomment>
+      <translation>Meilenstein hinzufügen</translation>
+    </message>
     <message id="milestone.before">
       <source>Progress appears after the first Start.</source>
       <extracomment>Shown above the saved milestones until the event has started.</extracomment>
@@ -721,6 +726,21 @@
       <source>Access to milestone progress denied.</source>
       <extracomment>The signed-in user cannot read milestone progress.</extracomment>
       <translation>Zugriff auf den Meilensteinfortschritt verweigert.</translation>
+    </message>
+    <message id="milestone.duplicate">
+      <source>Another milestone already has these points.</source>
+      <extracomment>What is wrong with the points of a saved milestone.</extracomment>
+      <translation>Ein anderer Meilenstein hat bereits diese Punktzahl.</translation>
+    </message>
+    <message id="milestone.edit">
+      <source>Edit milestone</source>
+      <extracomment>Button that begins a change of the chosen saved milestone.</extracomment>
+      <translation>Meilenstein bearbeiten</translation>
+    </message>
+    <message id="milestone.file_time">
+      <source>The console steps explain how to edit the time settings in the file.</source>
+      <extracomment>In the setup, in place of guided.file_help while the saved milestones are offered and the page Time is not.</extracomment>
+      <translation>Die Konsolenanleitung erklärt, wie Sie die Datei für Zeiten ändern.</translation>
     </message>
     <message id="milestone.loading">
       <source>Loading progress…</source>
@@ -742,6 +762,11 @@
       <extracomment>Word beside a target in the list of all milestones: the server counts it as reached.</extracomment>
       <translation>Erreicht</translation>
     </message>
+    <message id="milestone.name_hint">
+      <source>The name is visible on stream. Leave it blank for no name. Use one line of up to 160 UTF-8 bytes. Spaces alone are not enough.</source>
+      <extracomment>Below the input for the name of a saved milestone.</extracomment>
+      <translation>Der Name ist im Stream sichtbar. Lassen Sie das Feld für einen Meilenstein ohne Namen leer. Verwenden Sie eine Zeile mit höchstens 160 UTF-8-Bytes und nicht nur Leerzeichen.</translation>
+    </message>
     <message id="milestone.next">
       <source>Next target</source>
       <extracomment>Threshold of the next milestone.</extracomment>
@@ -751,6 +776,11 @@
       <source>Editing and actions are unavailable.</source>
       <extracomment>Scope of the read-only milestone panel.</extracomment>
       <translation>Bearbeitung und Aktionen sind nicht verfügbar.</translation>
+    </message>
+    <message id="milestone.points_hint">
+      <source>Enter a positive number with up to six decimal places and without thousands separators. Use a dot or comma.</source>
+      <extracomment>Below the input for the points of a saved milestone.</extracomment>
+      <translation>Geben Sie eine positive Zahl mit bis zu sechs Nachkommastellen und ohne Tausendertrennzeichen ein. Punkt oder Komma ist möglich.</translation>
     </message>
     <message id="milestone.previous">
       <source>Last target reached</source>
@@ -772,10 +802,25 @@
       <extracomment>Points needed to reach the next milestone.</extracomment>
       <translation>Noch benötigte Punkte</translation>
     </message>
+    <message id="milestone.remove">
+      <source>Remove milestone</source>
+      <extracomment>Button that begins the removal of the chosen saved milestone.</extracomment>
+      <translation>Meilenstein entfernen</translation>
+    </message>
+    <message id="milestone.remove_hint">
+      <source>Check your rules before saving. Removing this milestone leaves any rules that refer to it unchanged.</source>
+      <extracomment>Shown before each removal of a saved milestone is sent. No rule was checked.</extracomment>
+      <translation>Prüfen Sie vor dem Speichern Ihre Regeln. Wenn Sie diesen Meilenstein entfernen, bleiben alle Regeln unverändert, die sich darauf beziehen.</translation>
+    </message>
     <message id="milestone.score">
       <source>Score</source>
       <extracomment>Current score for the milestone track.</extracomment>
       <translation>Punktestand</translation>
+    </message>
+    <message id="milestone.source">
+      <source>Before the first Start, edit milestones on the Milestones page. Saved milestones override the server file.</source>
+      <extracomment>In the setup, where the milestones come from while the saved ones are offered.</extracomment>
+      <translation>Bearbeiten Sie Meilensteine vor dem ersten Start auf der Seite „Meilensteine“. Gespeicherte Meilensteine haben Vorrang vor der Serverdatei.</translation>
     </message>
     <message id="milestone.title">
       <source>Milestones</source>

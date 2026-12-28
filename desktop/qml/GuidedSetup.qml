@@ -10,6 +10,7 @@ Column {
     required property bool canStart
     required property bool providerFacts
     property bool timeOffered: false // the page Time is
+    property bool targetsOffered: false // the saved milestones are
     required property Item guide
     signal showGuide()
 
@@ -96,7 +97,10 @@ Column {
             spacing: 6
             Caption { visible: !setup.started; text: qsTrId("guided.reminders") }
             Caption { text: qsTrId("guided.lock") }
-            Caption { text: qsTrId(setup.timeOffered ? "time.file" : "guided.file_help") }
+            Caption {
+                visible: !(setup.timeOffered && setup.targetsOffered)
+                text: qsTrId(setup.targetsOffered ? "milestone.file_time" : setup.timeOffered ? "time.file" : "guided.file_help")
+            }
             OrbitButton {
                 objectName: "consoleJump"
                 compact: true
@@ -135,7 +139,7 @@ Column {
             Caption { text: qsTrId("rules.source") }
             Pair { titleId: "guided.definitions"; literal: setup.facts.rules ?? "" }
             Step { titleId: "milestone.title"; valueId: setup.facts.targetState ?? "" }
-            Caption { text: qsTrId("guided.file") }
+            Caption { text: qsTrId(setup.targetsOffered ? "milestone.source" : "guided.file") }
             Pair { titleId: "guided.targets"; literal: setup.facts.targets ?? "" }
             Step { titleId: "guided.scene"; valueId: "guided.later" }
             Caption { text: qsTrId("guided.overlay") }

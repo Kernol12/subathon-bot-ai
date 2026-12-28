@@ -42,8 +42,8 @@ interval. A nonpositive first target, an empty track or a completed track has no
 A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
 ends the shared session if the request belongs to the present one.
-With `api.setup-milestones.v1` the owner can inspect the saved targets before the first Start. Editing and
-actions remain unavailable. At the left stands every target of the read (#1667), marked as reached,
+With `api.setup-milestones.v1` the owner can add, change or remove one milestone at a time before the first
+Start. Names are visible on stream. Actions remain unavailable. At the left stands every target of the read (#1667), marked as reached,
 next or later by the server's count alone; the list goes with the other values.
 With `api.milestone-details.v1` (#1794) the same poll reads the names and the times instead, never both
 reads. The list, the card and Timer show the name whole and as plain text; one without a name, and every
@@ -54,7 +54,8 @@ The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads
 Milestones, Connections, Overlay links, Time, Rules and Server; all but Connections and Server only if
 the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
-and go on reading, except Rules, which reads only while it is open.
+and go on reading, except Rules and the saved milestones, which are read only while their page is open. The
+live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
 is whole and the text missing. The grace period has neither, because the main time has run out.
