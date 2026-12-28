@@ -275,6 +275,7 @@ struct Entry {
     AttemptLocator attempt;
     core::ReceiptDisposition disposition;
     std::optional<core::ContributionId> contribution;
+    std::optional<RetainedCapture> capture; // absent when it is not readable
 };
 
 std::optional<Entry> read_entry(const SqliteWorkSession &session, const Scope &scope,
@@ -333,7 +334,8 @@ std::optional<Entry> read_entry(const SqliteWorkSession &session, const Scope &s
                  attempt,
                  observed->attempt.disposition,
                  r[10].isNull() ? std::nullopt
-                                : std::optional{decode_contribution_id(r[10].toByteArray())}};
+                                : std::optional{decode_contribution_id(r[10].toByteArray())},
+                 load_capture(session, r[3].toByteArray(), &observed->attempt.observed_facts)};
 }
 
 Status state_status(const core::ContributionState &state) {
@@ -442,7 +444,7 @@ std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, 
              "ORDER BY receipt_id DESC LIMIT 64",
              args});
         for (const auto &row : rows) {
-            const auto capture = decode_capture(row[1].toByteArray());
+            const auto capture = load_capture(session, row[1].toByteArray());
             if (!capture || capture->item.award_class != "aggregate" ||
                 capture->item.aggregate_metric != item.aggregate_metric)
                 continue;
@@ -556,7 +558,7 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     // replays the retained admission or hold (#1002 R1002-1).
     if (const auto retained = read_entry(session, scope, request.key, head->fence)) {
         const auto &kept = retained->input;
-        const auto capture = decode_capture(kept.capture);
+        const auto &capture = retained->capture;
         const bool same_admission =
             kept.admission == admission ||
             (proof_dependent && kept.admission == IntakeAdmission::audit_only);
@@ -607,6 +609,8 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             admission = IntakeAdmission::audit_only;
     }
     auto support = request.captured ? *request.captured : inputs.capture(item);
+    if (!exact_agrees(support, item.facts.money))
+        return refused(session, Status::invalid_input);
     if (admission == IntakeAdmission::creation_eligible_verified_support) {
         if (const auto status =
                 effective_conditions(session, scope, *head, request.slot, support.conditions);
@@ -663,11 +667,15 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
         if (captured_cut->paused)
             support.conditions.review = core::ContributionReview::pending;
     }
-    RetainedCapture capture{captured_item(item), std::move(support)};
+    const RetainedCapture capture{captured_item(item), std::move(support)};
+    const auto document = encode_capture(capture);
+    if (document.isEmpty())
+        return refused(session, Status::limit_exceeded);
+    const bool exact = capture.support.valuation.exact.has_value();
     const ManagedInput input{scope,
                              request.key,
                              item.normalized,
-                             encode_capture(capture),
+                             exact ? capture_key(document) : document,
                              {receipt_identity(scope, item), item.facts, capture.support.arrival},
                              item.activity,
                              admission,
@@ -683,6 +691,14 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
         *request.prior = prior_total(session, scope, item);
     bool held = false, custody = false;
     const auto stage = [&] {
+        if (exact) {
+            const auto kept = SqliteRetainedContextStore(session).retain(
+                {{RetainedKind::arrival_context, input.capture.toStdString()},
+                 document,
+                 ConfigurationReference{input.receipt.arrival.configuration_ref}});
+            if (kept != RetainDisposition::inserted && kept != RetainDisposition::already_present)
+                return false;
+        }
         if (captured_cut && !stage_custody(session, input, *captured_cut, custody))
             return false;
         return !request.before_commit || request.before_commit();
@@ -732,7 +748,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
                                                                       : Status::held;
         return finish({status, entry.attempt});
     }
-    const auto capture = decode_capture(input.capture);
+    const auto &capture = entry.capture;
     if (!capture)
         return refused(session, Status::conflict);
 
@@ -813,7 +829,7 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
         return refused(session, Status::pending_original);
     if (input.admission == IntakeAdmission::confirmation_only)
         return refused(session, Status::linked);
-    const auto capture = decode_capture(input.capture);
+    const auto &capture = entry.capture;
     if (!capture)
         return refused(session, Status::conflict);
     UnitContributions contributions(session);
@@ -1004,7 +1020,7 @@ IntakeResult advance_rule(const SqliteWorkContext &context, const IntakeOwner &o
             encode_receipt_uint64(entry->attempt.receipt.value) != receipt ||
             entry->disposition != core::ReceiptDisposition::created || entry->input.history ||
             entry->input.admission != IntakeAdmission::creation_eligible_verified_support ||
-            !decode_capture(entry->input.capture)) {
+            !entry->capture) {
             if (!first)
                 first = Status::conflict;
             continue;
@@ -1399,7 +1415,8 @@ void run_live(const ChainPtr &chain, Item item, rule_intake::Capture cut) {
                 if (rows.size() == 1)
                     facts->bound_identified = rows.front()[1].toBool();
                 if (rows.size() == 1 && rows.front()[1].toBool())
-                    if (const auto capture = decode_capture(rows.front().front().toByteArray()))
+                    if (const auto capture =
+                            load_capture(session, rows.front().front().toByteArray()))
                         facts->retained = capture->support;
                 if (holds::available(session)) {
                     const auto overflow = item_overflow(scope, item);
@@ -1653,9 +1670,11 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                             {"SELECT provenance FROM main.subathon_intake_entries WHERE "
                              "receipt_id=? AND attempt_ordinal=1",
                              {rows.front()[0]}});
-                        const auto capture = captures.size() == 1
-                                                 ? decode_capture(captures[0][0].toByteArray())
-                                                 : std::nullopt;
+                        const auto capture =
+                            captures.size() == 1
+                                ? load_capture(session, captures[0][0].toByteArray(),
+                                               receipt ? &receipt->original_facts : nullptr)
+                                : std::nullopt;
                         if (!receipt || !capture)
                             return {};
                         const auto credited = [&](ApplicationComponentKind kind) {

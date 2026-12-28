@@ -71,8 +71,20 @@ struct RetainedCapture {
     // Conditions already carry the effective catch-up or import Review/evidence policy.
     CapturedSupport support;
 };
-[[nodiscard]] QByteArray encode_capture(const RetainedCapture &); // connector_intake_capture.cpp
+// connector_intake_capture.cpp. The whole document, empty if an exact capture without its rate is
+// above 16,384 bytes. A document is never a key and a key is never a document.
+[[nodiscard]] QByteArray encode_capture(const RetainedCapture &);
 [[nodiscard]] std::optional<RetainedCapture> decode_capture(const QByteArray &);
+// The 37-byte column value of a document with an exact valuation (#1162).
+[[nodiscard]] QByteArray capture_key(const QByteArray &document);
+// Reads a capture column: old bytes inline, a key through its retained arrival context. Nothing if
+// any part is missing or damaged, or if an exact valuation contradicts the receipt's `facts`.
+[[nodiscard]] std::optional<RetainedCapture> load_capture(const SqliteWorkSession &,
+                                                          const QByteArray &stored,
+                                                          const core::ReceiptFacts *facts = {});
+// Whether an exact valuation, if any, stands alone and matches its conditions and `money`.
+[[nodiscard]] bool exact_agrees(const CapturedSupport &,
+                                const std::optional<core::ReceiptMoney> &money);
 
 // One intake phase in its own writer unit, shared by run_phase and the owner chain. Each
 // begins and ends its transaction; an exception carries the real writer outcome. When the
