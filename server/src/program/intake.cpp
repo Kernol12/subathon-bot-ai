@@ -351,6 +351,9 @@ struct Intake::State : QObject {
     QList<ci::Scope> pair;
     std::optional<Broadcaster> bound;
     bool retiring{};
+    // The next try of follow(), and the pause before it.
+    QTimer retry;
+    std::chrono::milliseconds pause{};
     bool scheduled{}, busy{}, again{}, stopping{}, started{}, resumed{}, threadStarted{}, blocked{};
     int deliveries{};
     std::vector<Completion> waiting;
@@ -359,6 +362,8 @@ struct Intake::State : QObject {
     State(Program &p, ProviderIO i, IntakePolicy a)
         : program(p), io(std::move(i)), policy(std::move(a)) {
         result.state = IntakeState::waiting;
+        retry.setSingleShot(true);
+        retry.callOnTimeout(this, [this] { follow(); });
     }
     // The settings in force now. Every use asks again (#1716).
     const ServerFileConfiguration &file() const { return *program.configuration(); }
@@ -985,20 +990,27 @@ struct Intake::State : QObject {
         }
         astro->start();
     }
-    // The link has changed. After the first opening Twitch follows at once, also while other
-    // support or the rules are busy. Without the owner's right or the program this waits for a
-    // later turn.
-    void relink() {
-        result.twitch.reset();
-        if (open && !program.unavailable() && allowed())
-            startTwitch();
-        wake();
+    // After the first opening only this starts Twitch, for a changed link and without waiting for
+    // other support or the rules. Each start needs the program and the owner's right. Without them
+    // the change stays, and this tries again by itself.
+    void follow() {
+        using namespace std::chrono_literals;
+        retry.stop();
+        if (!open || stopping || retiring)
+            return;
+        const auto now = link();
+        if (now && now != bound && !threadStarted && (program.unavailable() || !allowed())) {
+            pause = std::clamp(2 * pause, 100ms, 10000ms);
+            return retry.start(pause);
+        }
+        pause = 0ms;
+        startTwitch();
     }
     void connectDrivers() {
-        open = true;
+        const bool first = !std::exchange(open, true);
         if (!astro)
             startAstro();
-        startTwitch();
+        first ? startTwitch() : follow();
     }
     // Twitch runs only with the current link. Another link ends this driver and starts the next,
     // and nothing else changes (#1936).
@@ -1085,7 +1097,7 @@ struct Intake::State : QObject {
                 [this] {
                     threadStarted = retiring = false;
                     bound.reset();
-                    stopping ? drain() : startTwitch();
+                    stopping ? drain() : follow();
                 },
                 Qt::QueuedConnection);
         });
@@ -1137,7 +1149,9 @@ void Intake::credential(decltype(IntakePolicy::with_jwt) use) {
 bool Intake::relink() {
     if (state_->pair.empty() || state_->stopping)
         return false;
-    state_->relink();
+    state_->result.twitch.reset();
+    state_->follow();
+    state_->wake();
     return true;
 }
 std::string Intake::reported_channel() const {
