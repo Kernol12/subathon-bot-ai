@@ -1405,6 +1405,16 @@
       }
     },
     {
+      "id": "milestone.add",
+      "description": "Button that begins a new saved milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add milestone"},
+        "de": {"text": "Meilenstein hinzufügen"}
+      }
+    },
+    {
       "id": "milestone.before",
       "description": "Shown above the saved milestones until the event has started.",
       "parameters": {},
@@ -1442,6 +1452,36 @@
       "translations": {
         "en": {"text": "Access to milestone progress denied."},
         "de": {"text": "Zugriff auf den Meilensteinfortschritt verweigert."}
+      }
+    },
+    {
+      "id": "milestone.duplicate",
+      "description": "What is wrong with the points of a saved milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Another milestone already has these points."},
+        "de": {"text": "Ein anderer Meilenstein hat bereits diese Punktzahl."}
+      }
+    },
+    {
+      "id": "milestone.edit",
+      "description": "Button that begins a change of the chosen saved milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit milestone"},
+        "de": {"text": "Meilenstein bearbeiten"}
+      }
+    },
+    {
+      "id": "milestone.file_time",
+      "description": "In the setup, in place of guided.file_help while the saved milestones are offered and the page Time is not.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The console steps explain how to edit the time settings in the file."},
+        "de": {"text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Zeiten ändern."}
       }
     },
     {
@@ -1485,6 +1525,16 @@
       }
     },
     {
+      "id": "milestone.name_hint",
+      "description": "Below the input for the name of a saved milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The name is visible on stream. Leave it blank for no name. Use one line of up to 160 UTF-8 bytes. Spaces alone are not enough."},
+        "de": {"text": "Der Name ist im Stream sichtbar. Lassen Sie das Feld für einen Meilenstein ohne Namen leer. Verwenden Sie eine Zeile mit höchstens 160 UTF-8-Bytes und nicht nur Leerzeichen."}
+      }
+    },
+    {
       "id": "milestone.next",
       "description": "Threshold of the next milestone.",
       "parameters": {},
@@ -1502,6 +1552,16 @@
       "translations": {
         "en": {"text": "Editing and actions are unavailable."},
         "de": {"text": "Bearbeitung und Aktionen sind nicht verfügbar."}
+      }
+    },
+    {
+      "id": "milestone.points_hint",
+      "description": "Below the input for the points of a saved milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a positive number with up to six decimal places and without thousands separators. Use a dot or comma."},
+        "de": {"text": "Geben Sie eine positive Zahl mit bis zu sechs Nachkommastellen und ohne Tausendertrennzeichen ein. Punkt oder Komma ist möglich."}
       }
     },
     {
@@ -1545,6 +1605,26 @@
       }
     },
     {
+      "id": "milestone.remove",
+      "description": "Button that begins the removal of the chosen saved milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove milestone"},
+        "de": {"text": "Meilenstein entfernen"}
+      }
+    },
+    {
+      "id": "milestone.remove_hint",
+      "description": "Shown before each removal of a saved milestone is sent. No rule was checked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check your rules before saving. Removing this milestone leaves any rules that refer to it unchanged."},
+        "de": {"text": "Prüfen Sie vor dem Speichern Ihre Regeln. Wenn Sie diesen Meilenstein entfernen, bleiben alle Regeln unverändert, die sich darauf beziehen."}
+      }
+    },
+    {
       "id": "milestone.score",
       "description": "Current score for the milestone track.",
       "parameters": {},
@@ -1552,6 +1632,16 @@
       "translations": {
         "en": {"text": "Score"},
         "de": {"text": "Punktestand"}
+      }
+    },
+    {
+      "id": "milestone.source",
+      "description": "In the setup, where the milestones come from while the saved ones are offered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Before the first Start, edit milestones on the Milestones page. Saved milestones override the server file."},
+        "de": {"text": "Bearbeiten Sie Meilensteine vor dem ersten Start auf der Seite „Meilensteine“. Gespeicherte Meilensteine haben Vorrang vor der Serverdatei."}
       }
     },
     {

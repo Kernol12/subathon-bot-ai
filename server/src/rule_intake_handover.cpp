@@ -3,6 +3,7 @@
 #include "rule_intake_p.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_receipt_read.hpp"
+#include "tip_comparison_rates.hpp"
 
 #include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/sqlite_contributions.hpp>
@@ -73,7 +74,8 @@ struct Tip {
     Input input;
     core::ContributionState state; // as captured, before the check for a repeated payment
     core::PlanValuation valuation;
-    std::optional<core::EffectiveRateSnapshot> rates = {}; // of a converted tip (#1577)
+    // Of a converted tip (#1577), or frozen for the comparison of another one (#1957).
+    std::optional<core::EffectiveRateSnapshot> rates = {};
 };
 Tip tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, const SqlRow &entry) {
     namespace tips = streamelements_intake;
@@ -126,6 +128,10 @@ Tip tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, co
     if (const auto &exact = support.valuation.exact)
         if (const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact->data().basis))
             tip.rates = basis->snapshot;
+    // Broken evidence leaves the rates out. The host then stops only this tip.
+    if (detail::comparison_required(support.valuation, support.conditions) &&
+        detail::comparison_identity(support.valuation, support.conditions))
+        tip.rates = detail::comparison_rates(s, support.valuation.historical->snapshot_ref);
     return tip;
 }
 
@@ -448,6 +454,8 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
                 .size() != 1)
         invalid();
     auto tip = tip_input(s, *record, entry.front());
+    if (detail::comparison_required(tip.valuation, tip.state.conditions) && !tip.rates)
+        invalid();
     auto reasons =
         held_reasons(tip, cut.paused, repeated_payment(s, *record, installation_, entry.front()),
                      *selected.inputs);

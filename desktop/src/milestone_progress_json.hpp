@@ -18,9 +18,18 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
 struct Saved {
     QString configuration, revision, track; // only compared
     bool editable = false;
-    QStringList refs = {}, targets = {}, names = {};
+    QStringList refs = {}, targets = {}, names = {}, micro = {}; // the last as the server spells it
     bool operator==(const Saved &) const = default;
 };
 std::optional<Saved> decodeSaved(const HttpReply &reply, const QLocale &locale);
+bool isName(const QString &name); // as the server allows it
+
+// What the answer to a save of a change of `base` proves: that these settings are in force, by
+// configuration and revision, or why nothing was stored, a catalog ID, and at which member. If it
+// proves nothing, all are empty.
+struct Outcome {
+    QString configuration = {}, revision = {}, problem = {}, place = {};
+};
+Outcome decodeOutcome(const HttpReply &reply, const Saved &base, bool removes);
 
 } // namespace subathon::desktop::milestone_json

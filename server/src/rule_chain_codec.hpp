@@ -25,8 +25,8 @@ class ChainDocumentFailure final : public std::runtime_error {
 
 // The captured facts of one event (§3.2), its rule authors and its modifier context. The
 // event and configuration refs are the row's own columns. RCC1 holds these fields. RCC2 (#1577)
-// adds the rates of a converted root as one framed RSV1, which also restores their reference. A
-// child has none.
+// adds the rates of a converted root, or those frozen for the comparison of a root in the file
+// currency (#1957), as one framed RSV1, which also restores their reference. A child has none.
 struct CaptureDocument {
     core::RuleTriggerKind kind{core::RuleTriggerKind::cheer};
     std::vector<core::RuleCapturedFact> facts;

@@ -10,6 +10,7 @@
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_receipt_read.hpp"
 #include "sqlite_successor_catalog.hpp"
+#include "tip_comparison_rates.hpp"
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
 
@@ -152,17 +153,20 @@ bool damaged(const store::StoredChain &stored) {
            });
 }
 
+bool has_money(const codec::CaptureDocument &root, const core::ReceiptMoney &original) {
+    return std::ranges::any_of(root.facts, [&](const auto &fact) {
+        const auto *money = std::get_if<core::RuleMoney>(&fact);
+        return money && money->value == original;
+    });
+}
+
 // Whether this exact value resolves the root's original money with the root's own rates.
 bool values_root(const codec::CaptureDocument &root,
                  const core::ExactRetainedValuationData &exact) {
     const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact.basis);
     return basis && root.arrival_rates &&
            basis->snapshot.data().snapshot_ref == exact.resolution_ref &&
-           std::ranges::any_of(root.facts,
-                               [&](const auto &fact) {
-                                   const auto *money = std::get_if<core::RuleMoney>(&fact);
-                                   return money && money->value == exact.original_money;
-                               }) &&
+           has_money(root, exact.original_money) &&
            core::encode_valuation_snapshot(basis->snapshot).document ==
                core::encode_valuation_snapshot(*root.arrival_rates).document;
 }
@@ -208,14 +212,23 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
         if (root.arrival_rates) { // They stay those of the plan of the first credit (#1962).
             if (!stored.credit)
                 return ChainRefusal::history_unavailable;
-            // The cells of that plan say the same (#1971). Its snapshot is named as its resolution.
-            const auto &credit = *stored.credit;
-            const auto exact = decode_retained_exact_valuation(credit.value);
-            const auto &value = exact.data();
-            if (!values_root(root, value) || credit.money != value.original_money ||
-                credit.resolution != value.resolution_ref ||
-                credit.snapshot != value.resolution_ref)
-                return ChainRefusal::history_unavailable;
+            if (const auto *kept = std::get_if<store::StoredComparison>(&*stored.credit)) {
+                // #1957: the same original money, and the whole context under its own key.
+                if (!has_money(root, kept->money) ||
+                    kept->key != sd::comparison_key(kept->document) ||
+                    kept->document != core::encode_valuation_snapshot(*root.arrival_rates).document)
+                    return ChainRefusal::history_unavailable;
+            } else {
+                // The cells of that plan say the same (#1971). Its snapshot is named as its
+                // resolution.
+                const auto &credit = std::get<store::StoredCredit>(*stored.credit);
+                const auto exact = decode_retained_exact_valuation(credit.value);
+                const auto &value = exact.data();
+                if (!values_root(root, value) || credit.money != value.original_money ||
+                    credit.resolution != value.resolution_ref ||
+                    credit.snapshot != value.resolution_ref)
+                    return ChainRefusal::history_unavailable;
+            }
         }
         history.root = {root_event.binding, stored.root->normalized_occurrence};
         history.admission = stored.root->admission;
@@ -627,8 +640,16 @@ struct Handover {
 
 // #1577: whether the root was compared with the rates that value its contribution. Only a
 // valuation with a snapshot has them. It must also be the resolution of the original money.
+// #1957: an identity valuation that needs frozen rates has exactly those in the root.
 bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &plan,
                 const core::ContributionState &state) {
+    if (sd::comparison_required(plan.valuation, state.conditions))
+        return root.arrival_rates && sd::comparison_identity(plan.valuation, state.conditions) &&
+               plan.event.facts.money == plan.valuation.historical->original_money &&
+               has_money(root, plan.valuation.historical->original_money) &&
+               plan.valuation.historical->snapshot_ref ==
+                   sd::comparison_key(
+                       core::encode_valuation_snapshot(*root.arrival_rates).document);
     const auto *exact = plan.valuation.exact ? &plan.valuation.exact->data() : nullptr;
     const auto *basis = exact ? std::get_if<core::SnapshotValuationBasis>(&exact->basis) : nullptr;
     if (!basis || !root.arrival_rates)
@@ -640,8 +661,8 @@ bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &pla
            value.resolution_ref == exact->resolution_ref && values_root(root, *exact);
 }
 
-// #1577: whether the plan has the whole exact value that the receipt froze: the pair, the rate, the
-// money, the resolution and the rates. It does not read the rates in force.
+// #1577: whether the plan has the whole value that the receipt froze: the pair, the rate, the
+// money, the resolution and the rates or their key. It does not read the rates in force.
 bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
                 const core::PlanCapture &plan) {
     const auto rows =
@@ -654,12 +675,13 @@ bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
         return false;
     const auto kept = connector_intake::owner::load_capture(s, rows.front()[0].toByteArray(),
                                                             &plan.event.facts, &plan.event.arrival);
-    return kept && kept->support.valuation.exact == plan.valuation.exact;
+    return kept && kept->support.valuation == plan.valuation;
 }
 
 // Only the first pass from the durable intake owns a contribution. Read the
 // current dimensions and the original valuation in this same unit transaction.
-// The valuation of a converted tip must also be the one of its receipt.
+// The valuation of every tip must also be the one of its receipt. The root decides that it is a
+// tip, because the plan can be what is damaged (#1957).
 void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
                        core::PlanCapture &capture, const Handover &handover) {
     const auto receipt = capture.event.receipt_id;
@@ -683,7 +705,8 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
         plan.event.identity != capture.event.identity || plan.event.facts != capture.event.facts ||
         plan.event.arrival != capture.event.arrival ||
         !same_rates(handover.root, plan, record.state) ||
-        (handover.root.arrival_rates && !same_value(s, key, plan)) ||
+        (handover.root.kind == core::RuleTriggerKind::payment_received &&
+         !same_value(s, key, plan)) ||
         bundles.lookup_original_claim({ApplicationSubjectKind::contribution, receipt, cid}))
         refuse(ChainRefusal::conflict);
     if (!core::assess_contribution_eligibility(record.state).blockers.empty())

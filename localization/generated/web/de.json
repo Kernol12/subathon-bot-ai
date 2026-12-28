@@ -985,6 +985,13 @@
         "text": "Benutzername"
       }
     },
+    "milestone.add": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilenstein hinzufügen"
+      }
+    },
     "milestone.before": {
       "parameters": {},
       "plural": null,
@@ -1011,6 +1018,27 @@
       "plural": null,
       "forms": {
         "text": "Zugriff auf den Meilensteinfortschritt verweigert."
+      }
+    },
+    "milestone.duplicate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein anderer Meilenstein hat bereits diese Punktzahl."
+      }
+    },
+    "milestone.edit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilenstein bearbeiten"
+      }
+    },
+    "milestone.file_time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Zeiten ändern."
       }
     },
     "milestone.loading": {
@@ -1041,6 +1069,13 @@
         "text": "Erreicht"
       }
     },
+    "milestone.name_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Name ist im Stream sichtbar. Lassen Sie das Feld für einen Meilenstein ohne Namen leer. Verwenden Sie eine Zeile mit höchstens 160 UTF-8-Bytes und nicht nur Leerzeichen."
+      }
+    },
     "milestone.next": {
       "parameters": {},
       "plural": null,
@@ -1053,6 +1088,13 @@
       "plural": null,
       "forms": {
         "text": "Bearbeitung und Aktionen sind nicht verfügbar."
+      }
+    },
+    "milestone.points_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie eine positive Zahl mit bis zu sechs Nachkommastellen und ohne Tausendertrennzeichen ein. Punkt oder Komma ist möglich."
       }
     },
     "milestone.previous": {
@@ -1087,11 +1129,32 @@
         "text": "Noch benötigte Punkte"
       }
     },
+    "milestone.remove": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilenstein entfernen"
+      }
+    },
+    "milestone.remove_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie vor dem Speichern Ihre Regeln. Wenn Sie diesen Meilenstein entfernen, bleiben alle Regeln unverändert, die sich darauf beziehen."
+      }
+    },
     "milestone.score": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Punktestand"
+      }
+    },
+    "milestone.source": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bearbeiten Sie Meilensteine vor dem ersten Start auf der Seite „Meilensteine“. Gespeicherte Meilensteine haben Vorrang vor der Serverdatei."
       }
     },
     "milestone.title": {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "milestone_progress_json.hpp"
 #include "http_json.hpp"
+#include "rules_setup_json.hpp"
 
 #include <QJsonArray>
 #include <QSet>
@@ -78,6 +79,8 @@ QString points(quint64 magnitude, const QLocale &locale) {
 }
 
 } // namespace
+
+bool isName(const QString &name) { return validName(name); }
 
 QString signedPoints(qint64 value, const QLocale &locale) {
     return value < 0 ? "-" + points(gap(0, value), locale)
@@ -238,8 +241,44 @@ std::optional<Saved> decodeSaved(const HttpReply &reply, const QLocale &locale) 
         result.refs.append(ref);
         result.targets.append(signedPoints(last, locale));
         result.names.append(name.toString());
+        result.micro.append(QString::number(last));
     }
     return result;
+}
+
+Outcome decodeOutcome(const HttpReply &reply, const Saved &base, bool removes) {
+    const auto refused = [](const QString &why, const QString &place = {}) {
+        return Outcome{.problem = why, .place = place};
+    };
+    if (reply.status == 403)
+        return refused("time.forbidden");
+    if (guided::failure(reply, 409, "conflict"))
+        return refused("time.conflict");
+    if (reply.status != 200) {
+        // As for the rules: neither a full queue nor an answer that says nothing proves anything.
+        const auto why = rules_json::refusal(reply);
+        return why == u"time.unavailable" || why == u"time.protocol" ? Outcome{} : refused(why);
+    }
+    const auto body = bodyOf(reply).value_or(QJsonObject());
+    const auto text = [&](const char *member) { return body.value(member).toString(); };
+    if (hasExactMembers(body, {"accepted", "revision", "configuration_ref"})) {
+        const auto next = signedValue(body.value("revision"));
+        const bool stored = body.value("accepted") == true && next && *next > 0 &&
+                            QString::number(*next - 1) == base.revision &&
+                            validRef(text("configuration_ref"), 4096);
+        return stored ? Outcome{text("configuration_ref"), text("revision")} : Outcome{};
+    }
+    if (!hasExactMembers(body, {"accepted", "code", "place"}) || body.value("accepted") != false)
+        return {};
+    const auto code = text("code"), place = text("place");
+    if (code == u"resource_limit" && place == u"milestones")
+        return refused("rules.resource_limit");
+    if (code == u"invalid_value" && place == u"milestone_ref")
+        return refused("time.invalid");
+    if (code == u"invalid_value" && !removes &&
+        (place == u"name" || place == u"target_micro_points"))
+        return refused("rules.invalid_value", place);
+    return {};
 }
 
 } // namespace subathon::desktop::milestone_json

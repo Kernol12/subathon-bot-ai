@@ -1,6 +1,8 @@
 # StreamElements live tips v1 (#1587, #1577)
 
-Revision 6: #1847 lets the owner accept a held tip.
+Revision 7: #1847 lets the owner accept a held tip.
+Revision 6: #1957 compares a tip in the server file currency with a rule amount in another currency
+through the rates saved at its receipt.
 Revision 5: #1971 also compares the columns of the plan of a reopened converted chain, and refuses
 a payment with rates from a source without pages.
 Revision 4: #1962 compares a reopened converted chain with its plan, and #1847 lets the owner list
@@ -72,9 +74,10 @@ already registered gets its own receipt, contribution and plan and stays held. E
 or times never join two tips.
 
 The valuation reads the verified rates in force once, inside that transaction. It is final: a later
-sync, a manual rate, a restart or a repeat never changes it. A refusal to read these rates holds the
-tip. A failure that leaves as an exception undoes the whole receipt. Tips that are held or recorded
-already are not converted later.
+sync, a manual rate, a restart or a repeat never changes it. A refused rate lookup holds a tip that
+needs conversion to the file currency. For a tip already in that currency, only the foreign
+comparison becomes unknown. A failure that leaves as an exception undoes the whole receipt. Tips that
+are held or recorded already are not converted later.
 
 ## 5. What the rules see
 
@@ -91,26 +94,39 @@ of the rule host shows it with the reason `no_root_capture`. There is no way to 
 A tip in the server file currency has the identity rate 1. A tip in another currency keeps its own
 amount, the exact rate to the file currency and the whole snapshot of the rates in force: every
 source, manual rate, original spelling and time, also the absent ones. Inverse and crossed pairs
-count, and a pinned rate goes before a fetched one. The reference of the snapshot is the reference of
-the resolution. The same snapshot compares the root with an amount in any currency, at the credit and
+count, and a pinned rate goes before a fetched one. For converted tips the reference of the snapshot
+is the reference of the resolution.
+The same snapshot compares the root with an amount in any currency, at the credit and
 at every reopen. A pair that it does not have is unknown, and that condition does not match.
 Amounts are compared exactly. Only the final milliseconds and micro-points are rounded, half to even.
 
-A tip in the server file currency has no snapshot, so comparison with a different currency remains
-unknown and that condition does not match.
+A new tip in the file currency keeps its original amount and rate 1. When an enabled
+`payment_received` rule compares `source_amount` in another currency, the receipt freezes the
+verified nonempty effective table separately for comparison if it fits the writer limits. Valid old
+rates count without an age limit. The runner owns the warnings. An absent or unusable pair gives an
+unknown comparison. Earlier receipts keep their original result.
 
-For converted tips the next two statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
+For converted tips, and for tips in the file currency with frozen comparison rates, the next
+statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 
 - A newly converted StreamElements root supplies the effective snapshot frozen at receipt as
-  arrival_rates, including on reopen. Other roots keep their existing behaviour. A child takes none.
+  arrival_rates, including on reopen. A root without frozen rates keeps its existing behaviour. A
+  child takes none.
   On reopening a converted root, require its original money, resolution and complete snapshot to
   agree with the retained plan of its first credit. The plan columns `monetary`, `missing_rate`,
   `original_decimal`, `currency` and `resolution_ref` and the key of the snapshot row agree with
   that evidence as well. Missing or inconsistent evidence makes that history unavailable. A first
   payment with rates from a source without pages is a conflict of that receipt, and nothing is
   written for it.
-- `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to a
-  converted root and restores its snapshot reference from that document. RCC1 is unchanged. Children
+- A converted root and a file-currency root with frozen comparison rates both supply `arrival_rates`
+  and keep one framed RSV1 in RCC2. On reopen the latter must agree with the first credit's original
+  money, identity resolution, rate 1 and complete snapshot saved under its comparison key. Missing or
+  inconsistent evidence makes that history unavailable. Evidence that breaks between the receipt and
+  the credit stops only this tip. A receipt is without rates only if its snapshot reference is its
+  evidence policy. Any other reference needs its valid table. The first credit of every tip compares
+  its plan with its receipt.
+- `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to
+  such a root and restores its snapshot reference from that document. RCC1 is unchanged. Children
   carry no snapshot. Only `payment_received` may write RCC2. RCC1 stays byte-identical and children
   take no rates.
 
@@ -127,8 +143,8 @@ unresolved valuation and repeated payment stay blocked.
 | `evidence_review_required` | The status is absent or not `success`. |
 | `settlement_review_required` | The settlement is open and not accepted automatically: another `settlement_policy`, or the payment is not confirmed. |
 | `settlement_record_only` | `settlement_policy` is `record_only`. |
-| `missing_rate` | The rates in force have no pair from the currency of the tip to the server file currency. |
-| `valuation_unresolved` | The rates in force are damaged, unsupported, too large or cannot be read. |
+| `missing_rate` | The rates in force have no pair for conversion to the file currency. |
+| `valuation_unresolved` | For conversion to the file currency, the rates in force are damaged, unsupported, too large or cannot be read. |
 | `review_pending` | The timer was paused by hand at the receipt, or the transaction is a repeated one. |
 | hold `repeated_payment_reference` | An earlier tip of the same channel has this transaction. |
 | hold `numeric_overflow` | The amount exceeds the decimal limits. There is no receipt. |
@@ -162,6 +178,8 @@ reached, and again only after that warning has ended or the server has started a
 - After a gap, compare the tips in StreamElements with the program. Missed tips are not fetched.
 - A tip in another currency counts with the rates in force at its receipt. Choose the source of the
   rates before the first such tip: one without a rate waits, also after the rate arrives.
+- A foreign threshold for a file-currency tip uses the rates saved at receipt. A later update cannot
+  make it match.
 - A tip with an unknown status or received during a manual pause waits. The review list names every
   reason. The owner accepts the paused tip there with its choice or rejects either one. A tip with an
   unknown status cannot be accepted, and one with a repeated transaction stays held.
@@ -217,7 +235,7 @@ the file currency unless the row says more.
 | T33 | T21, G, then the same tip again | A retry, counted once at 5/6 |
 | T34 | T21, G, then its full refund worked out | −2,000 ms and −2.5 points, on F. The limited 3,000 ms stay out |
 | T35 | EUR 4.20 to EUR, F | Counts with the identity rate, no snapshot |
-| T36 | EUR 4.20 to EUR, F, at least 4.20 USD | One pass without an effect |
+| T36 | EUR 4.20 to EUR, F, at least 4.20 USD | Counts: 4.20 × 6/5 = 5.04 USD. The tip keeps the identity rate |
 | T37 | T21 with all 29 quotes of the ECB | Counts at 5/6 |
 | T38 | T21 while the stored decision of F is damaged | Held for `valuation_unresolved` only, money kept |
 | T39 | T21 with 32 actions of 1 ms, at the production writer limits | 80,032 ms, 32 effects, no points |
@@ -226,6 +244,25 @@ the file currency unless the row says more.
 | T42 | A cheer without facts, written without rates, then with F | 17 bytes: `RCC1`, the tag 2 and three empty lists. With F it is refused |
 | T43 | T21 after its credit, then one of the five columns of its plan or the key of its snapshot row changed, the documents stay | The history is unavailable. T21 stays credited once and nothing is written. Without a change it opens |
 | T44 | A source without pages supplies a payment with F, then an arrival without rates | A conflict of the first receipt without any row, the second is served |
+| T45 | T36 with EUR 3.499999999999999999 | One pass without an effect: 4.1999999999999999988 USD, not rounded |
+| T46 | T36, at least 4.20 CAD | Unknown, one pass without an effect. F stays with the tip |
+| T47 | T36 before the first rates | Unknown, one pass without an effect |
+| T48 | T36 on 5 December, 1 ms after midnight | Counts: 5.04 USD |
+| T49 | T36 while the stored decision of F is damaged | Unknown, one pass without an effect. The tip is not held |
+| T50 | T49, at least 4.20 USD or at least 4.20 EUR | Counts once for the EUR amount |
+| T51 | T36, at least 5.50 USD, G before the credit | One pass without an effect: 5.04 USD. G would give 5.88 |
+| T52 | T36 stopped after its plan, G, restart | Counts once on F before the first connection, and its history opens |
+| T53 | T36, G, then the same tip again | A retry, counted once on F |
+| T54 | T36 stopped after its receipt before the first rates, F, restart, repeat | Still unknown, one pass without an effect, and its history opens |
+| T55 | T36 after its credit, then another name of the snapshot in the stored root, same rates | The history is unavailable. T36 stays credited once and nothing is written |
+| T56 | T36 stopped after its plan, whose stored value then names no comparison rates | A conflict after the restart, no effect, and the connection stays |
+| T57 | T36 paused at the receipt, pause ended, G | Held for the pause only. F stays with the tip, and the review list shows it |
+| T58 | T36 at least 6.30 USD, F then P, at the production writer limits | Counts once with the pin: 4.20 × 3/2 = 6.30 |
+| T59 | T36 stopped after its plan, its stored rates deleted, restart, then a tip of USD 5.04 | A conflict of the first tip, no effect of it. The second counts, the connection stays |
+| T60 | As T59, but the stored rates get another name of the snapshot, same rates | As T59 |
+| T61 | T36 after its credit, then one of the five columns of its plan or the name of its rates changed | The history is unavailable. T36 stays credited once and nothing is written |
+| T62 | T36 stopped after its receipt, waiting or paused, the first byte of the name of its rates changed there, restart | The plan gets the same name. Waiting: as T59. Paused: the review list, a preview and a Reject answer 503, and nothing is written |
+| T63 | T36 stopped after its plan, which then names no rates, its stored rates deleted, restart | Only the receipt still names the rates. As T59 |
 
 ## 9. What is not verified
 

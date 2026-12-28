@@ -175,6 +175,8 @@ QString textProblem(const QString &text);
 // `rule` with it, or without what goes. Nothing while it is not complete or wrong, or leaves the
 // rule as it is.
 std::optional<Rule> withCondition(Rule rule, const Condition &condition);
+// `word` with the first number from 1 that is not `taken`, as the server spells a reference.
+QString freeReference(const QByteArray &word, const QStringList &taken);
 // The first reference of "action/1", "action/2" and so on that no action of `rule` has.
 QString newAction(const Rule &rule);
 // What a person types as the time or the points of a change, as the server spells it, or the
@@ -213,6 +215,9 @@ struct Request {
     QByteArray body;
     QString problem;
 };
+// `request` for this path, unless it is empty or the server would not read all of it.
+Request sized(const QJsonObject &request, QByteArrayView path, const QByteArray &authorization,
+              const QByteArray &host);
 Request switchRequest(const Rules &rules, const Edit &edit, const QString &bits,
                       const QByteArray &authorization, const QByteArray &host = {});
 // The same as tryOut for the answer to it.

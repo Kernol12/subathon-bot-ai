@@ -372,6 +372,7 @@ Window {
                     canStart: !!window.timerView?.canStart
                     providerFacts: providers.hasFacts
                     timeOffered: !!window.timeSetup?.offered
+                    targetsOffered: !!window.milestoneSetup?.offered
                     guide: providers.guide
                     onShowGuide: {
                         window.picked = "connections"
@@ -525,7 +526,8 @@ Window {
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.milestoneSetup
                 live: !!milestones.sample.positionId
-                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onAbandoned: if (scroll.focus) Qt.callLater(() => targetsPage.takeFocus() || window.passFocus())
+                onAnnounced: item => Qt.callLater(window.reveal, item)
             }
             // All targets, and at their right what is known of the way to the next one.
             Row {

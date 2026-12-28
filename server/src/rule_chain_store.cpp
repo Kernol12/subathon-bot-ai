@@ -45,9 +45,10 @@ SqlRows select(const SqliteWorkSession &session, const QString &sql, const chain
 }
 // One statement and at most one row for a root in RCC2, none for any other. A missing cell, another
 // type, a size over the bounds of exact-valuation-storage-v1 §4 or a valuation that is not
-// monetary or misses its rate gives no value.
-std::optional<StoredCredit> read_credit(const SqliteWorkSession &session,
-                                        const StoredChain &chain) {
+// monetary or misses its rate gives no value. The second branch is the identity valuation with
+// frozen comparison rates (#1957): it repeats its money and its policy and has no other provenance.
+std::optional<std::variant<StoredCredit, StoredComparison>>
+read_credit(const SqliteWorkSession &session, const StoredChain &chain) {
     if (!chain.root || chain.events.empty())
         return std::nullopt;
     const auto &root = chain.events.front();
@@ -71,11 +72,32 @@ std::optional<StoredCredit> read_credit(const SqliteWorkSession &session,
          "typeof(p.exact_format_ref)='blob' AND length(p.exact_format_ref)<=256 AND "
          "typeof(p.exact_document)='blob' AND length(p.exact_document)<=65536 AND "
          "typeof(v.format_ref)='blob' AND length(v.format_ref)<=256 AND "
-         "typeof(v.document)='blob' AND length(v.document)<=32768",
-         {bytes(plan), encode_plan_revision_uint64(1), encode_receipt_uint64(root.receipt.value)}});
+         "typeof(v.document)='blob' AND length(v.document)<=32768 "
+         "UNION ALL SELECT NULL,NULL,NULL,c.document,p.original_decimal,p.currency,NULL,"
+         "p.snapshot_ref FROM "
+         "main.subathon_plan_revisions p JOIN main.subathon_plan_headers h ON "
+         "h.plan_ref=p.plan_ref JOIN main.subathon_retained_contexts c ON "
+         "c.reference=p.snapshot_ref WHERE p.plan_ref=? AND p.revision=? AND "
+         "h.receipt_id=? AND p.valuation_state=2 AND p.valuation_format=0 AND "
+         "p.monetary=1 AND p.missing_rate=0 AND p.exact_format_ref IS NULL AND "
+         "p.exact_document IS NULL AND p.exact_snapshot_ref IS NULL AND "
+         "p.original_decimal=p.historical_original_decimal AND "
+         "p.currency=p.historical_currency AND p.currency=p.comparison_currency AND "
+         "p.resolution_ref=p.policy_ref AND p.historical_resolution_ref=p.policy_ref AND "
+         "p.effective_rate_decimal=X'31' AND p.fetched_rate_decimal IS NULL AND "
+         "p.rate_source_ref IS NULL AND p.rate_timestamp_utc_ms IS NULL AND "
+         "p.fetch_timestamp_utc_ms IS NULL AND p.manual_decision_ref IS NULL AND "
+         "typeof(p.original_decimal)='blob' AND length(p.original_decimal)<=512 AND "
+         "typeof(p.currency)='blob' AND length(p.currency)<=64 AND "
+         "length(p.snapshot_ref)<=256 AND c.configuration_ref IS NULL AND "
+         "typeof(c.document)='blob' AND length(c.document)<=32768",
+         {bytes(plan), encode_plan_revision_uint64(1), encode_receipt_uint64(root.receipt.value),
+          bytes(plan), encode_plan_revision_uint64(1), encode_receipt_uint64(root.receipt.value)}});
     if (rows.size() != 1)
         return std::nullopt;
     const auto &r = rows.front();
+    if (r[0].isNull())
+        return StoredComparison{{text(r[4]), text(r[5])}, text(r[7]), text(r[3])};
     return StoredCredit{{{text(r[0]), text(r[1])}, {{text(r[2]), text(r[3])}}},
                         {text(r[4]), text(r[5])},
                         text(r[6]),
