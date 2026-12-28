@@ -1169,6 +1169,15 @@ QString unsent(DraftRig &r) {
     return saveAt(r) + sentBy(r);
 }
 const QString kUnsent = kSoloDraft + "0 0 0";
+// The form as `read` tells it, then what `unsent` says. The attempt must not change the form.
+QString unsentWith(DraftRig &r, QString (*read)(const DraftRig &)) {
+    const auto before = read(r);
+    const auto said = unsent(r);
+    const auto after = read(r);
+    if (before != after)
+        return "the form changed: " + before + " -> " + after;
+    return before + said;
+}
 const QString kPersonLine = " rules.provider twitch rules.source_account 42 rules.actor_id ";
 const QString kSoloClosed = kSoloLeft + " (1 guided.bits rules.at_least 100) / closed";
 const QString kPersonTrees =
@@ -8214,9 +8223,9 @@ class DesktopClientTests : public QObject {
                               : personWith("7", "#"))
                        .replace("#]", text + ']' + (problem == u"done" ? "" : problem));
         };
-        QCOMPARE(textsAt(r) + unsent(r), form("", "") + kUnsent);
+        QCOMPARE(unsentWith(r, textsAt), form("", "") + kUnsent);
         r.model.editCondition("comparison", "equal");
-        QCOMPARE(textsAt(r) + unsent(r), form("equal", "") + kUnsent);
+        QCOMPARE(unsentWith(r, textsAt), form("equal", "") + kUnsent);
         for (const auto &[text, problem] : {std::pair<QString, QString>{"x", "done"},
                                             {"", name ? "" : "rules.invalid_value"},
                                             {QChar(0xD800), "rules.invalid_value"},
@@ -8226,9 +8235,11 @@ class DesktopClientTests : public QObject {
             QCOMPARE(saveAt(r), kSoloDraft); // nothing is left of a trial
             QVERIFY2(textsAt(r) == form("equal", text, problem),
                      "the input, and what is wrong with it");
-            if (text != u"x")
+            if (text != u"x") {
                 QCOMPARE(unsent(r),
                          text == most ? kAlphaOn + " / 100 / time.large /  // 0 0 0" : kUnsent);
+                QVERIFY2(textsAt(r) == form("equal", text, problem), "the input stays");
+            }
         }
     }
 
@@ -8242,21 +8253,21 @@ class DesktopClientTests : public QObject {
         };
         const auto person = blank(kActor, " / waiting" + personWith("", ""));
         r.model.editCondition("field", "actor");
-        QCOMPARE(textsAt(r) + unsent(r), person);
+        QCOMPARE(unsentWith(r, textsAt), person);
         r.model.editCondition("source_account", "42");
         r.model.editCondition("actor_id", "7");
         r.model.editCondition("comparison", "equal");
         QVERIFY(textsAt(r).endsWith(" / done" + personWith("42", "7")));
         r.model.editCondition("field", "actor_display_name");
-        QCOMPARE(textsAt(r) + unsent(r), blank(kNamed, " / waiting" + nameWith("")));
+        QCOMPARE(unsentWith(r, textsAt), blank(kNamed, " / waiting" + nameWith("")));
         r.model.editCondition("field", "actor");
-        QCOMPARE(textsAt(r) + unsent(r), person);
+        QCOMPARE(unsentWith(r, textsAt), person);
         r.model.editCondition("field", "bits");
         const auto bits = kChange + " 2:1" + kBitsForm;
-        QCOMPARE(formAt(r) + unsent(r), bits + ordersOf("") + " /  / waiting" + kUnsent);
+        QCOMPARE(unsentWith(r, formAt), bits + ordersOf("") + " /  / waiting" + kUnsent);
         r.model.editCondition("comparison", "at_least");
         r.model.editCondition("value", "100");
-        QCOMPARE(formAt(r) + unsent(r), bits + ordersOf("at_least") + " / 100 / waiting" + kUnsent);
+        QCOMPARE(unsentWith(r, formAt), bits + ordersOf("at_least") + " / 100 / waiting" + kUnsent);
     }
 
     // The fields of every place, that for all events first. Whatever else is refused at once.

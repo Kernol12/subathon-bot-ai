@@ -705,6 +705,8 @@ class OrbitScenario final : public MilestoneScenario {
     }
     // The text of the only condition in the last rule that was tried.
     Q_INVOKABLE QString sentText() const {
+        if (shell->server.drafts.isEmpty())
+            return "no rule was tried";
         const auto request = test::draftIn(shell->server.drafts.last());
         return request["definition"]["triggers"][0]["condition"][0]["text"]["value"].toString();
     }
