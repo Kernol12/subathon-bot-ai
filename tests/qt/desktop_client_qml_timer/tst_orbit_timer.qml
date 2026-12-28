@@ -1152,7 +1152,6 @@ OrbitCase {
                 enterTargets("api.setup-time.v1")
             }
             go("Server")
-            press("setupToggle")
             for (const language of ["en", "de"]) {
                 choose(language, false)
                 const all = texts(shown("guidedSetup"))
