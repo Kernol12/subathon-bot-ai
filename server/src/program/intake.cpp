@@ -985,6 +985,15 @@ struct Intake::State : QObject {
         }
         astro->start();
     }
+    // The link has changed. After the first opening Twitch follows at once, also while other
+    // support or the rules are busy. Without the owner's right or the program this waits for a
+    // later turn.
+    void relink() {
+        result.twitch.reset();
+        if (open && !program.unavailable() && allowed())
+            startTwitch();
+        wake();
+    }
     void connectDrivers() {
         open = true;
         if (!astro)
@@ -1016,10 +1025,14 @@ struct Intake::State : QObject {
                     };
                 auto ports = io;
                 session = std::make_unique<QObject>();
-                QPointer alive(session.get());
+                // Without its link the driver gets nothing more until Qt ends it: a retry or a
+                // reconnect message would open a socket.
+                const auto alive = [this, from, own = QPointer(session.get())] {
+                    return own && (!policy.link || link() == from);
+                };
                 ports.socket = [this, alive](auto sink) {
                     return io.socket([this, alive, sink](auto e) {
-                        if (!alive)
+                        if (!alive())
                             return;
                         sink(std::move(e));
                         publish();
@@ -1027,7 +1040,7 @@ struct Intake::State : QObject {
                 };
                 ports.schedule = [this, alive](auto at, auto wake) {
                     io.schedule(at, [this, alive, wake] {
-                        if (!alive)
+                        if (!alive())
                             return;
                         wake();
                         publish();
@@ -1124,8 +1137,7 @@ void Intake::credential(decltype(IntakePolicy::with_jwt) use) {
 bool Intake::relink() {
     if (state_->pair.empty() || state_->stopping)
         return false;
-    state_->result.twitch.reset();
-    state_->wake();
+    state_->relink();
     return true;
 }
 std::string Intake::reported_channel() const {
