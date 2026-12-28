@@ -264,6 +264,12 @@ struct IntakeHooks {
     std::function<void()> before_first_idle{};
     // True: this read of the registered set fails, after a refused join or for the next intake.
     std::function<bool()> read_fails{};
+    // A Twitch delivery is on Qt: not checked yet, or checked and not written yet (#1936). It goes
+    // on with the call of Resume, and nothing waits for it.
+    std::function<void(bool checked, Resume)> before_delivery{};
+    // A live check of a Twitch delivery has passed, before or in a transaction (#1936). This cannot
+    // change its answer.
+    std::function<void()> live_passed{};
     connector_intake::StartupFaults join{};
     void at(Step step) const {
         if (reached)
@@ -316,11 +322,17 @@ struct IntakePolicy {
     };
     std::function<Automatic()> automatic{};
     std::function<void(Registered)> registered{}; // after the first registration
-    // A healthy link: the user and the generation of the stored grant.
+    // A healthy link: the user, the generation of the stored grant, and the number of the change
+    // that brought it. The same user and grant after an interruption are another link.
     struct Broadcaster {
         std::string user;
         std::uint64_t generation;
+        std::uint64_t change = 0;
+        bool operator==(const Broadcaster &) const = default;
     };
+    // The healthy link that Qt knows, on any thread (#1936). Nothing during a change. Without this
+    // `broadcaster` decides, on Qt.
+    std::function<std::optional<Broadcaster>()> link{};
     // Only the consoles set it, together with `automatic` (#1924). Twitch then joins an event that
     // runs with StreamElements alone: once, at the first idle turn and before anything connects.
     enum class JoinEnd { refused, joined, known, unknown };
@@ -354,7 +366,9 @@ struct LaneSet {
 
 // Check the installation, retained R, enrollment, provisioning and enabled
 // owner in-session. Sessionless decisions open a fresh reader on Qt. Missing
-// facts fail closed. The grant identity must still match the activated lane.
+// facts fail closed. The grant identity must still match the activated lane,
+// until keep(): then the lanes stay without it, and the intake itself checks the
+// link of every Twitch delivery (#1936).
 class IntakeAuthority final : public connector_intake::StartupAuthority {
   public:
     // Only `joins` permits the write of a join, to policy 3 (#1924). It gives the user who is
@@ -362,6 +376,7 @@ class IntakeAuthority final : public connector_intake::StartupAuthority {
     IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &,
                     std::function<IntakePolicy::Automatic()> joins = {});
     ~IntakeAuthority() override;
+    void keep(QList<connector_intake::Scope> pair);
     connector_intake::StartupDecision
     resolve(const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
     std::variant<Inert, connector_intake::Authorization>
@@ -460,6 +475,9 @@ class Intake final {
     friend class ProviderConsoles;
     // Revoke access before loading an acknowledged replacement on Qt.
     void credential(decltype(IntakePolicy::with_jwt));
+    // The Twitch link has changed. True if both services take part: then only Twitch follows it
+    // and StreamElements goes on (#1936). Otherwise the intake must be replaced.
+    bool relink();
     // For the owner's provider status on Qt; empty without a driver.
     std::string reported_channel() const;
     friend class RulePorts;

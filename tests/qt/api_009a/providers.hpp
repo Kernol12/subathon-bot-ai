@@ -39,6 +39,7 @@ struct Providers final : twitch::HttpPort {
     std::string nonce;
     std::uint64_t connection{};
     std::atomic<int> opens{}, creates{};
+    int tipOpens{}, tipCloses{}; // of StreamElements alone, which connects on Qt
     std::atomic<bool> afterActivation{true};
     std::vector<std::string> requests; // the address of every HTTP call
     int selected;
@@ -58,8 +59,12 @@ struct Providers final : twitch::HttpPort {
                                 "AND frontier IS NULL") != p.selected)
                     p.afterActivation = false;
                 ++p.opens;
-                if (open->url == streamelements_astro_session::endpoint)
+                if (open->url == streamelements_astro_session::endpoint) {
                     p.connection = open->id;
+                    ++p.tipOpens;
+                }
+            } else if (std::holds_alternative<ws::Close>(cmd)) {
+                p.tipCloses += QThread::currentThread() != &p.thread;
             } else if (auto send = std::get_if<ws::Send>(&cmd)) {
                 auto json = QJsonDocument::fromJson(QByteArray::fromStdString(send->text)).object();
                 auto data = json["data"].toObject();
@@ -114,9 +119,10 @@ struct Providers final : twitch::HttpPort {
     }
 #ifdef WRITER_PROFILE_889
     struct BeforeStart {};
-    Providers(bool twitch, bool astro, BeforeStart)
-        : c(providerFile(twitch, astro), false), selected(int(twitch) + int(astro)),
-          generated(false) {
+    Providers(bool twitch, bool astro, BeforeStart wait)
+        : Providers(providerFile(twitch, astro), int(twitch) + int(astro), wait) {}
+    Providers(const QByteArray &file, int providers, BeforeStart)
+        : c(file, false), selected(providers), generated(false) {
         setup();
     }
 #endif
@@ -166,7 +172,7 @@ struct Providers final : twitch::HttpPort {
         if (!damage.empty())
             account_sessions_fixture::corrupt(c.r.db, damage);
         c.launch();
-        opens = 0;
+        opens = tipOpens = tipCloses = 0;
         attach();
     }
     bool reconnect() {

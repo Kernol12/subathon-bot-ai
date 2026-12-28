@@ -241,7 +241,7 @@ struct ProviderConsoles::State : QObject {
     // The worker invalidates the old grant before notifying Qt. A queued snapshot
     // from an earlier generation can never restore a revoked link.
     std::atomic<std::uint64_t> generation{};
-    std::uint64_t published{};
+    std::atomic<std::uint64_t> published{};
     provider::Snapshot snapshot;
     // The word that ended the attempts, and its channel. While it stands, intake gets no token.
     std::optional<std::pair<streamelements_astro_session::Refusal, std::string>> ended;
@@ -275,6 +275,11 @@ struct ProviderConsoles::State : QObject {
     std::optional<IntakePolicy::Broadcaster> healthy() {
         std::lock_guard lock(identityMutex);
         return broadcaster;
+    }
+    // The same, if Qt has handled its change (#1936). On any thread.
+    std::optional<IntakePolicy::Broadcaster> announced() {
+        auto link = healthy();
+        return link && link->change == published ? link : std::nullopt;
     }
     // The next intake starts with another Twitch link or with another set.
     void renew() {
@@ -376,11 +381,13 @@ struct ProviderConsoles::State : QObject {
                 authorization = std::make_unique<AuthorizationWorker>(
                     io, *store, authority, options,
                     [this](auto id, bool rebuild, auto grant, auto setup) {
-                        if (rebuild)
-                            ++generation;
                         {
                             std::lock_guard lock(identityMutex);
+                            if (rebuild)
+                                ++generation;
                             broadcaster = std::move(id);
+                            if (broadcaster)
+                                broadcaster->change = generation;
                             if (rebuild)
                                 absent = setup && setup->link == twitch::GrantState::absent;
                         }
@@ -395,15 +402,16 @@ struct ProviderConsoles::State : QObject {
                                 published = version;
                                 snapshot.grant = grant;
                                 // A link counts only with its own report, not with an older one.
-                                // The worker raises `generation` before it publishes a link, so
-                                // read the link first.
-                                const bool linked = healthy() && version == generation.load();
+                                const bool linked = announced().has_value();
                                 if (rebuild && hooks.before_healthy_update && linked)
                                     hooks.before_healthy_update();
+                                // An event with both services keeps its intake (#1936).
+                                if (rebuild && intake && intake->relink())
+                                    snapshot.twitch = {};
                                 // An event without Twitch changes only for a healthy link,
                                 // which then joins it (#1924).
-                                if (rebuild && (linked || !registered || registered->empty() ||
-                                                registered->contains("twitch")))
+                                else if (rebuild && (linked || !registered || registered->empty() ||
+                                                     registered->contains("twitch")))
                                     renew();
                             },
                             Qt::QueuedConnection);
@@ -698,6 +706,7 @@ struct ProviderConsoles::State : QObject {
         };
         IntakePolicy policy{bound.installation, current, &*key, limits, {}, {}};
         policy.hooks = &hooks;
+        policy.link = [this] { return announced(); };
         if (jwt && !ended)
             policy.with_jwt = [this](auto use) {
                 if (jwt)
@@ -715,14 +724,7 @@ struct ProviderConsoles::State : QObject {
                     absent};
             };
             policy.registered = [this](auto set) { registered = std::move(set); };
-            // The worker raises `generation` before it publishes a link, so read the link first.
-            const auto announced = [this] {
-                auto link = healthy();
-                if (published != generation.load())
-                    link.reset();
-                return link;
-            };
-            policy.joining = {announced, [this](auto end) { joinEnded(end); },
+            policy.joining = {policy.link, [this](auto end) { joinEnded(end); },
                               std::exchange(fresh, false)};
         }
         // Intake queues its Twitch report from start, socket and timer callbacks.

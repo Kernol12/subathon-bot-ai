@@ -32,6 +32,8 @@ void open978(AssemblyRig &, p::Reader, bool);
 int runHost978(int, char **);
 QJsonObject example978(QString);
 QByteArray read978(QString);
+// Set before a rig is made: the one rule gives the minute of the sample for a tip.
+inline bool tips978 = false;
 
 namespace {
 auto file978(bool tw = true, bool se = true) {
@@ -80,6 +82,7 @@ struct Consoles : AssemblyRig {
     struct Lane {
         std::function<void(ws978::Event)> receive;
         std::function<void()> retry;
+        std::optional<std::int64_t> due; // of the armed retry
         std::atomic<QObject *> port{};
         std::atomic<uint64_t> id{};
         std::atomic<int> opens{}, closes{};
@@ -204,7 +207,10 @@ struct Consoles : AssemblyRig {
             },
             script.http,
             [this] { return twitch_eventsub_session::Now{tick.load(), 1000 + tick.load()}; },
-            [this](auto, auto callback) { lane().retry = std::move(callback); }};
+            [this](auto at, auto callback) {
+                lane().due = at;
+                lane().retry = std::move(callback);
+            }};
         pg::Program::Bound bound{"I", run, *program->configuration(), *writer, {}, *program, db};
         consoles = std::make_unique<pg::ProviderConsoles>(
             bound, io, rule_chain_state::ChainStoreLimits{}, callback_address);
@@ -249,7 +255,8 @@ struct Consoles : AssemblyRig {
                           "&state=" + state + "\n") == "linked: " + loginMarker + "\n";
     }
     QJsonObject statusOf(int i) {
-        auto reply = p::project(*program->configuration(), consoles->providers());
+        auto reply = p::project(*program->configuration(), consoles->providers(),
+                                callback_address.has_value());
         return QJsonDocument::fromJson(bytes_of(reply.body))
             .object()["providers"]
             .toArray()
@@ -267,6 +274,49 @@ struct Consoles : AssemblyRig {
         return listen() && linkUser() && client("streamelements-jwt", jwt + "\n") == "stored\n" &&
                startTimer() && connected();
     }
+    // Sends the tip `id` of 4.20 EUR.
+    void send(const std::string &id = "one") {
+        se.receive(ws978::Text{
+            se.id, R"({"type":"message","topic":"channel.tips","room":"room-1","id":"event-)" + id +
+                       R"(","data":{"channel":"room-1","_id":")" + id +
+                       R"(","transactionId":"paid-)" + id +
+                       R"(","createdAt":"2026-01-02T03:04:05.123Z","status":"success","donation":{)"
+                       R"("amount":4.20,"currency":"EUR","user":{"username":"Viewer"}}}})"});
+    }
+    // Sends the same tip of 4.20 EUR, the n-th of this connection, and waits for its result. After
+    // it `total` tips count.
+    bool tip(std::uint64_t n, streamelements_astro::Status verdict, const std::string &id = "one",
+             int total = 1) {
+        send(id);
+        return tipped(n, verdict, total);
+    }
+    // Waits for the result of the n-th tip. Every event that counts is a StreamElements tip.
+    bool tipped(std::uint64_t n, streamelements_astro::Status verdict, int total) {
+        return QTest::qWaitFor(
+                   [&] {
+                       const auto seen = consoles->intake().astro;
+                       return seen && seen->completions == n && seen->terminal &&
+                              seen->terminal->verdict == verdict;
+                   },
+                   10000) &&
+               counted(total) &&
+               count("subathon_intake_entries WHERE receipt_id IS NOT NULL AND "
+                     "provider=CAST('streamelements' AS BLOB)") == total;
+    }
+    // Waits until `total` events count, and until the writer has nothing left before that.
+    bool counted(int total) {
+        return QTest::qWaitFor([&] { return credited(total); }, 10000) &&
+               through_writer("SELECT 1") && credited(total);
+    }
+    // Each event counted once: 3600000 + 60000 ms for each.
+    bool credited(int total = 1) {
+        return std::ranges::all_of(
+                   QStringList{"receipts", "contributions", "rule_intake",
+                               "rule_intake WHERE phase=4", "app_claims", "app_effects"},
+                   [&](const auto &rows) { return count("subathon_" + rows) == total; }) &&
+               count("subathon_clock_checkpoint WHERE main_ms=" +
+                     QString::number(3600000 + 60000 * total)) == 1;
+    }
     void checkLinks(QJsonValue a, QJsonValue b, bool repeated) {
         const auto before = read978(db), wal = read978(db + "-wal");
         int requests = calls + sends;
@@ -279,6 +329,19 @@ struct Consoles : AssemblyRig {
         QCOMPARE(calls + sends, requests);
         QCOMPARE(consoles->status().loads, loads);
         QVERIFY(read978(db) == before && read978(db + "-wal") == wal);
+    }
+};
+// #1936: the StreamElements connection at this moment. A call says whether nothing replaced it.
+struct Unmoved {
+    Consoles &r;
+    QPointer<QObject> port = r.se.port.load();
+    std::uint64_t id = r.se.id;
+    int opens = r.se.opens, closes = r.se.closes;
+    std::size_t subscriptions = r.se.tokens.size(), gaps = count();
+    std::size_t count() const { return r.consoles->providers().astro.records.size(); }
+    bool operator()() const {
+        return port && port == r.se.port.load() && r.se.id == id && r.se.opens == opens &&
+               r.se.closes == closes && r.se.tokens.size() == subscriptions && count() == gaps;
     }
 };
 void lifecycle(bool repeat) {
@@ -459,8 +522,9 @@ void mismatched() {
     QVERIFY(!r.statusOf(1).contains("refusal") && !r.statusOf(1).contains("reported_channel_id"));
     QCOMPARE(traces(), 0);
 }
-// #1813: which refusals outlast a rebuild of intake that the owner did not ask for.
+// #1813, #1936: every refusal outlasts a change of the Twitch sign-in, and only `internal` retries.
 void rebuilt(const std::string &rest, const QString &word, bool kept) {
+    tips978 = !kept;
     Consoles r;
     r.answer = false;
     QVERIFY(r.listen() && r.linkUser() &&
@@ -473,6 +537,9 @@ void rebuilt(const std::string &rest, const QString &word, bool kept) {
     QCOMPARE(before["health"], QJsonValue("disconnected"));
     QCOMPARE(before["refusal"], QJsonValue(word));
     QCOMPARE(before.contains("reported_channel_id"), word == "channel_mismatch");
+    const Unmoved still{r};
+    const auto due = r.se.due;
+    QCOMPARE(due, kept ? std::nullopt : std::optional<std::int64_t>(1000));
     // Every read on the way to a fact of Twitch.
     bool same = true;
     auto twitch = [&](const char *key, const QJsonValue &value) {
@@ -483,19 +550,34 @@ void rebuilt(const std::string &rest, const QString &word, bool kept) {
             },
             10000);
     };
-    // The grant ends by itself and is linked again: two rebuilds. The StreamElements driver starts
-    // before the Twitch driver, so an attempt would be here once Twitch is connected.
+    // The grant ends by itself and is linked again. The StreamElements driver would start before
+    // the Twitch driver, so an attempt would be here once Twitch is connected.
     r.tick = 3600000;
     QVERIFY(twitch("linked", false));
     QVERIFY(r.linkUser(false) && twitch("health", "connected"));
-    QCOMPARE(r.asked.has_value(), !kept);
-    if (!kept) {
-        QVERIFY(!r.statusOf(1).contains("refusal"));
-        return;
-    }
+    QVERIFY(!r.asked);
     QCOMPARE(r.statusOf(1), before);
     QVERIFY(same);
-    QVERIFY(!r.se.id);
+    if (!kept) {
+        // Its own retry, still the one from the refusal: one Open and one subscription.
+        QVERIFY(still() && r.se.due == due);
+        const int sends = r.sends;
+        r.se.resume();
+        QTRY_VERIFY_WITH_TIMEOUT(r.asked, 10000);
+        QVERIFY(r.sends - sends == 2 && r.se.opens == still.opens + 1);
+        QVERIFY(still.port && still.port == r.se.port.load());
+        const auto next = *std::exchange(r.asked, {});
+        r.se.receive(
+            ws978::Text{next.id, R"({"type":"response","nonce":")" + next.nonce +
+                                     R"(","data":{"topic":"channel.tips","room":"room-1"}})"});
+        QCOMPARE(r.statusOf(1)["health"], QJsonValue("connected"));
+        QVERIFY(!r.statusOf(1).contains("refusal"));
+        using enum streamelements_astro::Status;
+        QVERIFY(r.tip(1, admitted) && r.tip(2, retry));
+        QCOMPARE(r.sends - sends, 2);
+        return;
+    }
+    QVERIFY(r.se.opens == still.opens && r.se.closes == r.se.opens);
     // The same token once more: one attempt, that is one Open and one subscription.
     const int sends = r.sends;
     QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
@@ -681,15 +763,25 @@ class ProviderTests final : public QObject {
     }
     void C01() { lifecycle(false); }
     void C02() {
+        using enum streamelements_astro::Status;
+        tips978 = true;
         Consoles r;
         QCOMPARE(r.statusOf(0)["health"].toString(), "unknown");
         QVERIFY(r.connectBoth());
         QCOMPARE(r.statusOf(0)["missing_grants"], QJsonValue(QJsonArray{}));
+        // StreamElements does not notice any of it (#1936).
+        const Unmoved still{r};
+        const auto shown = r.statusOf(1);
         r.tick = 3600000;
         QTRY_VERIFY(r.statusOf(0)["linked"].isNull());
+        QCOMPARE(r.statusOf(1), shown);
         QTRY_VERIFY(r.statusOf(0)["linked"] == false);
         QCOMPARE(r.statusOf(0)["missing_grants"], QJsonValue(both));
+        QCOMPARE(r.statusOf(1), shown);
+        QVERIFY(r.tip(1, admitted) && still());
         QVERIFY(r.linkUser(false) && r.connected());
+        QCOMPARE(r.statusOf(1), shown);
+        QVERIFY(still() && r.tip(2, retry));
         QCOMPARE(r.statusOf(0)["gap"].toString(), "unrecoverable");
         QCOMPARE(r.statusOf(0)["recent_gaps"].toArray().at(0).toObject()["reason"].toString(),
                  "restart");
