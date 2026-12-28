@@ -9,7 +9,6 @@ namespace subathon::server::rule_chain_state::codec {
 namespace {
 
 constexpr QByteArrayView capture_magic{"RCC1"};
-constexpr QByteArrayView converted_magic{"RCC2"};
 constexpr qsizetype snapshot_bytes = 32768; // The ceiling of an RSV1 document.
 constexpr QByteArrayView pass_magic{"RCP1"};
 
@@ -325,6 +324,7 @@ core::RuleStop read_stop(Reader &r) {
 } // namespace
 
 QByteArray encode_capture(const CaptureDocument &document) {
+    require(!document.arrival_rates || document.kind == core::RuleTriggerKind::payment_received);
     Writer w;
     w.data.append(document.arrival_rates ? converted_magic : capture_magic);
     w.u8(unsigned(document.kind));

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rule_chain_store.hpp"
+#include "rule_chain_codec.hpp"
+#include "rule_chain_keys.hpp"
 #include "rule_intake_p.hpp"
 
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include <subathon/server/sqlite_application_plans.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
 
 namespace subathon::server::rule_chain_state::store {
@@ -40,6 +43,33 @@ chain::UnitPurpose purpose(const QVariant &cell) {
 SqlRows select(const SqliteWorkSession &session, const QString &sql, const chain::ChainKey &key) {
     return session.execute({sql, key_values(key)});
 }
+// One statement and at most one row for a root in RCC2, none for any other. A missing cell, another
+// type or a size over the bounds of exact-valuation-storage-v1 §4 gives no value.
+std::optional<RetainedExactValuationDocument> read_credit(const SqliteWorkSession &session,
+                                                          const StoredChain &chain) {
+    if (!chain.root || chain.events.empty())
+        return std::nullopt;
+    const auto &root = chain.events.front();
+    const auto capture = chain.captures.find(root.event.binding.capture);
+    if (capture == chain.captures.end() ||
+        !capture->second.document.startsWith(codec::converted_magic))
+        return std::nullopt;
+    const auto plan = "rule-chain.plan:" + keys::operation(chain.key.root, chain.root->first_unit);
+    const auto rows = session.execute(
+        {"SELECT p.exact_format_ref,p.exact_document,v.format_ref,v.document FROM "
+         "main.subathon_plan_revisions p JOIN main.subathon_valuation_snapshots v ON "
+         "v.snapshot_ref=p.exact_snapshot_ref WHERE p.plan_ref=? AND p.revision=? AND "
+         "p.receipt_id=? AND p.valuation_state=2 AND p.valuation_format=1 AND "
+         "typeof(p.exact_format_ref)='blob' AND length(p.exact_format_ref)<=256 AND "
+         "typeof(p.exact_document)='blob' AND length(p.exact_document)<=65536 AND "
+         "typeof(v.format_ref)='blob' AND length(v.format_ref)<=256 AND "
+         "typeof(v.document)='blob' AND length(v.document)<=32768",
+         {bytes(plan), encode_plan_revision_uint64(1), encode_receipt_uint64(root.receipt.value)}});
+    if (rows.size() != 1)
+        return std::nullopt;
+    const auto &r = rows.front();
+    return RetainedExactValuationDocument{{text(r[0]), text(r[1])}, {{text(r[2]), text(r[3])}}};
+}
 
 } // namespace
 
@@ -51,8 +81,8 @@ std::string text(const QVariant &cell) {
     return std::string(data.constData(), std::size_t(data.size()));
 }
 
-StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &key,
-                       bool attempts) {
+StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &key, bool attempts,
+                       bool credit) {
     StoredChain out;
     out.key = key;
     constexpr auto where = " WHERE installation_ref=? AND root_ref=?";
@@ -172,6 +202,8 @@ StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &
         if (!rows.isEmpty())
             out.configurations[capture.configuration_ref] = rows.front()[0].toByteArray();
     }
+    if (credit)
+        out.credit = read_credit(session, out);
     return out;
 }
 
