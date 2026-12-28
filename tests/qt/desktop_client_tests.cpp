@@ -8897,8 +8897,8 @@ class DesktopClientTests : public QObject {
         QVERIFY(r.guide.status().isEmpty() && r.model.canSave());
         QCOMPARE(pairAt(r), form(kTipped + " rules.equal 12.50 EUR", "equal",
                                  kDone + tipWith("12,50", "EUR")));
-        QCOMPARE(kept(r, tipOnly(), 0, alpha, "b8") + " / " + whenOf(r.model),
-                 kSoloKept.mid(3) + "* Zahlung eingegangen | Ursprungsbetrag gleich 12.50 EUR");
+        QCOMPARE(" / " + kept(r, tipOnly(), 0, alpha, "b8") + " / ", kSoloKept);
+        QCOMPARE(whenOf(r.model), "* Zahlung eingegangen | Ursprungsbetrag gleich 12.50 EUR");
         QCOMPARE(sentBy(r), "0 1 1");
         QCOMPARE(r.get.sent, 2);
 
