@@ -2965,6 +2965,13 @@
         "text": "Description"
       }
     },
+    "rules.display_name_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Capital letters and spaces count. With a tip, anyone can enter any name. An event without a name never meets this condition."
+      }
+    },
     "rules.draft_action": {
       "parameters": {},
       "plural": null,
@@ -3364,6 +3371,13 @@
         "text": "Off. Matches every cheer. No actions yet."
       }
     },
+    "rules.new_subscription": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "New subscription"
+      }
+    },
     "rules.next": {
       "parameters": {},
       "plural": null,
@@ -3469,6 +3483,20 @@
         "text": "Payment received"
       }
     },
+    "rules.person": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Person"
+      }
+    },
+    "rules.person_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter the numeric IDs of your Twitch channel and of the person. This program does not show them. Anonymous gifts and Bits never meet this condition."
+      }
+    },
     "rules.points": {
       "parameters": {},
       "plural": null,
@@ -3544,6 +3572,13 @@
       "plural": null,
       "forms": {
         "text": "The change exceeds a server limit."
+      }
+    },
+    "rules.resub": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Renewal shared in chat"
       }
     },
     "rules.save_conflict": {
@@ -3651,6 +3686,27 @@
       "plural": null,
       "forms": {
         "text": "“{text}”"
+      }
+    },
+    "rules.tier_1": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tier 1 (1000)"
+      }
+    },
+    "rules.tier_2": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tier 2 (2000)"
+      }
+    },
+    "rules.tier_3": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tier 3 (3000)"
       }
     },
     "rules.ties": {
