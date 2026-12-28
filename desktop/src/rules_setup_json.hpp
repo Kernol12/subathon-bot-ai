@@ -121,7 +121,15 @@ struct Choice {
 // All that `trigger` could be instead, or what a new one can be. None if its own kind is not
 // received.
 QList<Choice> choices(const Trigger &trigger = {});
-// One condition that is added, changed or removed.
+// One way to arrange a branch of a condition, a comparison or a group with all below it: "wrap_all"
+// or "wrap_not", "use_all" or "use_any" instead of the other, "ungroup", "remove_not", "move_up",
+// "move_down", or "into/" with the node of the group that gets it at its end, whose place and name
+// follow. `to` is the new place, or the first and the last one of a group that is gone.
+struct Arrangement {
+    QString word, path = {}, kindId = {}, to = {};
+    bool operator==(const Arrangement &) const = default;
+};
+// One condition that is added, changed, removed or arranged.
 struct Condition {
     int tree, node; // the trigger or -1 for all events, and the index there or -1 if it is empty
     bool add;       // beside or below that one, or else instead of it
@@ -130,6 +138,7 @@ struct Condition {
     // removal. The value of an arrival is empty while its inputs are wrong.
     QString field = {}, op = {}, value = {};
     // Only for a removal: the condition as it was, below each group that would be empty without it.
+    // Or for an arrangement the line of the branch.
     QList<Line> gone = {};
     bool empty = false; // the empty text was chosen, and is not only what is typed so far
     // What two inputs hold: the parts of a person or a tip as the server names them, or the "date"
@@ -137,16 +146,24 @@ struct Condition {
     // wrong with an edited one of an arrival or a tip is in `problems`.
     QMap<QString, QString> parts = {}, problems = {};
     QTimeZone zone = QTimeZone::UTC;
+    bool arranges = false; // in one of these ways, the chosen one or -1
+    QList<Arrangement> ways = {};
+    int way = -1;
+    QString limitId = {}; // why another way is not there, a catalog ID
+    bool isFinal() const { return arranges ? way >= 0 : !gone.isEmpty(); }
     bool operator==(const Condition &) const = default;
 };
 // What can begin at this place of `rule`, with all that a changed condition has.
 std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add,
                                      const QTimeZone &zone = QTimeZone::UTC);
+// All ways to arrange what is there, of any kind, where a field is offered.
+std::optional<Condition> arrangementAt(const Rule &rule, int tree, int node);
 // The removal of the condition there, whatever it compares, but not of a group.
 std::optional<Condition> removalAt(const Rule &rule, int tree, int node);
 // It with another "field", which clears the rest, "comparison", "value", an input of `parts`, or
-// with the "empty" text, "true". Nothing if it cannot have that or has it already. An amount is
-// typed as in `locale`, and a new one starts with this currency.
+// with the "empty" text, "true", or in one of its ways to "arrange" it. Nothing if it cannot have
+// that or has it already. An amount is typed as in `locale`, and a new one starts with this
+// currency.
 std::optional<Condition> edited(const Rule &rule, Condition condition, const QString &entry,
                                 const QString &value, const QLocale &locale,
                                 const QString &currency);
