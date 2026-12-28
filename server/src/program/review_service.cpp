@@ -299,7 +299,8 @@ Result<Page> Service::list(const SessionLookupRequest &session,
 }
 
 Result<credit::Preview> Service::preview(const SessionLookupRequest &session,
-                                         credit::Selector subject, credit::Intent intent) {
+                                         credit::Selector subject, credit::Intent intent,
+                                         credit::Settle settle) {
     if (!subject.receipt.value)
         return Failure::invalid;
     auto *rules = host(ports_);
@@ -308,7 +309,7 @@ Result<credit::Preview> Service::preview(const SessionLookupRequest &session,
     Owner owner(ports_, session);
     if (!owner.read([](const auto &) {}))
         return owner.refused;
-    auto view = rules->preview_review({owner.who, subject, intent}, session, &owner);
+    auto view = rules->preview_review({owner.who, subject, intent, {}, settle}, session, &owner);
     using enum credit::Status;
     if (view.status == inert || view.status == denied || view.status == unavailable)
         return owner.refused;
@@ -329,9 +330,10 @@ void Service::decide(const Decide &asked, std::function<void(Result<Decided>)> d
         return done(owner.refused);
     const auto id = hex(asked.operation_id);
     bool credited = false;
-    const auto reply = rules->decide_review(
-        {owner.who, asked.subject, asked.intent, asked.expected_revision, id, id, asked.reason},
-        asked.session, &owner, &credited);
+    const auto reply =
+        rules->decide_review({owner.who, asked.subject, asked.intent, asked.expected_revision, id,
+                              id, asked.reason, asked.settle},
+                             asked.session, &owner, &credited);
     auto result = answer(reply, owner.refused);
     if (credited && !rules->reread(ports_.reader))
         result = Failure::unavailable;

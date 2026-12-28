@@ -7,6 +7,8 @@
 #include "rule_intake_p.hpp"
 #include <subathon/server/reviewed_credit.hpp>
 #include <subathon/server/rule_chain_state.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
+#include <subathon/server/streamelements_intake_profile.hpp>
 
 // #1610, #1611, #1619. The requests and the stored record of reviewed_credit.hpp: pure #197 codecs
 // and one bounded reader. Everything here throws on data that the format does not allow and
@@ -34,7 +36,8 @@ inline bool complete(const DecisionRequest &q) {
            complete(q.reason, rd::entry_limit);
 }
 
-// SRW1. The canonical bytes of a whole request, also its equality.
+// SRW1. The canonical bytes of a request, also its equality except for `settle`, which it leaves
+// out: the choices of a stored Accept follow from stored facts (see chosen).
 inline QByteArray request_document(const DecisionRequest &q) {
     rd::require(!q.work_ref.empty() && q.account.kind == ApplicationPrincipalKind::account &&
                 (q.intent == Intent::accept || q.intent == Intent::reject));
@@ -90,6 +93,7 @@ inline QByteArray rejected_document(const DecisionRequest &q, const std::string 
 struct Record {
     QByteArray request;
     StoredDecision decision;
+    Settle settle; // Of an Applied.
 };
 
 // Whether the pass keeps exactly these effects: the same count and order, and in each action what
@@ -221,6 +225,34 @@ inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const
     return record.effects;
 }
 
+// The choices that the Accept of a credited original had. A tip whose settlement neither the file
+// nor exactly this decision accepted is damaged.
+inline Settle chosen(const SqliteWorkSession &s, const DecisionRequest &q) {
+    const auto rows = s.execute(
+        {"SELECT e.provider=?,c.settlement,t.policy,t.reason,CASE WHEN t.decision_choice IS NULL "
+         "AND t.decision_ref IS NULL AND t.decision_actor_ref IS NULL THEN 0 WHEN "
+         "t.decision_choice=1 AND t.decision_ref=? AND t.decision_actor_ref=? THEN 1 END "
+         "FROM main.subathon_contributions c JOIN main.subathon_intake_entries e "
+         "ON e.contribution_id=c.contribution_id AND e.receipt_id=c.original_receipt_id "
+         "LEFT JOIN main.subathon_contribution_settlements t "
+         "ON t.contribution_id=c.contribution_id WHERE c.contribution_id=? LIMIT 2",
+         {rd::bytes(std::string(streamelements_intake::provider)), rd::bytes(q.decision_ref),
+          rd::bytes(q.account.principal_ref), rd::id(q.subject.cid.value)}});
+    rd::require(rows.size() == 1);
+    if (rows[0][0].toInt() == 0) {
+        rd::require(rows[0][4] == 0);
+        return {};
+    }
+    const bool completion = rows[0] == SqlRow{1, 0, 0, 1, 1};
+    rd::require(completion || rows[0] == SqlRow{1, 0, 1, 1, 0});
+    const auto kept =
+        SqliteRetainedContextStore(s, {4096, 4100})
+            .find({RetainedKind::arrival_context, rule_intake::context(q.subject.receipt)});
+    rd::require(kept && kept->document.size() >= 4 && kept->document.startsWith("RI1") &&
+                (kept->document[3] == 0 || kept->document[3] == 1));
+    return {kept->document[3] == 1, completion};
+}
+
 // The record of the asked key. Empty only when the key is free. SQLite copies no cell above
 // its limit. Both documents must equal the bytes that this format writes for their own facts.
 inline std::optional<Record> find_record(const SqliteWorkSession &s, const DecisionRequest &asked) {
@@ -264,8 +296,8 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
                 s.execute({"SELECT count(*) FROM (SELECT 1 FROM main.subathon_review_entries "
                            "WHERE contribution_id=? AND decision_kind IS NOT NULL LIMIT 2)",
                            {cid}}) == SqlRows{{1}});
-    Record record{document,
-                  {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}};
+    Record record{
+        document, {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}, {}};
     if (applied) {
         rd::require(complete(q.account) && complete(q.decision_ref) &&
                     complete(q.reason, rd::entry_limit));
@@ -273,6 +305,7 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
             s, q,
             {rows[0][10].toByteArray().toStdString(), rows[0][11].toByteArray().toStdString()},
             stored);
+        record.settle = chosen(s, q);
         return record;
     }
     const auto outcome = rd::parse_outcome(stored);

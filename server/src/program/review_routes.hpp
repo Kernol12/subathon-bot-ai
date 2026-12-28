@@ -32,6 +32,7 @@ struct ListRequest {
 struct PreviewRequest {
     credit::Selector subject;
     credit::Intent intent;
+    credit::Settle settle{}; // Only with an Accept, as in a decision.
 };
 struct DecisionRequest {
     credit::Selector subject;
@@ -39,6 +40,7 @@ struct DecisionRequest {
     std::string operation_id; // decoded bytes
     credit::Basis expected_revision;
     std::string reason;
+    credit::Settle settle{};
 };
 struct ResumeRequest {
     credit::Selector subject;

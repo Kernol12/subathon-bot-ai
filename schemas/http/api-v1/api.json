@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 30 (#1849, #1874, #1847); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 31 (#1849, #1874, #1847); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -2973,8 +2973,10 @@
         "properties": {
           "contribution_id": {"$ref": "#/components/schemas/MilestoneDistance"},
           "receipt_id": {"$ref": "#/components/schemas/ReviewReceipt"},
-          "intent": {"$ref": "#/components/schemas/ReviewIntent"}
-        }
+          "intent": {"$ref": "#/components/schemas/ReviewIntent"},
+          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"]]}
+        },
+        "if": {"required": ["settle"]}, "then": {"properties": {"intent": {"const": "accept"}}}
       },
       "ReviewTotals": {
         "type": "object", "additionalProperties": false, "required": ["main_added_ms", "debt_repaid_ms", "cap_loss_ms", "micro_points"],
@@ -3024,8 +3026,10 @@
           "intent": {"$ref": "#/components/schemas/ReviewIntent"},
           "operation_id": {"$ref": "#/components/schemas/ReviewOperation"},
           "expected_revision": {"$ref": "#/components/schemas/ReviewRevision"},
-          "reason": {"type": "string", "minLength": 1, "maxLength": 256, "description": "1..256 bytes of UTF-8. The schema counts characters, the server bytes."}
-        }
+          "reason": {"type": "string", "minLength": 1, "maxLength": 256, "description": "1..256 bytes of UTF-8. The schema counts characters, the server bytes."},
+          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"]]}
+        },
+        "if": {"required": ["settle"]}, "then": {"properties": {"intent": {"const": "accept"}}}
       },
       "ReviewDecided": {
         "type": "object", "additionalProperties": false, "required": ["contribution_id", "receipt_id", "intent", "operation_id", "status", "actual"],
