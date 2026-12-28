@@ -38,7 +38,7 @@ Column {
 
     // Gives the focus to what comes next in the draft, or after it.
     function takeFocus() {
-        if (!visible || !drafting && !outcome && chosen < 0)
+        if (!visible || !drafting && !outcome && chosen < 0 && !add.enabled)
             return false
         if (draft.field)
             (draft.field === title.name ? title : points).focusInput()
@@ -59,7 +59,7 @@ Column {
     }
     function send() {
         model.save()
-        if (draft.field)
+        if (draft.field || draft.saving)
             takeFocus()
     }
 
@@ -153,7 +153,7 @@ Column {
             Hint { visible: panel.typing; text: qsTrId("milestone.points_hint") }
             Entry { id: title; name: "milestoneName"; label: qsTrId("rules.name") }
             Hint { visible: panel.typing; text: qsTrId("milestone.name_hint") }
-            TimeSetupView.Line { visible: panel.drafting && !panel.typing; text: panel.draft.name || list.nameOf(panel.draft.index ?? -1); font.weight: Font.DemiBold }
+            TimeSetupView.Line { visible: panel.drafting && !panel.typing && text.length > 0; text: panel.draft.name || (panel.draft.compared ? "" : list.nameOf(panel.draft.index ?? -1)); font.weight: Font.DemiBold }
             TimeSetupView.Fact { visible: panel.drafting && !panel.typing; name: qsTrId("rules.points"); value: panel.draft.points ?? "" }
             Hint { visible: panel.draft.kind === "remove" && !panel.draft.compared; text: qsTrId("milestone.remove_hint") }
             Flow {

@@ -28,9 +28,10 @@ class MilestoneSetupTransport {
     virtual void cancelTargets() = 0;
 };
 
-// The saved milestones (http-api-setup-milestones-v1), only to be shown, and read once a second
-// while their page is open. Once anything says that the event has started, that stays so for the
-// session. Detach before replacing a borrowed session or port.
+// The saved milestones (http-api-setup-milestones-v1), read once a second while their page is
+// open, and one of them added, changed or removed at a time before the first Start. Once anything
+// says that the event has started, that stays so for the session. Detach before replacing a
+// borrowed session or port.
 class MilestoneSetupModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -121,7 +122,7 @@ class MilestoneSetupModel final : public QObject {
     QPointer<GuidedSetupModel> guided_;
     std::unique_ptr<QObject> links_; // all connections end with it
     quint64 generation_ = 0;
-    quint64 session_ = 0; // the one the last read was sent with
+    quint64 session_ = 0; // the one the last read or write was sent with
     bool offered_ = false, connected_ = false, open_ = false, pending_ = false, started_ = false;
     Time nextPoll_{0}, expires_{0};
     QString status_, chosen_; // the latter is a reference

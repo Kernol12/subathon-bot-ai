@@ -307,7 +307,9 @@ QStringList MilestoneSetupModel::messageIds() const {
 void MilestoneSetupModel::begin(const QString &kind) {
     const QPointer self(this);
     learnStart();
-    if (!self || !(kind == u"add" ? canAdd() : canEdit() && selected() >= 0))
+    // Looked up once: the read can expire between two looks.
+    const int at = kind == u"add" ? 0 : selected();
+    if (!self || at < 0 || !(kind == u"add" ? canAdd() : canEdit()))
         return;
     confirmed_ = {};
     const auto &now = *saved_;
@@ -318,10 +320,10 @@ void MilestoneSetupModel::begin(const QString &kind) {
     } else {
         // Another sign than these two is shown, but not read.
         const auto sign = QLocale().decimalPoint();
-        auto points = now.targets[selected()];
+        auto points = now.targets[at];
         if (sign != u"." && sign != u",")
             points.replace(sign, ".");
-        draft_.reset(new Draft{kind, chosen_, points, now.names[selected()], now});
+        draft_.reset(new Draft{kind, chosen_, points, now.names[at], now});
     }
     emit changed();
 }
@@ -385,6 +387,8 @@ void MilestoneSetupModel::save() {
             return refuse("time.large");
         body = fits.body;
     }
+    if (!canSave()) // The read can have expired meanwhile.
+        return;
     const auto chosen = chosen_;
     clear(); // A read that is out goes first.
     chosen_ = chosen;
