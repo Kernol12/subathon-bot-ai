@@ -11,6 +11,7 @@
 #include <subathon/core/rule_chain.hpp>
 #include <subathon/server/retained_exact_valuation.hpp>
 #include <subathon/server/sqlite_writer.hpp>
+#include <variant>
 #include <vector>
 
 namespace subathon::server::rule_chain_state::store {
@@ -85,6 +86,13 @@ struct StoredCredit {
     std::string resolution;
     std::string snapshot; // The key of the snapshot row, not the name inside its document.
 };
+// #1957: the plan of a root in the file currency with frozen comparison rates: its money, the key
+// that it names and the whole context under that key.
+struct StoredComparison {
+    core::ReceiptMoney money;
+    std::string key;
+    std::string document;
+};
 
 // Every row of one chain (installation_ref, root_ref), each table in key order.
 struct StoredChain {
@@ -100,7 +108,8 @@ struct StoredChain {
     std::optional<StoredCutoff> cutoff;
     std::map<std::string, StoredCapture> captures;    // By capture_ref.
     std::map<std::string, QByteArray> configurations; // By configuration_ref, as referenced.
-    std::optional<StoredCredit> credit;               // #1962: only for a root in RCC2.
+    // #1962: only for a root in RCC2.
+    std::optional<std::variant<StoredCredit, StoredComparison>> credit;
 };
 
 [[nodiscard]] QByteArray bytes(const std::string &value);

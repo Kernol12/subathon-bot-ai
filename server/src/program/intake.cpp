@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#include "../tip_comparison_rates.hpp"
 #include "timer_ports.hpp"
 #include "writer_profile.hpp"
 #ifdef SUBATHON_TWITCH_OBSERVER
@@ -104,6 +105,55 @@ void convert(const SqliteWorkSession &s, const ci::Item &item, ci::CapturedSuppo
     } catch (const core::RateSnapshotFailure &) {
     }
     conditions.missing_rate = false; // Resolved, or held as unresolved without a reference.
+}
+// #1957: whether an enabled rule compares the amount of a tip with one in another currency.
+bool foreign_amount(const core::RuleConfiguration &rules, const std::string &currency) {
+    using Amount = core::RuleComparison<core::RuleMoney, core::RuleOrder>;
+    const auto foreign = [&](const core::RuleConditionNode &node) {
+        const auto *predicate = std::get_if<core::RulePredicate>(&node);
+        const auto *amount = predicate ? std::get_if<Amount>(predicate) : nullptr;
+        return amount && amount->operand.field == core::RuleMoneyField::source_amount &&
+               amount->operand.value.currency != currency;
+    };
+    return std::ranges::any_of(rules.data().rules, [&](const auto &rule) {
+        return rule.enabled && std::ranges::any_of(rule.triggers, [&](const auto &trigger) {
+                   return trigger.kind == core::RuleTriggerKind::payment_received &&
+                          std::ranges::any_of(trigger.condition, foreign);
+               });
+    });
+}
+// #1957: freezes the rates in force for such a comparison of a new tip in the file currency, read
+// once in the transaction of its receipt. The tip keeps its amount and the rate 1. Rates that
+// cannot be used, or that do not fit the writer limits, leave only the comparison unknown.
+void compare(const SqliteWorkSession &s, const core::RuleConfiguration &rules,
+             const std::string &currency, ci::CapturedSupport &support) {
+    auto &kept = support.valuation.historical;
+    if (!kept || kept->original_money.currency != currency || !foreign_amount(rules, currency))
+        return;
+    const auto head = detail::comparison_head(s, detail::comparison_reserve);
+    const auto *rates = std::get_if<core::EffectiveRateSnapshot>(&head);
+    if (!rates || rates->data().components.empty())
+        return;
+    std::string document;
+    try {
+        document = core::encode_valuation_snapshot(*rates).document;
+    } catch (const core::ExactValuationFailure &failure) {
+        if (failure.code() == core::ExactValuationError::allocation_failure)
+            throw;
+        return;
+    }
+    const auto key = detail::comparison_key(document);
+    // Another document under this key keeps the old identity. The store would undo the receipt.
+    const auto known =
+        s.execute({"SELECT typeof(document)='blob' AND document=? AND configuration_ref IS NULL "
+                   "FROM main.subathon_retained_contexts WHERE reference=?",
+                   {blob(document), blob(key)}});
+    if (known.empty())
+        (void)SqliteRetainedContextStore(s).retain(
+            {{RetainedKind::arrival_context, key}, blob(document), {}});
+    else if (known.front().front().toInt() != 1)
+        return;
+    kept->snapshot_ref = key;
 }
 // Both the writer and the sessionless reader check the same snapshot in one statement. The settings
 // version of the provisioning is not compared, because a saved section or an edited file changes it
@@ -801,6 +851,7 @@ struct Intake::State : QObject {
             if (taken)
                 taken->valuation = [this](auto &work, auto &item, auto &support) {
                     convert(work, item, support, file().currency);
+                    compare(work, file().rules, file().currency, support);
                 };
             return taken;
         };

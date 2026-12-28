@@ -5,6 +5,7 @@
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_rate_sync_codec.hpp"
 #include "sqlite_successor_readers.hpp"
+#include "tip_comparison_rates.hpp"
 
 #include <QCryptographicHash>
 
@@ -638,9 +639,11 @@ struct Column {
 class RateRows {
   public:
     // X7 of STORAGE-036: an authenticated v22/v23 head skips the v21 top-row
-    // marker, which is this family's only catalog check.
-    explicit RateRows(const SqliteWorkSession &session)
-        : session_(session), sync_(detail::rate_sync_relation(session)) {
+    // marker, which is this family's only catalog check. With `reserve` (#1957) every read first
+    // checks that this much remains of the budgets of the work.
+    explicit RateRows(const SqliteWorkSession &session,
+                      const detail::IntakeRecoveryRemaining *reserve = nullptr)
+        : session_(session), sync_(detail::rate_sync_relation(session)), reserve_(reserve) {
         if (detail::routed_successor(session_))
             return;
         const auto marker = session_.execute(
@@ -663,6 +666,7 @@ class RateRows {
     std::optional<SqlRow> selected(const QString &table, const QString &where,
                                    const QVariantList &keys,
                                    std::initializer_list<Column> columns) const {
+        keep_reserve();
         QStringList metadata, payload;
         for (const auto &column : columns) {
             metadata.append("typeof(" + column.name + ")");
@@ -773,6 +777,7 @@ class RateRows {
                QString::number(bytes);
     }
     bool has(const QString &table, const QString &column, std::string_view ref) const {
+        keep_reserve();
         const auto rows = session_.execute({"SELECT CASE WHEN typeof(" + column +
                                                 ")='blob' THEN 1 ELSE 0 END FROM main." + table +
                                                 key_filter(column) + " LIMIT 2",
@@ -803,8 +808,17 @@ class RateRows {
     [[nodiscard]] bool sync() const { return sync_; }
 
   private:
+    void keep_reserve() const {
+        if (!reserve_)
+            return;
+        const auto left = detail::IntakeRecoveryWriterAccess::remaining(session_);
+        fit(left.statements >= reserve_->statements && left.bound_bytes >= reserve_->bound_bytes &&
+            left.result_rows >= reserve_->result_rows &&
+            left.result_bytes >= reserve_->result_bytes);
+    }
     const SqliteWorkSession &session_;
     bool sync_;
+    const detail::IntakeRecoveryRemaining *reserve_;
 };
 
 void format(const QVariant &field, std::string_view expected) {
@@ -1651,6 +1665,13 @@ rate_sync::Publisher rate_sync::make_publisher(PublisherPorts ports) {
 RateRevisionResult SqliteRateOverrideUnit::head() const {
     return rate_result<RateRevisionResult>(Refusal::invalid_retained_data, [&] {
         return active_revision(RateRows(session_)).snapshot;
+    });
+}
+
+RateRevisionResult detail::comparison_head(const SqliteWorkSession &session,
+                                           const IntakeRecoveryRemaining &reserve) {
+    return rate_result<RateRevisionResult>(Refusal::invalid_retained_data, [&] {
+        return active_revision(RateRows(session, &reserve)).snapshot;
     });
 }
 
