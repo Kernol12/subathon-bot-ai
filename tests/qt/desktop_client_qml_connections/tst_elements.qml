@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1653: the card for the StreamElements token in the shipped window. Rows E01-E08 are the examples
-// table of the pull request, E09-E10 those of #1801, why StreamElements refused, E11 that of #1813, the channel it named. Every server answer is scripted and every token made up.
+// table of the pull request, E09-E10 those of #1801, why StreamElements refused, E11 that of #1813, the channel it named, E12-E13
+// those of #1817, the check of a token and the question for its channel. Every server answer is scripted and every token made up.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -28,9 +29,17 @@ TestCase {
         unknown: ["The server cannot tell yet whether a token is stored.", "Der Server kann noch nicht sagen, ob ein Token gespeichert ist."],
         unreadable: ["The server cannot read the stored token, and it cannot be replaced here. Ask the administrator.",
                      "Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator."],
-        form: [["Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.", "StreamElements token (JWT)", "Save", "Cancel"],
-               ["Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt.", "StreamElements-Token (JWT)", "Speichern", "Abbrechen"]],
+        form: [["Copy the JWT of your channel in StreamElements, not the overlay token. The server first asks StreamElements which channel it belongs to. It is not shown again after saving.", "StreamElements token (JWT)", "Save", "Cancel"],
+               ["Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Der Server fragt zuerst StreamElements, zu welchem Kanal es gehört. Nach dem Speichern wird es nicht mehr angezeigt.", "StreamElements-Token (JWT)", "Speichern", "Abbrechen"]],
         enter: ["Enter token", "Token eingeben"],
+        current: ["Current channel: ", "Aktueller Kanal: "],
+        nameless: ["Unknown", "Unbekannt"],
+        named: ["Channel ID from StreamElements: ", "Kanal-ID von StreamElements: "],
+        use: [["Save the channel shown by StreamElements?", "Save", "Cancel"], ["Den von StreamElements genannten Kanal speichern?", "Speichern", "Abbrechen"]],
+        cancelled: ["The check was cancelled.", "Die Prüfung wurde abgebrochen."],
+        first_after_start: ["You can only add StreamElements before the first Start.", "Sie können StreamElements nur vor dem ersten Start hinzufügen."],
+        different_after_start: ["After Start you can only replace the token for the current channel.",
+                                "Nach dem Start können Sie nur das Token für den aktuellen Kanal ersetzen."],
         replace: ["Replace token", "Token ersetzen"],
         running: ["Please wait…", "Bitte warten…"],
         invalid: ["This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent.",
@@ -117,16 +126,26 @@ TestCase {
         verify(focused() === "elementsToken", "ready to type")
         shown("elementsToken").text = text
     }
-    // Sends the token; `answer` settles it, and the next reads say `then`.
-    function send(answer, then) {
+    // Sends the token alone; these answers settle it, and the next reads say `then`.
+    function send(answers, then) {
         type()
         now = ""
         keyClick(Qt.Key_Return)
         settle()
-        verify(orbit.elementsAnswer(answer))
+        compare(orbit.elementsSent(token).pop(), "token")
+        reply(...answers)
         now = then
         settle()
     }
+    // Answers the commands in turn. The next read of a check comes a second later.
+    function reply(...answers) {
+        for (const answer of answers) {
+            let answered = false // tryVerify asks once more after a success.
+            tryVerify(() => answered || (answered = orbit.elementsAnswer(answer)), 5000, "no command for: " + answer)
+        }
+    }
+    // Up to the read that stores the token of the channel in force.
+    function passed(revision) { return ["pending a", "accepted A A " + revision, "pending b"] }
 
     // #1723: answers the question for the password. The form then opens empty, with the focus in it.
     function confirm() {
@@ -157,7 +176,7 @@ TestCase {
         }
         enter("none 7")
         choose(row.tag.slice(0, 2), row.tag.endsWith("dark"))
-        for (const [state, button] of [["none 7", "enter"], ["unknown 7", "enter"], ["stored 7", "replace"], ["unreadable 7"], ["channel"], ["403"], ["503"], ["404"]]) {
+        for (const [state, button] of [["none 7", "enter"], ["unknown 7", "enter"], ["stored 7", "replace"], ["unreadable 7"], ["channel", "enter"], ["403"], ["503"], ["404"]]) {
             now = state
             look(state.split(" ")[0], say[state.split(" ")[0]], button ? say[button] : [])
         }
@@ -172,17 +191,25 @@ TestCase {
         look("invalid", say.none, say.invalid, say.form)
         now = "stored 8"
         look("elsewhere", say.stored, say.elsewhere, say.replace)
-        for (const [name, answer, then, ...lines] of [["refused", "again", "stored 8", say.stored, say.refused, say.question],
-                                                      ["unsure", "503", "stored 8", say.stored, say.unsure, say.replace],
-                                                      ["open", "503", "none 9", say.none, say.open, say.enter],
-                                                      ["saved", "200 10", "stored 10", say.stored, say.saved, say.replace]]) {
-            send(answer, then)
+        const old = "a".repeat(256), named = "b".repeat(256), saving = ["pending a", "accepted A A 8"]
+        for (const [name, answers, then, ...lines] of [["refused", ["again"], "stored 8", say.stored, say.refused, say.question],
+                                                       ["unsure", [...saving, "503"], "stored 8", say.stored, say.unsure, say.replace],
+                                                       ["open", [...saving, "503"], "none 9", say.none, say.open, say.enter],
+                                                       ["saved", [...passed(9), "stored 10"], "stored 10", say.stored, say.saved, say.named + "A", say.replace],
+                                                       ["asks", ["pending a", "accepted " + named + " " + old + " 10"], "stored 10",
+                                                        say.stored, say.current + old, say.named + named, say.use]]) {
+            send(answers, then)
             look(name, ...lines)
             if (name === "refused") {
                 confirm()
                 press("elementsCancel")
             }
         }
+        const buttons = ["elementsUse", "elementsDecline"].map(part => shown(part))
+        compare(buttons.map(part => orbit.nameOf(part)), say.use.slice(1))
+        compare(buttons.map(part => orbit.roleOf(part)), [Accessible.Button, Accessible.Button])
+        press("elementsDecline")
+        look("cancelled", say.stored, say.cancelled, say.replace)
         verify(texts(shown("providerPanel")).includes(say.console))
     }
 
@@ -206,31 +233,32 @@ TestCase {
         now = ""
         keyClick(Qt.Key_Return)
         settle()
-        compare(orbit.elementsSent("x"), ["7"])
+        compare(orbit.elementsSent("x"), ["token"])
         verify(says(en.none, en.running, en.enter) && !shown("elementsEnter").enabled)
         for (const key of [Qt.Key_Return, Qt.Key_Space])
             keyClick(key)
         mouseClick(shown("elementsEnter"))
-        verify(orbit.elementsAnswer("200 8"))
+        reply(...passed(7), "stored 8")
         now = "stored 8"
         until(() => focused() === "elementsEnter")
         verify(orbit.inView(shown("elementsEnter")))
-        send("409", "unreadable 8")
+        send(["409"], "unreadable 8")
         until(() => focused() === "menuConnections")
         now = "stored 9"
         until(() => !hidden("elementsEnter"))
         type()
         keyClick(Qt.Key_Return)
         shown("languageChoice").forceActiveFocus(Qt.TabFocusReason)
-        verify(orbit.elementsAnswer("200 10"))
+        reply(...passed(9), "stored 10")
         now = "stored 10"
-        until(() => says(en.stored, en.saved, en.replace))
-        compare([focused(), orbit.elementsSent(token)], ["languageChoice", ["malformed", "8", "9"]])
+        until(() => says(en.stored, en.saved, en.named + "A", en.replace))
+        compare(focused(), "languageChoice")
+        compare(orbit.elementsSent(token), ["other", "check a", "other", "check b", "token", "token", "check a", "save A 9", "check b"])
     }
 
     // E03. Whatever closes the form leaves no trace of the token, and it opens empty.
     function test_E03_wiped_data() {
-        return ["save", "unusable", "cancel", "escape", "page", "loss", "session", "moved"].map(tag => ({tag}))
+        return ["save", "unusable", "cancel", "escape", "page", "loss", "session", "moved", "renewed"].map(tag => ({tag}))
     }
     function test_E03_wiped(row) {
         enter("none 7")
@@ -239,13 +267,13 @@ TestCase {
         verify(shown("elementsToken").displayText !== shown("elementsToken").text, "covered")
         const acts = {save: () => press("elementsSave"), unusable: () => press("elementsSave"), cancel: () => press("elementsCancel"),
                       escape: () => keyClick(Qt.Key_Escape), page: () => press("menuServer"), loss: () => orbit.loseServer(),
-                      session: () => orbit.expireSession(), moved: () => { now = "none 8"; until(() => hidden("elementsToken")) }}
+                      session: () => orbit.expireSession(), renewed: () => verify(orbit.renew()), moved: () => { now = "none 8"; until(() => hidden("elementsToken")) }}
         now = ""
         acts[row.tag]()
         compare(orbit.linkTraces(token), [])
         settle()
-        compare(hidden("elementsToken"), row.tag !== "unusable")
-        compare(orbit.elementsSent(token), row.tag === "save" ? ["7"] : [])
+        compare(hidden("elementsToken"), !["unusable", "renewed"].includes(row.tag))
+        compare(orbit.elementsSent(token), row.tag === "save" ? ["token"] : [])
         if (["cancel", "escape", "moved"].includes(row.tag))
             press("elementsEnter")
         findChild(win.contentItem, "elementsToken").forceActiveFocus()
@@ -264,12 +292,12 @@ TestCase {
     // E04. A refusal because of an old sign-in: the question, then an empty field and one request.
     function test_E04_tooOld() {
         enter("stored 7")
-        send("again", "stored 7")
+        send(["again"], "stored 7")
         until(() => says(en.stored, en.refused, en.question))
-        compare([orbit.linkTraces(token), orbit.elementsSent(token)], [[], ["7"]])
+        compare([orbit.linkTraces(token), orbit.elementsSent(token)], [[], ["token"]])
         confirm()
         verify(says(en.stored, en.form))
-        compare(orbit.elementsSent(token), ["7"])
+        compare(orbit.elementsSent(token), ["token"])
     }
 
     // E06. Without a usable answer the card says only what the reads prove, also after a visit to
@@ -277,17 +305,21 @@ TestCase {
     function test_E06_open_data() {
         return [{tag: "B1", then: "none 7", lines: ["none", "unsure", "enter"]}, {tag: "B2", then: "stored 8", lines: ["stored", "open", "replace"]},
                 {tag: "B4", then: "503", lines: ["503", "unread"]}, {tag: "B6", then: "none 7", away: true, lines: ["none", "unsure", "enter"]},
-                {tag: "B6 saved", answer: "200 8", then: "stored 8", away: true, lines: ["stored", "saved", "replace"], after: ["stored", "replace"]}]
+                {tag: "B6 saved", answer: "stored 8", then: "stored 8", away: true, lines: ["stored", "saved", "id", "replace"], after: ["stored", "replace"]}]
     }
     function test_E06_open(row) {
-        const say = lines => says(...lines.map(line => en[line]))
+        const say = lines => says(...lines.map(line => line === "id" ? en.named + "A" : en[line]))
         enter("none 7")
         type()
         press("elementsSave")
+        compare(orbit.elementsSent(token), ["token"])
+        reply(...passed(7))
+        const sent = ["token", "check a", "save A 7", "check b"]
+        tryVerify(() => orbit.elementsSent(token).length === sent.length)
         if (row.away)
             press("menuServer")
         now = row.then
-        verify(orbit.elementsAnswer(row.answer ?? "503"))
+        reply(row.answer ?? "503")
         settle()
         if (row.away)
             press("menuConnections")
@@ -295,7 +327,7 @@ TestCase {
         press("menuServer")
         press("menuConnections")
         until(() => say(row.after ?? row.lines))
-        compare(orbit.elementsSent(token), ["7"])
+        compare(orbit.elementsSent(token), sent)
     }
 
     // The page is left after a refusal and before the read that follows it.
@@ -311,7 +343,7 @@ TestCase {
         press("menuConnections")
         until(() => [en.refused, en.question[0]].every(message => texts().includes(message)))
         verify(says(en.stored, en.refused, en.question))
-        compare(orbit.elementsSent(token), ["7"])
+        compare(orbit.elementsSent(token), ["token"])
     }
 
     // E07. Without the capability there is no card, and the note names no other way to enter a token.
@@ -327,11 +359,90 @@ TestCase {
         }
     }
 
-    // E08. Where no token can be entered there is no button for it.
+    // E08. Where no token can be entered there is no button for it. Without a channel there is one.
     function test_E08_noButton_data() { return [{tag: "channel", state: "channel"}, {tag: "unreadable", state: "unreadable 7"}] }
     function test_E08_noButton(row) {
         enter(row.state)
-        verify(says(en[row.tag]) && hidden("elementsEnter", "elementsToken", "elementsSave"))
+        const button = row.tag === "channel"
+        verify(says(en[row.tag], button ? en.enter : []) && hidden("elementsToken", "elementsSave"))
+        compare(hidden("elementsEnter"), !button)
+    }
+
+    // E12. The question for another channel by keyboard: one yes or one no, and the focus is taken
+    // from nobody.
+    function test_E12_asks_data() { return ["yes", "no", "elsewhere"].map(tag => ({tag})) }
+    function test_E12_asks(row) {
+        enter("stored 4096")
+        type()
+        now = ""
+        keyClick(Qt.Key_Return)
+        settle()
+        compare(orbit.elementsSent(token), ["token"])
+        if (row.tag === "elsewhere")
+            shown("languageChoice").forceActiveFocus(Qt.TabFocusReason)
+        reply("pending a", "accepted B - 4096")
+        now = "stored 4096"
+        until(() => says(en.stored, en.current + en.nameless, en.named + "B", en.use))
+        tryVerify(() => focused() === (row.tag === "elsewhere" ? "languageChoice" : "elementsDecline"))
+        compare(orbit.linkTraces(token), [])
+        if (row.tag !== "elsewhere") {
+            verify(orbit.inView(shown("elementsDecline")))
+            keyClick(Qt.Key_Backtab)
+            compare(focused(), "elementsUse")
+        }
+        if (row.tag === "yes") {
+            now = ""
+            keyClick(Qt.Key_Space)
+            keyClick(Qt.Key_Space)
+            reply("pending b", "stored 4097")
+            now = "stored 4097"
+            until(() => says(en.stored, en.saved, en.named + "B", en.replace))
+            tryVerify(() => focused() === "elementsEnter")
+            compare(orbit.elementsSent(token), ["token", "check a", "save B 4096", "check b"])
+            return
+        }
+        row.tag === "no" ? keyClick(Qt.Key_Escape) : press("elementsDecline")
+        until(() => says(en.stored, en.cancelled, en.replace))
+        tryVerify(() => focused() === "elementsEnter")
+        press("elementsEnter")
+        compare([shown("elementsToken").text, orbit.elementsSent(token)], ["", ["token", "check a"]])
+    }
+
+    // E13. The results word for word: the first channel, another one at the save, and after Start.
+    function test_E13_results_data() {
+        const again = ["pending b", "accepted C A 7"]
+        return [{tag: "first", now: "channel", answers: ["pending a", "accepted B - 4096"], first: ["pending b", "stored 4097"], then: "stored 4097", id: "B",
+                 lines: ["stored", "saved", "id", "replace"], sent: ["token", "check a", "save B 4096", "check b"]},
+                {tag: "changed again", now: "none 7", answers: ["pending a", "accepted B A 7"], again: again, then: "none 7", id: "C",
+                 lines: ["none", "in force", "id", "use"], sent: ["token", "check a", "save B 7", "check b"]},
+                {tag: "first_after_start", now: "channel", answers: ["first_after_start"], then: "channel",
+                 lines: ["channel", "first_after_start", "enter"], sent: ["token"]},
+                {tag: "different_after_start", now: "stored 7", answers: ["different_after_start"], then: "stored 7",
+                 lines: ["stored", "different_after_start", "replace"], sent: ["token"]}]
+    }
+    function test_E13_results(row) {
+        enter(row.now)
+        send(row.answers, row.first ? "" : row.then)
+        if (row.first) { // One more read says that there is still no channel.
+            compare(orbit.elementsSent(token), ["token", "check a"])
+            now = row.now
+            settle()
+            now = ""
+            reply(...row.first)
+            now = row.then
+        }
+        if (row.again) {
+            until(() => !hidden("elementsUse"))
+            press("elementsUse")
+            reply(...row.again)
+        }
+        for (const [i, language] of ["en", "de"].entries()) {
+            choose(language, false)
+            const say = wordsIn(i)
+            const lines = row.lines.map(line => line === "id" ? say.named + row.id : line === "in force" ? say.current + "A" : say[line])
+            until(() => says(...lines))
+        }
+        compare(orbit.elementsSent(token), row.sent)
     }
 
     // Delivers one read of the services with this answer.

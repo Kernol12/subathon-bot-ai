@@ -577,6 +577,7 @@ Window {
                     id: elements
                     width: parent.width
                     model: window.elementsSetup
+                    login: window.login
                     attempt: window.twitchSetup?.attemptId === "twitch.waiting"
                     onAbandoned: Qt.callLater(window.passFocus)
                 }

@@ -30,6 +30,52 @@ inline QByteArray elementsBody(const QByteArray &revision, const QByteArray &tok
     return "{\"expected_revision\":\"" + revision + "\",\"token\":\"" + token + "\"}";
 }
 
+// #1817: what the server says about a check. "pending a" has a handle of 32 times this digit,
+// "accepted B A 7" the channel, the one in force ("-" for null) and the revision, "stored 8" the
+// revision; other states stand alone. "again" is a sign-in that is too old, "silence" no answer,
+// and "409 conflict" or "413" a status with or without its code.
+inline TransportResult elementsCheck(const QString &spec) {
+    const auto words = spec.split(' ');
+    if (spec == u"again")
+        return elementsTooOld();
+    if (spec == u"silence")
+        return TransportFailure{};
+    if (const int status = words[0].toInt())
+        return words.size() > 1 ? elementsFailure(status, words[1].toLatin1()) : reply(status, {});
+    QJsonObject body{{"state", words[0]}};
+    if (words[0] == u"pending")
+        body["check_id"] = QString(32, words[1][0]);
+    if (words[0] == u"accepted") {
+        body["channel_id"] = words[1];
+        body["current_channel_id"] = words[2] == u"-" ? QJsonValue() : QJsonValue(words[2]);
+    }
+    if (words[0] == u"accepted" || words[0] == u"stored")
+        body["revision"] = words.last();
+    return reply(200, QJsonDocument(body).toJson(QJsonDocument::Compact));
+}
+// What a command says if it is exactly that, and "other" without its text otherwise: "token",
+// "save B 7", "check a" and "cancel a", or "old 7" for the entry that needs an Account ID.
+inline QString elementsSaid(const QByteArray &body, const QByteArray &token) {
+    const auto said = QJsonDocument::fromJson(body).object();
+    const auto text = [&said](const char *name) { return said[name].toString().toLatin1(); };
+    const auto channel = text("channel_id"), revision = text("expected_revision");
+    const auto begin = "{\"token\":\"" + token + '"';
+    if (body == begin + '}')
+        return "token";
+    if (body ==
+        begin + ",\"channel_id\":\"" + channel + "\",\"expected_revision\":\"" + revision + "\"}")
+        return "save " + channel + ' ' + revision;
+    if (body == elementsBody(revision, token))
+        return "old " + revision;
+    for (const char *name : {"check_id", "cancel"}) {
+        const auto handle = text(name);
+        if (handle.size() == 32 && handle.count(handle[0]) == 32 &&
+            body == "{\"" + QByteArray(name) + "\":\"" + handle + "\"}")
+            return QByteArray(name).replace("_id", "") + ' ' + handle[0];
+    }
+    return "other";
+}
+
 // Holds each completion until the test answers it. Every name is its own (see the port).
 struct ElementsPeer : ElementsSetupTransport {
     QList<QByteArray> elementCalls; // the bodies; a read has none
@@ -73,6 +119,7 @@ struct ElementsRig : TimerRig, ElementsPeer {
 
     // The card in short: the state, the button ("on", or "off" while it waits) or "form", then
     // the messages. "question" is the one for the password, with its button and its own message.
+    // "asks A B" is the one for the channel, from A or "-" to B, and "id A" the channel shown.
     QString at() const {
         if (!model.offered())
             return "absent";
@@ -81,9 +128,13 @@ struct ElementsRig : TimerRig, ElementsPeer {
             parts << "form";
         else if (model.confirming())
             parts << "question" << (model.ready() ? "on" : "off");
+        else if (model.asking())
+            parts << "asks" << (model.currentId().isEmpty() ? "-" : model.currentId());
         else if (model.enterable())
             parts << (model.ready() ? "on" : "off");
         parts << model.messageIds() << model.confirmId();
+        if (!model.channelId().isEmpty())
+            parts << (model.asking() ? "" : "id") << model.channelId();
         parts.removeAll("");
         return parts.join(' ').remove("elements.").remove("overlay.");
     }
@@ -93,7 +144,29 @@ struct ElementsRig : TimerRig, ElementsPeer {
             poll.advance(std::chrono::seconds(1));
         return elementOpen(false) && elementAnswer(std::move(result));
     }
-    bool read(const QString &spec) { return read(elementsState(spec)); }
+    bool read(const QString &spec) {
+        shown = spec.section(' ', 1);
+        return read(elementsState(spec));
+    }
+    QString shown; // the last revision read
+    // Answers the command that is out. A check is read again one second after the last answer.
+    bool answer(const QString &spec) {
+        if (!elementPending)
+            poll.advance(std::chrono::seconds(1));
+        return elementOpen(true) && elementAnswer(elementsCheck(spec));
+    }
+    // Every command so far.
+    QString posts(const QByteArray &token = QByteArray(40, 'x')) const {
+        QStringList said;
+        for (const auto &body : elementCalls)
+            if (!body.isEmpty())
+                said << elementsSaid(body, token);
+        return said.join(", ");
+    }
+    void type(const QString &token = QString(40, 'x')) {
+        model.enter();
+        model.save(token);
+    }
     bool first(const QString &spec) {
         signIn();
         return read(spec);
@@ -123,15 +196,28 @@ struct ElementsRig : TimerRig, ElementsPeer {
         elementBearer = bearerAgain();
         return login.renew(QString(8, 'p')) == LoginModel::Renewal::Renewed;
     }
-    // Signed in with this state, and one token on its way.
-    bool sent(const QString &spec = "none 7", const QString &token = QString(40, 'x')) {
-        return first(spec) && send(token);
+    // Signed in with this state, and a token for the channel A in force on its way: `request` 1 is
+    // the token, 2 the read of its check, 3 the token with the channel, 4 the read that stores.
+    bool sent(const QString &spec = "none 7", int request = 4) {
+        return first(spec) && send(request);
     }
-    bool send(const QString &token = QString(40, 'x')) {
+    bool send(int request = 4) {
+        const QStringList wanted{"token", "check a", "save A " + shown, "check b"};
+        const QStringList answers{"pending a", "accepted A A " + shown, "pending b"};
         const int before = elementPosts();
-        model.enter();
-        model.save(token);
-        return elementOpen(true) && elementPosts() == before + 1;
+        type();
+        for (int i = 0; i < request; ++i) {
+            if (i && !answer(answers[i - 1]))
+                return false;
+            if (!elementPending)
+                poll.advance(std::chrono::seconds(1));
+            const auto said = posts().split(", ").last();
+            if (!elementOpen(true) || elementPosts() != before + i + 1 || said != wanted[i]) {
+                qWarning("Request %d is \"%s\"", i + 1, qPrintable(said));
+                return false;
+            }
+        }
+        return true;
     }
 };
 

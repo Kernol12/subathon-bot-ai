@@ -302,6 +302,10 @@ class MilestoneScenario : public QObject {
         login->signIn(QString(8, 'u'), QString(8, 'p'));
         return login->state() == LoginModel::State::SignedIn;
     }
+    // The password is entered again on another card.
+    Q_INVOKABLE bool renew() {
+        return shell->desktop.login()->renew(QString(8, 'p')) == LoginModel::Renewal::Renewed;
+    }
     Q_INVOKABLE int reads() const {
         return static_cast<const test::ProgressPeer &>(shell->server).calls;
     }
@@ -783,25 +787,17 @@ class OrbitScenario final : public MilestoneScenario {
                shell->server.elementAnswer(status ? test::reply(status, {})
                                                   : test::elementsState(answer));
     }
-    // Answers the token on its way: "200 8" stored as revision 8, "again" sign-in too old.
+    // Answers the command on its way as elementsCheck reads it (#1817).
     Q_INVOKABLE bool elementsAnswer(const QString &answer) {
-        const auto [status, revision] =
-            std::pair(answer.section(' ', 0, 0).toInt(), answer.section(' ', 1).toLatin1());
         return shell->server.elementOpen(true) &&
-               shell->server.elementAnswer(answer == u"again" ? test::elementsTooOld()
-                                           : status == 200    ? test::elementsStored(revision)
-                                                              : test::reply(status, {}));
+               shell->server.elementAnswer(test::elementsCheck(answer));
     }
-    // The revision of every request that sent exactly this token, without printing another.
+    // Every command as elementsSaid says it, with exactly this token.
     Q_INVOKABLE QStringList elementsSent(const QString &token) const {
         QStringList sent;
-        for (const auto &body : shell->server.elementCalls) {
-            const auto revision = QJsonDocument::fromJson(body)["expected_revision"].toString();
+        for (const auto &body : shell->server.elementCalls)
             if (!body.isEmpty())
-                sent << (body == test::elementsBody(revision.toLatin1(), token.toLatin1())
-                             ? revision
-                             : "malformed");
-        }
+                sent << test::elementsSaid(body, token.toLatin1());
         return sent;
     }
     // #1698: the Twitch setup. Reads and commands are answered as twitchReply says.

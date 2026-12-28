@@ -3,15 +3,18 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The StreamElements token: what the server says about it, what became of the last action, and one
-// button that opens the form in its own place, or first the question for the password. The field is
-// wiped before the token is sent and whenever the form closes, and leaving the page closes both.
+// button that opens the form in its own place, or first the question for the password. Before the
+// token is saved for another channel, the question for it takes that place. The field is wiped before
+// the token is sent and whenever the form closes, and leaving the page closes them all.
 Column {
     id: panel
     objectName: "elementsPanel"
     required property var model
+    property var login
     readonly property bool offered: !!model?.offered
     readonly property bool open: !!model?.open
     readonly property bool confirming: !!model?.confirming
+    readonly property bool asking: !!model?.asking
     // This session has started a Twitch link, which ends with a new password.
     property alias attempt: question.attempt
     readonly property Item active: Window.activeFocusItem
@@ -27,9 +30,10 @@ Column {
         else if (active && !within(panel, active))
             held = false
     }
-    // Neither opens on a press alone, and then only a focus that was in this card follows.
+    // None opens on a press alone, and then only a focus that was in this card follows.
     onConfirmingChanged: if (held) Qt.callLater(focusEditor)
     onOpenChanged: if (held) Qt.callLater(focusEditor)
+    onAskingChanged: if (held) Qt.callLater(focusEditor)
     spacing: 14
 
     function within(item, root) {
@@ -44,18 +48,21 @@ Column {
         field.wipe()
         model.save(token)
     }
-    // Puts the focus into the question or the form that is open.
+    // Puts the focus into the question or the form that is open. For the channel it is the no.
     function focusEditor() {
         if (confirming) {
             question.focusInput()
         } else if (open) {
             form.forceLayout()
             field.focusInput()
+        } else if (asking) {
+            choice.forceLayout()
+            decline.forceActiveFocus(Qt.TabFocusReason)
         }
     }
     // Gives a focus whose control is gone to the button, once a command is through.
     function resume() {
-        if (!held || open || confirming || within(active, panel) && active.visible && active.enabled)
+        if (!held || open || confirming || asking || within(active, panel) && active.visible && active.enabled)
             return
         if (!button.visible) {
             held = false
@@ -67,6 +74,11 @@ Column {
     Connections {
         target: panel.model
         function onChanged() { Qt.callLater(panel.resume) }
+    }
+    // A new sign-in, also on another card, does not take over what was typed before it.
+    Connections {
+        target: panel.login
+        function onRenewed() { field.wipe() }
     }
 
     component Line: Label {
@@ -89,10 +101,47 @@ Column {
             color: ["overlay.running", "elements.saved"].includes(modelData) ? palette.windowText : palette.linkVisited
         }
     }
+    Line {
+        visible: panel.asking
+        text: qsTrId("elements.current").replace("{id}", () => panel.model?.currentId || qsTrId("provider.unknown"))
+    }
+    Line {
+        visible: !!panel.model?.channelId
+        text: qsTrId("provider.reported_channel").replace("{id}", () => panel.model?.channelId ?? "")
+    }
+    Column {
+        id: choice
+        visible: panel.asking
+        enabled: visible
+        width: panel.width
+        spacing: 14
+        Keys.onEscapePressed: panel.model.dismiss()
+
+        Line { text: qsTrId("elements.use") }
+        Flow {
+            width: choice.width
+            spacing: 10
+            OrbitButton {
+                objectName: "elementsUse"
+                enabled: !!panel.model?.ready
+                compact: true
+                text: qsTrId("common.action.save")
+                onClicked: panel.model.useChannel()
+            }
+            OrbitButton {
+                id: decline
+                objectName: "elementsDecline"
+                compact: true
+                primary: false
+                text: qsTrId("common.action.cancel")
+                onClicked: panel.model.dismiss()
+            }
+        }
+    }
     OrbitButton {
         id: button
         objectName: "elementsEnter"
-        visible: !!panel.model?.enterable && !panel.open && !panel.confirming
+        visible: !!panel.model?.enterable && !panel.open && !panel.confirming && !panel.asking
         enabled: !!panel.model?.ready
         compact: true
         text: panel.model?.stateId === "elements.stored" ? qsTrId("elements.replace") : qsTrId("elements.enter")

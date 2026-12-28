@@ -240,7 +240,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving."
+        "text": "Copy the JWT of your channel in StreamElements, not the overlay token. The server first asks StreamElements which channel it belongs to. It is not shown again after saving."
       }
     },
     "elements.invalid": {
