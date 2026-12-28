@@ -4442,6 +4442,8 @@ class TwitchSetup final : public QObject {
         CHECKED(connects(r, joined_set));
         QCOMPARE(r.tw.opens.load(), 3);
         CHECKED(unlinks(r));
+        busy = false;
+        QVERIFY(always && r.tipped(sent, retry, 1) && still());
         r.hooks.before_healthy_update = [&] {
             if (failed)
                 return;
@@ -4449,6 +4451,10 @@ class TwitchSetup final : public QObject {
             failed = SqliteReader{}.open(r.db) != StorageError::none;
         };
         r.hook();
+        busy = true;
+        sent += 2;
+        r.send();
+        r.send();
         CHECKED(relinks(r));
         QTRY_COMPARE_WITH_TIMEOUT(failed, true, 10000);
         CHECKED(connects(r, joined_set));
