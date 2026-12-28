@@ -85,23 +85,28 @@ struct AuthorizationWorker final : QObject,
     void ended(twitch::GrantRole role, std::uint64_t generation) override {
         if (role != broadcaster)
             return;
+        // Counts as the last report, so that the next refresh sees a renewed sign-in as a change.
+        user.reset();
+        absent = false;
         // Revoke the cross-thread identity before any queued writer decision.
         changed(std::nullopt, true, {}, {});
         if (endedCallback)
             endedCallback(generation);
-        QTimer::singleShot(0, this, [this] { refresh(true); });
+        QTimer::singleShot(0, this, [this] { refresh(); });
     }
     void record(const twitch::AuditFact &fact) override {
         if (linked && fact.operation == twitch::Operation::link_grant && fact.role == broadcaster)
             linked();
         // The management unit already persisted its audit. Refresh after the call returns.
-        QTimer::singleShot(0, this, [this] { refresh(false); });
+        QTimer::singleShot(0, this, [this] { refresh(); });
     }
-    void refresh(bool force) {
+    // Asks for a rebuild only if the user or the absence differs from the last report. A healthy
+    // sign-in changes its generation only through ended().
+    void refresh() {
         auto health = auth.health(broadcaster);
         auto value = health.state == twitch::GrantState::healthy ? health.user_id : std::nullopt;
         const bool none = linked && health.state == twitch::GrantState::absent;
-        const bool rebuild = force || user != value || absent != none;
+        const bool rebuild = user != value || absent != none;
         user = value;
         std::optional<IntakePolicy::Broadcaster> healthy;
         if (value)
@@ -188,10 +193,10 @@ struct AuthorizationWorker final : QObject,
             console.reset();
             return false;
         }
-        refresh(false);
+        refresh();
         connect(&maintenance, &QTimer::timeout, this, [this] {
             auth.maintain();
-            refresh(false);
+            refresh();
         });
         maintenance.start(1000);
         return true;
@@ -389,11 +394,13 @@ struct ProviderConsoles::State : QObject {
                                     keep(std::move(*setup));
                                 published = version;
                                 snapshot.grant = grant;
-                                if (rebuild && hooks.before_healthy_update && healthy())
+                                // A link counts only with its own report, not with an older one.
+                                const bool linked = version == generation.load() && healthy();
+                                if (rebuild && hooks.before_healthy_update && linked)
                                     hooks.before_healthy_update();
                                 // An event without Twitch changes only for a healthy link,
                                 // which then joins it (#1924).
-                                if (rebuild && (healthy() || !registered || registered->empty() ||
+                                if (rebuild && (linked || !registered || registered->empty() ||
                                                 registered->contains("twitch")))
                                     renew();
                             },
