@@ -2,12 +2,14 @@
 #pragma once
 
 #include "application_result_wire.hpp"
+#include "sqlite_plan_valuation_p.hpp"
 
 #include <QByteArrayView>
 #include <QStringDecoder>
 #include <QtEndian>
 #include <algorithm>
 #include <bit>
+#include <new>
 #include <set>
 #include <subathon/server/contribution_review.hpp>
 #include <subathon/server/sqlite_application_plans.hpp>
@@ -182,6 +184,29 @@ class Decode {
     qsizetype allowance_{manifest_limit};
 };
 
+// Runs the core codec of the exact valuation: a size limit is Oversize, every other refusal of
+// the value or its bytes is Invalid.
+template <class F> auto exact_codec(F run) {
+    try {
+        return run();
+    } catch (const core::ExactValuationFailure &e) {
+        if (e.code() == core::ExactValuationError::allocation_failure)
+            throw std::bad_alloc{};
+        if (e.code() == core::ExactValuationError::resource_limit)
+            throw Oversize{};
+        throw Invalid{};
+    }
+}
+// The complete ERV1 document of the exact valuation of a plan.
+inline std::string exact_document(const core::ExactRetainedValuation &value) {
+    return exact_codec([&] { return core::encode_exact_retained_valuation(value).document; });
+}
+// The bytes that plan_fields() writes for the exact valuation: u32 length and ERV1, or none.
+inline qsizetype exact_framed_size(const core::CapturedPlanRevision &r) {
+    const auto &exact = r.captured.valuation.exact;
+    return exact ? 4 + qsizetype(exact_document(*exact).size()) : 0;
+}
+
 template <class W, class T> void state_fields(W &w, T &s) {
     auto &c = s.conditions;
     auto &v = c.valuation;
@@ -205,6 +230,42 @@ template <class W, class T> void state_fields(W &w, T &s) {
     w.tag(c.application, core::ContributionApplication::applied);
     w.tag(c.reversal, core::ContributionReversal::full);
     w.tag(c.settlement, core::SettlementGate::clear);
+}
+
+// Correction 5 (#1162): the state, then a body tag: 0 = no body, 1 = the historical fields, 2 =
+// the framed ERV1 document. An exact value matches the event and the contribution beside it.
+template <class W, class T, class F> void valuation_fields(W &w, T &captured, F historical) {
+    auto &v = captured.valuation;
+    w.tag(v.state, core::PlanValuationState::resolved);
+    const bool resolved = v.state == core::PlanValuationState::resolved;
+    unsigned body = 0;
+    if constexpr (W::reading) {
+        body = w.u8();
+    } else {
+        require(!v.historical || !v.exact);
+        body = v.historical ? 1U : v.exact ? 2U : 0U;
+        w.u8(body);
+    }
+    require(body <= 2 && resolved == (body != 0));
+    if constexpr (W::reading) {
+        if (body == 1)
+            v.historical.emplace();
+        if (body == 2) {
+            const auto document = w.take(w.u32());
+            v.exact = exact_codec([&] {
+                return core::decode_exact_retained_valuation(
+                    {"subathon.internal.exact-valuation.v1",
+                     std::string(document.data(), size_t(document.size()))});
+            });
+        }
+    } else if (body == 2) {
+        w.b(exact_document(*v.exact));
+    }
+    if (body == 1)
+        historical(*v.historical);
+    if (body == 2)
+        require(plan_valuation::projects(captured, v.exact->data().original_money,
+                                         v.exact->data().resolution_ref));
 }
 
 template <class W, class T> void plan_fields(W &w, T &r) {
@@ -247,9 +308,7 @@ template <class W, class T> void plan_fields(W &w, T &r) {
     w.ref(e.arrival.modifier_context_ref);
     w.opt(e.contribution_id, [&](auto &id) { w.number(id.value); });
     state_fields(w, r.captured.contribution_state);
-    auto &v = r.captured.valuation;
-    w.tag(v.state, core::PlanValuationState::resolved);
-    w.opt(v.historical, [&](auto &h) {
+    valuation_fields(w, r.captured, [&](auto &h) {
         w.ref(h.resolution_ref);
         money(h.original_money);
         w.text(h.comparison_currency, true);
@@ -261,7 +320,6 @@ template <class W, class T> void plan_fields(W &w, T &r) {
         w.opt(h.fetch_timestamp_utc_ms, time);
         w.opt(h.manual_decision_ref, ref);
     });
-    require(bool(v.historical) == (v.state == core::PlanValuationState::resolved));
     w.sequence(r.captured.requested_effects, [&](auto &q) {
         w.ref(q.action_ref);
         w.ref(q.action_version_ref);
