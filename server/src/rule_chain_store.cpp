@@ -57,9 +57,10 @@ std::optional<RetainedExactValuationDocument> read_credit(const SqliteWorkSessio
     const auto plan = "rule-chain.plan:" + keys::operation(chain.key.root, chain.root->first_unit);
     const auto rows = session.execute(
         {"SELECT p.exact_format_ref,p.exact_document,v.format_ref,v.document FROM "
-         "main.subathon_plan_revisions p JOIN main.subathon_valuation_snapshots v ON "
+         "main.subathon_plan_revisions p JOIN main.subathon_plan_headers h ON "
+         "h.plan_ref=p.plan_ref JOIN main.subathon_valuation_snapshots v ON "
          "v.snapshot_ref=p.exact_snapshot_ref WHERE p.plan_ref=? AND p.revision=? AND "
-         "p.receipt_id=? AND p.valuation_state=2 AND p.valuation_format=1 AND "
+         "h.receipt_id=? AND p.valuation_state=2 AND p.valuation_format=1 AND "
          "typeof(p.exact_format_ref)='blob' AND length(p.exact_format_ref)<=256 AND "
          "typeof(p.exact_document)='blob' AND length(p.exact_document)<=65536 AND "
          "typeof(v.format_ref)='blob' AND length(v.format_ref)<=256 AND "
