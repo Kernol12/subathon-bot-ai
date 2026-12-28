@@ -1255,7 +1255,7 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run production writer profile acceptance (#889)
-        # 25 rows in two Qt suites.
+        # 26 rows in two Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^writer-profile-889$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 2 || { echo "Expected exactly 2 writer profile suites, found $count"; exit 1; }
