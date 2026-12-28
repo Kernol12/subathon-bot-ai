@@ -321,7 +321,8 @@ struct ApplicationHoldMutationResult {
 class SqliteApplicationHoldStore final {
   public:
     explicit SqliteApplicationHoldStore(SqliteWorkSession session, SqliteHoldLimits limits = {});
-    // Every read checks the captured revision, legacy or exact, with its complete valuation.
+    // Reading a selected plan reference checks its captured revision, legacy or exact, with the
+    // complete valuation.
     [[nodiscard]] std::optional<ApplicationHoldView> find(const std::string &hold_ref) const;
     [[nodiscard]] ApplicationHoldActiveSet active(const ApplicationHoldSubject &subject) const;
     [[nodiscard]] ApplicationHoldHistoryResult

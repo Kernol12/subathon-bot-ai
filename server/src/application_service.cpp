@@ -1179,14 +1179,14 @@ class Execute {
             auto selected = access.plan(record.intent.plan);
             if (!selected)
                 access.fail(SqliteBundleStorageReason::missing_plan);
-            access.result_size(access.plan_items(selected->selected),
-                               bundle_detail::logical_bytes(selected->selected));
+            const auto items = access.plan_items(selected->selected);
+            const auto bytes = bundle_detail::logical_bytes(selected->selected);
+            access.result_size(items, bytes);
+            // The reread exact plan is an intermediate value of its own, apart from the record.
+            if (selected->selected.captured.valuation.exact)
+                bound(bytes, items, l_);
             return std::move(selected->selected);
         });
-        // An exact plan with its snapshot is held beside the complete record.
-        if (capture.captured.valuation.exact)
-            bound(sum(record_bytes(record), bundle_detail::logical_bytes(capture)),
-                  sum(record_items(record), access.plan_items(capture)), l_);
         (void)check_record(record, l_, capture);
         if (d == D::existing_operation) {
             if (!bundle_detail::same_envelope(record.intent.choices, cmd_))
