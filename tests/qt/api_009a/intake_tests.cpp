@@ -3359,6 +3359,11 @@ class IntakeTests final : public QObject {
             QCOMPARE(p.c.r.count(table + " WHERE decision_actor_ref=X'42'"), 1);
             QVERIFY(p.intake->idle_rules());
             tip.review->refuses(consent.decision(), 503, "unavailable");
+            tip.restart({"UPDATE " + table + " SET decision_choice=NULL,decision_ref=NULL," +
+                         "decision_actor_ref=NULL"});
+            QCOMPARE(p.c.r.count(table + " WHERE policy=0 AND decision_choice IS NULL"), 1);
+            QVERIFY(p.intake->idle_rules());
+            tip.review->refuses(consent.decision(), 503, "unavailable");
             earned(p.c);
         });
     }
