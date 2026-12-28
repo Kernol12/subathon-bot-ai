@@ -295,15 +295,21 @@ Row {
         readonly property var form: trial.draft.conditions?.form ?? ({})
         readonly property string place: form.changeId ? titleOf(form.tree, form.path) + " · " : ""
         readonly property var removed: trial.panel.linesOf(form.removed ?? [])
+        property bool arranging: false // so that a line is picked for that
+        readonly property bool picking: arranging && !form.changeId
         width: parent.width
         spacing: 14
         function titleOf(tree, path) { return (tree ? trial.triggerOf(tree, trees[tree]?.nameId) : qsTrId("rules.common")) + (path ? " · " + path : "") }
-        // Goes on with the text or the number that there is, or else with the field, and after a
-        // removal with the Bits. A press that comes too late does nothing.
+        function wayOf(way) { return qsTrId(way.nameId) + (way.path ? " " + way.path + " " + qsTrId(way.kindId) : "") }
+        // Goes on with the text or the number that there is, or else with the field, after a removal
+        // with the Bits, and to arrange a line with what can be done. A press that comes too late
+        // does nothing.
         function start(tree, node, operation) {
             trial.model.startCondition(tree, node, operation)
             if (!form.changeId)
                 return
+            if (operation === "rules.arrange")
+                return trial.goBelow(meaning)
             if (removed.length)
                 return trial.changeList(() => {})
             const input = typed.itemAt(0) ?? (form.text ? number : null)
@@ -311,8 +317,18 @@ Row {
             next.forceActiveFocus(Qt.TabFocusReason)
             trial.panel.announced(next)
         }
-        TimeSetupView.Line { text: conditions.place ? conditions.place + qsTrId(conditions.form.changeId) : ""; font.weight: Font.DemiBold }
-        // What goes, at its old place. The trees below are those without it.
+        function arrange(word) {
+            trial.model.editCondition("arrange", word)
+            if (form.done)
+                trial.changeList(() => {})
+        }
+        TimeSetupView.Line { id: meaning; text: conditions.picking || conditions.form.changeId === "rules.arrange" ? qsTrId("rules.group_meaning") : "" }
+        TimeSetupView.Line {
+            readonly property var way: conditions.form.way ?? ({})
+            text: conditions.place ? conditions.place + (way.nameId ? conditions.wayOf(way) + " \u2192 " + way.to : qsTrId(conditions.form.changeId)) : ""
+            font.weight: Font.DemiBold
+        }
+        // What goes or is arranged, at its old place. The trees below are those after that.
         Repeater {
             model: conditions.removed.length
             TimeSetupView.Line {
@@ -320,6 +336,22 @@ Row {
                 text: conditions.removed[index]?.text ?? ""
                 leftPadding: 16 * (conditions.removed[index]?.step ?? 0)
             }
+        }
+        TimeSetupView.Line { text: conditions.form.limitId ? qsTrId(conditions.form.limitId) : "" }
+        Repeater {
+            model: conditions.form.ways?.length ?? 0
+            Tool {
+                required property int index
+                readonly property var way: conditions.form.ways?.[index] ?? ({nameId: ""})
+                trial: conditions.trial
+                width: parent.width
+                objectName: "rulesArrange-" + way.word
+                enabled: !!trial.draft.ready && !trial.busy
+                text: conditions.wayOf(way)
+                Accessible.name: conditions.place + text
+                onClicked: conditions.arrange(way.word)
+            }
+            onItemRemoved: (index, item) => item.enabled = false
         }
         Repeater {
             model: conditions.trees.length // by number, so that they stay as long as the draft
@@ -339,11 +371,28 @@ Row {
                         required property int index
                         readonly property var entry: tree.entry.lines[index] ?? tree.entry
                         readonly property var operations: [["Change", "rules.change_condition"], ["Add", "rules.add_condition"], ["Remove", "rules.remove_condition"]]
-                            .filter(one => entry[one[0].toLowerCase()])
+                            .filter(one => !conditions.picking && entry[one[0].toLowerCase()])
+                        readonly property bool source: conditions.picking && !!entry.arrange
                         width: parent.width
                         spacing: 7
-                        TimeSetupView.Line { text: tree.lines[line.index]?.text ?? qsTrId("provider.none"); leftPadding: 16 * (tree.lines[line.index]?.step ?? 0) }
-                        TimeSetupView.Line { text: line.entry.readonly ? qsTrId("rules.condition_readonly") : ""; font.pixelSize: 14 }
+                        readonly property string said: tree.lines[index]?.text ?? qsTrId("provider.none")
+                        readonly property int inset: 16 * (tree.lines[index]?.step ?? 0)
+                        TimeSetupView.Line { text: line.source ? "" : line.said; leftPadding: line.inset }
+                        Repeater {
+                            model: line.source ? 1 : 0
+                            Tool {
+                                trial: conditions.trial
+                                x: line.inset
+                                width: parent.width - x
+                                objectName: "rulesArrange" + tree.index + "-" + line.entry.path
+                                Accessible.name: conditions.titleOf(tree.index) + " \u00b7 " + line.said
+                                // Not as the button's text, as in the list of the rules.
+                                contentItem: TimeSetupView.Line { text: line.said; color: parent.enabled ? palette.buttonText : palette.placeholderText }
+                                onClicked: conditions.start(tree.index - 1, line.entry.node, "rules.arrange")
+                            }
+                            onItemRemoved: (index, item) => item.enabled = false
+                        }
+                        TimeSetupView.Line { text: line.entry.readonly && !conditions.picking ? qsTrId("rules.condition_readonly") : ""; font.pixelSize: 14 }
                         Flow {
                             visible: tools.count > 0
                             width: parent.width
@@ -365,6 +414,17 @@ Row {
                         }
                     }
                 }
+            }
+        }
+        Tool {
+            objectName: "rulesArrange"
+            visible: !conditions.picking && conditions.trees.some(tree => tree.lines.some(line => line.arrange))
+            trial: conditions.trial
+            text: qsTrId("rules.arrange")
+            onClicked: {
+                conditions.arranging = !!trial.draft.conditions?.open
+                if (conditions.arranging)
+                    trial.goBelow(meaning)
             }
         }
         Repeater {
@@ -583,13 +643,8 @@ Row {
             start()
             // The first thing that can be done with the triggers or conditions, with the hint on them if
             // both fit. Not by announced(), which comes later and could move that out of sight.
-            if (draft.triggers || draft.conditions) {
-                const tool = hint.nextItemInFocusChain()
-                tool.forceActiveFocus(Qt.TabFocusReason)
-                Window.window.reveal(hint)
-                Window.window.reveal(tool, hint)
-                return
-            }
+            if (draft.triggers || draft.conditions)
+                return goBelow(hint)
             const input = fields.itemAt(0) ?? inputs.itemAt(0) ?? selection.itemAt(0)?.field ?? bits
             if (draft.first)
                 units.itemAt(0).forceActiveFocus(Qt.TabFocusReason)
@@ -598,6 +653,13 @@ Row {
             panel.announced(draft.first ? choice : input)
         }
 
+        // The first thing that can be done below this text, with the text if both fit.
+        function goBelow(text) {
+            const tool = text.nextItemInFocusChain()
+            tool.forceActiveFocus(Qt.TabFocusReason)
+            Window.window.reveal(text)
+            Window.window.reveal(tool, text)
+        }
         // Changes the list of the actions or the triggers with `change`, whose buttons then give way to what was done.
         // Goes on in the blank amount, if there is one.
         function changeList(change) {

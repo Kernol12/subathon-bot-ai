@@ -113,6 +113,9 @@ The owner can also remove any one condition (#1912),
 even one that cannot be edited here. Only the groups that would be empty without it go with it. All
 other groups stay, also one with a single condition. The page shows what goes and what is left
 before the trial. Without any condition a trigger takes every event of its kind.
+The owner can put a condition or a whole group under All or Not, switch between All and At least one,
+remove Not, ungroup without changing the meaning, or move one branch at a time within the same tree.
+The page shows the new order and meaning before the trial.
 The owner can also insert a rule after the selected one, copy it,
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay

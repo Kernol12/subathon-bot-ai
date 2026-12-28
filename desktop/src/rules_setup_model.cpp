@@ -61,7 +61,7 @@ struct RulesSetupModel::Draft {
         int from = 0, to = 0, editable = -1;
         QString fromId = {}, toId = {};
     } list = {};
-    std::optional<rules_json::Condition> condition = {}; // the one added, changed or removed
+    std::optional<rules_json::Condition> condition = {}; // the one that is changed
     // The accepted trial that the last save was sent for, with its change and its ID. The same save
     // has the ID again.
     std::optional<rules_json::Trial> sent = {};
@@ -743,12 +743,14 @@ void RulesSetupModel::moveTrigger(int index, int by) {
 void RulesSetupModel::startCondition(int tree, int node, const QString &operation) {
     const bool add = operation == u"rules.add_condition";
     const bool remove = operation == u"rules.remove_condition";
+    const bool arrange = operation == u"rules.arrange";
     if (!amending() || !draft_->hasConditions() || draft_->condition ||
-        (!add && !remove && operation != u"rules.change_condition"))
+        (!add && !remove && !arrange && operation != u"rules.change_condition"))
         return;
     auto &rule = *draft_->edit.rule; // still as it was
-    draft_->condition = remove ? rules_json::removalAt(rule, tree, node)
-                               : rules_json::conditionAt(rule, tree, node, add, askZone_());
+    draft_->condition = remove    ? rules_json::removalAt(rule, tree, node)
+                        : arrange ? rules_json::arrangementAt(rule, tree, node)
+                                  : rules_json::conditionAt(rule, tree, node, add, askZone_());
     if (!draft_->condition)
         return;
     if (remove) // which is complete at once
@@ -757,7 +759,7 @@ void RulesSetupModel::startCondition(int tree, int node, const QString &operatio
 }
 
 void RulesSetupModel::editCondition(const QString &entry, const QString &value) {
-    if (!amending() || !draft_->condition || !draft_->condition->gone.isEmpty())
+    if (!amending() || !draft_->condition || draft_->condition->isFinal())
         return;
     const auto &base = draft_->base.definitions[draft_->edit.index];
     const auto currency = guided_ ? guided_->status().value("currency").toString() : QString();

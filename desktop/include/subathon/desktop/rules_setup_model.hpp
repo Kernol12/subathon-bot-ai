@@ -117,7 +117,10 @@ class RulesSetupModel final : public QObject {
     // (nameId, on), provider, that of a person (id or text), hintId, moment, the arrival in words
     // or, with momentId, as a number that the inputs cannot show, removed (the lines that go, at
     // their old places; then there are no choices), and done (it can be tried). The trees are the
-    // saved ones until then.
+    // saved ones until then. "rules.arrange" can begin at a line with arrange, which is then in
+    // removed. It has ways, what can be done (word, nameId, path and kindId of the group that it
+    // moves into, to, the new place) and limitId, why another way is not there, or instead of both
+    // way, the chosen one.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
@@ -181,14 +184,14 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void changeTrigger(int index, const QString &kind);
     Q_INVOKABLE void removeTrigger(int index);
     Q_INVOKABLE void moveTrigger(int index, int by);
-    // Begins the one change of a condition, "rules.add_condition", "rules.change_condition" or
-    // "rules.remove_condition", at the `node` of a line of the trigger at `tree`. -1 is the tree
-    // for all events and an empty one. A removal is complete with that.
+    // Begins the one change of a condition, "rules.add_condition", "rules.change_condition",
+    // "rules.remove_condition" or "rules.arrange", at the `node` of a line of the trigger at
+    // `tree`. -1 is the tree for all events and an empty one. A removal is complete with that.
     Q_INVOKABLE void startCondition(int tree, int node, const QString &operation);
     // Gives it another "field", "comparison", "value", the word of a choice or a number or name as
     // typed, "source_account" or "actor_id" of a person, "date" or "clock" of an arrival, in the
     // zone that the computer had at the start of the change, "amount" or "currency" of a tip, or
-    // with "true" the "empty" text as value.
+    // with "true" the "empty" text as value. Or arranges it, once: "arrange" with a word of `ways`.
     Q_INVOKABLE void editCondition(const QString &entry, const QString &value);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`

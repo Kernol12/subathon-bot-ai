@@ -4,6 +4,7 @@
 #include "program/review_service.hpp"
 #include "program/writer_profile.hpp"
 #include "providers.hpp"
+#include "rule_chain_codec.hpp"
 #include "sqlite_receipt_read.hpp"
 #include "tip_rates.hpp"
 #include <set>
@@ -2190,6 +2191,57 @@ class IntakeTests final : public QObject {
             QVERIFY(held.receipt == core::ReceiptId{1} &&
                     held.reason == rs::HoldReason::automatic_attempts_stopped &&
                     held.cause == rs::StopCause::conflict);
+        });
+    }
+    // #1962: the stored root names another snapshot than the plan of its credit, with equal rates.
+    void T41_changed_snapshot_name() {
+        row([] {
+            Converting c(fileIn("EUR"));
+            const auto name = c.rates.head().data().snapshot_ref;
+            QVERIFY(c.sends("USD", "5.04"));
+            earned(c.p.c);
+            c.p.detach();
+            const QString root = " WHERE (installation_ref,root_ref,capture_ref)=(SELECT "
+                                 "installation_ref,root_ref,capture_ref FROM "
+                                 "subathon_rule_chain_events WHERE installation_ref=CAST('I' AS "
+                                 "BLOB) AND root_ref=CAST('rule-intake:1' AS BLOB) AND ordinal=0)";
+            const auto stored = [&] {
+                const auto rows =
+                    c.p.c.r.inspect("SELECT document FROM subathon_rule_chain_captures" + root);
+                require(rows.size() == 1, "one root capture");
+                return rows[0][0].toByteArray();
+            };
+            const auto original = stored();
+            QVERIFY(original.startsWith("RCC2") && original.count("RSV1") == 1);
+            const auto at = original.indexOf("RSV1") + 8; // The name, after its length.
+            QCOMPARE(original.mid(at, qsizetype(name.size())), QByteArray::fromStdString(name));
+            auto changed = original;
+            changed[at] = name[0] == 'x' ? 'y' : 'x';
+            account_sessions_fixture::Observer(c.p.c.r.db)
+                .rows("UPDATE subathon_rule_chain_captures SET document=X'" +
+                      QString::fromLatin1(changed.toHex()) + "'" + root);
+            auto kept = stored();
+            const auto rates = rs::codec::decode_capture(kept).arrival_rates;
+            QVERIFY(rates && rates->data().snapshot_ref == changed[at] + name.substr(1));
+            kept[at] = name[0];
+            QCOMPARE(kept, original);
+            const auto image = c.p.c.r.image();
+            Host host(c.p.c);
+            QCOMPARE(host.host.load({"I", "rule-intake:1"}), rs::ChainRefusal::history_unavailable);
+            earned(c.p.c);
+            QCOMPARE(c.p.c.r.image(), image);
+        });
+    }
+    // #1962: only a payment carries rates. RCC1 is its name, the tag of the cheer and three counts.
+    void T42_rates_of_another_event() {
+        row([] {
+            Converting c(fileIn("EUR"));
+            rs::codec::CaptureDocument cheer{core::RuleTriggerKind::cheer, {}, {}, {}, {}};
+            QCOMPARE(rs::codec::encode_capture(cheer),
+                     QByteArray("RCC1\x02") + QByteArray(12, '\0'));
+            cheer.arrival_rates = c.rates.head();
+            QVERIFY_THROWS_EXCEPTION(rs::codec::ChainDocumentFailure,
+                                     (void)rs::codec::encode_capture(cheer));
         });
     }
     // #1847: K01 to K13 of http-api-contribution-review-v1.md section 7.

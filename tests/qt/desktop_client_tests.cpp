@@ -1255,6 +1255,121 @@ HttpReply cheerOnly(const QJsonArray &condition = {}) {
 HttpReply tipOnly(const QJsonArray &condition = {}) {
     return soloWith({trigger("payment_received", condition)});
 }
+
+// #1764: a condition or a group arranged. Rows FG1-FG14 are those of the brief's table: A is Bits
+// at least 100, B Bits greater than 100, U that the event is paused and P its provider.
+const QString kArrange = "rules.arrange";
+// Handwritten nodes such as "L1,2 A !3 U": All, At least one (Y) or Not with its links, or a leaf.
+QJsonArray nodes(const QString &said) {
+    const QHash<QString, QJsonObject> leaves{{"A", bitsOf("at_least", "100")},
+                                             {"B", bitsOf("greater", "100")},
+                                             {"U", leaf("flag", "paused", "equal", true)},
+                                             {"P", textOf("provider", "equal", "twitch")}};
+    QJsonArray all;
+    for (const auto &one : said.split(' ')) {
+        const auto to = QJsonArray::fromStringList(one.sliced(1).split(','));
+        all << (leaves.contains(one)  ? leaves[one]
+                : one.startsWith('!') ? QJsonObject{{"not", to[0]}}
+                                      : linked(one.startsWith('L') ? "all" : "any", to));
+    }
+    return all;
+}
+// `lines` such as "1 L|1.1 A", with L for All, Y for At least one and ! for Not, in the words of
+// conditionsAt, or of whenOf for `saved` ones.
+QString lined(const QString &lines, bool saved = false) {
+    static const QHash<QString, std::pair<QString, QString>> words{
+        {"L", {"rules.all", "All"}},
+        {"Y", {"rules.any", "At least one"}},
+        {"!", {"rules.not", "Not"}},
+        {"A", {"guided.bits rules.at_least 100", "Bits at least 100"}},
+        {"B", {"guided.bits rules.greater 100", "Bits greater than 100"}},
+        {"U", {"timer.status.paused rules.equal provider.yes", "Paused equal to Yes"}},
+        {"P", {"rules.provider rules.equal twitch", "Provider equal to [twitch]"}}};
+    QStringList said;
+    for (const auto &line : lines.split('|')) {
+        const auto path = line.section(' ', 0, 0);
+        const auto [raw, shown] = words[line.section(' ', 1)];
+        said << (saved ? path + ' ' + shown : " (" + path + ' ' + raw + ')');
+    }
+    return !saved ? said.join("") : said.size() == 1 ? said[0].sliced(2) : said.join(" | ");
+}
+QString cheerLines(const QString &lines) {
+    return "rules.common | rules.cheer" + lined(lines) + " / closed";
+}
+// Opens the conditions and begins with the line there, if the page offers that. Says why it cannot,
+// or nothing.
+QString arranging(DraftRig &r, int tree, int node) {
+    const auto trees = r.model.draft()["conditions"].toMap()["trees"].toList();
+    for (const auto &shown : trees.value(tree + 1).toMap()["lines"].toList()) {
+        const auto line = shown.toMap();
+        if (const auto no = missing(line, {"node", "arrange"}); !no.isEmpty())
+            return "a line: " + no;
+        if (line["node"] != node)
+            continue;
+        r.model.startCondition(tree, node, kArrange);
+        return QString(line["arrange"] == true ? "" : "not offered");
+    }
+    return "no such line";
+}
+QString arrangingFirst(DraftRig &r, const HttpReply &rules, int tree, int node, int index = 0) {
+    const auto why = first(r, rules, kConditions, index);
+    return why.isEmpty() ? arranging(r, tree, node) : why;
+}
+// The form, then what can be done, the limit that prevents something, and what was done with the
+// new place.
+QString waysAt(const DraftRig &r) {
+    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (const auto no = missing(form, {"ways", "way", "limitId"}); !no.isEmpty())
+        return "a form: " + no;
+    const auto placed = [](const QString &what, const QVariantMap &way) {
+        return (what + ' ' + way["path"].toString() + ' ' + way["kindId"].toString()).trimmed();
+    };
+    QStringList said;
+    for (const auto &entry : form["ways"].toList()) {
+        const auto way = entry.toMap();
+        const auto word = way["word"].toString();
+        const bool named = way["nameId"] == "rules." + word.section('/', 0, 0);
+        said << (named ? placed(word, way) : "another name: " + word);
+    }
+    const auto done = form["way"].toMap();
+    const auto what = placed(done["nameId"].toString(), done) + " > " + done["to"].toString();
+    return formAt(r) + " - " + said.join(", ") + " - " + form["limitId"].toString() + " - " +
+           (done.isEmpty() ? QString() : what);
+}
+// The same for the line at `path` of the only trigger, before and after the choice.
+QString waysOf(const QString &path, const QString &offers, const QString &limit = {}) {
+    return kArrange + " 1:" + path + " /  /  /  / waiting - " + offers + " - " + limit + " - ";
+}
+QString wayDone(const QString &path, const QString &what, const QString &to) {
+    return kArrange + " 1:" + path + " /  /  /  / done -  -  - " + what + " > " + to;
+}
+// Makes each of these choices. Says which of them changed anything, also once all is sent.
+QString refusedWays(DraftRig &r, const QString &words, const QString &entry = "arrange") {
+    const auto held = r.model.draft();
+    const auto said = saveAt(r);
+    for (const auto &word : words.split(' ')) {
+        r.model.editCondition(entry, word);
+        if (r.model.draft() != held || saveAt(r) != said)
+            return "it did: " + word;
+    }
+    const auto sent = unsent(r);
+    return r.model.draft() == held && sent == kUnsent ? QString() : "sent: " + sent;
+}
+// `count` times Not, one below the other: as nodes from the index `at` on, and as lines from
+// `path`.
+QString nots(int count, int at) {
+    return !count ? QString() : " !" + QString::number(at + 1) + nots(count - 1, at + 1);
+}
+QString nots(int count, const QString &path) {
+    return !count ? QString() : '|' + path + " !" + nots(count - 1, path + ".1");
+}
+// What the only trigger's line offers on a page of its own, after all of `words` were refused.
+QString offered(const QString &given, int node, const QString &words) {
+    EnglishRig r;
+    const auto why = arrangingFirst(r, cheerOnly(nodes(given)), 0, node);
+    const auto ways = waysAt(r);
+    return why + ways + refusedWays(r, words) + sentBy(r);
+}
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -7790,7 +7905,9 @@ class DesktopClientTests : public QObject {
                           acceptedBody(soloHit("e9"))),
                  "");
         QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+        const auto accepted = conditionsAt(r) + formAt(r) + orderAt(r);
         r.model.startCondition(0, 16, kAdd);
+        QCOMPARE(conditionsAt(r) + formAt(r) + orderAt(r), accepted);
         r.model.discard();
         QCOMPARE(begun(r, kConditions), "");
         QCOMPARE(conditionsAt(r), open);
@@ -7977,6 +8094,7 @@ class DesktopClientTests : public QObject {
         const auto stopped = kAlphaOn + expected + kRangeTrees + kRangeForm;
         QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r), stopped);
         QCOMPARE(probed(r), "");
+        QSignalSpy told(&r.model, &RulesSetupModel::changed);
         if (locked)
             r.timePoll.advance(ms(1000));
         QVERIFY(r.timeAnswer(timeReply("G")));
@@ -7984,6 +8102,7 @@ class DesktopClientTests : public QObject {
             QCOMPARE(probed(r), "");
             QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r), stopped);
         } else {
+            QVERIFY(told.size() > 0);
             QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r),
                      kSoloDraft + kRangeTrees + kRangeForm);
             QCOMPARE(r.drafts.size(), 1);
@@ -8053,7 +8172,14 @@ class DesktopClientTests : public QObject {
         QCOMPARE(removed, kRemove + " 1:1" + kAsked +
                               "1 guided.bits rules.at_least 100 - rules.common | rules.cheer / "
                               "closed");
-        entered(r, 0, -1, kAdd, "bits", "at_least", "5");
+        const auto held = r.model.draft();
+        r.model.startCondition(0, -1, kAdd);
+        QCOMPARE(r.model.draft(), held);
+        for (const auto &step :
+             QList<QStringList>{{"field", "bits"}, {"comparison", "at_least"}, {"value", "5"}}) {
+            r.model.editCondition(step[0], step[1]);
+            QCOMPARE(r.model.draft(), held);
+        }
         QCOMPARE(removal(r, 0, 0), removed);
         QCOMPARE(carried(r, rules, {trigger("cheer")}, soloHit("f1")),
                  kHit + kSoloKept + "* Cheer");
@@ -9012,6 +9138,344 @@ class DesktopClientTests : public QObject {
         QCOMPARE(saveAt(r), kAlphaOn + " / 100 / " +
                                 (known ? " / no selection / Invalid value. @0.0 // " : said));
         QCOMPARE(pairAt(r), form);
+        QCOMPARE(sentBy(r), saving ? "0 1 1" : "0 1 0");
+    }
+
+    // #1764: one place of a condition arranged: grouped, switched, negated, ungrouped or moved. The
+    // links and the lines are written by hand. What can be done stands there before the choice.
+    void RulesFG_arranged_data() {
+        for (const auto *column :
+             {"given", "offers", "word", "from", "to", "expected", "lines", "outcome"})
+            QTest::addColumn<QString>(column);
+        QTest::addColumn<int>("node");
+        const auto row = [](const char *name, const QString &given, int node, const QString &offers,
+                            const QString &word, const QString &from, const QString &to,
+                            const QString &expected, const QString &lines, const QString &outcome) {
+            QTest::newRow(name) << given << "wrap_all, wrap_not" + offers << word << from << to
+                                << expected << lines << outcome << node;
+        };
+        const auto &hit = kHit, &miss = kMiss, &unknown = kUnknownFact;
+        row("FG1 alone", "A", 0, "", "wrap_all", "1", "1.1", "L1 A", "1 L|1.1 A", hit);
+        row("FG1 member", "Y1,2 B A", 2, ", move_up", "wrap_all", "1.2", "1.2.1", "Y1,2 B L3 A",
+            "1 Y|1.1 B|1.2 L|1.2.1 A", hit);
+        row("FG2 outer", "L1,2 A B", 0, ", use_any", "use_any", "1", "1", "Y1,2 A B",
+            "1 Y|1.1 A|1.2 B", hit);
+        row("FG2 inner", "L1,2 A Y3,4 B U", 2, ", use_all, move_up", "use_all", "1.2", "1.2",
+            "L1,2 A L3,4 B U", "1 L|1.1 A|1.2 L|1.2.1 B|1.2.2 U", miss);
+        row("FG3 alone", "B", 0, "", "wrap_not", "1", "1.1", "!1 B", "1 !|1.1 B", hit);
+        row("FG3 group", "L1,2 A U", 0, ", use_any", "wrap_not", "1", "1.1", "!1 L2,3 A U",
+            "1 !|1.1 L|1.1.1 A|1.1.2 U", unknown);
+        row("FG3 member", "Y1,2 B A", 2, ", move_up", "wrap_not", "1.2", "1.2.1", "Y1,2 B !3 A",
+            "1 Y|1.1 B|1.2 !|1.2.1 A", miss);
+        row("FG4 alone", "!1 A", 0, ", remove_not", "remove_not", "1", "1", "A", "1 A", hit);
+        row("FG4 group", "L1,2 A !3 Y4,5 B U", 2, ", remove_not, move_up", "remove_not", "1.2",
+            "1.2", "L1,2 A Y3,4 B U", "1 L|1.1 A|1.2 Y|1.2.1 B|1.2.2 U", unknown);
+        row("FG5 alone", "Y1 A", 0, ", use_all, ungroup", "ungroup", "1", "1", "A", "1 A", hit);
+        row("FG5 alike", "L1,2 A L3,4 B U", 2, ", use_any, ungroup, move_up", "ungroup", "1.2",
+            QString("1.2") + QChar(0x2013) + "1.3", "L1,2,3 A B U", "1 L|1.1 A|1.2 B|1.3 U", miss);
+        row("FG5 in Not", "!1 Y2 U", 1, ", use_all, ungroup", "ungroup", "1.1", "1.1", "!1 U",
+            "1 !|1.1 U", unknown);
+        const QString moves = ", move_up, move_down", into = moves + ", into/0 1 rules.all";
+        row("FG7 up", "L1,2,3 A B U", 2, moves, "move_up", "1.2", "1.1", "L1,2,3 B A U",
+            "1 L|1.1 B|1.2 A|1.3 U", miss);
+        row("FG7 down", "L1,2,3 A B U", 2, moves, "move_down", "1.2", "1.3", "L1,2,3 A U B",
+            "1 L|1.1 A|1.2 U|1.3 B", miss);
+        row("FG7 inner up", "L1,2 A Y3,4,5 A B U", 4, into, "move_up", "1.2.2", "1.2.1",
+            "L1,2 A Y3,4,5 B A U", "1 L|1.1 A|1.2 Y|1.2.1 B|1.2.2 A|1.2.3 U", hit);
+        row("FG7 inner down", "L1,2 A Y3,4,5 A B U", 4, into, "move_down", "1.2.2", "1.2.3",
+            "L1,2 A Y3,4,5 A U B", "1 L|1.1 A|1.2 Y|1.2.1 A|1.2.2 U|1.2.3 B", hit);
+        row("FG8 sibling", "L1,2 A Y3 B", 1, ", move_down, into/2 1.2 rules.any", "into/2", "1.1",
+            "1.1.2", "L1 Y2,3 B A", "1 L|1.1 Y|1.1.1 B|1.1.2 A", hit);
+        row("FG8 nested", "L1,3 Y2 A L4,5 B U", 2, ", into/0 1 rules.all, into/3 1.2 rules.all",
+            "into/3", "1.1.1", "1.1.3", "L1 L2,3,4 B U A", "1 L|1.1 L|1.1.1 B|1.1.2 U|1.1.3 A",
+            miss);
+        row("FG8 group", "Y1,4 L2,3 A B L5 U", 1, ", use_any, move_down, into/4 1.2 rules.all",
+            "into/4", "1.1", "1.1.2", "Y1 L2,3 U L4,5 A B",
+            "1 Y|1.1 L|1.1.1 U|1.1.2 L|1.1.2.1 A|1.1.2.2 B", miss);
+        const auto below = QString(".1").repeated(12), to = "1.1" + below;
+        row("FG11 wrapped", nots(14, 0).sliced(1) + " A", 0, ", remove_not", "wrap_all", "1", "1.1",
+            "L1" + nots(14, 1) + " A", "1 L" + nots(14, "1.1") + "|1.1.1.1" + below + " A", hit);
+        row("FG11 moved", "L1,3 L2 A" + nots(12, 3) + " L16 B", 1,
+            ", use_any, ungroup, move_down, into/15 1.2" + below + " rules.all", "into/15", "1.1",
+            to + ".2", "L1" + nots(12, 1) + " L14,15 B L16 A",
+            "1 L" + nots(12, "1.1") + QString("|%1 L|%1.1 B|%1.2 L|%1.2.1 A").arg(to), miss);
+    }
+    void RulesFG_arranged() {
+        QFETCH(QString, given);
+        QFETCH(QString, offers);
+        QFETCH(QString, word);
+        QFETCH(QString, from);
+        QFETCH(QString, to);
+        QFETCH(QString, expected);
+        QFETCH(QString, lines);
+        QFETCH(QString, outcome);
+        QFETCH(int, node);
+        EnglishRig r;
+        const auto rules = cheerOnly(nodes(given));
+        QCOMPARE(first(r, rules, kConditions), "");
+        const auto was = conditionsAt(r).remove(QRegularExpression(" [*+!](?=[ )])"));
+        QCOMPARE(arranging(r, 0, node), "");
+        QCOMPARE(unsentWith(r, waysAt), waysOf(from, offers) + kUnsent);
+        QCOMPARE(conditionsAt(r), QString(was).replace("/ open", "/ closed"));
+        r.model.editCondition("arrange", word);
+        const auto chosen = offers.sliced(offers.indexOf(word)).section(", ", 0, 0);
+        const auto what = "rules." + word.section('/', 0, 0) + chosen.sliced(word.size());
+        QCOMPARE(waysAt(r), wayDone(from, what, to));
+        QCOMPARE(conditionsAt(r), cheerLines(lines));
+        const auto answer = outcome == kHit    ? soloHit("f7")
+                            : outcome == kMiss ? soloMiss("f7")
+                                               : soloUnknown("f7");
+        QCOMPARE(carried(r, rules, {trigger("cheer", nodes(expected))}, answer),
+                 outcome + kSoloKept + "* Cheer | " + lined(lines, true));
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // Without its own kind around it a group of two stays: all of A and (A or B) is not A, A and B.
+    void RulesFG6_unsafe() {
+        QCOMPARE(offered("L1,2 A B", 0, "ungroup"),
+                 waysOf("1", "wrap_all, wrap_not, use_any") + "0 0 0");
+        QCOMPARE(offered("L1,2 A Y3,4 A B", 2, "ungroup"),
+                 waysOf("1.2", "wrap_all, wrap_not, use_all, move_up") + "0 0 0");
+        QCOMPARE(offered("!1 L2,3 A B", 1, "ungroup"),
+                 waysOf("1.1", "wrap_all, wrap_not, use_any") + "0 0 0");
+    }
+
+    // What cannot be edited moves whole, and stays as it was, in a trigger and for all events.
+    void RulesFG9_readonly() {
+        EnglishRig r;
+        const auto rules = cheerOnly(nodes("L2,1 B Y4,3 U P"));
+        const QString moved = "1 L|1.1 B|1.2 Y|1.2.1 P|1.2.2 U";
+        QCOMPARE(arrangingFirst(r, rules, 0, 2), "");
+        QCOMPARE(waysAt(r), waysOf("1.1", "wrap_all, wrap_not, use_all, move_down"));
+        QCOMPARE(conditionsAt(r), cheerLines("1 L|1.1 Y|1.1.1 P|1.1.2 U|1.2 B"));
+        r.model.editCondition("arrange", "move_down");
+        QCOMPARE(waysAt(r), wayDone("1.1", "rules.move_down", "1.2"));
+        QCOMPARE(conditionsAt(r), cheerLines(moved));
+        const auto after = trigger("cheer", nodes("L1,2 B Y3,4 P U"));
+        QCOMPARE(carried(r, rules, {after}, soloMiss("f8")),
+                 kMiss + kSoloKept + "* Cheer | " + lined(moved, true));
+        QCOMPARE(sentBy(r), "0 1 1");
+        QCOMPARE(begun(r, kConditions), "");
+        QVERIFY(conditionsAt(r).contains(" (1.2.1 rules.provider rules.equal twitch !) "));
+
+        EnglishRig shared;
+        const auto common =
+            rulesWithMembers(cheerOnly(), "7333", {{0, "common_condition", nodes("L1,2 U Y3 P")}});
+        const auto alpha = ruleWith(common, 0, {{0, "common_condition", nodes("L1,2 U P")}});
+        QCOMPARE(arrangingFirst(shared, common, -1, 3), "");
+        shared.model.editCondition("arrange", "into/0");
+        QCOMPARE(waysAt(shared),
+                 wayDone("1.2.1", "rules.into 1 rules.all", "1.2").replace(" 1:", " 0:"));
+        QCOMPARE(conditionsAt(shared),
+                 "rules.common" + lined("1 L|1.1 U|1.2 P") + " | rules.cheer / closed");
+        QCOMPARE(answered(shared, common, 0, alpha, acceptedBody(soloUnknown("f9"))), "");
+        QCOMPARE(orderAt(shared).section(" / ", 2), kUnknownFact);
+        const auto saved = kept(shared, common, 0, alpha, "f9");
+        QCOMPARE(" / " + saved + " / " + whenOf(shared.model),
+                 kSoloKept + lined("1 L|1.1 U|1.2 P", true) + " | * Cheer");
+        QCOMPARE(sentBy(shared), "0 1 1");
+    }
+
+    // Nothing goes into itself, past an end, out of "not" or to another place than one offered.
+    void RulesFG10_impossible() {
+        EnglishRig r;
+        const auto rules = cheerOnly(nodes("L1,4,6 Y2,3 A B !5 U L7 A"));
+        const QString was = "1 L|1.1 Y|1.1.1 A|1.1.2 B|1.2 !|1.2.1 U|1.3 L|1.3.1 A";
+        const QList<std::tuple<int, QString, QString>> rows{
+            {1, waysOf("1.1", "wrap_all, wrap_not, use_all, move_down, into/6 1.3 rules.all"),
+             "into/1 into/2 into/0 into/4 into/1/2 into/8 into/-1 into/06 into/ into  move_up "
+             "ungroup remove_not use_any future"},
+            {6,
+             waysOf("1.3", "wrap_all, wrap_not, use_any, ungroup, move_up, into/1 1.1 rules.any"),
+             "into/6 into/7 into/0 move_down"},
+            {5, waysOf("1.2.1", "wrap_all, wrap_not"),
+             "into/0 into/1 into/6 into/4 move_up move_down"},
+            {0, waysOf("1", "wrap_all, wrap_not, use_any"),
+             "into/0 into/1 into/6 move_up move_down"}};
+        QCOMPARE(first(r, rules, kConditions), "");
+        const auto open = conditionsAt(r);
+        for (const auto &[node, ways, words] : rows) {
+            QCOMPARE(arranging(r, 0, node), "");
+            QCOMPARE(waysAt(r), ways);
+            QCOMPARE(refusedWays(r, words), "");
+            QCOMPARE(refusedWays(r, "wrap_all", "value"), "");
+            r.model.discard();
+            QCOMPARE(begun(r, kConditions), "");
+        }
+        const QList<std::pair<int, int>> places{{0, -1}, {0, 8},   {1, 0},
+                                                {-1, 0}, {-1, -1}, {-2, 0}};
+        for (const auto &[tree, node] : places) {
+            r.model.startCondition(tree, node, kArrange);
+            QCOMPARE(conditionsAt(r) + formAt(r), open + "an empty form");
+        }
+        QCOMPARE(offered("L1,4 L2 Y3 A B", 1, "into/2"),
+                 waysOf("1.1", "wrap_all, wrap_not, use_any, ungroup, move_down") + "0 0 0");
+
+        QCOMPARE(arranging(r, 0, 1), "");
+        r.model.editCondition("arrange", "move_down");
+        QCOMPARE(waysAt(r), wayDone("1.1", "rules.move_down", "1.2"));
+        QCOMPARE(conditionsAt(r),
+                 cheerLines("1 L|1.1 !|1.1.1 U|1.2 Y|1.2.1 A|1.2.2 B|1.3 L|1.3.1 A"));
+        const auto after = trigger("cheer", nodes("L1,3,6 !2 U Y4,5 A B L7 A"));
+        QCOMPARE(answered(r, rules, 0, triggered(rules, {after}), acceptedBody(soloUnknown("fa"))),
+                 "");
+        const auto held = r.model.draft();
+        const auto said = orderAt(r);
+        QCOMPARE(said.section(" / ", 2), kUnknownFact);
+        for (int i = 0; i < 3; ++i) {
+            if (i == 0)
+                r.model.startCondition(0, 1, kArrange);
+            else
+                r.model.editCondition(i == 1 ? "value" : "arrange", i == 1 ? "101" : "move_up");
+            QVERIFY(r.model.draft() == held && orderAt(r) == said);
+        }
+        r.model.discard();
+        QCOMPARE(begun(r, kConditions), "");
+        QCOMPARE(conditionsAt(r), open);
+        QCOMPARE(arranging(r, 0, 1), "");
+        QCOMPARE(conditionsAt(r), cheerLines(was));
+        QCOMPARE(saveAt(r), kSoloDraft);
+        QCOMPARE(sentBy(r), "0 1 0");
+    }
+
+    // One level more than sixteen is said at the place, and never sent.
+    void RulesFG11_deeper_data() {
+        QTest::addColumn<QString>("given");
+        QTest::addColumn<int>("node");
+        QTest::addColumn<QString>("words");
+        QTest::addColumn<QString>("ways");
+        QTest::newRow("wrapped") << nots(15, 0).sliced(1) + " A" << 0 << "wrap_all wrap_not"
+                                 << waysOf("1", "remove_not", "rules.group_depth");
+        QTest::newRow("moved") << "L1,3 L2 A" + nots(13, 3) + " L17 B" << 1 << "into/16"
+                               << waysOf("1.1", "wrap_all, wrap_not, use_any, ungroup, move_down",
+                                         "rules.group_depth");
+    }
+    void RulesFG11_deeper() {
+        QFETCH(QString, given);
+        QFETCH(int, node);
+        QFETCH(QString, words);
+        QFETCH(QString, ways);
+        QCOMPARE(offered(given, node, words), ways + "0 0 0");
+    }
+
+    // Two rules, two triggers, one condition and 4089 exclusions are 4094 entries. L(A) adds two.
+    void RulesFG12_full_data() {
+        QTest::addColumn<int>("exclusions");
+        QTest::newRow("4096") << 4089;
+        QTest::newRow("4097") << 4090;
+    }
+    void RulesFG12_full() {
+        QFETCH(int, exclusions);
+        const bool fits = exclusions == 4089;
+        EnglishRig r;
+        auto alpha = ruleWhen("61", "Alpha", {}, {trigger("cheer")});
+        auto beta = ruleWhen("62", "Beta", {}, {trigger("cheer", nodes("A"))});
+        alpha["actions"] = beta["actions"] = QJsonArray();
+        alpha["enabled"] = beta["enabled"] = false;
+        QJsonArray excluded;
+        for (int i = 0; i < exclusions; ++i)
+            excluded << "62";
+        alpha["excluded_rule_refs"] = excluded;
+        const auto read = QJsonDocument::fromJson(rulesOf("eb", {alpha, beta}).body);
+        const auto rules = reply(200, read.toJson(QJsonDocument::Compact));
+        QVERIFY(rules.body.size() < 65536);
+        QCOMPARE(arrangingFirst(r, rules, 0, 0, 1), "");
+        r.model.editCondition("arrange", "wrap_all");
+        const auto held = conditionsAt(r) + waysAt(r);
+        QCOMPARE(held, cheerLines("1 L|1.1 A") + wayDone("1", "rules.wrap_all", "1.1"));
+        beta["triggers"] = QJsonArray{trigger("cheer", nodes("L1 A"))};
+        QCOMPARE(
+            answered(r, rules, 1, beta,
+                     fits ? idle("ec", decided("61", "disabled") + ',' + decided("62", "disabled"))
+                          : refusedBody("resource_limit", "rules.definitions")),
+            "");
+        QCOMPARE(saveAt(r),
+                 QString("offered | Alpha | [Beta] / 2. Beta off / 100 /  / ") +
+                     (fits ? "100 0 0:00:00 1:00:00 0 No | 1. Alpha: Off | 2. Beta: Off // [Save]"
+                           : "no selection / The change exceeds a server limit. @-1.0 // "));
+        QCOMPARE(conditionsAt(r) + waysAt(r), held);
+        QCOMPARE(sentBy(r), "0 1 0");
+    }
+
+    // The largest trial and the largest save that the server reads, and one byte more of each.
+    // Everything but the description is 784 bytes of the one and 844 of the other.
+    void RulesFG13_large_data() {
+        QTest::addColumn<int>("size");
+        QTest::addColumn<QString>("sent"); // then
+        QTest::addColumn<QString>("notice");
+        QTest::newRow("draft 4096") << 3312 << "0 1 0" << " / guided.running /  // ";
+        QTest::newRow("draft 4097") << 3313 << "0 0 0" << " / time.large /  // ";
+        const auto hit = kHit.sliced(3).chopped(6);
+        QTest::newRow("save 4096") << 3252 << "0 1 1" << hit + "time.saving";
+        QTest::newRow("save 4097") << 3253 << "0 1 0" << hit + "time.large[Save]";
+    }
+    void RulesFG13_large() {
+        QFETCH(int, size);
+        QFETCH(QString, sent);
+        QFETCH(QString, notice);
+        const bool saving = QString(QTest::currentDataTag()).startsWith("save");
+        const auto length = size - timerAuthorization().size();
+        EnglishRig r;
+        const auto rules = rulesWithMembers(cheerOnly(nodes("A")), "7332",
+                                            {{0, "description", QString(length, 'x')}});
+        QCOMPARE(arrangingFirst(r, rules, 0, 0), "");
+        r.model.editCondition("arrange", "wrap_all");
+        const auto held = conditionsAt(r) + waysAt(r);
+        QCOMPARE(held, cheerLines("1 L|1.1 A") + wayDone("1", "rules.wrap_all", "1.1"));
+        const auto alpha = triggered(rules, {trigger("cheer", nodes("L1 A"))});
+        if (saving) {
+            QCOMPARE(answered(r, rules, 0, alpha, acceptedBody(soloHit("fb"))), "");
+            QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+            r.model.save();
+        } else {
+            r.model.edit("100");
+            r.model.submit();
+        }
+        QCOMPARE(sentBy(r), sent);
+        QCOMPARE(bool(r.draftPending), sent == u"0 1 0" && !saving);
+        QCOMPARE(bool(r.savePending), sent == u"0 1 1");
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100" + notice);
+        QCOMPARE(conditionsAt(r) + waysAt(r), held);
+    }
+
+    // The place in a refusal is that of the new tree, a link the condition it leads to. A link that
+    // is not there is not believed. Every second one is an answer to the save.
+    void RulesFG14_cited_data() {
+        QTest::addColumn<QString>("cited");
+        QTest::newRow("[0].all") << "1";
+        QTest::newRow("[0].all[1]") << "1.2";
+        QTest::newRow("[1].not") << "1.1.1";
+        QTest::newRow("[3].any[1]") << "1.2.2";
+        QTest::newRow("[0].all[2]") << "guided.trial_invalid /  // ";
+        QTest::newRow("[3].any[2]") << " /  // time.unsure";
+    }
+    void RulesFG14_cited() {
+        QFETCH(QString, cited);
+        const QByteArray place = QTest::currentDataTag();
+        const bool saving = place == "[0].all[1]" || place.startsWith("[3]"),
+                   known = cited.startsWith('1');
+        const auto refused =
+            refusedBody("invalid_value", "rules.definitions[0].triggers[0].condition" + place);
+        EnglishRig r;
+        const auto rules = cheerOnly(nodes("Y1,3 !2 A Y4,5 B U"));
+        const auto alpha = triggered(rules, {trigger("cheer", nodes("L1,3 !2 A Y4,5 B U"))});
+        QCOMPARE(arrangingFirst(r, rules, 0, 0), "");
+        r.model.editCondition("arrange", "use_all");
+        const auto held = conditionsAt(r) + waysAt(r);
+        QCOMPARE(held, cheerLines("1 L|1.1 !|1.1.1 A|1.2 Y|1.2.1 B|1.2.2 U") +
+                           wayDone("1", "rules.use_all", "1"));
+        QCOMPARE(answered(r, rules, 0, alpha, saving ? acceptedBody(soloMiss("fc")) : refused), "");
+        if (saving) {
+            QCOMPARE(orderAt(r).section(" / ", 2), kMiss);
+            QCOMPARE(savedOf(r, orderOf(rules, "replace", 0, alpha)).size(), 32);
+            QVERIFY(r.saveAnswer(reply(200, refused)) && r.rulesPending && r.rulesAnswer(rules));
+        }
+        if (known)
+            QCOMPARE(citedAt(r), "0 false 1 " + cited);
+        QCOMPARE(saveAt(r),
+                 kAlphaOn + " / 100 / " +
+                     (known ? QString(" / no selection / Invalid value. @0.0 // ") : cited));
+        QCOMPARE(conditionsAt(r) + waysAt(r), held);
         QCOMPARE(sentBy(r), saving ? "0 1 1" : "0 1 0");
     }
 };

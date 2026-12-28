@@ -49,6 +49,7 @@ struct PassDocument {
 };
 
 inline constexpr std::int64_t pass_format = 0;
+inline constexpr QByteArrayView converted_magic{"RCC2"};
 
 [[nodiscard]] QByteArray encode_capture(const CaptureDocument &);
 [[nodiscard]] CaptureDocument decode_capture(QByteArrayView);

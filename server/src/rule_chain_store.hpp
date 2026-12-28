@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <subathon/core/rule_chain.hpp>
+#include <subathon/server/retained_exact_valuation.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 #include <vector>
 
@@ -92,6 +93,8 @@ struct StoredChain {
     std::optional<StoredCutoff> cutoff;
     std::map<std::string, StoredCapture> captures;    // By capture_ref.
     std::map<std::string, QByteArray> configurations; // By configuration_ref, as referenced.
+    // #1962: the exact value in the plan of the first credit, only for a root in RCC2.
+    std::optional<RetainedExactValuationDocument> credit;
 };
 
 [[nodiscard]] QByteArray bytes(const std::string &value);
@@ -99,8 +102,9 @@ struct StoredChain {
 
 // Throws std::runtime_error on a cell that does not decode (a malformed stored row).
 // With `attempts` false the rows of attempts and closures, whose number has no bound, stay out.
+// With `credit` false `credit` stays out, for a read that does not select the chain.
 [[nodiscard]] StoredChain read_chain(const SqliteWorkSession &, const chain::ChainKey &,
-                                     bool attempts = true);
+                                     bool attempts = true, bool credit = true);
 // Root refs of the installation's chains: a roots row, or an attempt without one.
 [[nodiscard]] std::vector<std::string> chain_roots(const SqliteWorkSession &,
                                                    const std::string &installation);

@@ -1952,6 +1952,11 @@
       <extracomment>What a change of a rule did in a trial, before the amount.</extracomment>
       <translation>Applied</translation>
     </message>
+    <message id="rules.arrange">
+      <source>Arrange conditions</source>
+      <extracomment>A button that begins to group, turn around or move one condition or group of a rule.</extracomment>
+      <translation>Arrange conditions</translation>
+    </message>
     <message id="rules.arrival_format">
       <source>Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm.</source>
       <extracomment>Hint above the date and the time of day of an arrival in a condition of a rule.</extracomment>
@@ -2297,6 +2302,16 @@
       <extracomment>Name of the number of a rule&apos;s group.</extracomment>
       <translation>Group</translation>
     </message>
+    <message id="rules.group_depth">
+      <source>This change would go beyond 16 levels.</source>
+      <extracomment>Beside a condition of a rule: why some of the ways to arrange it are not offered.</extracomment>
+      <translation>This change would go beyond 16 levels.</translation>
+    </message>
+    <message id="rules.group_meaning">
+      <source>All requires every condition. At least one needs just one. Not reverses the result of the whole condition or group below it. An unknown result stays unknown.</source>
+      <extracomment>Above the groups of a rule while one of them is arranged.</extracomment>
+      <translation>All requires every condition. At least one needs just one. Not reverses the result of the whole condition or group below it. An unknown result stays unknown.</translation>
+    </message>
     <message id="rules.hard_end_reached">
       <source>Hard end reached</source>
       <extracomment>What a rule compares with: a change of the timer.</extracomment>
@@ -2316,6 +2331,11 @@
       <source>Insert rule</source>
       <extracomment>Button that begins a new rule.</extracomment>
       <translation>Insert rule</translation>
+    </message>
+    <message id="rules.into">
+      <source>Move to the end of</source>
+      <extracomment>Before the place and the kind of the group that gets the condition, such as 1.1 At least one.</extracomment>
+      <translation>Move to the end of</translation>
     </message>
     <message id="rules.invalid_syntax">
       <source>Invalid rule format.</source>
@@ -2557,6 +2577,11 @@
       <extracomment>Button that removes one condition of a rule, and what it did.</extracomment>
       <translation>Remove condition</translation>
     </message>
+    <message id="rules.remove_not">
+      <source>Remove Not</source>
+      <extracomment>Takes a condition or a group out of its Not.</extracomment>
+      <translation>Remove Not</translation>
+    </message>
     <message id="rules.remove_trigger">
       <source>Remove trigger</source>
       <extracomment>Button that removes a trigger with its conditions, and what it did.</extracomment>
@@ -2732,6 +2757,11 @@
       <extracomment>What a rule compares with: payment status.</extracomment>
       <translation>Unconfirmed</translation>
     </message>
+    <message id="rules.ungroup">
+      <source>Ungroup</source>
+      <extracomment>Puts the conditions of a group in its place.</extracomment>
+      <translation>Ungroup</translation>
+    </message>
     <message id="rules.unknown">
       <source>This app cannot display these rules.</source>
       <extracomment>A rule of the server uses something that this version of the app does not know.</extracomment>
@@ -2747,6 +2777,16 @@
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>Unsupported value.</translation>
     </message>
+    <message id="rules.use_all">
+      <source>Change to All</source>
+      <extracomment>Makes All of a group of which at least one condition had to hold.</extracomment>
+      <translation>Change to All</translation>
+    </message>
+    <message id="rules.use_any">
+      <source>Change to At least one</source>
+      <extracomment>Makes At least one of a group whose conditions all had to hold.</extracomment>
+      <translation>Change to At least one</translation>
+    </message>
     <message id="rules.value">
       <source>Value</source>
       <extracomment>Label of what a condition of a rule compares with, also where a change was refused.</extracomment>
@@ -2756,6 +2796,16 @@
       <source>When</source>
       <extracomment>Heading above the events and conditions that a rule waits for.</extracomment>
       <translation>When</translation>
+    </message>
+    <message id="rules.wrap_all">
+      <source>Group under All</source>
+      <extracomment>Puts a condition or a group into a new group of its own.</extracomment>
+      <translation>Group under All</translation>
+    </message>
+    <message id="rules.wrap_not">
+      <source>Put under Not</source>
+      <extracomment>Turns the result of a condition or a group around.</extracomment>
+      <translation>Put under Not</translation>
     </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>
