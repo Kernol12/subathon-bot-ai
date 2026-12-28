@@ -139,8 +139,10 @@ TestCase {
     }
     // Answers the commands in turn. The next read of a check comes a second later.
     function reply(...answers) {
-        for (const answer of answers)
-            tryVerify(() => orbit.elementsAnswer(answer), 5000, "no command for: " + answer)
+        for (const answer of answers) {
+            let answered = false // tryVerify asks once more after a success.
+            tryVerify(() => answered || (answered = orbit.elementsAnswer(answer)), 5000, "no command for: " + answer)
+        }
     }
     // Up to the read that stores the token of the channel in force.
     function passed(revision) { return ["pending a", "accepted A A " + revision, "pending b"] }
