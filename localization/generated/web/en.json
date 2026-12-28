@@ -1798,7 +1798,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator."
+        "text": "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator."
       }
     },
     "provider.guide.shared1.instruction": {
@@ -4551,7 +4551,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either."
+        "text": "You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either."
       }
     },
     "twitch.before_start_again": {

@@ -1278,9 +1278,9 @@
       <translation>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.</translation>
     </message>
     <message id="provider.guide.shared1.help">
-      <source>The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</source>
+      <source>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared1 help.</extracomment>
-      <translation>The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</translation>
+      <translation>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</translation>
     </message>
     <message id="provider.guide.shared1.instruction">
       <source>1. In a terminal on the server, in your normal account, look at the server file.</source>
@@ -3239,9 +3239,9 @@
       <translation>The address did not match an attempt in this session.</translation>
     </message>
     <message id="twitch.before_start">
-      <source>You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either.</source>
+      <source>You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either.</source>
       <extracomment>Before the first Start, no Twitch channel is linked.</extracomment>
-      <translation>You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either.</translation>
+      <translation>You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either.</translation>
     </message>
     <message id="twitch.before_start_again">
       <source>If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.</source>

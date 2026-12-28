@@ -1278,9 +1278,9 @@
       <translation>Suchen Sie nach &quot;revision&quot;: 2 und einem Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits oder steht bei Twitch unter „Konfiguriert“ „Ja“, lassen Sie den Server laufen und gehen Sie zu Schritt 11.</translation>
     </message>
     <message id="provider.guide.shared1.help">
-      <source>The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</source>
+      <source>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared1 help.</extracomment>
-      <translation>Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator.</translation>
+      <translation>Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Steht sie in dieser Datei, zählen vor der ersten Verknüpfung mit Twitch auch keine Tips. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator.</translation>
     </message>
     <message id="provider.guide.shared1.instruction">
       <source>1. In a terminal on the server, in your normal account, look at the server file.</source>
@@ -3239,9 +3239,9 @@
       <translation>Die Adresse passte zu keinem Versuch dieser Sitzung.</translation>
     </message>
     <message id="twitch.before_start">
-      <source>You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either.</source>
+      <source>You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either.</source>
       <extracomment>Before the first Start, no Twitch channel is linked.</extracomment>
-      <translation>Twitch lässt sich auch nach dem Start verknüpfen. Subs, Geschenkabos und Bits zählen frühestens ab der Verbindung. Steht die Rücksprungadresse in der Serverdatei, zählen vor der Verknüpfung auch keine Tips.</translation>
+      <translation>Twitch ist auch nach dem Start verknüpfbar. Bis dahin zählen keine Subs, Geschenkabos und Bits, je nach Server auch keine Tips.</translation>
     </message>
     <message id="twitch.before_start_again">
       <source>If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.</source>

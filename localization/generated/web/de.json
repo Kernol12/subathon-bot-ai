@@ -1798,7 +1798,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator."
+        "text": "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Steht sie in dieser Datei, zählen vor der ersten Verknüpfung mit Twitch auch keine Tips. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator."
       }
     },
     "provider.guide.shared1.instruction": {
@@ -4551,7 +4551,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Twitch lässt sich auch nach dem Start verknüpfen. Subs, Geschenkabos und Bits zählen frühestens ab der Verbindung. Steht die Rücksprungadresse in der Serverdatei, zählen vor der Verknüpfung auch keine Tips."
+        "text": "Twitch ist auch nach dem Start verknüpfbar. Bis dahin zählen keine Subs, Geschenkabos und Bits, je nach Server auch keine Tips."
       }
     },
     "twitch.before_start_again": {
