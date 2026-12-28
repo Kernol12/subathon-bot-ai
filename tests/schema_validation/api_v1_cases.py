@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 29,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 30,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -10,7 +10,7 @@ http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
-http-api-contribution-review-v1 revision 1,
+http-api-contribution-review-v1 revision 1 to 2 (#1847),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 (#1874)).
 
@@ -153,6 +153,12 @@ _PAIR = {"contribution_id": "0", "receipt_id": "1"}
 _CHOICE = {**_PAIR, "intent": "accept"}
 _ROW = {**_PAIR, "kind": "cheer", "amount": "500", "arrival_utc_ms": "1234", "supporter_name": "Ada",
         "needs_resume": False, "resume_unit": None}
+_TIP = {"amount": "4.20", "currency": "EUR", "settlement_reason": "refund_coverage_unverified",
+        "reasons": ["settlement_review_required"]}
+_TIP_ROW = {**_ROW, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "tip": _TIP}
+_FIVE = {"amount": "4.20", "currency": "USD", "settlement_reason": "unclassified",
+         "reasons": ["evidence_review_required", "settlement_review_required", "settlement_record_only",
+                     "missing_rate", "paused"]}
 _TOTALS = {"main_added_ms": "2000", "debt_repaid_ms": "0", "cap_loss_ms": "3000", "micro_points": "2500000"}
 _CROSSING = {"milestone_ref": "6d31", "target_micro_points": "1000000"}
 _AWARD = {**_TOTALS, "track_ref": "676f616c73", "crossings": [_CROSSING]}
@@ -464,6 +470,15 @@ API_V1_CASES = (
     ("review.row_resume", "ReviewRow", {**_ROW, "needs_resume": True, "resume_unit": "U1"}, True),
     ("review.row_resume_no_unit", "ReviewRow", {**_ROW, "needs_resume": True}, False),
     ("review.row_unit_no_resume", "ReviewRow", {**_ROW, "resume_unit": "U1"}, False),
+    ("review.row_tip", "ReviewRow", _TIP_ROW, True),
+    ("review.row_tip_five_reasons", "ReviewRow", {**_TIP_ROW, "tip": _FIVE}, True),
+    ("review.row_tip_missing", "ReviewRow", {**_ROW, "kind": "tip", "amount": None}, False),
+    ("review.row_tip_on_cheer", "ReviewRow", {**_ROW, "tip": _TIP}, False),
+    ("review.row_tip_count", "ReviewRow", {**_TIP_ROW, "amount": "4"}, False),
+    ("review.row_tip_reason_other", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "reasons": ["review_pending"]}}, False),
+    ("review.row_tip_reason_twice", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "reasons": ["paused", "paused"]}}, False),
+    ("review.row_tip_extra", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "transaction": "a"}}, False),
+    ("review.row_tip_number", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "amount": 4.2}}, False),
     ("review.list_16", "ReviewList", {"items": [_ROW] * 16, "next_after_receipt_id": "16"}, True),
     ("review.list_17", "ReviewList", {"items": [_ROW] * 17, "next_after_receipt_id": "17"}, False),
     ("review.preview_request", "ReviewPreviewRequest", _CHOICE, True),
@@ -477,6 +492,8 @@ API_V1_CASES = (
     ("review.preview_ready_no_award", "ReviewPreview", {**_REVIEW_READY, "award": None}, False),
     ("review.preview_ready_blocked", "ReviewPreview", {**_REVIEW_READY, "blockers": ["settlement"]}, False),
     ("review.preview_reject", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "blockers": ["settlement"], "award": None}, True),
+    ("review.preview_reject_five_reasons", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "blockers": ["evidence", "valuation", "settlement"], "award": None}, True),
+    ("review.preview_tip", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "tip": _TIP}, False),
     ("review.preview_held", "ReviewPreview", _HELD, True),
     ("review.preview_held_empty", "ReviewPreview", {**_HELD, "blockers": []}, False),
     ("review.preview_finished", "ReviewPreview", {**_HELD, "status": "finished", "blockers": ["finished"]}, True),

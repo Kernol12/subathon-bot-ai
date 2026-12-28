@@ -9,7 +9,8 @@
 namespace subathon::server::reviewed_credit {
 // #1589 revision 1, #1610 revision 2, #1611 revision 3, #1614 revision 5 (texts of a Reject),
 // #1619 revision 4 (the credit of an
-// Accept). One original phase-3 Twitch contribution, normal mode only. Synchronous between turns
+// Accept), #1847 revision 6 (the Reject of a tip). One original phase-3 Twitch contribution or
+// StreamElements tip, normal mode only. Synchronous between turns
 // on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
 // attempt, claim, award, job, dispatch or decision.
 // Verify installation, paired IDs, pending/unapplied state, retained paused arrival,
@@ -65,6 +66,9 @@ namespace subathon::server::reviewed_credit {
 // Z | the Accept of S again, also after a restart or a later credit | repeated: the first
 //   | decision, pair and effects, no write. Any other field of the request changed: conflict.
 //   | A second Accept or Reject under another key: unavailable. The first one wins.
+// A tip also verifies its payment registration or its hold as a repeated payment, its captured
+// support, money and rates. Its review is pending after a pause or for a repeated payment, else
+// not_required. Its Accept is unsupported before any attempt until a later revision.
 //
 // Scoped exception to rule-chain-state-v1 §6 for phase-3 reviewed first attempts only.
 // Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award. Require a new
@@ -85,7 +89,8 @@ namespace subathon::server::reviewed_credit {
 // 4. A free key: selection, one cut and the trial as in the preview, authorize, disclose, then
 //    needs_resume, unsupported, held and last the basis (stale). Only a financial hold or a
 //    repeated payment holds a Reject. Any other verified blocker permits it.
-// 5. Patch review from pending to rejected. Store work, entry and cursor. These four changes
+// 5. Patch the verified review, pending or not_required for a tip, to rejected. Store work, entry
+// and cursor. These four changes
 //    commit together and are the only ones. Phase 3, blockers and holds stay. No attempt,
 //    pass, claim, effect, clock change, dispatch or job.
 // Refusals and known rollbacks leave the key free. Answer rejected or applied only after a

@@ -10,6 +10,7 @@
 #include <subathon/server/sqlite_account_sessions.hpp>
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
+#include <subathon/server/streamelements_intake_profile.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
 
 namespace subathon::server::program::review {
@@ -120,9 +121,14 @@ Row shown(const RulePorts::Held &held) {
             {},
             original.original_arrival.server_timestamp_utc_ms,
             facts.actor_display_name,
+            {},
             {}};
     // Arrivals::reviewed has compared the type with the normalized input.
-    if (facts.event_type == "twitch.channel.cheer")
+    if (!held.original.reasons.empty()) {
+        row.kind = Kind::tip;
+        row.tip = Tip{facts.money.value(), original.state.conditions.settlement_admission.reason,
+                      held.original.reasons};
+    } else if (facts.event_type == "twitch.channel.cheer")
         row.kind = Kind::cheer;
     else if (facts.event_type == "twitch.channel.subscription.gift")
         row.kind = Kind::gift_bundle;
@@ -162,10 +168,11 @@ Page held(const SqliteWorkSession &s, const RulePorts &rules, const std::string 
          "AND NOT EXISTS(SELECT 1 FROM main.subathon_receipts o "
          "JOIN main.subathon_intake_entries e USING(receipt_id,provider) "
          "WHERE o.receipt_id=r.receipt_id AND e.attempt_ordinal=r.attempt_ordinal "
-         "AND e.installation=r.installation AND o.provider<>?) "
+         "AND e.installation=r.installation AND o.provider NOT IN (?,?)) "
          "ORDER BY r.receipt_id LIMIT ?",
          {review_detail::bytes(installation), encode_receipt_uint64(after),
-          review_detail::bytes(twitch_intake::provider), qint64(page_rows + 1)}});
+          review_detail::bytes(twitch_intake::provider),
+          review_detail::bytes(streamelements_intake::provider), qint64(page_rows + 1)}});
     Page page;
     for (std::size_t i = 0; i < std::min<std::size_t>(keys.size(), page_rows); ++i) {
         const credit::Selector subject{decode_contribution_id(keys[i][0].toByteArray()),
@@ -241,10 +248,26 @@ Result<Decided> answer(const credit::DecisionReply &reply, Failure refused) {
 } // namespace
 
 std::string body(const Page &page) {
+    const auto tip = [](const Tip &t) {
+        static constexpr const char *names[]{
+            "evidence_review_required",  "settlement_review_required",
+            "settlement_record_only",    "missing_rate",
+            "valuation_unresolved",      "paused",
+            "repeated_payment_reference"};
+        std::string reasons;
+        for (const auto reason : t.reasons)
+            reasons += (reasons.empty() ? "" : ",") + quote(names[int(reason)]);
+        const bool reported =
+            t.settlement == core::UnresolvedSettlementReason::refund_coverage_unverified;
+        return R"(,"tip":{"amount":)" + quote(t.money.original_decimal) + R"(,"currency":)" +
+               quote(t.money.currency) + R"(,"settlement_reason":)" +
+               quote(reported ? "refund_coverage_unverified" : "unclassified") + R"(,"reasons":[)" +
+               reasons + "]}";
+    };
     std::string out = R"({"items":[)";
     for (const auto &row : page.items) {
         static constexpr const char *kinds[]{"cheer", "gift_bundle", "new_subscription",
-                                             "reported_resub"};
+                                             "reported_resub", "tip"};
         if (&row != &page.items.front())
             out += ',';
         out += R"({"contribution_id":)" + number(row.subject.cid.value) + R"(,"receipt_id":)" +
@@ -253,7 +276,8 @@ std::string body(const Page &page) {
                R"(,"arrival_utc_ms":)" + number(row.arrival_utc_ms) + R"(,"supporter_name":)" +
                (row.supporter_name ? quote(*row.supporter_name) : "null") + R"(,"needs_resume":)" +
                (row.resume_unit ? "true" : "false") + R"(,"resume_unit":)" +
-               (row.resume_unit ? quote(*row.resume_unit) : "null") + '}';
+               (row.resume_unit ? quote(*row.resume_unit) : "null") +
+               (row.tip ? tip(*row.tip) : std::string()) + '}';
     }
     return out + R"(],"next_after_receipt_id":)" + (page.next ? number(*page.next) : "null") + '}';
 }

@@ -1,15 +1,19 @@
-# HTTP API — contribution review v1, revision 1
+# HTTP API — contribution review v1, revision 2
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
 `subathon.http-api.contribution-review.v1` in the
 [api.v1 package](../../schemas/http/api-v1/manifest.json). The rules of a preview, a decision
-and a Resume are in `server/include/subathon/server/reviewed_credit.hpp`.
+and a Resume are in `server/include/subathon/server/reviewed_credit.hpp`. Revision 2
+([#1847](https://github.com/Kernol12/subathon-bot-ai/issues/1847)) adds held StreamElements tips to
+the list and their Reject. Nothing changes for Twitch.
 
 ## 1. Routes and access
 
-The owner lists the Twitch contributions that the server holds, previews one, accepts or rejects
-it and closes an attempt that was cut off. A held contribution credits nothing until its Accept.
+The owner lists the Twitch contributions and the StreamElements tips that the server holds,
+previews one, accepts or rejects it and closes an attempt that was cut off. A held contribution
+credits nothing until its Accept. A tip can only be rejected: its Accept answers `unsupported` until
+the revision that adds the Accept of a tip.
 
 | Route | Request | 200 body |
 | --- | --- | --- |
@@ -29,8 +33,8 @@ transaction of every read and write, also on a retry. Rights for other reviewers
 
 ## 2. Values
 
-All bodies are closed and every member is required. Every integer is a canonical decimal string,
-opaque bytes are lowercase hex with an even length.
+All bodies are closed and every member is required, `tip` only in the row of a tip. Every integer is
+a canonical decimal string, opaque bytes are lowercase hex with an even length.
 
 | Member | Value |
 | --- | --- |
@@ -50,11 +54,34 @@ null. Only whole rows within 65,536 bytes are sent, so a page can be shorter.
 
 | Member of a row | Value |
 | --- | --- |
-| `kind` | `cheer`, `gift_bundle`, `new_subscription` or `reported_resub` |
-| `amount` | Bits or number of gifts. Null for both subscription kinds |
-| `arrival_utc_ms` | When the server received it. Twitch's own time is unknown |
+| `kind` | `cheer`, `gift_bundle`, `new_subscription`, `reported_resub` or `tip` |
+| `amount` | Bits or number of gifts. Null for both subscription kinds and for a tip |
+| `arrival_utc_ms` | When the server received it. The provider's own time is not shown |
 | `supporter_name` | The name as shown at arrival, null if anonymous |
 | `needs_resume`, `resume_unit` | true and the open unit of an attempt that was cut off, else false and null |
+| `tip` | The object below. Only in the row of a tip |
+
+| Member of `tip` | Value |
+| --- | --- |
+| `amount` | The positive amount as text, spelled as it was received, at most 512 bytes |
+| `currency` | The code as it was received |
+| `settlement_reason` | `refund_coverage_unverified`: the provider reports the payment as completed, but refunds are not covered. `unclassified`: that is not known either |
+| `reasons` | Every reason that holds the tip, each once and at least one, in the order below |
+
+| Reason | Cause |
+| --- | --- |
+| `evidence_review_required` | The status is absent or not `success` |
+| `settlement_review_required` | The settlement is open and not accepted automatically |
+| `settlement_record_only` | The server file only records tips |
+| `missing_rate` | The rates at the receipt had no pair to the server file currency |
+| `valuation_unresolved` | The rates at the receipt could not be used |
+| `paused` | The timer was paused by hand at the receipt. It stays after the pause |
+| `repeated_payment_reference` | An earlier tip of the same channel has this transaction |
+
+A stored open review with neither of the last two causes is damaged history. The reasons are those
+of the receipt. Today's rates and settings change none of them, and the transaction itself is not
+shown. A tip above the decimal limits has no receipt and no row, and one that was recorded before
+tips could count has no row either.
 
 **Preview.** Nothing is written. The body repeats the pair and `intent`.
 
@@ -64,13 +91,14 @@ null. Only whole rows within 65,536 bytes are sent, so a page can be shorter.
 | `held` | Another reason holds it | At least one | null | null |
 | `finished` | The timer has ended, only for an Accept | At least `finished` | null | null |
 | `needs_resume` | An attempt is open, §5 | null | null | null |
-| `unsupported` | The server cannot calculate the credit | null | null | null |
+| `unsupported` | The server cannot calculate the credit, or it is the Accept of a tip | null | null | null |
 
 `blockers` are named in this order: `evidence`, `valuation`, `settlement`, `recovery`, `ordinary`,
 `financial`, `repeated_payment`, `author_use`, `author_grant`, `authority_unavailable`, `capacity`,
 `numeric`, `finished`. `award` has the time added, the debt repaid and the time lost to the cap in
 milliseconds, the micro-points for `track_ref`, and 0 to 64 `crossings` of milestones. It is not
-credited by a Reject.
+credited by a Reject. The body has the same members for a tip, and `blockers` keep the names above:
+the reasons in the row are not repeated there.
 
 The list and the preview are reads by POST. They have no `operation_id`, no 409 and only 503
 `unavailable`.
@@ -79,8 +107,9 @@ The list and the preview are reads by POST. They have no `operation_id`, no 409 
 
 The client sends the pair, `intent`, a new `operation_id`, the `expected_revision` of its preview
 and `reason`. A decided contribution answers `applied` with the four totals in `actual`, or
-`rejected` with `actual` null. A Reject is final and credits nothing. Totals are those of the
-credit itself; all are "0" when no rule matched.
+`rejected` with `actual` null. A Reject is final and credits nothing. A tip with a
+repeated transaction cannot be rejected and stays `held`. Totals are those of the credit itself; all
+are "0" when no rule matched.
 
 A contribution that cannot be decided now answers 200 with `status` `held`, `finished`,
 `needs_resume` or `unsupported` and `blockers` as in §3, without `operation_id` and `actual`.
@@ -115,7 +144,7 @@ one, gives 409.
 | The operation belongs to another request | 409 `conflict` |
 | Another operation decided this pair, and its stored record is verified | 409 `conflict` |
 | Resume of a unit that is not open or was closed by another operation | 409 `conflict` |
-| No running rule host with a Twitch setup, then for every request that passes the checks of the transport | 503 `unavailable` |
+| No running rule host with a Twitch setup or a StreamElements channel, then for every request that passes the checks of the transport | 503 `unavailable` |
 | Busy, or a changed pin | 503 `unavailable` |
 | The owner names a pair that does not exist, or one already decided for a preview or a Resume | 503 `unavailable` |
 | A first row above 65,536 bytes, damaged or unclear history | 503 `unavailable` |
@@ -130,9 +159,33 @@ that of `reason`. So 257 bytes of `operation_id` or 513 bytes of `reason` give 4
 nothing about a contribution or whether the account is the owner.
 
 **Connection.** No provider has to be connected, and the server waits for none. The routes use the
-rule host that the program's Twitch intake runs and never start one. A lost connection between
-client and server changes nothing in the server.
+rule host that the program's intake runs for Twitch or StreamElements and never start one. A lost
+connection between client and server changes nothing in the server.
 
 **Retry.** 503 never proves a rollback: a credit can be stored although the answer is 503. The
 client keeps the `operation_id` and repeats the same request. The server does not queue a request
 that meets other work.
+
+## 7. Examples of tips
+
+File M, the rates F and G and the cases T of [live tips](streamelements-live-tips-v1.md) §8. Tip A is
+the pair (0, 1): Viewer, 4.20 EUR, arrival 1000, `refund_coverage_unverified`, no open attempt. A
+Reject below is its preview.
+
+| ID | Given | Expected |
+| --- | --- | --- |
+| K01 | A Cheer of 250 Bits during a pause, then T07 | Two rows: (0, 1) `cheer` "250" and (1, 2) `tip` with `settlement_review_required` |
+| K02 | T07 | Tip A with `settlement_review_required`. Reject `ready`, blockers `settlement`, no award |
+| K03 | T08 | "4.20" USD, `unclassified`, five reasons: evidence, settlement review, record only, missing rate, paused. Reject `ready`, blockers `evidence`, `valuation`, `settlement`, no award |
+| K04 | T38 | "5.04" USD with `valuation_unresolved` only. Reject `ready`, blockers `valuation`, no award |
+| K05 | T10 | Only (1, 2) with `repeated_payment_reference`. Preview and Reject `held`, blockers `repeated_payment` |
+| K06 | T05, the new tip during a pause | Only (0, 2) with `paused`. The old entry stays as it is |
+| K07 | A tip of 600 digits, then T07 | Only tip A. The first has no receipt |
+| K08 | T07, another account, then the owner | 403 for all four routes and any pair, then tip A |
+| K09 | T07, a Reject with operation 72, its repeat, a restart, the repeat, the same tip again | Three times `rejected`, one stored decision, an empty list. Another reason or operation: 409 |
+| K10 | A tip during a pause, its Reject previewed, the pause ended | The old revision gives 409 twice, a new one rejects once |
+| K11 | 17 tips of 5.04 USD during a pause, the 29 rates of T37, then G | 16 rows and next "16", then 17 and null, each "5.04" USD with `paused`. Reject for 17 `ready` without blockers: 2,000 ms added, 0 repaid, 3,000 lost, 2,500,000 micro-points, m1 and m2 |
+| K12 | A tip during a pause, Accept with the revision of its Reject, Resume of U1 | `unsupported` without blockers, 409, and the tip stays listed |
+| K13 | A tip during a pause whose stored transaction key is lost | 503 `unavailable` for list, preview and Reject |
+| K14 (x4) | T07, listed. Then one stored value is changed while the server is stopped: (a) the evidence of its support observation becomes unknown, (b) the amount of its first attempt becomes 9.00, (c) that attempt becomes a conflict, (d) after T01 instead, with an empty list, the transaction key of its credited tip becomes that of a new tip, which then arrives and is held | 503 `unavailable` for list, preview and Reject, and no write. In (d) for the new tip, and the credit of T01 stands once |
+| K15 | A tip of 600 digits, then a tip with the same transaction | Only the second, (0, 1), with `repeated_payment_reference`. Preview `held`, blockers `repeated_payment` |

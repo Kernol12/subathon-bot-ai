@@ -396,11 +396,21 @@ void otherProvider() {
     Desk x;
     x.lane->ready(2, 250, 3);
     require(x.receipts() == Ids{1, 2}, "two of Twitch");
-    const QString set = " SET provider=CAST('streamelements' AS BLOB) "
-                        "WHERE receipt_id=X'0000000000000001'";
-    sql::corrupt(x.c.r.db, {"UPDATE subathon_receipts" + set});
-    fails(x.quiet([&] { return x.service->list(x.who); }), F::unavailable);
-    sql::corrupt(x.c.r.db, {"UPDATE subathon_intake_entries" + set});
+    const auto label = [&](const char *table, const char *provider) {
+        sql::corrupt(x.c.r.db, {QString("UPDATE subathon_%1 SET provider=CAST('%2' AS BLOB) "
+                                        "WHERE receipt_id=X'0000000000000001'")
+                                    .arg(table, provider)});
+    };
+    const auto refused = [&] {
+        fails(x.quiet([&] { return x.service->list(x.who); }), F::unavailable);
+    };
+    label("receipts", "streamelements");
+    refused();
+    label("intake_entries", "streamelements");
+    refused(); // the facts are of Twitch
+    label("receipts", "other");
+    refused();
+    label("intake_entries", "other");
     require(x.receipts() == Ids{2}, "the receipt and its entry agree");
 }
 
@@ -645,10 +655,15 @@ struct Borrowed {
         return rv::Service({*p.c.r.writer, clock, reader, [] { return true; },
                             [this] { return p.intake->idle_rules(); }});
     }
-    void refuses() {
+    // Every call without a host. With one but without support, only the list answers.
+    void refuses(bool empty = false) {
         auto s = service();
         const auto image = p.c.r.image();
-        fails(s.list(who), F::unavailable);
+        const auto listed = s.list(who);
+        if (empty)
+            require(value(listed).items.empty() && !value(listed).next, "an empty list");
+        else
+            fails(listed, F::unavailable);
         fails(s.preview(who, pair1, I::accept), F::unavailable);
         s.decide({who, pair1, I::accept, one, {}, "x"}, [](auto a) { fails(a, F::unavailable); });
         fails(s.resume(who, pair1, "U1", one), F::unavailable);
@@ -713,7 +728,7 @@ void withoutSetup() {
 void withoutTwitch() {
     Borrowed x(true, false);
     require(x.p.activate() && x.p.ack(), "the host runs for StreamElements alone");
-    x.refuses();
+    x.refuses(true);
 }
 // A Cheer waits in the event loop while an Accept is decided. The lane of StreamElements asks the
 // same clock state.

@@ -253,6 +253,8 @@ bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfi
 // SRP1 uses the plan's lossless framing plus settlement admission. File and
 // capture fix every action payload. Record ordered outcomes and deltas, never
 // the clock envelope, elapsed segments, head token or absolute Main balance.
+// The reasons of a tip follow from the bound state, holds and arrival facts, and the rates of its
+// receipt are in the valuation of the plan.
 rc::Basis basis(const rc::Request &request, const std::string &revision, const Paused &source,
                 const ServerFileConfiguration &file, const rs::FirstTrial &trial, const Details &d,
                 const ApplicationHoldActiveSet &holds, const std::optional<std::string> &ordinary,
@@ -416,6 +418,9 @@ struct RulePorts::Deciding {
     std::shared_ptr<rs::FirstCredit> credit{};
     std::shared_ptr<ServerFileRuleActions> actions{};
     std::vector<ApplicationEffect> effects{};
+    // The review that the check has verified: open for Twitch and for a tip that was paused, not
+    // required for a tip that only another reason holds (#1847).
+    core::ContributionReview prior{core::ContributionReview::pending};
 
     // Reauthorize a stored decision under its own facts. The rule host replays the chain of an
     // Applied first. Without the permission `known` has the refusal.
@@ -499,8 +504,7 @@ struct RulePorts::Deciding {
              "original_receipt_id=? AND review=? AND application=0 RETURNING 1",
              {int(accept ? core::ContributionReview::accepted : core::ContributionReview::rejected),
               review_detail::id(asked.subject.cid.value),
-              review_detail::id(asked.subject.receipt.value),
-              int(core::ContributionReview::pending)}});
+              review_detail::id(asked.subject.receipt.value), int(prior)}});
         after(TrialInputs::Step::patch);
     }
     // Work, entry and cursor. Status and kind are 1/1 with the link of an Accept, else 2/2.
@@ -556,6 +560,9 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             return {};
         const auto [cid, id] = request.subject;
         const auto source = state_->arrivals.reviewed(s, who.installation_ref, cid, id);
+        const auto &state = source.inputs.current_contribution->contribution.state;
+        if (deciding)
+            deciding->prior = state.conditions.review;
         const auto &head = source.inputs.current_state;
         const auto cut = state_->cut(s, head);
         if (!cut || head.token.empty() ||
@@ -563,7 +570,7 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             return {unavailable};
         const auto pause = pause_reasons(s, head, cut->paused);
         Details d{request.subject, request.intent, {}, {}, {}};
-        eligibility(d, source.inputs.current_contribution->contribution.state);
+        eligibility(d, state);
         const auto holds = SqliteApplicationHoldStore(s).active({cid});
         if (!holds.holds.empty() || extra_.ordinary_version)
             block(d, Reason::ordinary);
@@ -593,9 +600,12 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (trial.result == Result::numeric)
             block(d, Reason::numeric);
         const auto groups = state_->milestones.planned();
-        bool supported =
-            groups && groups->empty() && extra_.proposal == TrialInputs::Proposal::none &&
-            trial.result != Result::unsupported && read_stops(d, trial, source.capture);
+        // No revision offers the Accept of a tip yet (#1847).
+        const bool offered = source.reasons.empty() || request.intent == rc::Intent::reject;
+        bool supported = offered && groups && groups->empty() &&
+                         extra_.proposal == TrialInputs::Proposal::none &&
+                         trial.result != Result::unsupported &&
+                         read_stops(d, trial, source.capture);
         auto unit = actions->unit_effects(s);
         if (unit.hold || unit.base_token != head.token)
             return {unavailable};

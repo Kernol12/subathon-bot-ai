@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1330: the owner's four routes for held Twitch contributions
+// #1330: the owner's four routes for held Twitch contributions and StreamElements tips
 // (docs/contracts/http-api-contribution-review-v1.md) over the service in review_service.hpp.
 // Most programs that link the Host do not link the service. So the Host decodes a request and
 // hands it to a port, and only review_reply.cpp, beside the service, makes the answer.
