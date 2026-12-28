@@ -9,8 +9,8 @@
 namespace subathon::server::reviewed_credit {
 // #1589 revision 1, #1610 revision 2, #1611 revision 3, #1614 revision 5 (texts of a Reject),
 // #1619 revision 4 (the credit of an
-// Accept), #1847 revision 6 (the Reject of a tip). One original phase-3 Twitch contribution or
-// StreamElements tip, normal mode only. Synchronous between turns
+// Accept), #1847 revisions 6 (the Reject of a tip) and 7 (its Accept). One original phase-3 Twitch
+// contribution or StreamElements tip, normal mode only. Synchronous between turns
 // on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
 // attempt, claim, award, job, dispatch or decision.
 // Verify installation, paired IDs, pending/unapplied state, retained paused arrival,
@@ -68,7 +68,17 @@ namespace subathon::server::reviewed_credit {
 //   | A second Accept or Reject under another key: unavailable. The first one wins.
 // A tip also verifies its payment registration or its hold as a repeated payment, its captured
 // support, money and rates. Its review is pending after a pause or for a repeated payment, else
-// not_required. Its Accept is unsupported before any attempt until a later revision.
+// not_required. A paused tip is one whose receipt met the pause, also when the pause has ended.
+//
+// The choices of an Accept (Settle, #1847). Only a tip needs any: `paused` after a pause at its
+// receipt, `completion` for a confirmed payment under require_settlement_review whose refund
+// coverage is unverified. A given `completion` lifts that settlement blocker, and no other choice
+// lifts any blocker. After held, a missing `paused` or a choice that does not apply is unsupported.
+// A Reject has none, else unavailable before any read.
+// The accepted completion is choice 1 of the contribution's settlement row, with decision_ref and
+// the actor. The captured settlement of the receipt and the provider's report never change.
+// SRW1 and SRP1 do not hold the choices, because stored and bound facts fix them. A repeat derives
+// them: the pause is byte 3 of the retained RI1 context, the completion is that settlement row.
 //
 // Scoped exception to rule-chain-state-v1 §6 for phase-3 reviewed first attempts only.
 // Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award. Require a new
@@ -85,10 +95,11 @@ namespace subathon::server::reviewed_credit {
 // 2. admission, also for the installation's review keys. A denial ends here, before the pair
 //    and the key are read, so an invalid pair looks like a valid one (R1589-3).
 // 3. A used key: verify its record, check_stored (authorize, disclose), then compare all
-//    canonical request bytes. Equal is repeated, else conflict. No estimate, no write.
+//    canonical request bytes and the choices. Equal is repeated, else conflict. No estimate, no
+//    write.
 // 4. A free key: selection, one cut and the trial as in the preview, authorize, disclose, then
-//    needs_resume, unsupported, held and last the basis (stale). Only a financial hold or a
-//    repeated payment holds a Reject. Any other verified blocker permits it.
+//    needs_resume, unsupported, held, the choices and last the basis (stale). Only a financial hold
+//    or a repeated payment holds a Reject. Any other verified blocker permits it.
 // 5. Patch the verified review, pending or not_required for a tip, to rejected. Store work, entry
 // and cursor. These four changes
 //    commit together and are the only ones. Phase 3, blockers and holds stay. No attempt,
@@ -101,13 +112,15 @@ namespace subathon::server::reviewed_credit {
 // The ACCEPT (#1611 the attempt, #1619 the credit) has three transactions in one turn, without
 // another turn or an automatic retry between them.
 // 1. Check as in steps 1 to 4 of the decision, but every blocker holds an Accept. The order is
-//    needs_resume, unsupported, finished, held, stale. A refusal stores nothing.
+//    needs_resume, unsupported, finished, held, the choices (unsupported), stale. A refusal stores
+//    nothing.
 // 2. In the same transaction store one attempt of the chain "rule-intake:<receipt>": purpose 0,
 //    anchor and occurrence equal the root, the receipt, unit "U" + the next number without
 //    padding. COMMIT it before any work.
 // 3. Work: repeat every check on the current state. Only this acknowledged attempt may be open,
 //    as the last of a contiguous history. A match publishes exactly what this check computed, in
-//    one COMMIT and this order: review pending to accepted. Root capture, root and event. Chain
+//    one COMMIT and this order: review pending, or not_required for a tip, to accepted. The
+//    accepted completion of a tip, if it needed one. Root capture, root and event. Chain
 //    plan, operation, claim of the CID, effects, application 1, head and checkpoint. Custody
 //    phase 3 to 4 and the unit with its pass. The milestones it reached, if any: a released group
 //    without actions for each, the new prefix and its head (#1771,
@@ -166,7 +179,8 @@ namespace subathon::server::reviewed_credit {
 // claim, operation or pass of the pair, or a contribution that is not rejected, unapplied and in
 // phase 3. For Applied unless the contribution is accepted, applied and in phase 4, and exactly
 // this claim, operation, chain plan revision 1, audit, root, capture, event, attempt and unit
-// exist, with a pass that decodes to the stored effects, and the unit has no closure. SQLite
+// exist, with a pass that decodes to the stored effects, and the unit has no closure. For a tip
+// also unless its settlement was accepted by the file or by exactly this decision and actor. SQLite
 // copies no cell above its limit. The effects come from this history, never from a new check or
 // today's totals.
 // No product data uses this format until R2 opens a route. Until then it may still change.
@@ -206,11 +220,17 @@ struct Selector {
 // reasons, lifecycle branch, configurations, rights, rule outcomes, deltas and crossings.
 // Exclude clock-only movement, absolute Main after, tokens, observations and timestamps.
 using Basis = std::array<std::uint8_t, 32>;
+// The choices of the owner for the Accept of a tip.
+struct Settle {
+    bool paused{}, completion{};
+    bool operator==(const Settle &) const = default;
+};
 struct Request {
     ApplicationPrincipalBinding account;
     Selector subject;
     Intent intent;
     std::optional<Basis> previous{};
+    Settle settle{};
 };
 struct Crossing {
     std::string milestone_ref;
@@ -251,6 +271,7 @@ struct DecisionRequest {
     Intent intent;
     Basis basis; // Of the Ready preview the reviewer consented to.
     std::string work_ref, decision_ref, reason;
+    Settle settle{};
 };
 struct StoredDecision {
     Selector subject;

@@ -10,17 +10,18 @@ namespace {
 using namespace auth_body;
 using View = std::string_view;
 constexpr auto wrong = BodyCause::invalid_primitive;
-constexpr std::size_t most = 6, longest = 512;
+constexpr std::size_t most = 7, longest = 512;
 
 std::span<const MemberRule> members(Route route) {
     static constexpr MemberRule cid{"contribution_id", 1024, longest},
         receipt{"receipt_id", 1024, longest}, intent{"intent", 1024, longest},
         operation{"operation_id", 1024, longest}, unit{"unit", 1024, longest},
         revision{"expected_revision", 1024, longest},
-        reason{"reason", 4096, longest}; // Every valid reason fits, however it is escaped.
+        reason{"reason", 4096, longest}, // Every valid reason fits, however it is escaped.
+        settle{"settle", 1024, longest}; // The only optional member, always last.
     static constexpr MemberRule list[]{{"after_receipt_id", 1024, longest}},
-        preview[]{cid, receipt, intent},
-        decision[]{cid, receipt, intent, operation, revision, reason},
+        preview[]{cid, receipt, intent, settle},
+        decision[]{cid, receipt, intent, operation, revision, reason, settle},
         resume[]{cid, receipt, unit, operation};
     static constexpr std::span<const MemberRule> all[]{list, preview, decision, resume};
     return all[std::size_t(route)];
@@ -43,6 +44,35 @@ View unhex(View text, std::span<unsigned char> room) {
     return {reinterpret_cast<const char *>(room.data()), size};
 }
 
+// The names in a scanned array: at least one, each once and in this order.
+bool choices(std::span<const std::byte> list, credit::Settle &out) {
+    const View text{reinterpret_cast<const char *>(list.data()), list.size()};
+    std::size_t at = 1;
+    const auto skip = [&] {
+        while (View(" \t\r\n,").find(text[at]) != View::npos)
+            ++at;
+    };
+    const auto take = [&](View name) {
+        skip();
+        if (text[at] != '"')
+            return false;
+        auto end = at + 1;
+        while (text[end] != '"')
+            end += text[end] == '\\' ? 2 : 1;
+        char room[longest];
+        const auto decoded = std::span(room).first(name.size());
+        if (!decode_string(list.subspan(at, end + 1 - at), std::as_writable_bytes(decoded)) ||
+            View(room, name.size()) != name)
+            return false;
+        at = end + 1;
+        return true;
+    };
+    out.paused = take("paused");
+    out.completion = take("accept_labelled_completion");
+    skip();
+    return at + 1 == text.size() && out != credit::Settle{};
+}
+
 // Allocates only for `out`.
 std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Request *out) {
     const auto rules = members(route);
@@ -50,13 +80,16 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     RootShape root;
     if (auto cause = scan_body(body, rules, std::span(slots).first(rules.size()), root))
         return cause;
-    if (!root.object || root.members != rules.size())
+    const bool optional = route == Route::preview || route == Route::decision;
+    const auto required = rules.size() - optional;
+    const auto *chosen = optional && slots[required].present ? &slots[required] : nullptr;
+    if (!root.object || root.members != required + (chosen != nullptr))
         return wrong;
     if (route == Route::list && slots[0].present && slots[0].kind == ValueKind::null)
         return {}; // A new Request is the first page.
     char text[most][longest];
     View value[most];
-    for (std::size_t i = 0; i < rules.size(); ++i) {
+    for (std::size_t i = 0; i < required; ++i) {
         const auto &slot = slots[i];
         if (!slot.present || slot.kind != ValueKind::string ||
             !decode_string(body.subspan(slot.token_at, slot.token_size),
@@ -88,9 +121,13 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     if (value[2] != "accept" && value[2] != "reject")
         return wrong;
     const auto intent = value[2] == "accept" ? credit::Intent::accept : credit::Intent::reject;
+    credit::Settle settle;
+    if (chosen && (intent != credit::Intent::accept || chosen->kind != ValueKind::array ||
+                   !choices(body.subspan(chosen->token_at, chosen->token_size), settle)))
+        return wrong;
     if (route == Route::preview) {
         if (out)
-            *out = PreviewRequest{subject, intent};
+            *out = PreviewRequest{subject, intent, settle};
         return {};
     }
     const auto id = unhex(value[3], room);
@@ -99,7 +136,8 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
         !reasoned(value[5]))
         return wrong;
     if (out)
-        *out = DecisionRequest{subject, intent, std::string(id), revision, std::string(value[5])};
+        *out = DecisionRequest{subject, intent, std::string(id), revision, std::string(value[5]),
+                               settle};
     return {};
 }
 template <Route route> std::optional<BodyCause> check(std::span<const std::byte> body) noexcept {

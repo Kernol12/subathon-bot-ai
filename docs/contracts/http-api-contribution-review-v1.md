@@ -1,4 +1,4 @@
-# HTTP API — contribution review v1, revision 2
+# HTTP API — contribution review v1, revision 3
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
@@ -6,14 +6,14 @@ and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
 [api.v1 package](../../schemas/http/api-v1/manifest.json). The rules of a preview, a decision
 and a Resume are in `server/include/subathon/server/reviewed_credit.hpp`. Revision 2
 ([#1847](https://github.com/Kernol12/subathon-bot-ai/issues/1847)) adds held StreamElements tips to
-the list and their Reject. Nothing changes for Twitch.
+the list and their Reject. Revision 3 (#1847) adds their Accept with the choices of `settle`. Nothing
+changes for Twitch.
 
 ## 1. Routes and access
 
 The owner lists the Twitch contributions and the StreamElements tips that the server holds,
 previews one, accepts or rejects it and closes an attempt that was cut off. A held contribution
-credits nothing until its Accept. A tip can only be rejected: its Accept answers `unsupported` until
-the revision that adds the Accept of a tip.
+credits nothing until its Accept. The Accept of a tip carries the choices in §2.
 
 | Route | Request | 200 body |
 | --- | --- | --- |
@@ -33,7 +33,8 @@ transaction of every read and write, also on a retry. Rights for other reviewers
 
 ## 2. Values
 
-All bodies are closed and every member is required, `tip` only in the row of a tip. Every integer is
+All bodies are closed and every member is required, `tip` only in the row of a tip and `settle` only
+where a choice applies. Every integer is
 a canonical decimal string, opaque bytes are lowercase hex with an even length.
 
 | Member | Value |
@@ -45,6 +46,13 @@ a canonical decimal string, opaque bytes are lowercase hex with an even length.
 | `reason` | Text of 1 to 256 bytes in UTF-8. JSON Schema counts characters, the server counts bytes |
 | `expected_revision` | The 64 hex characters of a `ready` preview with the same pair and intent |
 | `unit` | "U" and a number from 1 to 4294967295 without leading zeros, from the list |
+| `settle` | The choices of the owner for a tip, below |
+
+Only Accept preview and decision may include `settle`. It is a nonempty JSON array containing
+`paused` for a pause at receipt, then `accept_labelled_completion` for confirmed completion under
+`require_settlement_review` with unverified refund coverage. Send exactly the applicable choices once
+in that order in both requests. Omission means no choices. Twitch needs none. A completion that the
+owner accepts stays labelled as reported by the provider with unverified refund coverage.
 
 ## 3. List and preview
 
@@ -91,7 +99,7 @@ tips could count has no row either.
 | `held` | Another reason holds it | At least one | null | null |
 | `finished` | The timer has ended, only for an Accept | At least `finished` | null | null |
 | `needs_resume` | An attempt is open, §5 | null | null | null |
-| `unsupported` | The server cannot calculate the credit, or it is the Accept of a tip | null | null | null |
+| `unsupported` | The server cannot calculate the credit, or `settle` lacks the pause or has a choice that does not apply | null | null | null |
 
 `blockers` are named in this order: `evidence`, `valuation`, `settlement`, `recovery`, `ordinary`,
 `financial`, `repeated_payment`, `author_use`, `author_grant`, `authority_unavailable`, `capacity`,
@@ -99,6 +107,11 @@ tips could count has no row either.
 milliseconds, the micro-points for `track_ref`, and 0 to 64 `crossings` of milestones. It is not
 credited by a Reject. The body has the same members for a tip, and `blockers` keep the names above:
 the reasons in the row are not repeated there.
+
+A remaining blocker gives `held`. Otherwise missing pause consent or an extra choice gives
+`unsupported` before revision comparison. Without its choice an open completion stays `held` with
+`settlement`. An unknown, duplicate, reversed, empty or ill-typed list or one outside Accept is
+`invalid_primitive` within scan limits.
 
 The list and the preview are reads by POST. They have no `operation_id`, no 409 and only 503
 `unavailable`.
@@ -119,13 +132,14 @@ four routes answer 503 `unavailable` until a restart, as without a rule host (§
 after it.
 
 The exact repeat of a decided request returns the first result, also after a restart or later
-credits. The same `operation_id` with any other member changed gives 409. When two operations meet,
-the first one decides and the other gets 409.
+credits. The same `operation_id` with any other member changed gives 409, also another `settle`. The
+server authorizes and verifies a stored decision and compares the full request before any fresh
+trial. When two operations meet, the first one decides and the other gets 409.
 
 ## 5. Resume
 
-An Accept that was cut off leaves an open unit. Resume closes this unit without a credit and
-without a decision. The client then needs a new preview. While the contribution is still held, the
+An Accept that was cut off leaves an open unit. Resume closes only the named attempt, without a
+credit and without a decision, and requires a new preview. While the contribution is still held, the
 exact repeat answers the same. Another operation on a closed unit, or a unit that is not the open
 one, gives 409.
 
@@ -134,7 +148,7 @@ one, gives 409.
 | Condition | Reply |
 | --- | --- |
 | No valid JSON text | 400 `invalid_encoding` or `invalid_json` |
-| Missing, additional or wrong member, or a value outside its bounds | 400 `invalid_primitive` |
+| Missing, additional or wrong member, a value outside its bounds or an invalid `settle` | 400 `invalid_primitive` |
 | A string above the bounds of the body scan | 413 `resource_limit` |
 | Whole request above 4,096 bytes | 431 `resource_limit` |
 | No session, or an expired or revoked one, also on a retry | 401 `not_authorized` with the Bearer challenge |
@@ -185,7 +199,46 @@ Reject below is its preview.
 | K09 | T07, a Reject with operation 72, its repeat, a restart, the repeat, the same tip again | Three times `rejected`, one stored decision, an empty list. Another reason or operation: 409 |
 | K10 | A tip during a pause, its Reject previewed, the pause ended | The old revision gives 409 twice, a new one rejects once |
 | K11 | 17 tips of 5.04 USD during a pause, the 29 rates of T37, then G | 16 rows and next "16", then 17 and null, each "5.04" USD with `paused`. Reject for 17 `ready` without blockers: 2,000 ms added, 0 repaid, 3,000 lost, 2,500,000 micro-points, m1 and m2 |
-| K12 | A tip during a pause, Accept with the revision of its Reject, Resume of U1 | `unsupported` without blockers, 409, and the tip stays listed |
+| K12 | A tip during a pause, Accept without `settle` and with the revision of its Reject, Resume of U1 | `unsupported` without blockers, 409, and the tip stays listed |
 | K13 | A tip during a pause whose stored transaction key is lost | 503 `unavailable` for list, preview and Reject |
 | K14 (x4) | T07, listed. Then one stored value is changed while the server is stopped: (a) the evidence of its support observation becomes unknown, (b) the amount of its first attempt becomes 9.00, (c) that attempt becomes a conflict, (d) after T01 instead, with an empty list, the transaction key of its credited tip becomes that of a new tip, which then arrives and is held | 503 `unavailable` for list, preview and Reject, and no write. In (d) for the new tip, and the credit of T01 stands once |
 | K15 | A tip of 600 digits, then a tip with the same transaction | Only the second, (0, 1), with `repeated_payment_reference`. Preview `held`, blockers `repeated_payment` |
+
+The Accept of a tip. [P] is `["paused"]`, [S] is `["accept_labelled_completion"]` and [P,S] is both.
+"Counts" means `applied` for operation 61 with 2,000 ms added, 0 repaid, 3,000 lost and 2,500,000
+micro-points, m1 and m2, and then an empty list. Every request that decides nothing writes nothing.
+
+| ID | Given | Expected |
+| --- | --- | --- |
+| B01 | A tip during a pause that lasts, [P], also spelled with escapes and spaces | Counts, and the pause stays |
+| B02 | T07, [S] | Counts. The current contribution and its credit keep the choice, operation 61 and account A, the receipt does not |
+| B03 | T07 during a pause that then ends, [P,S] | Counts, as B02 |
+| B04, B05 | B03 with [P], then with [S] | `held` with `settlement`; `unsupported` |
+| B06 | B02 without `settle` | `held` with `settlement` |
+| B07 | B01 with [P,S] | `unsupported` |
+| B08–B14 | An unknown name, [P,P], [S,P], an empty list, a text, [P,S,P], and [P] with a Reject | 400 `invalid_primitive` for preview and decision |
+| B15, B16 (x4) | T09 and T38: alone, paused with [P], each also under `require_settlement_review` with [S] and [P,S] | `held` with `valuation` |
+| B17 (x2) | T07 under `record_only`, alone and paused, also with [S] and [P,S] | `held` with `settlement` |
+| B18 (x4) | T10 alone and paused with [P], K15 under `require_settlement_review` with [S] and [P,S] | `held` with `repeated_payment`. The Reject too; under `require_settlement_review` it also names the open `settlement` |
+| B19 (x2) | T06, alone and paused, also with [S] and [P,S] | `held` with `evidence` and `settlement`. The Reject still decides |
+| B20 | T08 with [P,S] | `held` with `evidence`, `valuation` and `settlement` |
+| B21 | B03 whose reply is lost, its repeat, a restart, the repeat | The same totals. Only [P], another reason or another revision: 409. The same for B01 with [P,S] |
+| B22 | Two previews of B02, then operations 61 and 62 | 61 counts, 62 gets 409 |
+| B23 | B02, a restart, the same tip again, then another spelling of its amount | A retry and a conflict, no second credit |
+| B24 | B03 cut off after its attempt is stored, a restart | 503, then `needs_resume` with U1. Resume of U2: 409. Resume of U1 answers `resumed`, also after a restart, and credits nothing. Another operation and the old revision: 409. A new preview counts once in U2, then Resume gives 503 |
+| B25 | B03 fails before its COMMIT, and the server ends after closing U1 | 503. After a restart the same request counts once in U2 |
+| B26 | B02 is cut off directly after its COMMIT | 503. After a restart its repeat counts once |
+| B27 | The COMMIT of B03 is not acknowledged | 503 `outcome_unknown`, then 503 `unavailable`. After a restart its repeat counts once |
+| B28 | T21 during a pause, a preview, then G | The same revision counts at 5/6 |
+| B29 | B03 by another account, also with an open U1, after the credit and for a missing pair | 403 `not_authorized` |
+| B30 | The Cheer of K01 with [P], then without `settle` | `unsupported`, then `applied` with four times "0", because no rule matches |
+| B31 | B01 with the revision of its Reject, then with one from before the end of the pause | 409 twice. A new preview counts |
+| B32 | T21 during a pause under `require_settlement_review`, 31 actions of 1 ms and one of 64 points, 64 goals, the longest values, cut off and closed first | 31 ms added, 0 lost, 64,000,000 micro-points and 64 crossings, once |
+| B33 | B02, then another actor in the stored choice | The repeat gives 503 `unavailable` |
+| B34, B35 | T07 as in K14: the review of its support observation becomes open, or its entry names an activity | 503 `unavailable` for list, preview and Reject |
+| B36 | K15, then another account of the stored tip of 600 digits | 503 `unavailable` for list, preview and Reject |
+| B37 | B03, then the stored pause of its receipt is removed | [P,S] and [S] with the same revision give 503 `unavailable`. The credit stands once |
+| B38 (x2) | B02, then its stored settlement is changed: automatic acceptance without a choice, or another policy reference | The repeat with [S] and the one without `settle` give 503 `unavailable`. The credit stands once |
+| B39 | B02 with a rule description of 4,096 characters | Counts once, also after a restart |
+| B40 (x2) | The rule description of B39, without a review: a Cheer of 250 Bits for 5,000 ms and no cap, and T01 | Credited at once and once, also after a restart: 85,000 ms, and the totals of T01 |
+| B41 | T57 with a later sync of 0.90 USD instead of G, then a preview and [P] | Counts, compared at F: 5.04 USD. The later rate would give 3.78 and no match. The root keeps exactly F, also after a restart and the repeat |

@@ -5,8 +5,11 @@
 #include "rule_chain_codec.hpp"
 #include "rule_chain_keys.hpp"
 #include "rule_intake_p.hpp"
+#include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/reviewed_credit.hpp>
 #include <subathon/server/rule_chain_state.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
+#include <subathon/server/streamelements_intake_profile.hpp>
 
 // #1610, #1611, #1619. The requests and the stored record of reviewed_credit.hpp: pure #197 codecs
 // and one bounded reader. Everything here throws on data that the format does not allow and
@@ -34,7 +37,8 @@ inline bool complete(const DecisionRequest &q) {
            complete(q.reason, rd::entry_limit);
 }
 
-// SRW1. The canonical bytes of a whole request, also its equality.
+// SRW1. The canonical bytes of a request, also its equality except for `settle`, which it leaves
+// out: the choices of a stored Accept follow from stored facts (see chosen).
 inline QByteArray request_document(const DecisionRequest &q) {
     rd::require(!q.work_ref.empty() && q.account.kind == ApplicationPrincipalKind::account &&
                 (q.intent == Intent::accept || q.intent == Intent::reject));
@@ -90,6 +94,7 @@ inline QByteArray rejected_document(const DecisionRequest &q, const std::string 
 struct Record {
     QByteArray request;
     StoredDecision decision;
+    Settle settle; // Of an Applied.
 };
 
 // Whether the pass keeps exactly these effects: the same count and order, and in each action what
@@ -129,13 +134,13 @@ inline bool matches(const rule_chain_state::codec::PassDocument &document,
     return document.suppressions.empty() && n == record.effects.size();
 }
 
-// The stored effects of an Applied, after its whole history: contribution, custody, original plan,
+// The stored credit of an Applied, after its whole history: contribution, custody, original plan,
 // root, capture, event, attempts, unit, claim, operation, chain plan, audit and pass. The bundle
 // store may end the transaction on a contradiction. The query also bounds every document of the
 // chain, because the caller then lets the rule host replay it (stored_answer).
-inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const DecisionRequest &q,
-                                               const ApplicationOperationKey &link,
-                                               const QByteArray &stored) {
+inline RecordedApplicationBundle credited(const SqliteWorkSession &s, const DecisionRequest &q,
+                                          const ApplicationOperationKey &link,
+                                          const QByteArray &stored) {
     const auto id = q.subject.receipt;
     const auto &installation = q.account.installation_ref;
     const auto root = rule_intake::root(id);
@@ -218,7 +223,65 @@ inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const
                 audit.envelope.document.isEmpty() &&
                 applied_document(q, record.intent.expected_state_token, unit) == stored &&
                 matches(rule_chain_state::codec::decode_pass(rows[0][3].toByteArray()), record));
-    return record.effects;
+    return record;
+}
+
+// The choices that the Accept of a credited original had, from plan 1 of its receipt. Damaged
+// unless the credit, the current settlement, the retained arrival and the credited capture agree
+// with them.
+inline Settle chosen(const SqliteWorkSession &s, const DecisionRequest &q,
+                     const RecordedApplicationBundle &credit) {
+    const auto id = q.subject.receipt;
+    const auto original = SqliteApplicationPlanStore(s).find_revision(rule_intake::plan(id), 1);
+    rd::require(original && credit.contribution);
+    const auto &captured = original->revision.captured;
+    const bool tip = captured.event.identity.origin.provider == streamelements_intake::provider;
+    auto state = captured.contribution_state;
+    auto &review = state.conditions.review;
+    auto &gate = state.conditions.settlement_admission;
+    const auto rows = s.execute(
+        {"SELECT e.provider=?,c.settlement,t.policy,t.reason,CASE WHEN t.decision_choice IS NULL "
+         "AND t.decision_ref IS NULL AND t.decision_actor_ref IS NULL THEN 0 WHEN "
+         "t.decision_choice=1 AND t.decision_ref=? AND t.decision_actor_ref=? THEN 1 END,"
+         "t.policy_ref=?,(SELECT k.document FROM main.subathon_rule_chain_captures k WHERE "
+         "k.installation_ref=? AND k.root_ref=? AND length(k.document)<=?) "
+         "FROM main.subathon_contributions c JOIN main.subathon_intake_entries e "
+         "ON e.contribution_id=c.contribution_id AND e.receipt_id=c.original_receipt_id "
+         "LEFT JOIN main.subathon_contribution_settlements t "
+         "ON t.contribution_id=c.contribution_id WHERE c.contribution_id=? LIMIT 2",
+         {rd::bytes(std::string(streamelements_intake::provider)), rd::bytes(q.decision_ref),
+          rd::bytes(q.account.principal_ref), rd::bytes(gate.policy_ref),
+          rd::bytes(q.account.installation_ref), rd::bytes(rule_intake::root(id)),
+          qint64(rule_chain_state::ChainStoreLimits{}.capture_bytes),
+          rd::id(q.subject.cid.value)}});
+    rd::require(rows.size() == 1 && rows[0][0] == int(tip));
+    if (!tip) {
+        rd::require(rows[0][4] == 0);
+        return {};
+    }
+    const bool paused = review == core::ContributionReview::pending,
+               completion = gate.policy == core::SettlementPolicy::require_settlement_review;
+    rd::require((paused || review == core::ContributionReview::not_required) &&
+                !gate.review_decision);
+    review = core::ContributionReview::accepted;
+    if (completion)
+        gate.review_decision = {core::SettlementReviewChoice::accept_labelled_completion,
+                                q.decision_ref, q.account.principal_ref};
+    rd::require(core::assess_contribution_eligibility(state).blockers.empty() &&
+                credit.contribution->before == state &&
+                rows[0].first(6) == SqlRow{1, int(state.conditions.settlement), int(gate.policy),
+                                           int(gate.reason), int(completion), 1});
+    // The one limit of the store is that of the linked rules, as in rule_intake_handover.cpp.
+    const auto kept = SqliteRetainedContextStore(s, {4096, rule_configuration_document_limit()})
+                          .find({RetainedKind::arrival_context, rule_intake::context(id)});
+    rd::require(kept && kept->document.size() >= 4 && kept->document.size() <= 4100 &&
+                kept->document.startsWith("RI1") && kept->document[3] == char(paused));
+    const auto facts = rule_chain_state::codec::decode_capture(rows[0][6].toByteArray()).facts;
+    rd::require(std::ranges::any_of(facts, [&](const auto &fact) {
+        const auto *flag = std::get_if<core::RuleFlag>(&fact);
+        return flag && flag->field == core::RuleFlagField::paused && flag->value == paused;
+    }));
+    return {paused, completion};
 }
 
 // The record of the asked key. Empty only when the key is free. SQLite copies no cell above
@@ -264,15 +327,17 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
                 s.execute({"SELECT count(*) FROM (SELECT 1 FROM main.subathon_review_entries "
                            "WHERE contribution_id=? AND decision_kind IS NOT NULL LIMIT 2)",
                            {cid}}) == SqlRows{{1}});
-    Record record{document,
-                  {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}};
+    Record record{
+        document, {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}, {}};
     if (applied) {
         rd::require(complete(q.account) && complete(q.decision_ref) &&
                     complete(q.reason, rd::entry_limit));
-        record.decision.effects = credited(
+        auto credit = credited(
             s, q,
             {rows[0][10].toByteArray().toStdString(), rows[0][11].toByteArray().toStdString()},
             stored);
+        record.settle = chosen(s, q, credit);
+        record.decision.effects = std::move(credit.effects);
         return record;
     }
     const auto outcome = rd::parse_outcome(stored);
