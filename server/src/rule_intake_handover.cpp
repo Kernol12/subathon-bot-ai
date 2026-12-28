@@ -126,8 +126,9 @@ Tip tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, co
     if (const auto &exact = support.valuation.exact)
         if (const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact->data().basis))
             tip.rates = basis->snapshot;
-    // A broken promise leaves the rates out. The host then stops only this tip.
-    if (detail::comparison_identity(support.valuation, support.conditions))
+    // Broken evidence leaves the rates out. The host then stops only this tip.
+    if (detail::comparison_required(support.valuation, support.conditions) &&
+        detail::comparison_identity(support.valuation, support.conditions))
         tip.rates = detail::comparison_rates(s, support.valuation.historical->snapshot_ref);
     return tip;
 }
@@ -450,7 +451,7 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
                 .size() != 1)
         invalid();
     auto tip = tip_input(s, *record, entry.front());
-    if (detail::comparison_promise(tip.valuation) && !tip.rates)
+    if (detail::comparison_required(tip.valuation, tip.state.conditions) && !tip.rates)
         invalid();
     auto reasons =
         held_reasons(tip, cut.paused, repeated_payment(s, *record, installation_, entry.front()),

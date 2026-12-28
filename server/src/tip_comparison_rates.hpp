@@ -28,16 +28,11 @@ inline std::string comparison_key(std::string_view document) {
                            .toStdString();
 }
 
-// The identity valuation that promises frozen rates, or null.
-inline const core::HistoricalValuation *comparison_promise(const core::PlanValuation &valuation) {
-    const auto &kept = valuation.historical;
-    return kept && kept->snapshot_ref.starts_with("tip-fx:") ? &*kept : nullptr;
-}
-
-// Whether that valuation is still the rate 1 of the original money under the evidence policy.
+// Whether the valuation is the rate 1 of the original money under the evidence policy, with any
+// snapshot reference.
 inline bool comparison_identity(const core::PlanValuation &valuation,
                                 const core::ContributionConditions &conditions) {
-    const auto *kept = comparison_promise(valuation);
+    const auto &kept = valuation.historical;
     const auto &value = conditions.valuation;
     const auto &policy = conditions.evidence_admission.policy_ref;
     return kept && valuation.state == core::PlanValuationState::resolved && !valuation.exact &&
@@ -53,6 +48,16 @@ inline bool comparison_identity(const core::PlanValuation &valuation,
                                               {},
                                               {},
                                               {}};
+}
+
+// Whether a tip in the file currency needs its frozen rates. Only a sound identity that names the
+// evidence policy as its snapshot has none. A tip without a value or with an exact one is no such
+// tip.
+inline bool comparison_required(const core::PlanValuation &valuation,
+                                const core::ContributionConditions &conditions) {
+    return valuation.historical &&
+           !(comparison_identity(valuation, conditions) &&
+             valuation.historical->snapshot_ref == conditions.evidence_admission.policy_ref);
 }
 
 // The frozen rates under this key. A missing, foreign or changed document gives none, so it stops

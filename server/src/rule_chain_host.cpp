@@ -640,14 +640,14 @@ struct Handover {
 
 // #1577: whether the root was compared with the rates that value its contribution. Only a
 // valuation with a snapshot has them. It must also be the resolution of the original money.
-// #1957: an identity valuation that promises frozen rates has exactly those in the root.
+// #1957: an identity valuation that needs frozen rates has exactly those in the root.
 bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &plan,
                 const core::ContributionState &state) {
-    if (const auto *promise = sd::comparison_promise(plan.valuation))
+    if (sd::comparison_required(plan.valuation, state.conditions))
         return root.arrival_rates && sd::comparison_identity(plan.valuation, state.conditions) &&
-               plan.event.facts.money == promise->original_money &&
-               has_money(root, promise->original_money) &&
-               promise->snapshot_ref ==
+               plan.event.facts.money == plan.valuation.historical->original_money &&
+               has_money(root, plan.valuation.historical->original_money) &&
+               plan.valuation.historical->snapshot_ref ==
                    sd::comparison_key(
                        core::encode_valuation_snapshot(*root.arrival_rates).document);
     const auto *exact = plan.valuation.exact ? &plan.valuation.exact->data() : nullptr;
@@ -680,7 +680,8 @@ bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
 
 // Only the first pass from the durable intake owns a contribution. Read the
 // current dimensions and the original valuation in this same unit transaction.
-// The valuation of a tip with rates must also be the one of its receipt.
+// The valuation of every tip must also be the one of its receipt. The root decides that it is a
+// tip, because the plan can be what is damaged (#1957).
 void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
                        core::PlanCapture &capture, const Handover &handover) {
     const auto receipt = capture.event.receipt_id;
@@ -704,7 +705,8 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
         plan.event.identity != capture.event.identity || plan.event.facts != capture.event.facts ||
         plan.event.arrival != capture.event.arrival ||
         !same_rates(handover.root, plan, record.state) ||
-        (handover.root.arrival_rates && !same_value(s, key, plan)) ||
+        (handover.root.kind == core::RuleTriggerKind::payment_received &&
+         !same_value(s, key, plan)) ||
         bundles.lookup_original_claim({ApplicationSubjectKind::contribution, receipt, cid}))
         refuse(ChainRefusal::conflict);
     if (!core::assess_contribution_eligibility(record.state).blockers.empty())
