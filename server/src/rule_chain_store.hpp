@@ -78,6 +78,13 @@ struct StoredCapture {
     std::string configuration_ref;
     QByteArray document;
 };
+// The plan of the first credit: its exact value and the cells that repeat a part of it (#1971).
+struct StoredCredit {
+    RetainedExactValuationDocument value;
+    core::ReceiptMoney money;
+    std::string resolution;
+    std::string snapshot; // The key of the snapshot row, not the name inside its document.
+};
 
 // Every row of one chain (installation_ref, root_ref), each table in key order.
 struct StoredChain {
@@ -93,8 +100,7 @@ struct StoredChain {
     std::optional<StoredCutoff> cutoff;
     std::map<std::string, StoredCapture> captures;    // By capture_ref.
     std::map<std::string, QByteArray> configurations; // By configuration_ref, as referenced.
-    // #1962: the exact value in the plan of the first credit, only for a root in RCC2.
-    std::optional<RetainedExactValuationDocument> credit;
+    std::optional<StoredCredit> credit;               // #1962: only for a root in RCC2.
 };
 
 [[nodiscard]] QByteArray bytes(const std::string &value);

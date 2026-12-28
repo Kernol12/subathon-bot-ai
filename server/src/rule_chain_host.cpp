@@ -205,10 +205,18 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
             if (capture->document.arrival_rates && ref != root_event.binding.capture)
                 return ChainRefusal::history_unavailable; // Only the root has rates (#1577).
         const auto &root = out.captures->at(root_event.binding.capture)->document;
-        if (root.arrival_rates && // They stay those of the plan of the first credit (#1962).
-            (!stored.credit ||
-             !values_root(root, decode_retained_exact_valuation(*stored.credit).data())))
-            return ChainRefusal::history_unavailable;
+        if (root.arrival_rates) { // They stay those of the plan of the first credit (#1962).
+            if (!stored.credit)
+                return ChainRefusal::history_unavailable;
+            // The cells of that plan say the same (#1971). Its snapshot is named as its resolution.
+            const auto &credit = *stored.credit;
+            const auto exact = decode_retained_exact_valuation(credit.value);
+            const auto &value = exact.data();
+            if (!values_root(root, value) || credit.money != value.original_money ||
+                credit.resolution != value.resolution_ref ||
+                credit.snapshot != value.resolution_ref)
+                return ChainRefusal::history_unavailable;
+        }
         history.root = {root_event.binding, stored.root->normalized_occurrence};
         history.admission = stored.root->admission;
         history.admitted_profile = stored.root->profile;
@@ -1787,8 +1795,11 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s,
         if (stored.root || store::receipt_has_operation(s, arrival.receipt) ||
             store::receipt_has_open_attempt(s, st.installation, arrival.receipt))
             continue; // Started, Unavailable (C6) or held (C24).
-        if (store::root_for_occurrence(s, st.installation, arrival.normalized_occurrence))
-            return {NextWork::Kind::conflict, arrival.root_ref, {}, {}, arrival, {}}; // C8.
+        // C8, or rates without a contribution, whose root no later start would accept (#1971).
+        if (store::root_for_occurrence(s, st.installation, arrival.normalized_occurrence) ||
+            (arrival.arrival_rates &&
+             !dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals)))
+            return {NextWork::Kind::conflict, arrival.root_ref, {}, {}, arrival, {}};
         auto resolved = st.ports.arrivals.resolve(s, arrival.receipt);
         if (resolved.status != Resolution::resolved || !resolved.capture)
             continue; // C27: held, no credit decided.

@@ -44,9 +44,10 @@ SqlRows select(const SqliteWorkSession &session, const QString &sql, const chain
     return session.execute({sql, key_values(key)});
 }
 // One statement and at most one row for a root in RCC2, none for any other. A missing cell, another
-// type or a size over the bounds of exact-valuation-storage-v1 §4 gives no value.
-std::optional<RetainedExactValuationDocument> read_credit(const SqliteWorkSession &session,
-                                                          const StoredChain &chain) {
+// type, a size over the bounds of exact-valuation-storage-v1 §4 or a valuation that is not
+// monetary or misses its rate gives no value.
+std::optional<StoredCredit> read_credit(const SqliteWorkSession &session,
+                                        const StoredChain &chain) {
     if (!chain.root || chain.events.empty())
         return std::nullopt;
     const auto &root = chain.events.front();
@@ -56,11 +57,17 @@ std::optional<RetainedExactValuationDocument> read_credit(const SqliteWorkSessio
         return std::nullopt;
     const auto plan = "rule-chain.plan:" + keys::operation(chain.key.root, chain.root->first_unit);
     const auto rows = session.execute(
-        {"SELECT p.exact_format_ref,p.exact_document,v.format_ref,v.document FROM "
+        {"SELECT p.exact_format_ref,p.exact_document,v.format_ref,v.document,p.original_decimal,"
+         "p.currency,p.resolution_ref,v.snapshot_ref FROM "
          "main.subathon_plan_revisions p JOIN main.subathon_plan_headers h ON "
          "h.plan_ref=p.plan_ref JOIN main.subathon_valuation_snapshots v ON "
          "v.snapshot_ref=p.exact_snapshot_ref WHERE p.plan_ref=? AND p.revision=? AND "
          "h.receipt_id=? AND p.valuation_state=2 AND p.valuation_format=1 AND "
+         "p.monetary=1 AND p.missing_rate=0 AND "
+         "typeof(p.original_decimal)='blob' AND length(p.original_decimal)<=512 AND "
+         "typeof(p.currency)='blob' AND length(p.currency)<=64 AND "
+         "typeof(p.resolution_ref)='blob' AND length(p.resolution_ref)<=256 AND "
+         "typeof(v.snapshot_ref)='blob' AND length(v.snapshot_ref)<=256 AND "
          "typeof(p.exact_format_ref)='blob' AND length(p.exact_format_ref)<=256 AND "
          "typeof(p.exact_document)='blob' AND length(p.exact_document)<=65536 AND "
          "typeof(v.format_ref)='blob' AND length(v.format_ref)<=256 AND "
@@ -69,7 +76,10 @@ std::optional<RetainedExactValuationDocument> read_credit(const SqliteWorkSessio
     if (rows.size() != 1)
         return std::nullopt;
     const auto &r = rows.front();
-    return RetainedExactValuationDocument{{text(r[0]), text(r[1])}, {{text(r[2]), text(r[3])}}};
+    return StoredCredit{{{text(r[0]), text(r[1])}, {{text(r[2]), text(r[3])}}},
+                        {text(r[4]), text(r[5])},
+                        text(r[6]),
+                        text(r[7])};
 }
 
 } // namespace
