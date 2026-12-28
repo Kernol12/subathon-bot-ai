@@ -620,8 +620,26 @@ bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &pla
                core::encode_valuation_snapshot(*root.arrival_rates).document;
 }
 
+// #1577: whether the plan has the whole exact value that the receipt froze: the pair, the rate, the
+// money, the resolution and the rates. It does not read the rates in force.
+bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
+                const core::PlanCapture &plan) {
+    const auto rows =
+        s.execute({"SELECT e.provenance FROM main.subathon_rule_intake r "
+                   "JOIN main.subathon_intake_entries e "
+                   "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
+                   "WHERE r.receipt_id=? AND r.installation=?",
+                   {encode_receipt_uint64(plan.event.receipt_id.value), bytes(key.installation)}});
+    if (rows.size() != 1)
+        return false;
+    const auto kept = connector_intake::owner::load_capture(s, rows.front()[0].toByteArray(),
+                                                            &plan.event.facts, &plan.event.arrival);
+    return kept && kept->support.valuation.exact == plan.valuation.exact;
+}
+
 // Only the first pass from the durable intake owns a contribution. Read the
 // current dimensions and the original valuation in this same unit transaction.
+// The valuation of a converted tip must also be the one of its receipt.
 void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
                        core::PlanCapture &capture, const Handover &handover) {
     const auto receipt = capture.event.receipt_id;
@@ -645,6 +663,7 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
         plan.event.identity != capture.event.identity || plan.event.facts != capture.event.facts ||
         plan.event.arrival != capture.event.arrival ||
         !same_rates(handover.root, plan, record.state) ||
+        (handover.root.arrival_rates && !same_value(s, key, plan)) ||
         bundles.lookup_original_claim({ApplicationSubjectKind::contribution, receipt, cid}))
         refuse(ChainRefusal::conflict);
     if (!core::assess_contribution_eligibility(record.state).blockers.empty())
