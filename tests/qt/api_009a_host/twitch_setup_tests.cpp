@@ -4473,25 +4473,29 @@ class TwitchSetup final : public QObject {
             return before && seen.state == pg::IntakeState::refused &&
                    seen.reason == pg::IntakeReason::authority && !seen.intake && writes == 2;
         };
-        // The link ends after the second check of the third delivery, which waits here for that.
-        // The end needs the writer only afterwards.
-        CHECKED(unlinks(r, [&](const auto &end) {
-            r.hooks.live_passed = [&, end] {
-                if (++passed != 2)
-                    return;
-                end();
-                const QDeadlineTimer limit(10000);
-                while (!ended && !limit.hasExpired()) {
-                    QThread::msleep(1);
-                    ended = r.consoles->providers().grant.consent != Consent::granted;
-                }
-            };
-            r.hook();
-            paused[2]();
-        }));
+        // The link ends after the second check of the third delivery, which waits here for that. It
+        // ends as in mismatches(): on its own thread, and only afterwards that needs the writer.
+        // The owner's session cannot end it here, because its check needs the writer first.
+        r.validates(std::string(9, '8'));
+        r.hooks.live_passed = [&] {
+            if (++passed != 2)
+                return;
+            r.tick = 3600000;
+            const QDeadlineTimer limit(10000);
+            while (!ended && !limit.hasExpired()) {
+                QThread::msleep(1);
+                ended = r.consoles->providers().grant.consent != Consent::granted;
+            }
+        };
+        r.hook();
+        paused[2]();
+        QTRY_VERIFY(ended);
+        QTRY_COMPARE_WITH_TIMEOUT(r.state()["link"].toObject()["state"].toString(), "link_again",
+                                  10000);
+        CHECKED(unlinks(r));
         QVERIFY(still());
         // Refused in the transaction of the writer.
-        QVERIFY(ended && passed == 2);
+        QCOMPARE(passed, 2);
         QTRY_VERIFY(r.consoles->intake().intake);
         const auto out = *r.consoles->intake().intake;
         QVERIFY(out.admission == StorageError::none && out.completion && out.result);
@@ -4573,21 +4577,16 @@ class TwitchSetup final : public QObject {
         CHECKED(connects(r, joined_set));
         QCOMPARE(r.gaps(), "0 1");
     }
-    // The owner's session ends the link, and the running event has taken that in. `when` calls the
-    // end that it gets.
-    static void unlinks(
-        MadeRig &r,
-        const std::function<void(std::function<void()>)> &when = [](auto end) { end(); }) {
+    // The owner's session ends the link, and the running event has taken that in.
+    static void unlinks(MadeRig &r) {
         QSemaphore done;
         bool unlinked = false;
         r.script.http.reply(SetupRig::Endpoint::revoke, 200, "");
-        when([&, who = owner978.value()] {
-            pg::SwitchFixture::authorization(*r.consoles, [&, who](auto &auth) {
-                const auto out = auth.disconnect(who, twitch::GrantRole::broadcaster);
-                const auto *report = std::get_if<twitch::DisconnectReport>(&out);
-                unlinked = report && report->health.state == twitch::GrantState::absent;
-                done.release();
-            });
+        pg::SwitchFixture::authorization(*r.consoles, [&, who = owner978.value()](auto &auth) {
+            const auto out = auth.disconnect(who, twitch::GrantRole::broadcaster);
+            const auto *report = std::get_if<twitch::DisconnectReport>(&out);
+            unlinked = report && report->health.state == twitch::GrantState::absent;
+            done.release();
         });
         QVERIFY(QTest::qWaitFor([&] { return done.tryAcquire(); }, 10000) && unlinked);
         QTRY_VERIFY_WITH_TIMEOUT(!r.tw.id, 10000);
