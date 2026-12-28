@@ -323,6 +323,7 @@ void TwitchObserver::advance(const session::Input &input, const Effects &effects
         }
         for (auto &effect : effects) {
             if (auto o = std::get_if<session::Open>(&effect)) {
+                contacts.erase(o->connection); // the next driver uses the same numbers again
                 if (connection)
                     handoff = o->connection;
                 else {

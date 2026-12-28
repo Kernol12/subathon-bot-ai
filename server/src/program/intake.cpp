@@ -72,6 +72,20 @@ QList<ci::Scope> selected(const IntakePolicy &p, const ServerFileConfiguration &
         scopes.append(se::scope(blob(p.installation), blob(*file.streamelements_channel_id)));
     return scopes;
 }
+// The pair of the activated event as it is stored, in the order of selected(). It needs no Twitch
+// link (#1936). Empty without such a pair for this file. `rows`: head, provider and account.
+QList<ci::Scope> stored_pair(const IntakePolicy &p, const ServerFileConfiguration &file,
+                             const SqlRows &rows) {
+    const auto set = p.automatic ? p.automatic().registered : std::nullopt;
+    if (p.enrollment || rows.size() != 2 || rows[0][0].toLongLong() < 2 ||
+        rows[0][1].toByteArray() != "twitch" || rows[1][1].toByteArray() != "streamelements" ||
+        !file.streamelements_channel_id ||
+        rows[1][2].toByteArray() != blob(*file.streamelements_channel_id) ||
+        !(file.twitch_installation_callback_url || (set && set->size() == 2)))
+        return {};
+    return {tw::scope(blob(p.installation), rows[0][2].toByteArray()),
+            se::scope(blob(p.installation), rows[1][2].toByteArray())};
+}
 bool matches(const ci::StartupConfiguration &cfg, const QList<ci::Scope> &scopes) {
     return !scopes.empty() && cfg.installation == scopes.front().installation &&
            cfg.lanes.size() == scopes.size() && std::ranges::all_of(scopes, [&](const auto &scope) {
@@ -245,8 +259,9 @@ struct IntakeAuthority::State {
     ci::StartupConfiguration config;
     std::function<IntakePolicy::Automatic()> joins;
     QThread *thread = QThread::currentThread();
+    QList<ci::Scope> pair;
     bool bound(const ci::Scope &scope) const {
-        auto scopes = selected(policy, file);
+        auto scopes = pair.empty() ? selected(policy, file) : pair;
         return scopes.contains(scope) && matches(config, scopes);
     }
 };
@@ -256,6 +271,7 @@ IntakeAuthority::IntakeAuthority(QString db, IntakePolicy policy, ServerFileConf
     : state_(std::make_unique<State>(std::move(db), std::move(policy), std::move(file),
                                      lanes.configuration, std::move(joins))) {}
 IntakeAuthority::~IntakeAuthority() = default;
+void IntakeAuthority::keep(QList<ci::Scope> pair) { state_->pair = std::move(pair); }
 ci::StartupDecision IntakeAuthority::resolve(const SqliteWorkSession &s,
                                              const ci::StartupAuthorityRequest &q) {
     auto &a = *state_;
@@ -330,6 +346,11 @@ struct Intake::State : QObject {
     // #1924: nothing connects before connectDrivers. After a join that is or may be stored these
     // lanes are over: this intake neither connects nor runs a turn again.
     bool open{}, over{};
+    // #1936: set once both services take part. Then no change of the Twitch link replaces this
+    // intake. The Twitch driver runs with the link `bound`, and is `retiring` until it has ended.
+    QList<ci::Scope> pair;
+    std::optional<Broadcaster> bound;
+    bool retiring{};
     bool scheduled{}, busy{}, again{}, stopping{}, started{}, resumed{}, threadStarted{}, blocked{};
     int deliveries{};
     std::vector<Completion> waiting;
@@ -389,6 +410,22 @@ struct Intake::State : QObject {
         for (auto &cb : callbacks)
             cb(out);
     }
+    void keep(QList<ci::Scope> scopes) { authority->keep(pair = std::move(scopes)); }
+    // The healthy link, if it is of the account that takes part.
+    std::optional<Broadcaster> link() const {
+        std::optional<Broadcaster> now;
+        if (policy.link)
+            now = policy.link();
+        else if (const auto user = policy.broadcaster ? policy.broadcaster() : std::nullopt)
+            now.emplace(*user, 0);
+        const bool ours =
+            now && lanes.twitch && blob(now->user) == lanes.twitch->active.scope.account;
+        return ours ? now : std::nullopt;
+    }
+    // Whether new support of this source may count. For Twitch only with the link that it came on.
+    bool live(const ci::Scope &scope, const std::optional<Broadcaster> &from) const {
+        return scope.provider != "twitch" || (from && from == link());
+    }
     void failed() { finish(IntakeState::refused, IntakeReason::storage); }
     void unknown() { finish(IntakeState::unknown, IntakeReason::storage); }
     void run() {
@@ -410,8 +447,8 @@ struct Intake::State : QObject {
         }
         if (program.unavailable() || policy.installation != program.installation_)
             return finish(IntakeState::refused, IntakeReason::authority);
-        auto scopes = selected(policy, file());
-        if (scopes.empty())
+        auto scopes = pair.empty() ? selected(policy, file()) : pair;
+        if (startup && scopes.empty())
             return finish(IntakeState::waiting, IntakeReason::missing_identity);
         busy = true;
         blocked = false;
@@ -425,22 +462,31 @@ struct Intake::State : QObject {
             return inspect();
         }
         auto owner = std::make_shared<QByteArray>();
+        auto stored = std::make_shared<QList<ci::Scope>>();
         auto error = program.enqueue(
-            [this, owner](auto context) -> QVariant {
+            [this, owner, stored](auto context) -> QVariant {
                 auto s = context.begin();
                 auto rows = s.execute(evidence(policy, file()));
                 if (rows.size() == 1)
                     *owner = rows.front()[0].toByteArray();
-                joined = !s.execute({"SELECT 1 FROM main.subathon_intake_policies WHERE "
-                                     "installation=? AND revision>2 LIMIT 1",
-                                     {blob(policy.installation)}})
-                              .isEmpty();
+                const auto id = blob(policy.installation);
+                const auto set = s.execute({R"(SELECT p.head,m.provider,m.account FROM
+ (SELECT max(revision) head FROM main.subathon_intake_policies WHERE installation=?) p
+ LEFT JOIN main.subathon_intake_members m ON m.installation=? AND m.policy_revision=p.head
+ ORDER BY m.provider DESC LIMIT 3)",
+                                            {id, id}});
+                joined = set[0][0].toLongLong() > 2;
+                *stored = stored_pair(policy, file(), set);
                 s.commit();
                 return true;
             },
-            [this, scopes, owner](auto work) {
+            [this, scopes, owner, stored](auto work) mutable {
                 if (!committed(work))
                     return unknown();
+                if (!stored->empty())
+                    scopes = *stored;
+                if (!stopping && scopes.empty())
+                    return finish(IntakeState::waiting, IntakeReason::missing_identity);
                 if (stopping || owner->isEmpty())
                     return finish(IntakeState::refused, IntakeReason::authority);
                 auto &cfg = lanes.configuration;
@@ -457,6 +503,8 @@ struct Intake::State : QObject {
                 startup = std::make_unique<ci::StartupOwner>(
                     program.writer_, cfg, registry, *authority,
                     ci::StartupExecutionAccount{cfg.installation, *owner});
+                if (!stored->empty())
+                    keep(*stored);
                 inspect();
             });
         if (error != StorageError::none)
@@ -494,7 +542,9 @@ struct Intake::State : QObject {
                 return failed();
             if (out.result->readback == ci::StartupReadback::applied)
                 return activated(*out.result, true);
-            if (out.result->status == ci::IntakeStatus::conflict)
+            // A stored pair that is not exactly this event is never registered again.
+            if (out.result->status == ci::IntakeStatus::conflict ||
+                (!pair.empty() && !joined && out.result->status == ci::IntakeStatus::stale))
                 return finish(IntakeState::refused, IntakeReason::source_changed);
             if (joined || out.result->status != ci::IntakeStatus::stale)
                 return failed();
@@ -543,6 +593,9 @@ struct Intake::State : QObject {
             return failed();
         lanes.activation = *r.projection;
         resumed = restart;
+        const auto &active = lanes.configuration.lanes;
+        if (active.size() == 2 && !policy.enrollment)
+            keep({active[0].member.scope, active[1].member.scope});
         auto error = program.enqueue(
             [this](auto context) -> QVariant {
                 auto s = context.begin();
@@ -623,8 +676,11 @@ struct Intake::State : QObject {
         if (error != StorageError::none)
             failed();
     }
-    ci::OwnerInputs inputs(const ci::Scope &scope, se::ItemCapture capture) {
-        return {[this](auto action, const auto &source) {
+    ci::OwnerInputs inputs(const ci::Scope &scope, se::ItemCapture capture,
+                           std::optional<Broadcaster> from = {}) {
+        return {[this, from = std::move(from)](auto action, const auto &source) {
+                    if (action == ci::Action::live && !live(source, from))
+                        return ci::Authorization::denied;
                     const auto answer =
                         std::get<ci::Authorization>(authority->current(action, source));
                     if (answer == ci::Authorization::allowed && action == ci::Action::live &&
@@ -639,8 +695,11 @@ struct Intake::State : QObject {
                 se::recorded_form};
     }
     // The pause and the author of a new receipt, sampled in its transaction. None refuses it.
-    rule_intake::Capture ruleCut(const ci::Scope &scope) {
-        return [this, scope](const SqliteWorkSession &s) -> std::optional<rule_intake::Cut> {
+    rule_intake::Capture ruleCut(const ci::Scope &scope, std::optional<Broadcaster> from = {}) {
+        return [this, scope, from = std::move(from)](
+                   const SqliteWorkSession &s) -> std::optional<rule_intake::Cut> {
+            if (!live(scope, from))
+                return {};
             auto check =
                 authority->resolve(s, {ci::StartupAction::inspect, startup->binding, scope, true});
             if (!std::holds_alternative<ci::StartupPermit>(check))
@@ -712,8 +771,9 @@ struct Intake::State : QObject {
                 return failed();
             const auto idle = blocked || !result.review->held->empty() ? IntakeState::held
                                                                        : IntakeState::committed;
-            // Recover committed custody before admitting new provider traffic.
-            if (!stopping && !threadStarted && !astro) {
+            // Recover committed custody before admitting new provider traffic. Afterwards this
+            // follows the Twitch link.
+            if (!stopping) {
                 if (!open && policy.hooks->before_first_idle)
                     policy.hooks->before_first_idle();
                 if (const auto healthy = open ? std::nullopt : incoming())
@@ -798,11 +858,12 @@ struct Intake::State : QObject {
         });
     }
     void receive(ci::Selection source, ci::Item item, core::ReceiptArrival arrival, Completion done,
-                 [[maybe_unused]] std::uint64_t number = 0) {
+                 std::optional<Broadcaster> from, [[maybe_unused]] std::uint64_t number = 0) {
         if (stopping || !started || program.unavailable() || !lanes.twitch ||
             source.scope != lanes.twitch->active.scope ||
             arrival.configuration_ref != file().configuration_ref ||
-            arrival.modifier_context_ref != lanes.twitch->modifier_context || !allowed()) {
+            arrival.modifier_context_ref != lanes.twitch->modifier_context || !allowed() ||
+            !live(source.scope, from)) {
             result.state = IntakeState::refused;
             result.reason = IntakeReason::authority;
             result.intake.reset();
@@ -814,7 +875,7 @@ struct Intake::State : QObject {
                 done(out);
             return;
         }
-        auto in = std::make_shared<ci::OwnerInputs>(inputs(source.scope, [this, arrival](auto &) {
+        auto capture = [this, arrival](auto &) {
             ci::CapturedSupport support{};
             support.arrival = arrival;
             support.conditions.valuation.monetary = false;
@@ -824,13 +885,14 @@ struct Intake::State : QObject {
                 core::EvidencePolicy::require_evidence_review, twitchPolicy, {}};
             support.valuation.state = core::PlanValuationState::not_applicable;
             return support;
-        }));
-        delivery(true, [this, in, source, item = std::move(item), done, number] {
-            write(in, source, item, done, number);
+        };
+        auto in = std::make_shared<ci::OwnerInputs>(inputs(source.scope, std::move(capture), from));
+        delivery(true, [this, in, source, item = std::move(item), done, from, number] {
+            write(in, source, item, done, from, number);
         });
     }
     void write(const std::shared_ptr<ci::OwnerInputs> &in, const ci::Selection &source,
-               const ci::Item &item, const Completion &done,
+               const ci::Item &item, const Completion &done, const std::optional<Broadcaster> &from,
                [[maybe_unused]] std::uint64_t number) {
         auto service = owner(*in);
         ++deliveries;
@@ -871,7 +933,8 @@ struct Intake::State : QObject {
             if (done)
                 done(out);
         };
-        auto error = rule_intake::receive(service, source, item, ruleCut(source.scope), complete);
+        auto error =
+            rule_intake::receive(service, source, item, ruleCut(source.scope, from), complete);
         if (error != StorageError::none)
             complete({error});
     }
@@ -924,10 +987,33 @@ struct Intake::State : QObject {
     }
     void connectDrivers() {
         open = true;
-        startAstro();
+        if (!astro)
+            startAstro();
+        startTwitch();
+    }
+    // Twitch runs only with the current link. Another link ends this driver and starts the next,
+    // and nothing else changes (#1936).
+    void startTwitch() {
+        const auto now = link();
+        if (!now && lanes.twitch)
+            lanes.twitch->resumed = true; // it connects later than the event
+        if (stopping || retiring || now == bound)
+            return;
+        if (threadStarted)
+            return retireTwitch();
         if (lanes.twitch && policy.on_authorization_thread) {
             threadStarted = true;
-            policy.on_authorization_thread([this, binding = *lanes.twitch](auto grant) {
+            bound = now;
+            policy.on_authorization_thread([this, binding = *lanes.twitch,
+                                            from = *now](auto grant) {
+                // On this thread the link can change before Qt hears of it. The driver asks this
+                // for every lease that it got, before the use, and for every delivery.
+                if (policy.link)
+                    grant.current = [from, link = policy.link,
+                                     current = std::move(grant.current)](auto generation) {
+                        return generation == from.generation && link() == from &&
+                               current(generation);
+                    };
                 auto ports = io;
                 session = std::make_unique<QObject>();
                 QPointer alive(session.get());
@@ -951,17 +1037,17 @@ struct Intake::State : QObject {
                 std::optional<TwitchObserver::Scope> scope(std::in_place, &observer);
 #endif
                 twitch = std::make_unique<TwitchDriver>(
-                    ports, std::move(grant), binding, [this](auto s, auto i, auto a) {
+                    ports, std::move(grant), binding, [this, from](auto s, auto i, auto a) {
                         QMetaObject::invokeMethod(
                             this,
 #ifdef SUBATHON_TWITCH_OBSERVER
-                            [this, s = std::move(s), i = std::move(i), a = std::move(a),
+                            [this, from, s = std::move(s), i = std::move(i), a = std::move(a),
                              number = observer.arrival()] {
-                                delivery(false, [=, this] { receive(s, i, a, {}, number); });
+                                delivery(false, [=, this] { receive(s, i, a, {}, from, number); });
                             },
 #else
-                            [this, s = std::move(s), i = std::move(i), a = std::move(a)] {
-                                delivery(false, [=, this] { receive(s, i, a, {}); });
+                            [this, from, s = std::move(s), i = std::move(i), a = std::move(a)] {
+                                delivery(false, [=, this] { receive(s, i, a, {}, from); });
                             },
 #endif
                             Qt::QueuedConnection);
@@ -974,10 +1060,32 @@ struct Intake::State : QObject {
             });
         }
     }
+    // The authorization thread ends the driver. A drain waits for it.
+    void retireTwitch() {
+        retiring = true;
+        lanes.twitch->resumed = true;
+        policy.on_authorization_thread([this](auto) {
+            session.reset();
+            twitch.reset();
+            QMetaObject::invokeMethod(
+                this,
+                [this] {
+                    threadStarted = retiring = false;
+                    bound.reset();
+                    stopping ? drain() : startTwitch();
+                },
+                Qt::QueuedConnection);
+        });
+    }
+    // A report counts only while its link does.
     void publish() {
         if (twitch)
             QMetaObject::invokeMethod(
-                this, [this, r = std::get<TwitchReport>(twitch->report())] { result.twitch = r; },
+                this,
+                [this, r = std::get<TwitchReport>(twitch->report())] {
+                    if (!retiring && bound && bound == link())
+                        result.twitch = r;
+                },
                 Qt::QueuedConnection);
     }
     void stop(Drained done) {
@@ -986,18 +1094,8 @@ struct Intake::State : QObject {
             stopping = true;
             if (astro)
                 astro->stop();
-            if (threadStarted)
-                policy.on_authorization_thread([this](auto) {
-                    session.reset();
-                    twitch.reset();
-                    QMetaObject::invokeMethod(
-                        this,
-                        [this] {
-                            threadStarted = false;
-                            drain();
-                        },
-                        Qt::QueuedConnection);
-                });
+            if (threadStarted && !retiring)
+                retireTwitch();
         }
         drain();
     }
@@ -1022,6 +1120,13 @@ void Intake::credential(decltype(IntakePolicy::with_jwt) use) {
     state_->policy.with_jwt = std::move(use);
     if (state_->policy.with_jwt)
         state_->startAstro();
+}
+bool Intake::relink() {
+    if (state_->pair.empty() || state_->stopping)
+        return false;
+    state_->result.twitch.reset();
+    state_->wake();
+    return true;
 }
 std::string Intake::reported_channel() const {
     return state_->astro ? state_->astro->reported_channel() : std::string{};
@@ -1106,7 +1211,7 @@ StorageError Intake::join(Program &program, IntakePolicy policy, LaneSet old, Br
 }
 RulePorts *Intake::idle_rules() const {
     const auto &s = *state_;
-    const bool idle = s.started && s.lanes.twitch && !s.busy && !s.scheduled && !s.stopping &&
+    const bool idle = s.started && s.link() && !s.busy && !s.scheduled && !s.stopping &&
                       !s.deliveries && s.result.state != IntakeState::unknown &&
                       !s.program.unavailable();
     return idle ? s.rules.get() : nullptr;
@@ -1114,7 +1219,7 @@ RulePorts *Intake::idle_rules() const {
 void Intake::stop(Drained done) { state_->stop(std::move(done)); }
 IntakeResult Intake::status() const { return state_->snapshot(); }
 void Intake::receive(ci::Selection s, ci::Item i, core::ReceiptArrival a, Completion done) {
-    state_->receive(std::move(s), std::move(i), std::move(a), std::move(done));
+    state_->receive(std::move(s), std::move(i), std::move(a), std::move(done), state_->link());
 }
 std::variant<Inert, ci::DisjointnessVerdict> Intake::validate(const ci::Selection &s,
                                                               const ci::Item &i) const {
