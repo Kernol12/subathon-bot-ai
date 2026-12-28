@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1681, contract revision 1: the owner's list, preview, decision and Resume of held Twitch
-// contributions, over reviewed_credit.hpp. Typed results only. review_reply.cpp maps
+// #1681, contract revision 2: the owner's list, preview, decision and Resume of held Twitch
+// contributions, and the list and Reject of held StreamElements tips (#1847), over
+// reviewed_credit.hpp. Typed results only. review_reply.cpp maps
 // them to HTTP (#1330).
 //
 // Every call runs on the Qt owner, in this order. The first refusal ends it.
 // 1. Input. operation_id is 1 to 113 bytes, a reason 1 to 256 bytes of complete UTF-8, a unit "U"
 //    and a canonical decimal from 1 to 4294967295, a receipt at least 1. Contribution 0 is an
 //    ordinary one. Else invalid: nothing is read or written.
-// 2. The pinned policy and the running rule host with a Twitch setup. Without either: unavailable.
+// 2. The pinned policy and the running rule host of either provider. Without one: unavailable.
 //    The service starts no host and never waits for one. No provider has to be connected.
 // 3. The session of the request, not a name from the client, gives the account. Missing, expired or
 //    revoked: unauthorized. Not the enrolled owner: denied, for every pair, stored or not. An
@@ -19,7 +20,8 @@
 //    follow a credit that stays: see decide.
 //
 // list: the held originals of this installation, by receipt after the exclusive cursor: Twitch,
-// paused on arrival, still pending, without a final decision. One read, ended by its rollback. At
+// paused on arrival, still pending, and tips with every reason that holds them.
+// None with a final decision. One read, ended by its rollback. At
 // most 16 rows, and only whole ones within 65,536 bytes of body(). `next` is the last receipt when
 // more follow. A first row over that size: unavailable, no rows. The same for damaged or
 // contradicting history of an original that this page inspected. It says nothing about later ones.
@@ -71,14 +73,21 @@ namespace credit = reviewed_credit;
 enum class Failure { invalid, unauthorized, denied, conflict, unavailable, outcome_unknown };
 template <class T> using Result = std::variant<Failure, T>;
 
-enum class Kind { cheer, gift_bundle, new_subscription, reported_resub };
+enum class Kind { cheer, gift_bundle, new_subscription, reported_resub, tip };
+// The money as it was received, and why it is held.
+struct Tip {
+    core::ReceiptMoney money;
+    core::UnresolvedSettlementReason settlement{};
+    std::vector<rule_intake::Arrivals::TipReason> reasons;
+};
 struct Row {
     credit::Selector subject;
     Kind kind{};
-    std::optional<std::uint64_t> amount; // Bits or gifts. Never a count for a subscription.
-    std::int64_t arrival_utc_ms{};       // The server's time of arrival. Twitch's own is unknown.
+    std::optional<std::uint64_t> amount; // Bits or gifts. Never a count for a subscription or tip.
+    std::int64_t arrival_utc_ms{};       // The server's time of arrival. Not the provider's.
     std::optional<std::string> supporter_name; // Exact, as shown at arrival. Absent if anonymous.
     std::optional<std::string> resume_unit;    // The open unit of a cut off attempt.
+    std::optional<Tip> tip = {};               // Of kind tip only.
 };
 struct Page {
     std::vector<Row> items;

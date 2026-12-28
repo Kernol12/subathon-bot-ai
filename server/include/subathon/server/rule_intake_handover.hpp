@@ -72,11 +72,24 @@ class Arrivals final : public PagedArrivals {
     rules::Resolved resolve(const SqliteWorkSession &, core::ReceiptId) override;
     std::optional<rules::RootCapture> in_force(const SqliteWorkSession &) override;
 
+    // Why a StreamElements tip is held, in the order of http-api-contribution-review-v1.md §3.
+    enum class TipReason {
+        evidence_review_required,
+        settlement_review_required,
+        settlement_record_only,
+        missing_rate,
+        valuation_unresolved,
+        paused,
+        repeated_payment_reference
+    };
+    // One verified phase-3 original: Twitch support that was paused at its receipt, or a tip with
+    // every reason that holds it (#1847). Whatever its stored data contradict is refused.
     struct Paused {
         rules::Arrival arrival;
         rules::RootCapture capture;
         std::string author;
         ApplicationBundleInputs inputs;
+        std::vector<TipReason> reasons = {}; // Rising and at least one for a tip, else empty.
     };
     [[nodiscard]] Paused reviewed(const SqliteWorkSession &, std::string_view installation,
                                   core::ContributionId, core::ReceiptId) const;

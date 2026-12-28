@@ -12,6 +12,8 @@
 #include <subathon/server/twitch_eventsub.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
 
+#include <algorithm>
+
 namespace subathon::server::rule_intake {
 namespace {
 [[noreturn]] void invalid() { throw RetentionFailure(RetentionError::invalid_stored_data); }
@@ -65,9 +67,13 @@ Input twitch_input(const core::ReceiptRecord &receipt, const QByteArray &bytes) 
 
 // #1587, streamelements-live-tips-v1.md section 5. `entry` is that of read_arrival. The stored item
 // must still have the whole live shape and agree with the receipt and the captured support.
-// `rates` gets the snapshot of a converted tip (#1577).
-Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, const SqlRow &entry,
-                std::optional<core::EffectiveRateSnapshot> &rates) {
+struct Tip {
+    Input input;
+    core::ContributionState state; // as captured, before the check for a repeated payment
+    core::PlanValuation valuation;
+    std::optional<core::EffectiveRateSnapshot> rates = {}; // of a converted tip (#1577)
+};
+Tip tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, const SqlRow &entry) {
     namespace tips = streamelements_intake;
     review_detail::Encode identity;
     identity.b(tips::stream);
@@ -107,32 +113,120 @@ Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, 
              core::UnresolvedSettlementReason::refund_coverage_unverified &&
          item.evidence != core::PaymentEvidence::confirmed))
         invalid();
+    Tip tip{{core::RuleTriggerKind::payment_received,
+             {core::RuleText{core::RuleTextField::payment_kind, "tip"},
+              core::RuleMoney{core::RuleMoneyField::source_amount, *facts.money}}},
+            {item.evidence, support.conditions},
+            support.valuation};
+    // Only a held tip can have unknown evidence. For a rule that is an absent fact.
+    if (item.evidence != core::PaymentEvidence::unknown)
+        tip.input.facts.insert(tip.input.facts.begin() + 1, item.evidence);
     if (const auto &exact = support.valuation.exact)
         if (const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact->data().basis))
-            rates = basis->snapshot;
-    return {core::RuleTriggerKind::payment_received,
-            {core::RuleText{core::RuleTextField::payment_kind, "tip"}, item.evidence,
-             core::RuleMoney{core::RuleMoneyField::source_amount, *facts.money}}};
+            tip.rates = basis->snapshot;
+    return tip;
+}
+
+QByteArray blob(std::string_view text) { return {text.data(), qsizetype(text.size())}; }
+
+// The registration of the transaction of this receipt: its receipt, or the entry of an overflow.
+SqlRows registration(const SqliteWorkSession &s, const core::ReceiptRecord &record) {
+    const auto &origin = record.identity.origin;
+    const auto &payment = record.original_facts.payment_reference.value();
+    return s.execute({"SELECT receipt_id,installation,provider,account,stream,intake_ref FROM "
+                      "main.subathon_intake_payment_keys WHERE origin_provider=? AND "
+                      "origin_account=? AND payment_namespace=? AND payment_opaque_id=?",
+                      {blob(origin.provider), blob(origin.source_account),
+                       blob(payment.identifier_namespace), blob(payment.opaque_id)}});
 }
 
 // #1587, section 5: a ready tip was not paused at its receipt and owns the registered payment. If
 // its readable data contradict that, resolve() holds only this tip (C27).
 bool creditable_tip(const SqliteWorkSession &s, const core::ReceiptRecord &record, const Cut &cut) {
-    const auto &origin = record.identity.origin;
-    const auto &payment = record.original_facts.payment_reference;
-    if (cut.paused || !payment)
+    if (cut.paused || !record.original_facts.payment_reference)
         return false;
-    const auto text = [](const std::string &v) { return QByteArray::fromStdString(v); };
-    const auto owner =
-        s.execute({"SELECT receipt_id FROM main.subathon_intake_payment_keys WHERE "
-                   "origin_provider=? AND origin_account=? AND payment_namespace=? AND "
-                   "payment_opaque_id=?",
-                   {text(origin.provider), text(origin.source_account),
-                    text(payment->identifier_namespace), text(payment->opaque_id)}});
-    return owner == SqlRows{{encode_receipt_uint64(record.id.value)}};
+    const auto owner = registration(s, record);
+    return owner.size() == 1 && owner[0][0] == encode_receipt_uint64(record.id.value);
+}
+
+// #1847: whether the transaction of a held tip is a repeated one. Else the tip owns the
+// registration. A repeated one has its own hold and an earlier owner, a receipt or an overflow.
+bool repeated_payment(const SqliteWorkSession &s, const core::ReceiptRecord &record,
+                      const QByteArray &installation, const SqlRow &entry) {
+    const auto owner = registration(s, record);
+    const auto holds = s.execute({"SELECT reason,installation,provider,account,stream,intake_ref "
+                                  "FROM main.subathon_intake_holds WHERE receipt_id=? LIMIT 2",
+                                  {encode_receipt_uint64(record.id.value)}});
+    if (owner.size() != 1)
+        invalid();
+    const auto &by = owner[0];
+    if (by[0] == encode_receipt_uint64(record.id.value) && holds.empty())
+        return false;
+    if (holds != SqlRows{{0, installation, entry[3], entry[4], entry[5], entry[2]}})
+        invalid();
+    if (!by[0].isNull()) {
+        if (decode_receipt_uint64(by[0].toByteArray()) >= record.id.value)
+            invalid();
+        return true;
+    }
+    const auto &payment = *record.original_facts.payment_reference;
+    if (s.execute({"SELECT 1 FROM main.subathon_intake_holds WHERE installation=? AND provider=? "
+                   "AND account=? AND stream=? AND intake_ref=? AND reason=1 AND "
+                   "payment_namespace=? AND payment_opaque_id=? LIMIT 2",
+                   {by[1], by[2], by[3], by[4], by[5], blob(payment.identifier_namespace),
+                    blob(payment.opaque_id)}})
+            .size() != 1)
+        invalid();
+    return true;
+}
+
+// #1847: compares the current state and plan 1 of a held tip with what its receipt captured, and
+// names every reason that holds it. Review is open only for a pause or a repeated transaction.
+std::vector<Arrivals::TipReason> held_reasons(const Tip &tip, bool paused, bool repeated,
+                                              const ApplicationBundleInputs &inputs) {
+    using enum core::ContributionBlocker;
+    using Reason = Arrivals::TipReason;
+    using Review = core::ContributionReview;
+    const auto &captured = inputs.selected_plan.captured;
+    auto expected = tip.state;
+    if (expected.conditions.review != (paused ? Review::pending : Review::not_required))
+        invalid();
+    if (repeated)
+        expected.conditions.review = Review::pending;
+    if (inputs.current_contribution->contribution.state != expected ||
+        captured.contribution_state != expected || captured.valuation != tip.valuation)
+        invalid();
+    std::vector<Reason> reasons;
+    for (const auto blocker : core::assess_contribution_eligibility(expected).blockers) {
+        if (blocker == evidence_review_required)
+            reasons.push_back(Reason::evidence_review_required);
+        else if (blocker == settlement_review_required)
+            reasons.push_back(Reason::settlement_review_required);
+        else if (blocker == settlement_record_only)
+            reasons.push_back(Reason::settlement_record_only);
+        else if (blocker == missing_rate)
+            reasons.push_back(Reason::missing_rate);
+        else if (blocker == valuation_unresolved)
+            reasons.push_back(Reason::valuation_unresolved);
+        else if (blocker != review_pending)
+            invalid();
+    }
+    if (paused)
+        reasons.push_back(Reason::paused);
+    if (repeated)
+        reasons.push_back(Reason::repeated_payment_reference);
+    if (reasons.empty())
+        invalid();
+    std::ranges::sort(reasons);
+    return reasons;
 }
 
 rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Input input);
+rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Tip tip) {
+    auto arrival = normalize(receipt, cut, std::move(tip.input));
+    arrival.arrival_rates = std::move(tip.rates);
+    return arrival;
+}
 
 rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
                             const QByteArray &installation) {
@@ -146,13 +240,10 @@ rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
          {encode_receipt_uint64(id.value), installation, QByteArray::fromStdString(context(id))}});
     if (!record || entry.size() != 1)
         invalid();
-    const bool tip = record->identity.origin.provider == streamelements_intake::provider;
-    std::optional<core::EffectiveRateSnapshot> rates;
-    auto arrival = normalize(*record, read_cut(s, *record),
-                             tip ? tip_input(s, *record, entry.front(), rates)
-                                 : twitch_input(*record, entry.front()[0].toByteArray()));
-    arrival.arrival_rates = std::move(rates);
-    return arrival;
+    const auto cut = read_cut(s, *record);
+    return record->identity.origin.provider == streamelements_intake::provider
+               ? normalize(*record, cut, tip_input(s, *record, entry.front()))
+               : normalize(*record, cut, twitch_input(*record, entry.front()[0].toByteArray()));
 }
 
 rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Input input) {
@@ -253,19 +344,25 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
                                     core::ContributionId cid, core::ReceiptId id) const {
     if (!id.value || installation != installation_.toStdString())
         invalid();
-    // #288 stores the stream, role and provider namespace as three framed fields.
+    const auto record = read_receipt(s, id);
+    if (!record)
+        invalid();
+    const bool is_tip = record->identity.origin.provider == streamelements_intake::provider;
+    const std::string_view stream = is_tip ? streamelements_intake::stream : twitch_intake::stream;
+    // #288 stores the stream, role and provider namespace as three framed fields. Those of a tip
+    // are in tip_input.
     review_detail::Encode identity;
     identity.b(twitch_intake::stream);
     identity.b(twitch_intake::item_role);
     identity.b(twitch_intake::identifier_namespace);
-    const auto record = read_receipt(s, id);
-    if (!record || record->identity.origin.provider != twitch_intake::provider ||
-        record->identity.identifier_namespace != identity.data.toStdString())
+    if (!is_tip && (record->identity.origin.provider != twitch_intake::provider ||
+                    record->identity.identifier_namespace != identity.data.toStdString()))
         invalid();
     const auto cut = read_cut(s, *record);
     const auto &arrival = record->original_arrival;
     const auto entry = s.execute(
-        {"SELECT e.input FROM main.subathon_rule_intake r "
+        {"SELECT e.input,e.provenance,e.intake_ref,e.provider,e.account,e.stream,e.disposition "
+         "FROM main.subathon_rule_intake r "
          "JOIN main.subathon_intake_entries e "
          "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
          "WHERE r.receipt_id=? AND r.installation=? AND r.contribution_id=? AND r.capture_ref=? "
@@ -277,8 +374,7 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
          {encode_receipt_uint64(id.value), installation_, encode_contribution_id(cid),
           QByteArray::fromStdString(context(id)),
           QByteArray::fromStdString(record->identity.origin.provider),
-          QByteArray::fromStdString(record->identity.origin.source_account),
-          QByteArray::fromStdString(std::string(twitch_intake::stream)),
+          QByteArray::fromStdString(record->identity.origin.source_account), blob(stream),
           QByteArray::fromStdString(arrival.configuration_ref),
           QByteArray::fromStdString(arrival.modifier_context_ref),
           qint64(arrival.server_timestamp_utc_ms)}});
@@ -290,7 +386,7 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     const auto modifiers = SqliteRetainedContextStore(s, {4096, 4100})
                                .find({RetainedKind::arrival_context, arrival.modifier_context_ref});
     auto original = resolve_arrival_rule_configuration(s, id);
-    if (!cut.paused || !cut.author || !original.configuration || !modifiers ||
+    if ((!is_tip && !cut.paused) || !cut.author || !original.configuration || !modifiers ||
         !modifiers->configuration ||
         modifiers->configuration->reference != arrival.configuration_ref ||
         modifiers->document != "empty.v1")
@@ -307,7 +403,7 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     const auto &revision = selected.inputs->selected_plan;
     const auto &event = revision.captured.event;
     if (current.id != cid || current.original_receipt_id != id ||
-        conditions.review != core::ContributionReview::pending ||
+        (!is_tip && conditions.review != core::ContributionReview::pending) ||
         conditions.application != core::ContributionApplication::not_applied ||
         conditions.reversal != core::ContributionReversal::none || event.receipt_id != id ||
         event.contribution_id != cid || event.identity != record->identity ||
@@ -315,14 +411,29 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
         current.original_facts != event.facts || current.original_arrival != arrival ||
         !revision.captured.requested_effects.empty() || !revision.modifiers.empty() ||
         !revision.rules.empty() || revision.override_decision || revision.parent_revision ||
-        revision.captured.valuation.state != core::PlanValuationState::not_applicable ||
-        revision.captured.contribution_state.conditions.review != core::ContributionReview::pending)
+        (!is_tip &&
+         (revision.captured.valuation.state != core::PlanValuationState::not_applicable ||
+          revision.captured.contribution_state.conditions.review !=
+              core::ContributionReview::pending)))
         invalid();
     std::vector<std::string> authors(original.configuration->data().rules.size(), *cut.author);
-    return {normalize(*record, cut, twitch_input(*record, entry.front()[0].toByteArray())),
-            {std::move(*original.configuration), std::move(authors)},
-            *cut.author,
-            std::move(*selected.inputs)};
+    rules::RootCapture capture{std::move(*original.configuration), std::move(authors)};
+    if (!is_tip)
+        return {normalize(*record, cut, twitch_input(*record, entry.front()[0].toByteArray())),
+                std::move(capture), *cut.author, std::move(*selected.inputs)};
+    // A tip is its own original without an activity, as the evidence unit wrote it.
+    if (current.activity_identity ||
+        s.execute({"SELECT 1 FROM main.subathon_contribution_observations WHERE receipt_id=? AND "
+                   "contribution_id=? AND kind=0 AND activity_provider IS NULL",
+                   {encode_receipt_uint64(id.value), encode_contribution_id(cid)}})
+                .size() != 1)
+        invalid();
+    auto tip = tip_input(s, *record, entry.front());
+    auto reasons =
+        held_reasons(tip, cut.paused, repeated_payment(s, *record, installation_, entry.front()),
+                     *selected.inputs);
+    return {normalize(*record, cut, std::move(tip)), std::move(capture), *cut.author,
+            std::move(*selected.inputs), std::move(reasons)};
 }
 
 std::optional<rules::RootCapture> Arrivals::in_force(const SqliteWorkSession &) { return current_; }
