@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
-#include "subathon/desktop/milestone_setup_model.hpp"
 
 #include "elements_setup_http.hpp"
 #include "guided_setup_http.hpp"
@@ -69,6 +68,7 @@ struct DesktopApplication::Models {
     std::unique_ptr<RulesSetupTransport> rulesHttp;
     QTimerClock rulesWake;
     RulesSetupModel rules{rulesWake, monotonicNow, [this] { return zone(); }};
+    std::unique_ptr<MilestoneSetupTransport> targetsHttp;
     QTimerClock targetsWake;
     MilestoneSetupModel targets{targetsWake, monotonicNow};
     std::unique_ptr<QTimerClock> wake;
@@ -114,6 +114,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
                                  {"twitchSetup", QVariant::fromValue(&models_->twitch)},
                                  {"elementsSetup", QVariant::fromValue(&models_->elements)},
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
+                                 {"milestoneSetup", QVariant::fromValue(milestoneSetup())},
                                  {"timeSetup", QVariant::fromValue(&models_->time)},
                                  {"rulesSetup", QVariant::fromValue(rulesSetup())},
                                  {"language", QVariant::fromValue(models_->language.get())},
@@ -146,6 +147,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->elementsHttp.reset();
         models_->milestones.detach();
         models_->progressHttp.reset();
+        models_->targets.detach();
+        models_->targetsHttp.reset();
         models_->time.detach();
         models_->timeHttp.reset();
         models_->rules.detach();
@@ -160,6 +163,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *transport = models_->injected;
     auto *guided = dynamic_cast<GuidedSetupTransport *>(transport);
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
+    auto *targets = dynamic_cast<MilestoneSetupTransport *>(transport);
     auto *time = dynamic_cast<TimeSetupTransport *>(transport);
     auto *rules = dynamic_cast<RulesSetupTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
@@ -175,6 +179,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         guided = models_->guidedHttp.get();
         models_->progressHttp = makeMilestoneHttp(origin);
         progress = models_->progressHttp.get();
+        models_->targetsHttp = makeMilestoneSetupHttp(origin);
+        targets = models_->targetsHttp.get();
         models_->timeHttp = makeTimeSetupHttp(origin);
         time = models_->timeHttp.get();
         models_->rulesHttp = makeRulesSetupHttp(origin);
@@ -219,6 +225,10 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->time.bind(*connection(), *login(), *time);
     if (rules)
         models_->rules.bind(*connection(), *login(), *rules, &models_->time, &models_->guided);
+    if (targets)
+        models_->targets.bind(
+            *connection(), *login(), *targets,
+            {timerView(), &models_->milestones, &models_->time, &models_->guided});
     emit modelsChanged();
     connection()->start();
     return true;

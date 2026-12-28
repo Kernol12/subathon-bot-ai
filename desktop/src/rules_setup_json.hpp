@@ -64,6 +64,9 @@ struct Reading {
     QString problem;
 };
 Reading decode(const HttpReply &reply);
+// What an answer without settings says, a catalog ID. Without the server's own code it says
+// nothing, except for a 403, which comes without its body.
+QString refusal(const HttpReply &reply);
 
 // What the server says the rules do with a number of Bits (§5). A place is an index into the rules.
 struct Effect { // of one change

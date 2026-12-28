@@ -10,6 +10,7 @@ Window {
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
     property var milestoneView: null
+    property var milestoneSetup: null
     property var timeSetup: null
     property var rulesSetup: null
     property var guidedSetup: null
@@ -24,7 +25,7 @@ Window {
     readonly property color textColor: tones.ink
     readonly property real pageWidth: Math.min(941, scroll.availableWidth)
     // The pages of the menu: what the server offers, and always Connections and Server.
-    readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible ? "milestones" : "",
+    readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
                                   "connections", overlayLinks?.offered ? "links" : "",
                                   timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
     // The page picked in this session; until then, or when it is gone, the first one is open.
@@ -85,6 +86,7 @@ Window {
         scroll.contentItem.contentY = 0
         if (page === "timeSettings")
             timePage.enter()
+        page === "milestones" ? milestoneSetup?.enter() : milestoneSetup?.leave()
         page === "rules" ? rulesSetup.enter() : rulesSetup?.leave()
     }
 
@@ -125,6 +127,7 @@ Window {
         timePage.arrange()
         timePage.arrange(rulesPage)
         timePage.arrange(trialCard)
+        timePage.arrange(targetsPage)
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
@@ -514,11 +517,21 @@ Window {
                     }
                 }
             }
+            // The saved milestones, and once there is any the progress instead of them.
+            MilestoneSetupView {
+                id: targetsPage
+                visible: window.page === "milestones" && !!window.milestoneSetup?.offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.milestoneSetup
+                live: !!milestones.sample.positionId
+                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+            }
             // All targets, and at their right what is known of the way to the next one.
             Row {
                 id: milestonePage
                 objectName: "milestonePage"
-                visible: window.page === "milestones"
+                visible: window.page === "milestones" && (targetsPage.live || !window.milestoneSetup?.offered)
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 12

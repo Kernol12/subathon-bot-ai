@@ -11,8 +11,9 @@ namespace subathon::desktop::milestone_json {
 namespace {
 using namespace http_json;
 
-bool validRef(const QString &hex) {
-    return !hex.isEmpty() && hex.size() <= 512 && hex.size() % 2 == 0 &&
+// The bytes of a reference in lowercase hex.
+bool validRef(const QString &hex, int bytes = 256) {
+    return !hex.isEmpty() && hex.size() <= 2 * bytes && hex.size() % 2 == 0 &&
            std::all_of(hex.begin(), hex.end(), [](QChar c) {
                return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'f');
            });
@@ -39,6 +40,18 @@ std::optional<qint64> signedValue(const QJsonValue &value) {
     if (!ok || QString::number(number) != text)
         return std::nullopt;
     return number;
+}
+
+// The object of a whole answer of one of the routes.
+std::optional<QJsonObject> bodyOf(const HttpReply &reply) {
+    if (reply.status != 200 || reply.body.size() > 65536 ||
+        !hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive))
+        return std::nullopt;
+    const auto body = strictObject(reply.body);
+    // Qt drops U+FEFF at the start of a string unless it is escaped, but it can belong to a name.
+    if (body && reply.body.contains("\xEF\xBB\xBF"))
+        return strictObject(QByteArray(reply.body).replace("\xEF\xBB\xBF", "\\uFEFF"));
+    return body;
 }
 
 std::optional<quint64> distance(const QJsonValue &value) {
@@ -103,13 +116,7 @@ MilestoneFill fill(quint64 numerator, quint64 denominator) {
 
 std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale,
                                        bool details) {
-    if (reply.status != 200 || reply.body.size() > 65536 ||
-        !hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive))
-        return std::nullopt;
-    auto body = strictObject(reply.body);
-    // Qt drops U+FEFF at the start of a string unless it is escaped, but it can belong to a name.
-    if (body && reply.body.contains("\xEF\xBB\xBF"))
-        body = strictObject(QByteArray(reply.body).replace("\xEF\xBB\xBF", "\\uFEFF"));
+    const auto body = bodyOf(reply);
     if (!body ||
         !hasExactMembers(*body, {"track_ref", "score_micro_points", "milestones", "completed_count",
                                  "deficit_micro_points", "remaining_micro_points", "interval"}) ||
@@ -199,6 +206,38 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
             result.fill = fill(*score > 0 ? gap(*score, 0) : 0, gap(targets.first(), 0));
     } else {
         result.positionId = k ? "scene.track.position.all_completed" : "scene.track.position.empty";
+    }
+    return result;
+}
+
+std::optional<Saved> decodeSaved(const HttpReply &reply, const QLocale &locale) {
+    const auto body = bodyOf(reply);
+    if (!body || !hasExactMembers(
+                     *body, {"configuration_ref", "revision", "editable", "track_ref", "targets"}))
+        return std::nullopt;
+    const auto text = [&](const char *member) { return body->value(member).toString(); };
+    Saved result{text("configuration_ref"), text("revision"), text("track_ref"),
+                 body->value("editable").toBool()};
+    const auto revision = signedValue(result.revision);
+    const auto entries = body->value("targets").toArray();
+    if (!validRef(result.configuration, 4096) || !revision || *revision < 0 ||
+        !validRef(result.track) || !body->value("editable").isBool() ||
+        !body->value("targets").isArray() || entries.size() > 64)
+        return std::nullopt;
+    qint64 last = 0;
+    for (const auto &entry : entries) {
+        const auto object = entry.toObject();
+        const auto ref = object.value("milestone_ref").toString();
+        const auto target = signedValue(object.value("target_micro_points"));
+        const auto name = object.value("name");
+        if (!hasExactMembers(object, {"milestone_ref", "target_micro_points", "name"}) ||
+            !validRef(ref) || result.refs.contains(ref) || !target || *target <= last ||
+            (!name.isNull() && !validName(name.toString())))
+            return std::nullopt;
+        last = *target;
+        result.refs.append(ref);
+        result.targets.append(signedPoints(last, locale));
+        result.names.append(name.toString());
     }
     return result;
 }

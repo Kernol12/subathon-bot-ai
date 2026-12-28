@@ -15,15 +15,29 @@ Column {
     // The line that had the focus last stays the Tab stop. Before that it is the next target, or
     // the last one when all are reached.
     property int held: -1
-    readonly property int stop: held < 0 ? Math.min(reached, count - 1) : held
+    readonly property int stop: selectable ? selected : held < 0 ? Math.min(reached, count - 1) : held
+    // Instead of the marks and the times one line is chosen, which is the Tab stop and has the focus.
+    property bool selectable: false
+    property int selected: -1
+    signal chosen(int index)
     // The lines are gone, and one of them was the last item with the focus on the page.
     signal abandoned()
     Accessible.role: Accessible.List
     Accessible.name: heading.text
 
+    function nameOf(index) {
+        return index < 0 ? "" : sample.names?.[index] || qsTrId("rules.milestone_ref") + " " + (index + 1)
+    }
     function hold(index) {
         held = Math.max(0, Math.min(index, count - 1))
+        chosen(held)
         lines.itemAt(held).forceActiveFocus(Qt.TabFocusReason)
+    }
+    // A read can also move the chosen one.
+    onSelectedChanged: {
+        for (let i = 0; i < count; ++i)
+            if (i !== selected && lines.itemAt(i)?.activeFocus)
+                return lines.itemAt(selected)?.forceActiveFocus(Qt.TabFocusReason)
     }
 
     Label {
@@ -50,18 +64,20 @@ Column {
             required property int index
             readonly property string target: list.sample.targets?.[index] ?? ""
             // The name of the server file, or the number of the milestone in the list.
-            readonly property string name: list.sample.names?.[index] || qsTrId("rules.milestone_ref") + " " + (index + 1)
+            readonly property string name: list.nameOf(index)
             readonly property string time: list.sample.times?.[index] ?? ""
             readonly property bool done: index < list.reached
             readonly property bool next: index === list.reached
-            objectName: "milestoneTarget" + index
+            objectName: (list.selectable ? "savedTarget" : "milestoneTarget") + index
             width: list.width
             height: (time ? moment.y + moment.height : title.y + title.height) + 8
             // Qt takes the Tab stop only from a line that has lost the focus.
             activeFocusOnTab: index === list.stop || activeFocus
             onActiveFocusChanged: if (activeFocus) list.held = index
             Accessible.role: Accessible.ListItem
-            Accessible.name: word.text + ": " + [target, name].concat(time || []).join(", ")
+            Accessible.name: (list.selectable ? "" : word.text + ": ") + [target, name].concat(time || []).join(", ")
+            Accessible.selectable: list.selectable
+            Accessible.selected: list.selectable && index === list.selected
             Keys.onPressed: event => {
                 const to = {[Qt.Key_Up]: index - 1, [Qt.Key_Down]: index + 1,
                             [Qt.Key_Home]: 0, [Qt.Key_End]: list.count - 1}[event.key]
@@ -74,12 +90,14 @@ Column {
                 z: -1
                 anchors { fill: parent; leftMargin: -5; rightMargin: -5 }
                 radius: 6
-                color: "transparent"
+                color: list.selectable && line.index === list.selected ? palette.button : "transparent"
                 border.width: line.activeFocus ? 2 : 0
                 border.color: palette.highlight
             }
+            TapHandler { enabled: list.selectable; onTapped: list.hold(line.index) }
             Rectangle {
                 id: mark
+                visible: !list.selectable
                 anchors.verticalCenter: amount.verticalCenter
                 width: 18
                 height: 18
@@ -102,6 +120,7 @@ Column {
             }
             Label {
                 id: word
+                visible: !list.selectable
                 anchors { left: mark.right; leftMargin: 10; verticalCenter: amount.verticalCenter }
                 text: qsTrId(line.done ? "milestone.mark.reached" : line.next ? "milestone.mark.next" : "milestone.mark.later")
                 font.pixelSize: 14
@@ -109,9 +128,9 @@ Column {
             }
             Label {
                 id: amount
-                anchors { left: word.right; leftMargin: 10; right: parent.right; top: parent.top; topMargin: 8 }
+                anchors { left: list.selectable ? parent.left : word.right; leftMargin: list.selectable ? 0 : 10; right: parent.right; top: parent.top; topMargin: 8 }
                 text: line.target
-                horizontalAlignment: Text.AlignRight
+                horizontalAlignment: list.selectable ? Text.AlignLeft : Text.AlignRight
                 wrapMode: Text.Wrap
                 font.pixelSize: 14
                 font.weight: Font.DemiBold
@@ -120,7 +139,7 @@ Column {
             // Labels of their own, so that marks for the direction in a name move nothing beside it.
             Label {
                 id: title
-                anchors { left: word.left; right: parent.right; top: amount.bottom; topMargin: 2 }
+                anchors { left: list.selectable ? parent.left : word.left; right: parent.right; top: amount.bottom; topMargin: 2 }
                 text: line.name
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap

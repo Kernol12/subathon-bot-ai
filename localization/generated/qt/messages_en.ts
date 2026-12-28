@@ -702,6 +702,11 @@
       <extracomment>Label for the local username field.</extracomment>
       <translation>Username</translation>
     </message>
+    <message id="milestone.before">
+      <source>Progress appears after the first Start.</source>
+      <extracomment>Shown above the saved milestones until the event has started.</extracomment>
+      <translation>Progress appears after the first Start.</translation>
+    </message>
     <message id="milestone.completed">
       <source>Completed</source>
       <extracomment>Count of completed milestones out of the total.</extracomment>

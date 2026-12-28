@@ -985,6 +985,13 @@
         "text": "Benutzername"
       }
     },
+    "milestone.before": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Fortschritt erscheint nach dem ersten Start."
+      }
+    },
     "milestone.completed": {
       "parameters": {},
       "plural": null,
