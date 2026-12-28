@@ -180,7 +180,15 @@ struct TargetsPeer : MilestoneSetupTransport {
 
 struct TargetsRig : TimerRig, TargetsPeer {
     FakeClock poll;
-    MilestoneSetupModel model{poll, [this] { return poll.now(); }};
+    // How far the time is ahead of the wakes, and 1 ms more after so many looks at the clock.
+    std::chrono::milliseconds ahead{0};
+    int looks = 0;
+    MilestoneSetupModel model{poll, [this] {
+                                  const auto now = poll.now() + ahead;
+                                  if (looks > 0 && --looks == 0)
+                                      ahead += std::chrono::milliseconds(1);
+                                  return now;
+                              }};
 
     explicit TargetsRig(const QString &capability = "api.setup-milestones.v1",
                         const QStringList &more = {})

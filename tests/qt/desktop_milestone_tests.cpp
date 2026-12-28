@@ -526,6 +526,15 @@ struct EditRig : test::TargetsRig, test::TimePeer, test::SetupPeer {
             if (word == u"later") // otherwise the read is out already
                 poll.advance(1s);
             done = targetsAnswer(test::targetsAt(rest));
+        } else if (word == u"after") {
+            // The press comes 3 s after a read, which expires once the model has looked at the
+            // clock so many times, or directly after the press.
+            ahead += 3000ms;
+            looks = rest.section(' ', 0, 0).toInt();
+            (model.*presses.value(rest.section(' ', 1)))();
+            if (std::exchange(looks, 0) > 0)
+                ahead += 1ms;
+            done = true;
         } else if (word == u"lost") {
             server.replies.clear();
             done = targetsSaveAnswer(TransportFailure{});
@@ -1311,12 +1320,14 @@ class DesktopMilestoneTests : public QObject {
         const auto literal = QChar(0xFEFF) + QStringLiteral(" <b>猫</b> ");
         row("B2 literal",
             {"edit 100|" + literal, first + "100000000 " + literal, saved,
-             "read 62 1 6d31 100000000 " + literal + " => canAdd time.saved / *100 " + literal,
-             "edit => edit [100][" + literal + "] / *100 " + literal},
+             "read 62 1 6d31 100000000 " + literal +
+                 ";6d32 250500000 => canAdd time.saved / *100 " + literal + " 250.5",
+             "edit => edit [100][" + literal + "] / *100 " + literal + " 250.5"},
             G);
         row("B2 none",
             {"edit 100|", first + "100000000", saved,
-             "read 62 1 6d31 100000000 => canAdd time.saved / *100", "edit => edit [100][] / *100"},
+             "read 62 1 6d31 100000000;6d32 250500000 => canAdd time.saved / *100 250.5",
+             "edit => edit [100][] / *100 250.5"},
             G);
         for (const auto &[entered, sent, points, list, shown] :
              {std::array{"0,000001", "1", "0.000001", "%1;6d32 250500000", "*%1 250.5"},
@@ -1373,13 +1384,20 @@ class DesktopMilestoneTests : public QObject {
                  answer + " => edit [2][First] time.unsure / time." +
                      (answer == u"lost" ? "unavailable" : "loading"),
                  "back", "read " + G + " => edit [2][First] canSave time.unsure" + g,
+                 "after 1 save => edit [2][First] time.unsure / time.unavailable",
+                 "later " + G + " => edit [2][First] canSave time.unsure" + g,
                  "again" + save.mid(5), saved,
-                 "read 62 1 6d31 2000000 First => canAdd time.saved / *2 First"},
+                 "read 62 1 6d31 2000000 First;6d32 250500000 => canAdd time.saved / *2 First "
+                 "250.5"},
                 G);
         const QString conflict = "answer 409 => edit [2][First] time.conflict / time.loading",
                       changed = " => edit [2][First] compared time.changed" + g,
                       locked = " => edit [2][First] compared locked" + g;
-        row("B9 another change", {typed, save, conflict, "read 62 0 " + two + changed, "save"}, G);
+        row("B9 another change",
+            {typed, "after 1 save => edit [2][First] / time.unavailable",
+             "later " + G + " => edit [2][First] canSave" + g, save, conflict,
+             "read 62 0 " + two + changed, "save"},
+            G);
         row("B9 the Start",
             {typed, save, conflict, "read locked " + G + locked, "save", "discard => locked" + g},
             G);
@@ -1388,10 +1406,15 @@ class DesktopMilestoneTests : public QObject {
             {typed, save, "answer 403 => edit [2][First] time.forbidden / time.loading", "save",
              "read " + G, save},
             G);
-        for (const QString version : {"62 0 ", "61 1 "})
+        // Edit and Remove also when the read expires between two looks at the clock.
+        for (const auto &[version, edits, removes] :
+             {std::array<QString, 3>{"62 0 ", "2", "3"}, {"61 1 ", "3", "2"}})
             row("B11 " + version,
                 {typed, "later " + version + two + changed, "save", "discard => canAdd" + g,
-                 "edit => edit [100][First]" + g},
+                 "edit => edit [100][First]" + g, "discard",
+                 "after " + edits + " edit => edit [100][First] / time.unavailable", "discard",
+                 "later " + version + two + " => canAdd" + g,
+                 "after " + removes + " remove => remove [100][First] / time.unavailable"},
                 G);
         for (const QString answer : {"resource_limit milestones", "invalid_value name"})
             row("B12 " + answer,

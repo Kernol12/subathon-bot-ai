@@ -1146,6 +1146,15 @@ OrbitCase {
         savedPage(saved.en, 0)
         compare(orbit.targetsSaves(), ["61 0 set 6d31 100000000 <b>A</b>"])
 
+        // Another program renames the milestone while its name is cleared here.
+        press("milestoneEdit")
+        orbit.setByTool(name, "")
+        go("Timer")
+        orbit.targets("62 1 6d31 100000000 Other;6d32 250500000")
+        go("Milestones")
+        compare(texts(shown("targetsPage")), [saved.en.before, "Targets", "100", "Other", secondPoints, "Milestone 2", "On the server",
+            "Settings changed. Compare before discarding your edits.", "Other", "Points", "100", "Your edits", "Points", "100", "Discard edits"])
+
         for (const time of [false, true]) {
             if (time) {
                 orbit.close()
@@ -1179,5 +1188,37 @@ OrbitCase {
         compare(texts(shown("targetsPage")), [w.before, w.list, secondPoints, "Meilenstein 1", w.server, w.done, "Meilenstein 1", w.points, secondPoints, ...w.edits])
         focused("savedTarget0")
         compare([orbit.targetsSaves(), orbit.ruleSaves(), orbit.drafts()], [["61 0 remove 6d31"], [], []])
+
+        go("Timer")
+        orbit.targets("none")
+        go("Milestones")
+        press("milestoneAdd")
+        focused("milestonePoints")
+        press("milestoneDiscard")
+        focused("milestoneAdd")
+    }
+
+    // Return in the points sends too, and the answer comes late.
+    function test_BU3_return() {
+        enterTargets()
+        press("milestoneEdit")
+        orbit.setByTool(shown("milestoneName"), "A")
+        focused("milestonePoints")
+        keyClick(Qt.Key_Return)
+        settle()
+        take(orbit.targetsSaveAnswer("false invalid_value name"))
+        focused("milestoneName")
+        compare(orbit.describe(item("milestoneName")), saved.en.wrong)
+
+        // Who has gone elsewhere stays there, also when coming back.
+        item("milestonePoints").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        settle()
+        go("Server")
+        take(orbit.targetsSaveAnswer("false invalid_value name"))
+        focused("menuServer")
+        go("Milestones")
+        focused("menuMilestones")
+        compare([orbit.describe(shown("milestoneName")), orbit.targetsSaves().length], [saved.en.wrong, 2])
     }
 }
