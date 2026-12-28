@@ -2741,6 +2741,13 @@
         "text": "Angewendet"
       }
     },
+    "rules.arrange": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bedingungen anordnen"
+      }
+    },
     "rules.arrival_format": {
       "parameters": {},
       "plural": null,
@@ -3224,6 +3231,20 @@
         "text": "Gruppe"
       }
     },
+    "rules.group_depth": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Änderung würde mehr als 16 Ebenen ergeben."
+      }
+    },
+    "rules.group_meaning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei „Alle“ muss jede Bedingung erfüllt sein. Bei „Mindestens eine“ genügt eine. „Nicht“ kehrt das Ergebnis der ganzen Bedingung oder Gruppe darunter um. Ein unbekanntes Ergebnis bleibt unbekannt."
+      }
+    },
     "rules.hard_end_reached": {
       "parameters": {},
       "plural": null,
@@ -3250,6 +3271,13 @@
       "plural": null,
       "forms": {
         "text": "Regel einfügen"
+      }
+    },
+    "rules.into": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verschieben ans Ende von"
       }
     },
     "rules.invalid_syntax": {
@@ -3588,6 +3616,13 @@
         "text": "Bedingung entfernen"
       }
     },
+    "rules.remove_not": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "„Nicht“ entfernen"
+      }
+    },
     "rules.remove_trigger": {
       "parameters": {},
       "plural": null,
@@ -3835,6 +3870,13 @@
         "text": "Unbestätigt"
       }
     },
+    "rules.ungroup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gruppierung aufheben"
+      }
+    },
     "rules.unknown": {
       "parameters": {},
       "plural": null,
@@ -3856,6 +3898,20 @@
         "text": "Nicht unterstützter Wert."
       }
     },
+    "rules.use_all": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In „Alle“ ändern"
+      }
+    },
+    "rules.use_any": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In „Mindestens eine“ ändern"
+      }
+    },
     "rules.value": {
       "parameters": {},
       "plural": null,
@@ -3868,6 +3924,20 @@
       "plural": null,
       "forms": {
         "text": "Wann"
+      }
+    },
+    "rules.wrap_all": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unter „Alle“ gruppieren"
+      }
+    },
+    "rules.wrap_not": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unter „Nicht“ stellen"
       }
     },
     "scene.modifier.active.false": {
