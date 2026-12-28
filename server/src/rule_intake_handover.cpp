@@ -18,14 +18,16 @@ namespace subathon::server::rule_intake {
 namespace {
 [[noreturn]] void invalid() { throw RetentionFailure(RetentionError::invalid_stored_data); }
 
-// The entry, receipt and context are immutable. Read their exact keys only. The
-// retained store preflights document lengths before copying either payload.
+// The entry, receipt and context are immutable. Read their exact keys only. The store checks both
+// lengths before it copies. Its one limit is that of the linked rules, so the smaller limit of the
+// context itself is checked here, after the read.
 Cut read_cut(const SqliteWorkSession &s, const core::ReceiptRecord &record) {
-    const auto kept = SqliteRetainedContextStore(s, {4096, 4100})
+    const auto kept = SqliteRetainedContextStore(s, {4096, rule_configuration_document_limit()})
                           .find({RetainedKind::arrival_context, context(record.id)});
     if (!kept || !kept->configuration ||
         kept->configuration->reference != record.original_arrival.configuration_ref ||
-        !kept->document.startsWith("RI1") || kept->document.size() < 4)
+        !kept->document.startsWith("RI1") || kept->document.size() < 4 ||
+        kept->document.size() > 4100)
         invalid();
     const auto &bytes = kept->document;
     if (bytes[3] != 0 && bytes[3] != 1)
@@ -397,8 +399,9 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
                                          {encode_contribution_id(cid)}})
                                   .empty())
         invalid();
-    const auto modifiers = SqliteRetainedContextStore(s, {4096, 4100})
-                               .find({RetainedKind::arrival_context, arrival.modifier_context_ref});
+    const auto modifiers =
+        SqliteRetainedContextStore(s, {4096, rule_configuration_document_limit()})
+            .find({RetainedKind::arrival_context, arrival.modifier_context_ref});
     auto original = resolve_arrival_rule_configuration(s, id);
     if ((!is_tip && !cut.paused) || !cut.author || !original.configuration || !modifiers ||
         !modifiers->configuration ||
