@@ -417,6 +417,8 @@ struct Kept {
     bool pinned = false;
 };
 const Kept usdTip{{"5.04", "USD"}, "EUR", "5", "6"};
+const Kept eurTip{{"4.20", "EUR"}, "EUR", "1", "1"};
+void quoted(const core::EffectiveRateSnapshotData &data, const Kept &kept);
 void carries(const core::CapturedPlanRevision &plan, const Kept &kept,
              const core::EffectiveRateSnapshot &rates) {
     const auto &value = plan.captured.valuation;
@@ -432,7 +434,9 @@ void carries(const core::CapturedPlanRevision &plan, const Kept &kept,
     require(core::encode_valuation_snapshot(snapshot).document ==
                 core::encode_valuation_snapshot(rates).document,
             "the whole snapshot of the receipt");
-    const auto &data = snapshot.data();
+    quoted(snapshot.data(), kept);
+}
+void quoted(const core::EffectiveRateSnapshotData &data, const Kept &kept) {
     require(data.sources.size() == kept.replies.size() && data.overrides.size() == kept.pinned,
             "every source and every pin");
     for (const auto &reply : kept.replies) {
@@ -476,10 +480,13 @@ void converted(Credit &c, const Kept &kept, const core::EffectiveRateSnapshot &r
                 c.r.image() == image,
             "one stored snapshot, and reading changes nothing");
 }
+using RuleAnswer = core::RuleSelectionDisposition;
+using Table = std::optional<core::EffectiveRateSnapshot>;
 // A connected server whose rates were saved in this order: F, G or P of tip_rates.hpp.
 struct Converting {
     Providers p;
     tip_rates::Rates rates{p.c.r.writer};
+    std::string policy; // the reference of the identity rate
     explicit Converting(const QByteArray &file, const QByteArray &setup = "F",
                         std::int64_t utc = tip_rates::on(2, 9))
         : p(file) {
@@ -487,15 +494,114 @@ struct Converting {
             step == 'P' ? rates.pin() : rates.publish(step == 'F' ? tip_rates::F : tip_rates::G);
         p.now = utc - 1000;
         require(p.activate() && p.ack(), "connected with these rates");
+        policy = p.intake->status().lanes->astro->evidence_policy_ref;
+    }
+    void damage() {
+        account_sessions_fixture::Observer(p.c.r.db).rows(
+            "UPDATE subathon_rate_decisions SET decision_format=CAST("
+            "substr(decision_format,1,length(decision_format)-1)||'x' AS BLOB)");
+        require(std::holds_alternative<RateStoreRefusal>(rates.read()), "the head is refused");
+    }
+    // The next start, at the writer limits of the server program.
+    void production() {
+        p.detach();
+        p.c.rules.reset();
+        p.c.r.stop();
+        p.c.launch(production_profile.writer);
+        require(production_chain_limits(*p.c.r.writer).has_value(), "production limits");
+        p.opens = 0;
+        p.attach();
+        require(p.activate() && p.ack(), "connected at the production limits");
+    }
+    // #1957: the identity value of a tip in the file currency. Only its snapshot reference names
+    // the table that compares it, by the SHA-256 of the whole document.
+    static std::string key(const core::EffectiveRateSnapshot &table) {
+        const auto document = core::encode_valuation_snapshot(table).document;
+        return "tip-fx:" + QCryptographicHash::hash(QByteArray::fromStdString(document),
+                                                    QCryptographicHash::Sha256)
+                               .toHex()
+                               .toStdString();
+    }
+    core::PlanValuation identity(const Kept &kept, const Table &table) const {
+        return {core::PlanValuationState::resolved,
+                core::HistoricalValuation{policy,
+                                          kept.money,
+                                          kept.currency,
+                                          "1",
+                                          {},
+                                          table ? key(*table) : policy,
+                                          {},
+                                          {},
+                                          {},
+                                          {}},
+                {}};
+    }
+    // The receipt and these plans have the identity value. `table` has the rates of `kept` and is
+    // stored once, whole and without a link. Without a table there is none.
+    void keeps(const Kept &kept, const Table &table, const QByteArrayList &plans) {
+        const auto image = p.c.r.image();
+        const auto expected = identity(kept, table);
+        const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+        require(entry.size() == 1 && entry[0][0].toByteArray().startsWith("AIC1"), "one entry");
+        const auto support = ci::owner::decode_capture(entry[0][0].toByteArray()).value().support;
+        const auto &value = support.conditions.valuation;
+        require(value.original_money == kept.money && value.resolution_ref == policy &&
+                    !value.missing_rate,
+                "the money and the resolution of the receipt");
+        require(support.valuation == expected, "the value of the receipt and its table");
+        p.c.work([&](auto &s) {
+            for (const auto &plan : plans)
+                require(SqliteApplicationPlanStore(s)
+                                .find_revision(plan.toStdString(), 1)
+                                .value()
+                                .revision.captured.valuation == expected,
+                        "the value of the plan and its table");
+            if (!table)
+                return;
+            quoted(table->data(), kept);
+            const auto stored =
+                SqliteRetainedContextStore(s).find({RetainedKind::arrival_context, key(*table)});
+            require(stored && !stored->configuration &&
+                        stored->document.toStdString() ==
+                            core::encode_valuation_snapshot(*table).document,
+                    "the whole table without a link");
+        });
+        require(p.c.r.count("subathon_retained_contexts WHERE substr(reference,1,7)="
+                            "CAST('tip-fx:' AS BLOB)") == int(table.has_value()) &&
+                    !p.c.r.count("subathon_valuation_snapshots") && p.c.r.image() == image,
+                "one stored table at most, no snapshot of a conversion, and only a read");
+    }
+    // The credit of that tip: the rule gives `answer`, on the root alone as well.
+    void compared(const Kept &kept, const Table &table, RuleAnswer answer) {
+        require(phase(p.c) == 4, "the pass is committed");
+        answer == RuleAnswer::selected ? earned(p.c) : unpaid(p.c, 1);
+        const auto rows = p.c.r.inspect("SELECT document FROM subathon_rule_chain_captures");
+        require(rows.size() == 1, "one root");
+        const auto document = rows[0][0].toByteArray();
+        require(document.startsWith(table ? "RCC2" : "RCC1"), "a root with rates has RCC2");
+        const auto root = rs::codec::decode_capture(document);
+        const auto *found = root.arrival_rates ? &*root.arrival_rates : nullptr;
+        require(!found == !table &&
+                    (!found || core::encode_valuation_snapshot(*found).document ==
+                                   core::encode_valuation_snapshot(*table).document),
+                "the root has the same table");
+        core::RuleCapturedInput input{
+            "tip", p.c.file.configuration_ref, root.kind, root.facts, found, {}};
+        if (found)
+            input.arrival_snapshot_ref = found->data().snapshot_ref;
+        require(core::select_rules(p.c.file.rules, input).decisions ==
+                    std::vector<core::RuleSelectionDecision>{{answer, {}}},
+                "the answer of the rule");
+        keeps(kept, table, {"rule-intake:1/plan", "rule-chain.plan:" + unitOperation(1, 1)});
     }
     bool sends(const std::string &currency, const std::string &amount) {
         return p.final(paid("one", "success", currency, amount), 1, Verdict::admitted);
     }
-    // The server ends after the receipt of the USD tip and `steps` more steps. After `change` the
-    // next start completes the tip before it connects.
-    void resumes(int steps, const std::function<void()> &change) {
+    // The server ends after the receipt of the USD tip, or of the EUR tip that is compared in USD,
+    // and `steps` more steps. After `change` the next start completes the tip before it connects.
+    void resumes(int steps, const std::function<void()> &change, bool identical = false) {
         const auto kept = rates.head();
-        stopAfter(p, steps, paid("one", "success", "USD", "5.04"));
+        stopAfter(p, steps, identical ? paid() : paid("one", "success", "USD", "5.04"));
         change();
         const auto read = [this](const char *sql) { return p.c.r.inspect(sql); };
         const auto *id = "SELECT contribution_id FROM subathon_rule_intake";
@@ -511,10 +617,31 @@ struct Converting {
             require(!steps || (read(id) == first && read(plans) == plan),
                     "the same contribution and plan");
             earned(p.c);
-            converted(p.c, usdTip, kept);
+            identical ? compared(eurTip, kept, RuleAnswer::selected) : converted(p.c, usdTip, kept);
         }
     }
 };
+// #1957. File M, which asks for USD 4.20 or EUR 4.20.
+QByteArray eitherAmount() {
+    const QByteArray money =
+        R"({"money":{"amount":"4.20","currency":"EUR","field":"source_amount","op":"at_least"}})";
+    auto dollars = money;
+    dollars.replace("EUR", "USD");
+    return edit(QJsonDocument::fromJson(tipFile()).toJson(QJsonDocument::Compact), money,
+                R"({"any":[5,6]},)" + dollars + ',' + money);
+}
+// T40 and T56: the plan of the only tip contradicts its receipt, so the host stops it.
+void conflicted(Providers &p) {
+    const auto review = p.drive().review;
+    require(phase(p.c) == 2 && review && review->held && review->held->size() == 1,
+            "one stopped tip");
+    unpaid(p.c, 0);
+    const auto &held = review->held->front();
+    require(held.receipt == core::ReceiptId{1} &&
+                held.reason == rs::HoldReason::automatic_attempts_stopped &&
+                held.cause == rs::StopCause::conflict,
+            "stopped by the conflict");
+}
 
 // #1847: the four routes for the held tips of `p`, as the Host calls them. Every expected body is
 // written by hand from http-api-contribution-review-v1.md revision 2.
@@ -2083,8 +2210,9 @@ class IntakeTests final : public QObject {
             Converting c(fileIn("EUR", "4.20", "USD"));
             QVERIFY(c.sends("EUR", "4.20"));
             QCOMPARE(phase(c.p.c), 4);
-            unpaid(c.p.c, 1);
+            earned(c.p.c);
             QCOMPARE(c.p.c.r.count("subathon_valuation_snapshots"), 0);
+            c.compared(eurTip, c.rates.head(), RuleAnswer::selected);
         });
     }
     void T37_whole_table() {
@@ -2119,10 +2247,7 @@ class IntakeTests final : public QObject {
     void T38_damaged_rates() {
         row([] {
             Converting c(fileIn("EUR"));
-            account_sessions_fixture::Observer(c.p.c.r.db)
-                .rows("UPDATE subathon_rate_decisions SET decision_format=CAST("
-                      "substr(decision_format,1,length(decision_format)-1)||'x' AS BLOB)");
-            QVERIFY(std::holds_alternative<RateStoreRefusal>(c.rates.read()));
+            c.damage();
             QVERIFY(c.sends("USD", "5.04"));
             QCOMPARE(phase(c.p.c), 3);
             const auto value = waits(c.p.c, {Blocker::valuation_unresolved}).conditions.valuation;
@@ -2136,14 +2261,7 @@ class IntakeTests final : public QObject {
         row([] {
             Converting c(manyActions());
             auto &p = c.p;
-            p.detach();
-            p.c.rules.reset();
-            p.c.r.stop();
-            p.c.launch(production_profile.writer);
-            QVERIFY(production_chain_limits(*p.c.r.writer));
-            p.opens = 0;
-            p.attach();
-            QVERIFY(p.activate() && p.ack());
+            c.production();
             const auto rates = c.rates.head();
             QVERIFY(c.sends("USD", "5.04"));
             QCOMPARE(phase(p.c), 4);
@@ -2183,22 +2301,22 @@ class IntakeTests final : public QObject {
                         {{"5.04", "USD"}, "GBP", "2", "3"}, rates);
             });
             p.relaunch();
-            const auto review = p.drive().review;
-            QCOMPARE(phase(p.c), 2);
-            unpaid(p.c, 0);
-            QVERIFY(review && review->held && review->held->size() == 1);
-            const auto &held = review->held->front();
-            QVERIFY(held.receipt == core::ReceiptId{1} &&
-                    held.reason == rs::HoldReason::automatic_attempts_stopped &&
-                    held.cause == rs::StopCause::conflict);
+            conflicted(p);
         });
     }
     // #1962: the stored root names another snapshot than the plan of its credit, with equal rates.
+    // T55 (#1957) does it to a tip in the file currency.
+    void T41_changed_snapshot_name_data() {
+        QTest::addColumn<bool>("identical");
+        QTest::newRow("T41-converted") << false;
+        QTest::newRow("T55-file-currency") << true;
+    }
     void T41_changed_snapshot_name() {
-        row([] {
-            Converting c(fileIn("EUR"));
+        QFETCH(bool, identical);
+        row([&] {
+            Converting c(identical ? fileIn("EUR", "4.20", "USD") : fileIn("EUR"));
             const auto name = c.rates.head().data().snapshot_ref;
-            QVERIFY(c.sends("USD", "5.04"));
+            QVERIFY(identical ? c.sends("EUR", "4.20") : c.sends("USD", "5.04"));
             earned(c.p.c);
             c.p.detach();
             const QString root = " WHERE (installation_ref,root_ref,capture_ref)=(SELECT "
@@ -2297,6 +2415,173 @@ class IntakeTests final : public QObject {
                      cell < 0 ? rs::ChainRefusal::none : rs::ChainRefusal::history_unavailable);
             earned(c.p.c);
             QCOMPARE(c.p.c.r.image(), image);
+        });
+    }
+    // #1957: T45 to T58 of the contract (T55 is a case of T41). A tip in EUR, the currency of the
+    // file, is compared with an amount in another currency through the rates of its receipt.
+    void T45_compared_data() {
+        for (const auto *column : {"amount", "unit", "setup"})
+            QTest::addColumn<QByteArray>(column);
+        QTest::addColumn<qint64>("utc");
+        QTest::addColumn<int>("answer");
+        const auto add = [](const char *name, const QByteArray &amount, const QByteArray &unit,
+                            const QByteArray &setup, qint64 utc, RuleAnswer answer) {
+            QTest::newRow(name) << amount << unit << setup << utc << int(answer);
+        };
+        const auto day = tip_rates::on(1, 13);
+        // 3.499999999999999999 x 1.20 = 4.1999999999999999988
+        add("T45-shortfall", "3.499999999999999999", "USD", "F", day,
+            RuleAnswer::condition_no_match);
+        add("T46-missing-pair", "4.20", "CAD", "F", day, RuleAnswer::condition_unknown);
+        add("T47-no-quotes", "4.20", "USD", "", day, RuleAnswer::condition_unknown);
+        add("T48-old-rates", "4.20", "USD", "F", tip_rates::on(5) + 1, RuleAnswer::selected);
+    }
+    void T45_compared() {
+        QFETCH(QByteArray, amount);
+        QFETCH(QByteArray, unit);
+        QFETCH(QByteArray, setup);
+        QFETCH(qint64, utc);
+        QFETCH(int, answer);
+        row([&] {
+            Converting c(fileIn("EUR", "4.20", unit), setup, utc);
+            const auto head = c.rates.head();
+            QCOMPARE(head.data().sources.empty() && head.data().components.empty(),
+                     setup.isEmpty());
+            QVERIFY(c.sends("EUR", amount.toStdString()));
+            auto kept = eurTip;
+            kept.money.original_decimal = amount.toStdString();
+            c.compared(kept, setup.isEmpty() ? Table{} : Table{head}, RuleAnswer(answer));
+        });
+    }
+    void T49_damaged_rates_data() {
+        QTest::addColumn<bool>("either");
+        QTest::newRow("T49-foreign-amount") << false;
+        QTest::newRow("T50-or-the-file-currency") << true;
+    }
+    void T49_damaged_rates() {
+        QFETCH(bool, either);
+        row([&] {
+            Converting c(either ? eitherAmount() : fileIn("EUR", "4.20", "USD"));
+            c.damage();
+            QVERIFY(c.sends("EUR", "4.20"));
+            c.compared(eurTip, {}, either ? RuleAnswer::selected : RuleAnswer::condition_unknown);
+        });
+    }
+    // F gives 5.04 USD and G would give 5.88.
+    void T51_miss_before_a_sync() {
+        row([] {
+            Converting c(fileIn("EUR", "5.50", "USD"), "F", tip_rates::on(1, 13));
+            const auto kept = c.rates.head();
+            stopAfter(c.p, 0, paid());
+            QCOMPARE(phase(c.p.c), 0);
+            c.rates.publish(tip_rates::G);
+            c.p.relaunch();
+            QVERIFY(c.p.activate());
+            c.compared(eurTip, kept, RuleAnswer::condition_no_match);
+        });
+    }
+    void T52_restart_after_the_plan() {
+        row([] {
+            Converting c(fileIn("EUR", "4.20", "USD"), "F", tip_rates::on(1, 13));
+            c.resumes(2, [&c] { c.rates.publish(tip_rates::G); }, true);
+            c.p.detach();
+            Host host(c.p.c);
+            QCOMPARE(host.host.load({"I", "rule-intake:1"}), rs::ChainRefusal::none);
+        });
+    }
+    void T53_repeated_tip() {
+        row([] {
+            Converting c(fileIn("EUR", "4.20", "USD"), "F", tip_rates::on(1, 13));
+            const auto kept = c.rates.head();
+            QVERIFY(c.sends("EUR", "4.20"));
+            c.compared(eurTip, kept, RuleAnswer::selected);
+            c.rates.publish(tip_rates::G);
+            QVERIFY(c.p.reconnect() && c.p.final(paid(), 2, Verdict::retry));
+            QVERIFY(c.p.c.r.count("subathon_receipts") == 1 &&
+                    c.p.c.r.count("subathon_contributions") == 1);
+            c.compared(eurTip, kept, RuleAnswer::selected);
+        });
+    }
+    // A receipt without a table has the same bytes as one from before #1957. Later rates, with
+    // which it would reach the amount, do not change it.
+    void T54_receipt_without_rates() {
+        row([] {
+            Converting c(fileIn("EUR", "4.20", "USD"), "", tip_rates::on(1, 7));
+            auto &p = c.p;
+            stopAfter(p, 0, paid());
+            QCOMPARE(phase(p.c), 0);
+            c.keeps(eurTip, {}, {});
+            const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+            c.rates.publish(tip_rates::F);
+            p.relaunch();
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::retry));
+            QCOMPARE(p.c.r.inspect("SELECT provenance FROM subathon_intake_entries"), entry);
+            c.compared(eurTip, {}, RuleAnswer::condition_unknown);
+            p.detach();
+            Host host(p.c);
+            QCOMPARE(host.host.load({"I", "rule-intake:1"}), rs::ChainRefusal::none);
+        });
+    }
+    // The receipt still names F, but its stored plan has the value of a tip without a table.
+    void T56_changed_plan() {
+        row([] {
+            Converting c(fileIn("EUR", "4.20", "USD"));
+            auto &p = c.p;
+            const auto kept = c.rates.head();
+            stopAfter(p, 2, paid());
+            QCOMPARE(phase(p.c), 2);
+            c.keeps(eurTip, kept, {"rule-intake:1/plan"});
+            account_sessions_fixture::Observer(p.c.r.db).rows(
+                "UPDATE subathon_plan_revisions SET snapshot_ref=CAST('" +
+                QString::fromStdString(c.policy) + "' AS BLOB)");
+            p.c.work([&](auto &s) {
+                require(SqliteApplicationPlanStore(s)
+                                .find_revision("rule-intake:1/plan", 1)
+                                .value()
+                                .revision.captured.valuation == c.identity(eurTip, {}),
+                        "a readable plan without a table");
+            });
+            p.relaunch();
+            conflicted(p);
+            QVERIFY(p.ack() && p.tipOpens == 1 && !p.tipCloses);
+        });
+    }
+    void T57_paused_at_the_receipt() {
+        row([] {
+            const auto utc = tip_rates::on(1, 13);
+            Converting c(fileIn("EUR", "4.20", "USD"), "F", utc);
+            auto &p = c.p;
+            const auto kept = c.rates.head();
+            p.c.manual(true);
+            QVERIFY(c.sends("EUR", "4.20"));
+            p.c.manual(false);
+            p.drive();
+            c.rates.publish(tip_rates::G);
+            QCOMPARE(phase(p.c), 3);
+            waits(p.c, {Blocker::review_pending});
+            unpaid(p.c, 0);
+            c.keeps(eurTip, kept, {"rule-intake:1/plan"});
+            Reviewing review(p);
+            review.lists({tipRow(firstTip, "paused", "4.20", "EUR", utc)});
+            review.ready(firstTip, "", suppressed());
+            unpaid(p.c, 0);
+        });
+    }
+    // F alone would give 5.04 USD.
+    void T58_pin_at_production_limits() {
+        row([] {
+            Converting c(fileIn("EUR", "6.30", "USD"), "FP");
+            c.production();
+            const auto kept = c.rates.head();
+            QVERIFY(c.sends("EUR", "4.20"));
+            c.compared({{"4.20", "EUR"}, "EUR", "1", "1", {tip_rates::F}, true}, kept,
+                       RuleAnswer::selected);
+            const auto sizes = c.p.c.r.inspect(
+                "SELECT length(document),(SELECT length(document) FROM subathon_retained_contexts "
+                "WHERE substr(reference,1,7)=CAST('tip-fx:' AS BLOB)) FROM "
+                "subathon_rule_chain_captures");
+            qInfo("F and a pin: table %lld bytes, root capture %lld bytes",
+                  sizes.at(0)[1].toLongLong(), sizes[0][0].toLongLong());
         });
     }
     // #1847: K01 to K15 of http-api-contribution-review-v1.md section 7.
