@@ -3309,4 +3309,21 @@ TestCase {
         compare([win.activeFocusItem === focused, trialTexts(), hidden("rulesConditionField0")], [true, said, true])
         compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
     }
+
+    // #1926. What an assistive tool sets in a field is in the draft at once, as if it were typed.
+    function test_Tool_draft() {
+        begin("G", "G")
+        press("rulesTexts")
+        const rules = item("rulesPanel").model, time = item("timePanel").model, guide = item("guidedSetup").model
+        orbit.setByTool(shown("rulesName"), "Tool")
+        orbit.setByTool(shown("rulesDescription"), "a\nb")
+        orbit.setByTool(shown("rulesBits"), "7")
+        const drafts = [rules.draft.texts[0].text, rules.draft.texts[1].text, rules.bits]
+        press("menuTimeSettings")
+        press("timeEdit")
+        orbit.setByTool(shown("timeInitial"), "0:00:01")
+        go("Server")
+        orbit.setByTool(shown("trialBits"), "8")
+        compare(drafts.concat(time.initial, guide.bits).join("|"), "Tool|a\nb|7|0:00:01|8")
+    }
 }

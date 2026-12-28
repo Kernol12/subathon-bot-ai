@@ -442,6 +442,10 @@ class OrbitScenario final : public MilestoneScenario {
         auto *face = QAccessible::queryAccessibleInterface(item);
         return face ? face->text(QAccessible::Name) : QString();
     }
+    // #1926: sets the value of a field as an assistive tool does.
+    Q_INVOKABLE void setByTool(QQuickItem *item, const QString &text) const {
+        QAccessible::queryAccessibleInterface(item)->setText(QAccessible::Value, text);
+    }
     // #1663: how a menu entry tells a screen reader that it is a page tab, and the open one.
     Q_INVOKABLE QString tabOf(QQuickItem *item) const {
         auto *face = QAccessible::queryAccessibleInterface(item);
