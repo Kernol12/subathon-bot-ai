@@ -121,7 +121,9 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
   and keep one framed RSV1 in RCC2. On reopen the latter must agree with the first credit's original
   money, identity resolution, rate 1 and complete snapshot saved under its comparison key. Missing or
   inconsistent evidence makes that history unavailable. Evidence that breaks between the receipt and
-  the credit stops only this tip.
+  the credit stops only this tip. A receipt is without rates only if its snapshot reference is its
+  evidence policy. Any other reference needs its valid table. The first credit of every tip compares
+  its plan with its receipt.
 - `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to
   such a root and restores its snapshot reference from that document. RCC1 is unchanged. Children
   carry no snapshot. Only `payment_received` may write RCC2. RCC1 stays byte-identical and children
@@ -252,6 +254,8 @@ the file currency unless the row says more.
 | T59 | T36 stopped after its plan, its stored rates deleted, restart, then a tip of USD 5.04 | A conflict of the first tip, no effect of it. The second counts, the connection stays |
 | T60 | As T59, but the stored rates get another name of the snapshot, same rates | As T59 |
 | T61 | T36 after its credit, then one of the five columns of its plan or the name of its rates changed | The history is unavailable. T36 stays credited once and nothing is written |
+| T62 | T36 stopped after its receipt, waiting or paused, the first byte of the name of its rates changed there, restart | The plan gets the same name. Waiting: as T59. Paused: the review list, a preview and a Reject answer 503, and nothing is written |
+| T63 | T36 stopped after its plan, which then names no rates, its stored rates deleted, restart | Only the receipt still names the rates. As T59 |
 
 ## 9. What is not verified
 

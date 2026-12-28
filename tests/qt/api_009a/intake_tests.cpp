@@ -571,6 +571,37 @@ struct Converting {
                     !p.c.r.count("subathon_valuation_snapshots") && p.c.r.image() == image,
                 "one stored table at most, no snapshot of a conversion, and only a read");
     }
+    // The value in the stored receipt, and in the first plan of the tip.
+    core::PlanValuation received() {
+        const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries LIMIT 1");
+        return ci::owner::decode_capture(entry.at(0)[0].toByteArray()).value().support.valuation;
+    }
+    core::PlanValuation planned() {
+        core::PlanValuation found;
+        p.c.work([&](auto &s) {
+            found = SqliteApplicationPlanStore(s)
+                        .find_revision("rule-intake:1/plan", 1)
+                        .value()
+                        .revision.captured.valuation;
+        });
+        return found;
+    }
+    // Changes only the first byte of the name of the table in the stored receipt, and returns the
+    // value that the receipt then has.
+    core::PlanValuation misnamed(const core::EffectiveRateSnapshot &table) {
+        auto entry =
+            p.c.r.inspect("SELECT provenance FROM subathon_intake_entries").at(0)[0].toByteArray();
+        const auto name = QByteArray::fromStdString(key(table));
+        require(entry.count(name) == 1, "the receipt names its table once");
+        entry[entry.indexOf(name)] = 'x';
+        account_sessions_fixture::Observer(p.c.r.db).rows(
+            "UPDATE subathon_intake_entries SET provenance=X'" +
+            QString::fromLatin1(entry.toHex()) + "'");
+        auto expected = identity(eurTip, table);
+        expected.historical->snapshot_ref[0] = 'x';
+        require(received() == expected, "a readable receipt with another name of its table");
+        return expected;
+    }
     // The credit of that tip: the rule gives `answer`, on the root alone as well.
     void compared(const Kept &kept, const Table &table, RuleAnswer answer) {
         require(phase(p.c) == 4, "the pass is committed");
@@ -2439,7 +2470,7 @@ class IntakeTests final : public QObject {
             QCOMPARE(c.p.c.r.image(), image);
         });
     }
-    // #1957: T45 to T60 of the contract (T55 is a case of T41, T61 of T43). A tip in EUR, the
+    // #1957: T45 to T63 of the contract (T55 is a case of T41, T61 of T43). A tip in EUR, the
     // currency of the file, is compared with an amount in another currency through the rates of its
     // receipt.
     void T45_compared_data() {
@@ -2649,6 +2680,70 @@ class IntakeTests final : public QObject {
             QVERIFY(p.final(paid("two", "success", "USD", "5.04"), 1, Verdict::admitted));
             earned(p.c, 2);
             stopped(p);
+        });
+    }
+    // T62: the receipt names its table with another first byte before the plan exists, so receipt
+    // and plan agree. T63: the plan is one without a table and the table is gone, so only the
+    // receipt still names it. Either stops only this tip.
+    void T62_broken_evidence_data() {
+        QTest::addColumn<bool>("planned");
+        QTest::newRow("T62-pending") << false;
+        QTest::newRow("T63") << true;
+    }
+    void T62_broken_evidence() {
+        QFETCH(bool, planned);
+        row([&] {
+            Converting c(fileIn("EUR", "4.20", "USD"));
+            auto &p = c.p;
+            const auto kept = c.rates.head();
+            stopAfter(p, planned ? 2 : 0, paid());
+            QCOMPARE(phase(p.c), planned ? 2 : 0);
+            c.keeps(eurTip, kept,
+                    planned ? QByteArrayList{"rule-intake:1/plan"} : QByteArrayList{});
+            auto receipt = c.identity(eurTip, kept), plan = c.identity(eurTip, {});
+            if (planned) {
+                account_sessions_fixture::Observer observer(p.c.r.db);
+                observer.rows("UPDATE subathon_plan_revisions SET snapshot_ref=CAST('" +
+                              QString::fromStdString(c.policy) + "' AS BLOB)");
+                observer.rows("DELETE FROM subathon_retained_contexts WHERE reference=CAST('" +
+                              QString::fromStdString(Converting::key(kept)) + "' AS BLOB)");
+                QCOMPARE(p.c.r.count("subathon_retained_contexts WHERE substr(reference,1,7)="
+                                     "CAST('tip-fx:' AS BLOB)"),
+                         0);
+                QVERIFY(c.planned() == plan);
+            } else {
+                receipt = plan = c.misnamed(kept);
+            }
+            QVERIFY(c.received() == receipt);
+            p.relaunch();
+            conflicted(p);
+            QVERIFY(c.received() == receipt && c.planned() == plan);
+            QVERIFY(p.ack() && p.tipOpens == 1 && !p.tipCloses);
+            QVERIFY(p.final(paid("two", "success", "USD", "5.04"), 1, Verdict::admitted));
+            earned(p.c, 2);
+            stopped(p);
+        });
+    }
+    // As T62-pending, but paused at the receipt, so the review reads the tip.
+    void T62_held_broken_receipt() {
+        row([] {
+            Converting c(fileIn("EUR", "4.20", "USD"));
+            auto &p = c.p;
+            const auto kept = c.rates.head();
+            p.c.manual(true);
+            stopAfter(p, 0, paid());
+            QCOMPARE(phase(p.c), 0);
+            c.keeps(eurTip, kept, {});
+            const auto damaged = c.misnamed(kept);
+            p.relaunch();
+            QVERIFY(p.activate() && p.ack() && p.intake->idle_rules());
+            waits(p.c, {Blocker::review_pending});
+            QVERIFY(phase(p.c) == 3 && c.received() == damaged && c.planned() == damaged);
+            Reviewing review(p);
+            review.refuses(rv::ListRequest{}, 503, "unavailable");
+            review.refuses(rv::PreviewRequest{firstTip, reject}, 503, "unavailable");
+            review.refuses(rejecting(firstTip), 503, "unavailable");
+            unpaid(p.c, 0);
         });
     }
     // #1847: K01 to K15 of http-api-contribution-review-v1.md section 7.
