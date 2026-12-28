@@ -304,6 +304,21 @@ struct Gate {
     QSemaphore entered, leave;
 };
 
+// Lets the writer handle each queued call, and then keeps Qt inside that event until the worker
+// stands. A write of something else only takes a second longer.
+struct AfterWrite final : QObject {
+    QSemaphore &stands;
+    bool stood = false;
+    explicit AfterWrite(QSemaphore &s) : stands(s) {}
+    bool eventFilter(QObject *writer, QEvent *event) override {
+        if (stood || event->type() != QEvent::MetaCall)
+            return false;
+        writer->event(event);
+        stood = stands.tryAcquire(1, 1000);
+        return true;
+    }
+};
+
 // One loopback connection of a row that acts while a request is open.
 struct Socket {
     const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -3563,10 +3578,13 @@ class TwitchSetup final : public QObject {
             stands.release();
             leave.acquire();
         });
+        // The new pair is stored in an event of the writer. Qt stays in that event until the call
+        // runs, so the new pair is published before Qt handles the end of the old sign-in.
+        AfterWrite filter(stands);
+        r.writer->installEventFilter(&filter);
         r.open();
-        // Qt handles no event until the call runs. The new pair is then published before Qt handles
-        // the end of the old sign-in.
-        QVERIFY(stands.tryAcquire(1, 10000));
+        QVERIFY(QTest::qWaitFor([&] { return filter.stood; }, 10000));
+        r.writer->removeEventFilter(&filter);
         QCOMPARE(r.script.http.count(SetupRig::Endpoint::token), tokens + 1);
         QTRY_COMPARE_WITH_TIMEOUT(MadeRig::joins(), "0 2", 10000);
         QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), tips_on, 10000);
