@@ -464,6 +464,50 @@ void missing_context() {
     require(c.counts() == before && c.samples == 1, "The conflict writes and samples nothing");
     c.f.no_award();
 }
+
+// The first receipt's key names the intact document of the second. Both have no activity key and
+// the same money, so only the arrival and the rate tell them apart.
+void foreign_context() {
+    Case c;
+    c.input.activity.reset();
+    c.input.disjointness_proof = "proved-partition";
+    c.live = valuation(small());
+    c.received();
+    auto second = c.input;
+    second.key = "M";
+    second.identifier = "M";
+    const auto foreign = c.live = valuation(small("1.25", "4", "5"));
+    c.f.arrival = 9000;
+    c.f.result(c.f.phase("M", P::receipt, second, {}, {}, live_source(c.f)), S::committed,
+               "The second receipt commits");
+    const auto keys = [&] {
+        return c.f.store.db.rows(
+            "SELECT count(DISTINCT provenance) FROM main.subathon_intake_entries");
+    };
+    require(keys() == SqlRows{{2}}, "Each arrival has its own document");
+    storage::mutate(c.f.store.db,
+                    "UPDATE main.subathon_intake_entries SET provenance=(SELECT provenance FROM "
+                    "main.subathon_intake_entries WHERE intake_ref=X'4d') WHERE intake_ref=X'4c'");
+    require(keys() == SqlRows{{1}}, "The first key names the second document");
+    const auto before = c.counts();
+    const auto evidence = c.step(P::evidence);
+    c.step(P::capture);
+    const auto refs = c.f.store.db.rows("SELECT plan_ref FROM main.subathon_plan_headers");
+    c.f.store.db.write([&](const auto &session) {
+        for (const auto &row : refs) {
+            const auto plan = SqliteApplicationPlanStore(session).find_revision(
+                row[0].toByteArray().toStdString(), 1);
+            require(plan.has_value(), "A stored plan is readable");
+            require(plan->revision.captured.valuation != foreign,
+                    "The first receipt never takes over the second valuation");
+        }
+    });
+    require(refs.isEmpty(), "No plan is stored");
+    expect(evidence, S::conflict, "Another arrival's document conflicts like a missing one");
+    expect(c.step(P::receipt), S::conflict, "The repeated receipt conflicts too");
+    require(c.counts() == before && c.samples == 2, "The conflicts write and sample nothing");
+    c.f.no_award();
+}
 } // namespace exact
 
 class Api006PolicyTests final : public QObject {
@@ -1898,6 +1942,7 @@ class Api006PolicyTests final : public QObject {
         add("I", [] { exact::refused_or_vetoed(true); });
         add("A", [] { exact::refused_or_vetoed(false); });
         add("X", [] { exact::missing_context(); });
+        add("W", [] { exact::foreign_context(); });
     }
     void exactCapture() {
         QFETCH(std::function<void()>, row);
