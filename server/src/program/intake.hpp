@@ -293,6 +293,10 @@ struct IntakePolicy {
     std::function<void(Registered)> registered{}; // after the first registration
 };
 
+// The providers of the registered set in the store. No value if it cannot be read.
+[[nodiscard]] IntakePolicy::Registered registered_members(const QString &database,
+                                                          const std::string &installation);
+
 struct LaneSet {
     connector_intake::StartupConfiguration configuration;
     connector_intake::StartupProjection activation;
@@ -305,7 +309,9 @@ struct LaneSet {
 // facts fail closed. The grant identity must still match the activated lane.
 class IntakeAuthority final : public connector_intake::StartupAuthority {
   public:
-    IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &);
+    // Only `joins` permits the write of a join, to policy 3 (#1924).
+    IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &,
+                    bool joins = false);
     ~IntakeAuthority() override;
     connector_intake::StartupDecision
     resolve(const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
@@ -389,6 +395,17 @@ class Intake final {
     // absent) frozen at the dispatch boundary. No persistence in this call.
     Answer<connector_intake::CapturedSupport>
     capture(const streamelements_intake::DeliveryContext &, const connector_intake::Item &) const;
+    // #1924. Adds Twitch to an event that runs with StreamElements alone, in one transaction, if
+    // the server made the callback address. On Qt, after the intake has drained. `old` are its
+    // lanes and `healthy` is the user and the generation of the grant that the caller found
+    // healthy. Without a result the store must be read again with a new writer.
+    struct Broadcaster {
+        std::string user;
+        std::uint64_t generation;
+    };
+    [[nodiscard]] static StorageError join(Program &, IntakePolicy, LaneSet old,
+                                           Broadcaster healthy, connector_intake::StartupCompletion,
+                                           connector_intake::StartupFaults = {});
 
   private:
     friend class ProviderConsoles;

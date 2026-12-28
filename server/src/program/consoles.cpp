@@ -261,31 +261,6 @@ struct ProviderConsoles::State : QObject {
           callback(c ? std::move(c) : b.configuration.twitch_installation_callback_url),
           automatic(callback && !b.configuration.twitch_installation_callback_url) {}
 
-    // The providers of the registered set in the store. No value if it cannot be read.
-    IntakePolicy::Registered members() const {
-        SqliteReader reader;
-        if (reader.open(bound.database) != StorageError::none)
-            return {};
-        const auto id = QByteArray::fromStdString(bound.installation);
-        const auto found = reader.read({R"(SELECT p.head,m.provider FROM (SELECT max(revision) head
- FROM main.subathon_intake_policies WHERE installation=?) p
- LEFT JOIN main.subathon_intake_members m ON m.installation=? AND m.policy_revision=1 LIMIT 3)",
-                                        {id, id}},
-                                       3);
-        if (found.error != StorageError::none || found.rows.empty() || found.rows.size() > 2)
-            return {};
-        IntakePolicy::Registered set{std::in_place};
-        for (const auto &row : found.rows) {
-            const auto provider = row[1].toByteArray();
-            if (row[0].isNull() && row[1].isNull())
-                return set;
-            if ((row[0] != 1 && row[0] != 2) ||
-                (provider != "twitch" && provider != "streamelements") ||
-                !set->insert(provider).second)
-                return {};
-        }
-        return set;
-    }
     // After the read and after the registration, on Qt.
     void know(IntakePolicy::Registered set) {
         registered = std::move(set);
@@ -315,7 +290,7 @@ struct ProviderConsoles::State : QObject {
         }
         report.reason = IntakeReason::storage;
         if (automatic) {
-            know(members());
+            know(registered_members(bound.database, bound.installation));
             if (!registered)
                 return done(report);
         }
@@ -679,7 +654,7 @@ struct ProviderConsoles::State : QObject {
         }
         if (automatic) {
             if (!registered)
-                know(members());
+                know(registered_members(bound.database, bound.installation));
             policy.automatic = [this] {
                 std::lock_guard lock(identityMutex);
                 return IntakePolicy::Automatic{registered, user, absent};
