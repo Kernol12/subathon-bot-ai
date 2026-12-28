@@ -1123,9 +1123,9 @@
       <translation>Linking Twitch is unavailable here. Use the server console.</translation>
     </message>
     <message id="provider.coverage">
-      <source>Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.</source>
+      <source>Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements reconnects once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.</source>
       <extracomment>Desktop provider panel, coverage.</extracomment>
-      <translation>Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.</translation>
+      <translation>Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements reconnects once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.</translation>
     </message>
     <message id="provider.create_failed">
       <source>Subscription creation failed</source>
@@ -1273,14 +1273,14 @@
       <translation>When you are finished · Close the private browser window and clear the clipboard. Then leave the server account.</translation>
     </message>
     <message id="provider.guide.shared1.expected">
-      <source>The file shows &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct, leave the server running and go to step 11.</source>
+      <source>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.</source>
       <extracomment>Server console guide, shared1 expected.</extracomment>
-      <translation>The file shows &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct, leave the server running and go to step 11.</translation>
+      <translation>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.</translation>
     </message>
     <message id="provider.guide.shared1.help">
-      <source>If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If the Twitch entry is missing then, stop and ask the administrator.</source>
+      <source>The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared1 help.</extracomment>
-      <translation>If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If the Twitch entry is missing then, stop and ask the administrator.</translation>
+      <translation>The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</translation>
     </message>
     <message id="provider.guide.shared1.instruction">
       <source>1. In a terminal on the server, in your normal account, look at the server file.</source>
@@ -1543,9 +1543,9 @@
       <translation>Twitch 2. As the installation owner, sign in to the Twitch developer console in a private browser window.</translation>
     </message>
     <message id="provider.guide.twitch3.expected">
-      <source>Under OAuth Redirect URLs add the exact return address from the server file. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications.</source>
+      <source>Under OAuth Redirect URLs enter the exact return address shown in Connections or confirmed by the administrator. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications.</source>
       <extracomment>Server console guide, twitch3 expected.</extracomment>
-      <translation>Under OAuth Redirect URLs add the exact return address from the server file. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications.</translation>
+      <translation>Under OAuth Redirect URLs enter the exact return address shown in Connections or confirmed by the administrator. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications.</translation>
     </message>
     <message id="provider.guide.twitch3.help">
       <source>If the address is refused or you cannot verify it, stop before creating a secret. Never guess the address.</source>
@@ -3239,9 +3239,9 @@
       <translation>The address did not match an attempt in this session.</translation>
     </message>
     <message id="twitch.before_start">
-      <source>Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.</source>
+      <source>You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either.</source>
       <extracomment>Before the first Start, no Twitch channel is linked.</extracomment>
-      <translation>Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.</translation>
+      <translation>You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either.</translation>
     </message>
     <message id="twitch.before_start_again">
       <source>If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.</source>
@@ -3269,9 +3269,9 @@
       <translation>Return address</translation>
     </message>
     <message id="twitch.callback_missing">
-      <source>Set the return address in the server file first.</source>
+      <source>The server has no return address for Twitch. Before the first Start, enter it in the server file. After that, leave the file unchanged and ask the administrator.</source>
       <extracomment>Twitch application card, callback_missing.</extracomment>
-      <translation>Set the return address in the server file first.</translation>
+      <translation>The server has no return address for Twitch. Before the first Start, enter it in the server file. After that, leave the file unchanged and ask the administrator.</translation>
     </message>
     <message id="twitch.change">
       <source>Change application</source>
@@ -3319,9 +3319,9 @@
       <translation>Finish linking</translation>
     </message>
     <message id="twitch.help">
-      <source>Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private.</source>
+      <source>Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private. If the subathon is already running, StreamElements can reconnect once after the link. A tip sent in that moment may not count.</source>
       <extracomment>Twitch link card, help.</extracomment>
-      <translation>Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private.</translation>
+      <translation>Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private. If the subathon is already running, StreamElements can reconnect once after the link. A tip sent in that moment may not count.</translation>
     </message>
     <message id="twitch.hint">
       <source>In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here.</source>
