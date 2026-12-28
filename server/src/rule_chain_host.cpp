@@ -186,6 +186,9 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
             (*out.captures)[ref] = decode_capture(row->second, configuration->second);
         }
         const auto &root_event = stored.events.front().event;
+        for (const auto &[ref, capture] : *out.captures)
+            if (capture->document.arrival_rates && ref != root_event.binding.capture)
+                return ChainRefusal::history_unavailable; // Only the root has rates (#1577).
         history.root = {root_event.binding, stored.root->normalized_occurrence};
         history.admission = stored.root->admission;
         history.admitted_profile = stored.root->profile;
@@ -587,15 +590,63 @@ void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
 // rolls the unit back as an owner numeric_hold (advisor 1121.2).
 struct OwnerHold {};
 
+// The custody of a contribution that an operation ends: its phase before, and the root capture that
+// the pass used.
+struct Handover {
+    int phase;
+    const codec::CaptureDocument &root;
+};
+
+// #1577: whether the root was compared with the rates that value its contribution. Only a
+// valuation with a snapshot has them. It must also be the resolution of the original money.
+bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &plan,
+                const core::ContributionState &state) {
+    const auto *exact = plan.valuation.exact ? &plan.valuation.exact->data() : nullptr;
+    const auto *basis = exact ? std::get_if<core::SnapshotValuationBasis>(&exact->basis) : nullptr;
+    if (!basis || !root.arrival_rates)
+        return !basis && !root.arrival_rates;
+    const auto &value = state.conditions.valuation;
+    return plan.valuation.state == core::PlanValuationState::resolved && !value.missing_rate &&
+           plan.event.facts.money == exact->original_money &&
+           value.original_money == exact->original_money &&
+           value.resolution_ref == exact->resolution_ref &&
+           basis->snapshot.data().snapshot_ref == exact->resolution_ref &&
+           std::ranges::any_of(root.facts,
+                               [&](const auto &fact) {
+                                   const auto *money = std::get_if<core::RuleMoney>(&fact);
+                                   return money && money->value == exact->original_money;
+                               }) &&
+           core::encode_valuation_snapshot(basis->snapshot).document ==
+               core::encode_valuation_snapshot(*root.arrival_rates).document;
+}
+
+// #1577: whether the plan has the whole exact value that the receipt froze: the pair, the rate, the
+// money, the resolution and the rates. It does not read the rates in force.
+bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
+                const core::PlanCapture &plan) {
+    const auto rows =
+        s.execute({"SELECT e.provenance FROM main.subathon_rule_intake r "
+                   "JOIN main.subathon_intake_entries e "
+                   "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
+                   "WHERE r.receipt_id=? AND r.installation=?",
+                   {encode_receipt_uint64(plan.event.receipt_id.value), bytes(key.installation)}});
+    if (rows.size() != 1)
+        return false;
+    const auto kept = connector_intake::owner::load_capture(s, rows.front()[0].toByteArray(),
+                                                            &plan.event.facts, &plan.event.arrival);
+    return kept && kept->support.valuation.exact == plan.valuation.exact;
+}
+
 // Only the first pass from the durable intake owns a contribution. Read the
 // current dimensions and the original valuation in this same unit transaction.
+// The valuation of a converted tip must also be the one of its receipt.
 void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
-                       core::PlanCapture &capture, int phase) {
+                       core::PlanCapture &capture, const Handover &handover) {
     const auto receipt = capture.event.receipt_id;
     const auto rows =
         s.execute({"SELECT contribution_id FROM main.subathon_rule_intake WHERE installation=? "
                    "AND receipt_id=? AND phase=? AND capture_ref=?",
-                   {bytes(key.installation), encode_receipt_uint64(receipt.value), phase,
+                   {bytes(key.installation), encode_receipt_uint64(receipt.value), handover.phase,
                     bytes(rule_intake::context(receipt))}});
     if (key.root != rule_intake::root(receipt) || rows.size() != 1)
         refuse(ChainRefusal::conflict);
@@ -611,6 +662,8 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
         plan.event.receipt_id != receipt || plan.event.contribution_id != cid ||
         plan.event.identity != capture.event.identity || plan.event.facts != capture.event.facts ||
         plan.event.arrival != capture.event.arrival ||
+        !same_rates(handover.root, plan, record.state) ||
+        (handover.root.arrival_rates && !same_value(s, key, plan)) ||
         bundles.lookup_original_claim({ApplicationSubjectKind::contribution, receipt, cid}))
         refuse(ChainRefusal::conflict);
     if (!core::assess_contribution_eligibility(record.state).blockers.empty())
@@ -628,12 +681,12 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
 // same plan and bundle owners; a head that moved since the owner read it is a conflict, and an
 // owner hold throws OwnerHold. The cutoff unit's operation carries the notice job ([63]), read
 // back through SqliteDeliveryJobStore::lookup.
-// `handover` is the custody phase that this operation moves to 4: 2 for a live contribution, 3 for
-// an accepted one (#1619). Empty without a contribution.
+// `handover` is the custody that this operation moves to phase 4: from 2 for a live contribution,
+// from 3 for an accepted one (#1619). Empty without a contribution.
 void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain::ChainKey &key,
                      const std::string &unit, const chain::EventBinding &anchor,
                      core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff,
-                     std::optional<int> handover) {
+                     std::optional<Handover> handover) {
     const auto operation = keys::operation(key.root, unit);
     const auto record = read_receipt(s, receipt);
     if (!record)
@@ -722,10 +775,11 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
         SqliteBundleStageDisposition::staged)
         refuse(ChainRefusal::conflict);
     if (handover) {
-        (void)s.execute({"UPDATE main.subathon_rule_intake SET phase=4 WHERE installation=? AND "
-                         "receipt_id=? AND phase=? AND contribution_id=?",
-                         {bytes(key.installation), encode_receipt_uint64(receipt.value), *handover,
-                          encode_contribution_id(*bundle.intent.contribution_id)}});
+        (void)s.execute(
+            {"UPDATE main.subathon_rule_intake SET phase=4 WHERE installation=? AND "
+             "receipt_id=? AND phase=? AND contribution_id=?",
+             {bytes(key.installation), encode_receipt_uint64(receipt.value), handover->phase,
+              encode_contribution_id(*bundle.intent.contribution_id)}});
         const auto changed = s.execute({"SELECT changes()", {}});
         if (changed.size() != 1 || changed.front()[0].toLongLong() != 1)
             refuse(ChainRefusal::conflict);
@@ -740,11 +794,14 @@ chain::OwnerView owner_view(host::HostState &state, std::shared_ptr<Captures> ca
                 if (found == captures->end())
                     return std::nullopt;
                 const auto &c = *found->second;
-                return chain::CaptureView{std::cref(*c.configuration),
-                                          {binding.event, c.configuration_ref, c.document.kind,
-                                           c.document.facts, nullptr, std::nullopt},
-                                          c.document.authors,
-                                          {}};
+                const auto &rates = c.document.arrival_rates;
+                return chain::CaptureView{
+                    std::cref(*c.configuration),
+                    {binding.event, c.configuration_ref, c.document.kind, c.document.facts,
+                     rates ? &*rates : nullptr,
+                     rates ? std::optional(rates->data().snapshot_ref) : std::nullopt},
+                    c.document.authors,
+                    {}};
             },
             [&state](const chain::ChainKey &self) {
                 chain::CapacityUse use{};
@@ -1398,8 +1455,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             }
             const bool handover =
                 first && dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals);
-            write_operation(s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt,
-                            publication->cutoff, handover ? std::optional{2} : std::nullopt);
+            write_operation(
+                s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff,
+                handover ? std::optional(Handover{2, oc.captures->at(anchor.capture)->document})
+                         : std::nullopt);
             write_unit(s, st.limits, oc.key, unit_ref, purpose, anchor.event, unit_receipt,
                        *publication);
             const QVariant none(QMetaType::fromType<QByteArray>());
@@ -1873,7 +1932,8 @@ void RuleChainHost::publish_first(const SqliteWorkSession &s, const FirstCredit 
     const auto &root = credit.oc.root.event;
     const auto receipt = credit.first.arrival.receipt;
     write_root(s, limits, credit.oc, credit.first, credit.unit_ref);
-    write_operation(s, actions, key, credit.unit_ref, root, receipt, {}, 3);
+    write_operation(s, actions, key, credit.unit_ref, root, receipt, {},
+                    Handover{3, credit.oc.captures->at(root.capture)->document});
     write_unit(s, limits, key, credit.unit_ref, chain::UnitPurpose::event_pass, root.event, receipt,
                std::get<chain::Publication>(*credit.prepared));
     (void)state_->ports.milestones.stage(s, root); // As in run_unit (#1771).
@@ -1929,7 +1989,8 @@ FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arriv
     auto loaded = std::make_shared<LoadedCapture>();
     loaded->configuration = std::make_shared<const core::RuleConfiguration>(capture.configuration);
     loaded->configuration_ref = capture.configuration.data().configuration_ref;
-    loaded->document = {arrival.kind, arrival.facts, capture.authors, arrival.context_modifiers};
+    loaded->document = {arrival.kind, arrival.facts, capture.authors, arrival.context_modifiers,
+                        arrival.arrival_rates};
     if (std::size_t(codec::encode_capture(loaded->document).size()) > st.limits.capture_bytes ||
         std::size_t(encode_rule_configuration(capture.configuration).size()) >
             st.limits.configuration_bytes)
@@ -2032,7 +2093,7 @@ Turn RuleChainHost::step() {
         std::make_shared<const core::RuleConfiguration>(work->capture->configuration);
     root_capture->configuration_ref = root_capture->configuration->data().configuration_ref;
     root_capture->document = {arrival.kind, arrival.facts, work->capture->authors,
-                              arrival.context_modifiers};
+                              arrival.context_modifiers, arrival.arrival_rates};
     (*captures)[std::string(host::root_capture_ref)] = root_capture;
     const chain::EventBinding binding{key, arrival.root_ref, std::nullopt,
                                       std::string(host::root_capture_ref), std::nullopt};

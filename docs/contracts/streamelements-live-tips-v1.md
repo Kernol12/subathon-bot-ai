@@ -1,6 +1,6 @@
-# StreamElements live tips v1 (#1587)
+# StreamElements live tips v1 (#1587, #1577)
 
-Revision 1. It says how a tip from the live StreamElements connection reaches the ledger and is
+Revision 2. It says how a tip from the live StreamElements connection reaches the ledger and is
 credited by the rules of the server file. The wire of `streamelements_astro.hpp`, the storage
 schema, the configuration version and the stored activation stay as they are. No console command and
 no provider call is added. The mapping without credit (#1078) and `deliver` (#1392) stay for calls
@@ -53,8 +53,8 @@ the same transaction is not a repeated payment.
 
 ## 4. From the receipt to the credit
 
-1. One transaction writes the receipt, the entry and the rule custody with the pause and the author
-   of that moment. Only its acknowledged commit gives the verdict `admitted`. It names no
+1. One transaction writes the receipt, the entry and the rule custody with the valuation, the pause
+   and the author of that moment. Only its acknowledged commit gives the verdict `admitted`. It names no
    contribution yet. `held` with `repeated_payment_reference` has custody too. `recorded` means a
    receipt without custody. Without an acknowledgement there is no verdict.
 2. The next steps write one contribution, its evidence and one initial plan. The tip is then ready
@@ -66,6 +66,11 @@ An acknowledged custody wakes these steps, and every start runs them before the 
 repeat of the same tip changes nothing. Another `_id` with a transaction that this version has
 already registered gets its own receipt, contribution and plan and stays held. Equal names, amounts
 or times never join two tips.
+
+The valuation reads the verified rates in force once, inside that transaction. It is final: a later
+sync, a manual rate, a restart or a repeat never changes it. A refusal to read these rates holds the
+tip. A failure that leaves as an exception undoes the whole receipt. Tips that are held or recorded
+already are not converted later.
 
 ## 5. What the rules see
 
@@ -79,8 +84,24 @@ A ready tip whose payment is not registered for its own receipt, or that was pau
 contradicts itself. It is held without a credit, and other support is not affected. The review list
 of the rule host shows it with the reason `no_root_capture`. There is no way to release it yet.
 
-A tip in the reporting currency has the identity rate 1. Another currency has no rate yet (#1576).
+A tip in the server file currency has the identity rate 1. A tip in another currency keeps its own
+amount, the exact rate to the file currency and the whole snapshot of the rates in force: every
+source, manual rate, original spelling and time, also the absent ones. Inverse and crossed pairs
+count, and a pinned rate goes before a fetched one. The reference of the snapshot is the reference of
+the resolution. The same snapshot compares the root with an amount in any currency, at the credit and
+at every reopen. A pair that it does not have is unknown, and that condition does not match.
 Amounts are compared exactly. Only the final milliseconds and micro-points are rounded, half to even.
+
+A tip in the server file currency has no snapshot, so comparison with a different currency remains
+unknown and that condition does not match.
+
+For converted tips the next two statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
+
+- A newly converted StreamElements root supplies the effective snapshot frozen at receipt as
+  arrival_rates, including on reopen. Other roots keep their existing behaviour. A child takes none.
+- `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to a
+  converted root and restores its snapshot reference from that document. RCC1 is unchanged. Children
+  carry no snapshot.
 
 ## 6. Why a tip is held
 
@@ -92,7 +113,8 @@ shows Twitch only, and there is no way to accept or reject a held tip.
 | `evidence_review_required` | The status is absent or not `success`. |
 | `settlement_review_required` | The settlement is open and not accepted automatically: another `settlement_policy`, or the payment is not confirmed. |
 | `settlement_record_only` | `settlement_policy` is `record_only`. |
-| `missing_rate` | The tip is not in the reporting currency. |
+| `missing_rate` | The rates in force have no pair from the currency of the tip to the server file currency. |
+| `valuation_unresolved` | The rates in force are damaged, unsupported, too large or cannot be read. |
 | `review_pending` | The timer was paused by hand at the receipt, or the transaction is a repeated one. |
 | hold `repeated_payment_reference` | An earlier tip of the same channel has this transaction. |
 | hold `numeric_overflow` | The amount exceeds the decimal limits. There is no receipt. |
@@ -105,6 +127,14 @@ A first pass that was interrupted after its attempt is credited only after an au
 nobody can know whether it was written (`rule-chain-state-v1`, C24 and C28). No shipped route offers
 that Resume yet. The test of it calls the rule host directly and is no route for a tip.
 
+Old rates hold no tip. The server log warns with one line when a threshold of the settings is
+reached, and again only after that warning has ended or the server has started again:
+
+| Line | Cause |
+|---|---|
+| `rates.fetch_old` | The last successful fetch is 24 hours old (default). |
+| `rates.basis_old` | Rates in use were published 72 hours ago (default). For Frankfurter, which names only a day, more than 72 hours after the end of that day (UTC). |
+
 ## 7. For the operator
 
 - Confirm the channel before Start or keep a working file ID and stored token. Set `settlement_policy` in
@@ -113,7 +143,10 @@ that Resume yet. The test of it calls the rule host directly and is no route for
 - Use a rule with the trigger `payment_received` and the payment kind "tip".
 - Do not send test tips on the live channel during a subathon. They can count.
 - After a gap, compare the tips in StreamElements with the program. Missed tips are not fetched.
-- A tip in another currency, with an unknown status or received during a manual pause waits.
+- A tip in another currency counts with the rates in force at its receipt. Choose the source of the
+  rates before the first such tip: one without a rate waits, also after the rate arrives.
+- A tip with an unknown status or received during a manual pause waits.
+- Old rates stay in use. Watch the server log for the two lines of section 6.
 - A refund after the credit changes nothing here (#372, #1050).
 
 ## 8. Examples
@@ -131,8 +164,8 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T05 | A tip recorded before, restart, equal and changed repeats, then a new `_id` | Old entry unchanged and without credit, T01 for the new one only |
 | T06 | Unknown status, then `success` on the same `_id` | Held for evidence and settlement, conflict |
 | T07 | `require_settlement_review` | Held for settlement only, confirmed, refund coverage unverified |
-| T08 | `record_only`, no status, USD, paused at the receipt, pause ended | Five reasons stored together |
-| T09 | USD | Held for the missing rate only, original money kept |
+| T08 | `record_only`, no status, USD without a USD/EUR rate, paused at the receipt, pause ended | Five reasons stored together |
+| T09 | USD without a USD/EUR rate | Held for the missing rate only, original money kept |
 | T10 | Two tips with one transaction, repeat, restart | The first is credited, the second held, also after the repeat |
 | T11 | Two tips of the same person, time and amount | Two credits, 82,000 ms, 5 points, each goal once |
 | T12 | No transaction, a currency in small letters, then a tip | Two item gaps, T01 |
@@ -142,6 +175,34 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T18 | A repeated payment stopped after its receipt loses its stored hold, then a tip with its own payment | The first tip is credited once, the damaged one held with `no_root_capture`, the new one credited: 82,000 ms, 5 points |
 | T19 | A tip paused at its receipt, its stored review changed to not required, pause ended | Held with `no_root_capture`, no credit |
 | K01 | A held Cheer and a held tip | The review list shows the Cheer only, both stay held |
+
+Rates F: 1 EUR = 1.20 USD = 0.80 GBP, for 1 December 2026, fetched at 08:00 UTC. G is a later sync with
+1.40 USD. P pins 1 EUR = 1.50 USD. "Counts" means the totals of T01. The rule asks for at least 4.20 in
+the file currency unless the row says more.
+
+| ID | Tip, file currency and rates | Expected |
+|---|---|---|
+| T20 | EUR 3.50 to USD, F | Counts: 3.50 × 6/5 = 4.20 |
+| T21 | USD 5.04 to EUR, F | Counts: 5.04 × 5/6 = 4.20 |
+| T22 | USD 6.30 to GBP, F | Counts: 6.30 × 2/3 = 4.20 |
+| T23 | EUR 2.80 to USD, F then P | Counts with the pin: 2.80 × 3/2 = 4.20 |
+| T24 | USD 6.30 to EUR, F then P | Counts with the pin: 6.30 × 2/3 = 4.20 |
+| T25 | USD 7.875 to GBP, P then F | Counts with the pin: 7.875 × 8/15 = 4.20 |
+| T26 | USD 5.04 to EUR, F, at least 3.36 GBP | Counts: 5.04 × 2/3 = 3.36. The tip keeps 5/6 |
+| T27 | USD 5.039999999999999999 to EUR, F | One pass without an effect |
+| T28 | T21 on 5 December, 1 ms after midnight | Counts at 5/6 |
+| T29 | CAD 5.04 to EUR, F, then G and a repeat | Held for the missing rate only, a retry, money kept |
+| T30 | T21, G before the credit. Another store: T21 after G | Counts at 5/6. The other: 5.04 × 5/7 = 3.60, no effect |
+| T31 | T21, P before the credit | Counts at 5/6 |
+| T32 | T21 stopped after its plan, G, restart | Counts once at 5/6 before the first connection |
+| T33 | T21, G, then the same tip again | A retry, counted once at 5/6 |
+| T34 | T21, G, then its full refund worked out | −2,000 ms and −2.5 points, on F. The limited 3,000 ms stay out |
+| T35 | EUR 4.20 to EUR, F | Counts with the identity rate, no snapshot |
+| T36 | EUR 4.20 to EUR, F, at least 4.20 USD | One pass without an effect |
+| T37 | T21 with all 29 quotes of the ECB | Counts at 5/6 |
+| T38 | T21 while the stored decision of F is damaged | Held for `valuation_unresolved` only, money kept |
+| T39 | T21 with 32 actions of 1 ms, at the production writer limits | 80,032 ms, 32 effects, no points |
+| T40 | T21 stopped after its plan, whose stored value is then 2/3 in GBP | A conflict after the restart, no effect |
 
 ## 9. What is not verified
 

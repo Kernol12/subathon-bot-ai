@@ -164,7 +164,7 @@ struct World {
         return port;
     }
     // The owner's choice, saved by a service of its own on the same writer.
-    void choose() {
+    void choose(std::chrono::milliseconds interval = 12h) {
         rs::Service service(
             "I", rs::Ports{[this](const auto &unit) { return writer->run_idle_owner_work(unit); },
                            [](auto &&...) { return true; }, [this] { return now; },
@@ -173,7 +173,7 @@ struct World {
         require(service.restore().outcome == rs::Outcome::unchanged, "No choice before");
         const auto reply =
             service.choose({"owner", "panel", "one", 0},
-                           {"Frankfurter/ECB", "EUR", std::chrono::year{2026} / 12 / 23},
+                           {"Frankfurter/ECB", "EUR", std::chrono::year{2026} / 12 / 23, interval},
                            rs::make_settings_log(on(8)));
         require(reply.outcome == rs::Outcome::accepted, "The choice is saved");
     }
@@ -762,11 +762,39 @@ void B19() {
     w.sent(1);
 }
 
+// #1577: the success of 08:00 has the rates of 1 December, and the next request is far away. At
+// `utc`, and again one minute later, the wake warns so often that the last fetch and the rates are
+// old.
+void old_rates(rs::Ms utc, int fetch, int basis, bool again = false) {
+    World w;
+    w.open();
+    w.choose(120h);
+    w.rates->ready();
+    w.send(1);
+    require(lines.isEmpty(), "The rates are fresh");
+    for (int look = 0; look <= int(again); ++look, utc += minute) {
+        w.at(utc, utc - on(8));
+        w.nothing();
+    }
+    same("fetch " + QByteArray::number(lines.count("rates.fetch_old")) + ", rates " +
+             QByteArray::number(lines.count("rates.basis_old")) + " of " +
+             QByteArray::number(lines.size()),
+         "fetch " + QByteArray::number(fetch) + ", rates " + QByteArray::number(basis) + " of " +
+             QByteArray::number(fetch + basis));
+}
+void B20() { old_rates(on(32) - 1, 0, 0); }
+void B21() { old_rates(on(32), 1, 0); }
+void B22() { old_rates(on(32), 1, 0, true); }
+void B23() { old_rates(on(96), 1, 0); }
+void B24() { old_rates(on(96) + 1, 1, 1); }
+void B25() { old_rates(on(96) + 1, 1, 1, true); }
+
 const std::map<QByteArray, void (*)()> rows{
-    {"H01", H01},   {"H02", H02},   {"H03", H03}, {"H04", H04}, {"H05", H05},
-    {"H06", H06},   {"B01", B01},   {"B02", B02}, {"B03", B03}, {"B07", B07},
-    {"B08", B08},   {"B09", B09},   {"B13", B13}, {"B14", B14}, {"B15", B15},
-    {"B16a", B16a}, {"B16b", B16b}, {"B17", B17}, {"B18", B18}, {"B19", B19}};
+    {"H01", H01}, {"H02", H02}, {"H03", H03}, {"H04", H04},   {"H05", H05},   {"H06", H06},
+    {"B01", B01}, {"B02", B02}, {"B03", B03}, {"B07", B07},   {"B08", B08},   {"B09", B09},
+    {"B13", B13}, {"B14", B14}, {"B15", B15}, {"B16a", B16a}, {"B16b", B16b}, {"B17", B17},
+    {"B18", B18}, {"B19", B19}, {"B20", B20}, {"B21", B21},   {"B22", B22},   {"B23", B23},
+    {"B24", B24}, {"B25", B25}};
 } // namespace
 
 int main(int argc, char **argv) {

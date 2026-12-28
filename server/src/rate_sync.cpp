@@ -1338,6 +1338,24 @@ std::variant<View, Cause> Service::view(const Ref &actor) {
         return cause;
     return impl_->view();
 }
+std::variant<Warnings, Cause> Service::warnings() {
+    if (const auto cause = impl_->barred(Action::internal_sync, {}); cause != Cause::none)
+        return cause;
+    const auto read = impl_->view();
+    if (const auto *cause = std::get_if<Cause>(&read))
+        return *cause;
+    const auto &v = std::get<View>(read);
+    // Each source has only the warning that applies to it. The other one is unknown.
+    const auto is = [](Warning warning) {
+        return [warning](const BasisAge &row) {
+            return row.publication == warning || row.date_warning == warning;
+        };
+    };
+    return Warnings{v.fetch_warning, std::ranges::any_of(v.basis, is(Warning::due)) ? Warning::due
+                                     : std::ranges::all_of(v.basis, is(Warning::clear))
+                                         ? Warning::clear
+                                         : Warning::unknown};
+}
 Reply Service::restore() {
     const auto cause = impl_->barred(Action::internal_sync, {});
     return cause == Cause::none || cause == Cause::not_restored ? impl_->restore()

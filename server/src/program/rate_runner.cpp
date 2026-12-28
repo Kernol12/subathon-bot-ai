@@ -120,6 +120,8 @@ struct RateRunner::Impl {
     unsigned failures = 0;           // Steps in a row that the store did not save.
     std::uint64_t turn = 0;          // Of the armed wake. An older one does nothing.
 
+    bool old_fetch = false, old_basis = false; // The warnings that the log has already.
+
     bool uncertain = false; // The writer does not know what became of a change.
     bool halted = false;    // Until the server starts again.
     bool closed = false, draining = false;
@@ -180,8 +182,12 @@ struct RateRunner::Impl {
         kept = Answer{*std::exchange(away, {}), rate_completion(std::move(result), ports.clock())};
         if (closed)
             save_last();
-        else if (!halted)
-            step(), schedule();
+        else if (!halted) {
+            step();
+            if (!kept)
+                warn();
+            schedule();
+        }
         finish();
     }
 
@@ -227,9 +233,32 @@ struct RateRunner::Impl {
             return;
         const auto now = ports.clock();
         pause = 0;
-        if (failures || changed(seen, now) || (target && !until(*target, now)))
+        if (uncertain || failures || changed(seen, now) || (target && !until(*target, now)))
             step();
+        warn();
         schedule();
+    }
+    // One line when the last fetch or the rates in force become old (#1577). A failed read or an
+    // unknown age says nothing. The look is not one of the service: it changes no wake.
+    void warn() {
+        if (closed || halted || uncertain)
+            return;
+        const auto before = seen;
+        const auto read = service->warnings();
+        seen = before;
+        const auto *now = std::get_if<rs::Warnings>(&read);
+        if (!now)
+            return;
+        const auto tell = [](bool &old, rs::Warning warning, const char *line) {
+            if (warning == rs::Warning::unknown)
+                return;
+            const bool due = warning == rs::Warning::due;
+            if (due && !old)
+                qWarning("%s", line);
+            old = due;
+        };
+        tell(old_fetch, now->fetch, "rates.fetch_old");
+        tell(old_basis, now->basis, "rates.basis_old");
     }
 
     // The one try during a stop. Without it the next start closes the request as interrupted.
@@ -266,6 +295,7 @@ void RateRunner::ready() {
     i.worker.start();
     i.service.emplace(i.installation, i.service_ports());
     i.step();
+    i.warn();
     i.schedule();
 }
 

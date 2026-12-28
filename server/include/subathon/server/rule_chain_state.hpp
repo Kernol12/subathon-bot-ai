@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <subathon/core/rate_snapshot.hpp>
 #include <subathon/core/rule_chain.hpp>
 #include <subathon/server/sqlite_application_bundle.hpp>
 #include <subathon/server/sqlite_migration_manifest.hpp>
@@ -82,6 +83,9 @@ struct Arrival {
     std::vector<core::RuleCapturedFact> facts;
     // The root's arrival-time modifier context, decoded by its owner (MODIFIER-005).
     std::vector<std::string> context_modifiers = {};
+    // #1577: a newly converted StreamElements root supplies the rates frozen at its receipt, also
+    // on each reopen. Other roots leave this empty, and a child takes none.
+    std::optional<core::EffectiveRateSnapshot> arrival_rates = {};
 };
 struct RootCapture {
     core::RuleConfiguration configuration;

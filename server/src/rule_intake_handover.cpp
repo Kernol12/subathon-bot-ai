@@ -65,8 +65,9 @@ Input twitch_input(const core::ReceiptRecord &receipt, const QByteArray &bytes) 
 
 // #1587, streamelements-live-tips-v1.md section 5. `entry` is that of read_arrival. The stored item
 // must still have the whole live shape and agree with the receipt and the captured support.
-Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt,
-                const SqlRow &entry) {
+// `rates` gets the snapshot of a converted tip (#1577).
+Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt, const SqlRow &entry,
+                std::optional<core::EffectiveRateSnapshot> &rates) {
     namespace tips = streamelements_intake;
     review_detail::Encode identity;
     identity.b(tips::stream);
@@ -106,6 +107,9 @@ Input tip_input(const SqliteWorkSession &s, const core::ReceiptRecord &receipt,
              core::UnresolvedSettlementReason::refund_coverage_unverified &&
          item.evidence != core::PaymentEvidence::confirmed))
         invalid();
+    if (const auto &exact = support.valuation.exact)
+        if (const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact->data().basis))
+            rates = basis->snapshot;
     return {core::RuleTriggerKind::payment_received,
             {core::RuleText{core::RuleTextField::payment_kind, "tip"}, item.evidence,
              core::RuleMoney{core::RuleMoneyField::source_amount, *facts.money}}};
@@ -143,9 +147,12 @@ rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
     if (!record || entry.size() != 1)
         invalid();
     const bool tip = record->identity.origin.provider == streamelements_intake::provider;
-    return normalize(*record, read_cut(s, *record),
-                     tip ? tip_input(s, *record, entry.front())
-                         : twitch_input(*record, entry.front()[0].toByteArray()));
+    std::optional<core::EffectiveRateSnapshot> rates;
+    auto arrival = normalize(*record, read_cut(s, *record),
+                             tip ? tip_input(s, *record, entry.front(), rates)
+                                 : twitch_input(*record, entry.front()[0].toByteArray()));
+    arrival.arrival_rates = std::move(rates);
+    return arrival;
 }
 
 rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Input input) {
