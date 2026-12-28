@@ -202,6 +202,7 @@ the file currency unless the row says more.
 | T37 | T21 with all 29 quotes of the ECB | Counts at 5/6 |
 | T38 | T21 while the stored decision of F is damaged | Held for `valuation_unresolved` only, money kept |
 | T39 | T21 with 32 actions of 1 ms, at the production writer limits | 80,032 ms, 32 effects, no points |
+| T40 | T21 stopped after its plan, whose stored value is then 2/3 in GBP | A conflict after the restart, no effect |
 
 ## 9. What is not verified
 

@@ -1782,7 +1782,7 @@ class IntakeTests final : public QObject {
             contradicted(p, 1);
         });
     }
-    // #1577: T20 to T39 of the contract, with the amounts worked out there.
+    // #1577: T20 to T40 of the contract, with the amounts worked out there.
     void T20_converted_data() {
         for (const auto *column :
              {"money", "amount", "file", "least", "unit", "setup", "numerator", "denominator"})
@@ -2029,6 +2029,46 @@ class IntakeTests final : public QObject {
             awards(p.c, 1, 32);
             reached(p.c, tipTargets, {});
             converted(p.c, usdTip, rates);
+        });
+    }
+    // The stored plan names another pair of the same rates than the receipt. 0.80 / 1.20 = 2/3.
+    void T40_changed_plan() {
+        row([] {
+            Converting c(fileIn("EUR"));
+            auto &p = c.p;
+            const auto rates = c.rates.head();
+            stopAfter(p, 2, paid("one", "success", "USD", "5.04"));
+            QCOMPARE(phase(p.c), 2);
+            const auto framed = [](const QByteArrayList &texts) {
+                QByteArray out;
+                for (const auto &text : texts)
+                    out += QByteArray(3, '\0') + char(text.size()) + text;
+                return out;
+            };
+            const auto plans = p.c.r.inspect("SELECT exact_document FROM subathon_plan_revisions");
+            QCOMPARE(plans.size(), 1);
+            auto document = plans[0][0].toByteArray();
+            QCOMPARE(document.count(framed({"EUR", "5", "6"})), 1);
+            document.replace(framed({"EUR", "5", "6"}), framed({"GBP", "2", "3"}));
+            account_sessions_fixture::Observer(p.c.r.db).rows(
+                "UPDATE subathon_plan_revisions SET exact_document=X'" +
+                QString::fromLatin1(document.toHex()) + "'");
+            p.c.work([&](auto &s) {
+                carries(SqliteApplicationPlanStore(s)
+                            .find_revision("rule-intake:1/plan", 1)
+                            .value()
+                            .revision,
+                        {{"5.04", "USD"}, "GBP", "2", "3"}, rates);
+            });
+            p.relaunch();
+            const auto review = p.drive().review;
+            QCOMPARE(phase(p.c), 2);
+            unpaid(p.c, 0);
+            QVERIFY(review && review->held && review->held->size() == 1);
+            const auto &held = review->held->front();
+            QVERIFY(held.receipt == core::ReceiptId{1} &&
+                    held.reason == rs::HoldReason::automatic_attempts_stopped &&
+                    held.cause == rs::StopCause::conflict);
         });
     }
     // Today's review list is only for Twitch. The held tip beside it changes nothing there.
