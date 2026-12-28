@@ -907,6 +907,158 @@ std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool 
                      .zone = zone};
 }
 
+// A node of a condition with all below it. The links follow from their order.
+struct Branch {
+    int node; // its index as sent
+    QJsonObject wire;
+    QString group; // "all", "any" or "not", or none for a comparison
+    QList<Branch> below;
+};
+// None of these is an index: what stands above the root, a new group, and what has moved away.
+constexpr int kTop = -3, kNew = -1, kMoved = -2;
+
+static Branch branchAt(const QJsonArray &nodes, int node) {
+    const auto wire = nodes[node].toObject();
+    const auto group = wire.constBegin().key();
+    const auto links = wire.constBegin().value();
+    if (links.isObject())
+        return {node, wire, {}, {}};
+    QList<Branch> below;
+    for (const auto &link : links.isArray() ? links.toArray() : QJsonArray{links})
+        below << branchAt(nodes, link.toString().toInt());
+    return {node, wire, group, below};
+}
+static Branch treeOf(const QJsonArray &nodes) { return {kTop, {}, {}, {branchAt(nodes, 0)}}; }
+
+// Adds it to `nodes`, each group before what is below it.
+static void write(const Branch &branch, QJsonArray &nodes) {
+    const auto at = nodes.size();
+    nodes << branch.wire;
+    QJsonArray links;
+    for (const auto &one : branch.below) {
+        links << QString::number(nodes.size());
+        write(one, nodes);
+    }
+    if (!links.isEmpty())
+        nodes[at] =
+            QJsonObject{{branch.group, branch.group == u"not" ? links.first() : QJsonValue(links)}};
+}
+static QJsonArray written(const Branch &branch) {
+    QJsonArray nodes;
+    write(branch, nodes);
+    return nodes;
+}
+
+static int levelsOf(const Branch &branch) {
+    int most = 0;
+    for (const auto &one : branch.below)
+        most = std::max(most, levelsOf(one));
+    return most + 1;
+}
+// The place of `node` below `branch`, which `path` leads to, or nothing.
+static QString pathTo(const Branch &branch, int node, const QString &path = {}) {
+    QString found;
+    for (int i = 0; i < branch.below.size() && found.isEmpty(); ++i) {
+        const auto here = path + QString::number(i + 1);
+        found = branch.below[i].node == node ? here : pathTo(branch.below[i], node, here + '.');
+    }
+    return found;
+}
+// What `node` stands right below, if it is below `branch`.
+static Branch *above(Branch &branch, int node) {
+    if (std::ranges::find(branch.below, node, &Branch::node) != branch.below.end())
+        return &branch;
+    Branch *found = nullptr;
+    for (auto &one : branch.below)
+        if (!found)
+            found = above(one, node);
+    return found;
+}
+
+// Does what `word` says with `node`, see Arrangement. The first and the last node that are at the
+// new place then, or nothing if it cannot be done or changes nothing.
+static std::optional<std::pair<int, int>> arrange(Branch &top, int node, const QString &word) {
+    auto &row = above(top, node)->below;
+    const auto parent = above(top, node)->group;
+    const auto at = std::ranges::find(row, node, &Branch::node) - row.begin();
+    const auto one = row[at];
+    const auto what = word.section('_', 0, 0), kind = word.section('_', 1);
+    if (what == u"wrap") {
+        row[at] = {kNew, {}, kind, {one}};
+    } else if (what == u"use") {
+        if (one.group != (kind == u"all" ? u"any" : u"all"))
+            return {};
+        row[at].group = kind;
+    } else if (what == u"ungroup" || what == u"remove") {
+        if (one.below.isEmpty() || (one.group == u"not") != (what == u"remove") ||
+            (one.below.size() > 1 && one.group != parent))
+            return {};
+        row = row.first(at) + one.below + row.sliced(at + 1);
+        return {{one.below.first().node, one.below.last().node}};
+    } else if (what == u"move") {
+        const auto to = kind == u"up" ? at - 1 : at + 1;
+        if (to < 0 || to >= row.size() || written(row[to]) == written(one))
+            return {};
+        row.swapItemsAt(at, to);
+    } else {
+        const int target = word.section('/', 1).toInt();
+        auto &others = above(top, target)->below;
+        auto &group = *std::ranges::find(others, target, &Branch::node);
+        if (target == node || &group.below == &row || pathTo(one, target).size())
+            return {};
+        row[at].node = kMoved;
+        group.below << one;
+        // A group that is empty then goes too, but not a "not". The target stays with all above it.
+        for (auto *left = above(top, kMoved);; left = above(top, kMoved)) {
+            if (left->group == u"not")
+                return {};
+            if (left->below.size() > 1) {
+                left->below.removeIf([](const Branch &gone) { return gone.node == kMoved; });
+                break;
+            }
+            left->node = kMoved;
+            left->below.clear();
+        }
+    }
+    return {{node, node}};
+}
+
+std::optional<Condition> arrangementAt(const Rule &rule, int tree, int node) {
+    if (tree < -1 || tree >= rule.triggers.size() || fieldsOf(rule, tree).isEmpty())
+        return {};
+    const auto &lines = linesOf(rule, tree);
+    const auto line = std::ranges::find(lines, node, &Line::node);
+    if (line == lines.end())
+        return {};
+    Condition one{tree, node, false, pathOf(*line), {}, {}, {}, {*line}};
+    one.gone.first().path = one.path;
+    one.arranges = true;
+    const auto nodes = nodesOf(rule, tree);
+    const auto whole = treeOf(nodes);
+    const auto offer = [&](Arrangement way) {
+        auto top = whole;
+        const auto placed = arrange(top, node, way.word);
+        const bool deep = levelsOf(top) > 17; // with what stands above the root
+        if (!placed)
+            return;
+        if (deep || (nodes.size() == 4096 && way.word.startsWith("wrap_"))) {
+            one.limitId = deep ? "rules.group_depth" : "rules.resource_limit";
+            return;
+        }
+        way.to = pathTo(top, placed->first);
+        if (placed->first != placed->second)
+            way.to += QChar(0x2013) + pathTo(top, placed->second);
+        one.ways << way;
+    };
+    for (const char *word : {"wrap_all", "wrap_not", "use_all", "use_any", "ungroup", "remove_not",
+                             "move_up", "move_down"})
+        offer({word});
+    for (const auto &other : lines)
+        if (other.group == u"all" || other.group == u"any")
+            offer({"into/" + QString::number(other.node), pathOf(other), nameOf(other.group)});
+    return one;
+}
+
 std::optional<Condition> removalAt(const Rule &rule, int tree, int node) {
     if (tree < -1 || tree >= rule.triggers.size())
         return {};
@@ -1009,6 +1161,13 @@ static void setTip(Condition &one, const QString &name, const QLocale &locale) {
 std::optional<Condition> edited(const Rule &rule, Condition one, const QString &entry,
                                 const QString &value, const QLocale &locale,
                                 const QString &currency) {
+    if (one.arranges) {
+        const auto way = std::ranges::find(one.ways, value, &Arrangement::word);
+        if (entry != u"arrange" || way == one.ways.end())
+            return {};
+        one.way = int(way - one.ways.begin());
+        return one;
+    }
     const auto values = valuesOf(one.field);
     if (entry == u"field") { // the others mean nothing for another field
         if (value == one.field || !fieldsOf(rule, one.tree).contains(value))
@@ -1075,10 +1234,17 @@ static QJsonObject leafOf(const Condition &one) {
 std::optional<Rule> withCondition(Rule rule, const Condition &one) {
     const bool removes = !one.gone.isEmpty();
     const auto leaf = removes ? QJsonObject() : leafOf(one);
-    if (!removes && leaf.isEmpty())
+    if (one.arranges ? one.way < 0 : !removes && leaf.isEmpty())
         return {};
     auto nodes = nodesOf(rule, one.tree);
-    if (removes) {
+    if (one.arranges) {
+        auto top = treeOf(nodes);
+        QList<Line> lines;
+        arrange(top, one.node, one.ways[one.way].word);
+        nodes = written(top.below.first());
+        if (!read(nodes, lines).isEmpty())
+            return {};
+    } else if (removes) {
         nodes = without(nodes, one.gone);
     } else if (!one.add) {
         if (nodes[one.node] == leaf)
@@ -1327,6 +1493,7 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
             return !one && conditionAt(rule, tree, node, add);
         };
         const auto &lines = linesOf(rule, tree);
+        const bool arrange = !one && !fieldsOf(rule, tree).isEmpty();
         auto shown = display(lines, locale);
         for (int i = 0; i < lines.size(); ++i) {
             auto line = shown[i].toMap();
@@ -1337,6 +1504,7 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
                          {"change", change},
                          {"add", can(node, true)},
                          {"remove", remove},
+                         {"arrange", arrange},
                          {"readonly", remove && !change}});
             shown[i] = line;
         }
@@ -1354,8 +1522,8 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
             all << QVariantMap{{"word", word}, {"nameId", nameOf(word)}, {"on", word == chosen}};
         return all;
     };
-    const auto &[tree, node, add, path, field, op, value, gone, isEmpty, parts, problems, zone] =
-        *one;
+    const auto &[tree, node, add, path, field, op, value, gone, isEmpty, parts, problems, zone,
+                 arranges, ways, way, limitId] = *one;
     const bool count = isCount(field), wrong = count && !value.isEmpty() && !isRight(value);
     auto values = listed(valuesOf(field), value);
     if (!values.isEmpty() && !valuesOf(field).contains(value) && (isEmpty || !value.isEmpty()))
@@ -1382,9 +1550,17 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
     const bool arrives = field == kArrival && !value.isEmpty(), plain = parts["date"].isEmpty();
     const auto moment = !arrives ? QString() : plain ? value : inWords(value, zone, locale);
     const auto fields = gone.isEmpty() ? fieldsOf(rule, tree) : QStringList();
-    const QVariantMap form{{"changeId", !gone.isEmpty() ? "rules.remove_condition"
-                                        : add           ? "rules.add_condition"
-                                                        : "rules.change_condition"},
+    QVariantList offered;
+    for (const auto &[word, target, kindId, to] : ways)
+        offered << QVariantMap{{"word", word},
+                               {"nameId", nameOf(word.section('/', 0, 0))},
+                               {"path", target},
+                               {"kindId", kindId},
+                               {"to", to}};
+    const QVariantMap form{{"changeId", arranges          ? "rules.arrange"
+                                        : !gone.isEmpty() ? "rules.remove_condition"
+                                        : add             ? "rules.add_condition"
+                                                          : "rules.change_condition"},
                            {"tree", tree + 1},
                            {"path", path},
                            {"removed", display(gone, locale)},
@@ -1404,6 +1580,9 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
                                                                 : ""},
                            {"moment", moment},
                            {"momentId", arrives && plain ? "rules.arrival_utc_ms_number" : ""},
+                           {"ways", way < 0 ? offered : QVariantList()},
+                           {"way", offered.value(way).toMap()},
+                           {"limitId", way < 0 ? limitId : QString()},
                            {"done", done}};
     return {{"trees", trees}, {"form", form}};
 }

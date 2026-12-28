@@ -2741,6 +2741,13 @@
         "text": "Applied"
       }
     },
+    "rules.arrange": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Arrange conditions"
+      }
+    },
     "rules.arrival_format": {
       "parameters": {},
       "plural": null,
@@ -3224,6 +3231,20 @@
         "text": "Group"
       }
     },
+    "rules.group_depth": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This change would go beyond 16 levels."
+      }
+    },
+    "rules.group_meaning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "All requires every condition. At least one needs just one. Not reverses the result of the whole condition or group below it. An unknown result stays unknown."
+      }
+    },
     "rules.hard_end_reached": {
       "parameters": {},
       "plural": null,
@@ -3250,6 +3271,13 @@
       "plural": null,
       "forms": {
         "text": "Insert rule"
+      }
+    },
+    "rules.into": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Move to the end of"
       }
     },
     "rules.invalid_syntax": {
@@ -3588,6 +3616,13 @@
         "text": "Remove condition"
       }
     },
+    "rules.remove_not": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove Not"
+      }
+    },
     "rules.remove_trigger": {
       "parameters": {},
       "plural": null,
@@ -3835,6 +3870,13 @@
         "text": "Unconfirmed"
       }
     },
+    "rules.ungroup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungroup"
+      }
+    },
     "rules.unknown": {
       "parameters": {},
       "plural": null,
@@ -3856,6 +3898,20 @@
         "text": "Unsupported value."
       }
     },
+    "rules.use_all": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change to All"
+      }
+    },
+    "rules.use_any": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change to At least one"
+      }
+    },
     "rules.value": {
       "parameters": {},
       "plural": null,
@@ -3868,6 +3924,20 @@
       "plural": null,
       "forms": {
         "text": "When"
+      }
+    },
+    "rules.wrap_all": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Group under All"
+      }
+    },
+    "rules.wrap_not": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Put under Not"
       }
     },
     "scene.modifier.active.false": {

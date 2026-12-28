@@ -3905,6 +3905,16 @@
       }
     },
     {
+      "id": "rules.arrange",
+      "description": "A button that begins to group, turn around or move one condition or group of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Arrange conditions"},
+        "de": {"text": "Bedingungen anordnen"}
+      }
+    },
+    {
       "id": "rules.arrival_format",
       "description": "Hint above the date and the time of day of an arrival in a condition of a rule.",
       "parameters": {},
@@ -4595,6 +4605,26 @@
       }
     },
     {
+      "id": "rules.group_depth",
+      "description": "Beside a condition of a rule: why some of the ways to arrange it are not offered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This change would go beyond 16 levels."},
+        "de": {"text": "Diese Änderung würde mehr als 16 Ebenen ergeben."}
+      }
+    },
+    {
+      "id": "rules.group_meaning",
+      "description": "Above the groups of a rule while one of them is arranged.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "All requires every condition. At least one needs just one. Not reverses the result of the whole condition or group below it. An unknown result stays unknown."},
+        "de": {"text": "Bei „Alle“ muss jede Bedingung erfüllt sein. Bei „Mindestens eine“ genügt eine. „Nicht“ kehrt das Ergebnis der ganzen Bedingung oder Gruppe darunter um. Ein unbekanntes Ergebnis bleibt unbekannt."}
+      }
+    },
+    {
       "id": "rules.hard_end_reached",
       "description": "What a rule compares with: a change of the timer.",
       "parameters": {},
@@ -4632,6 +4662,16 @@
       "translations": {
         "en": {"text": "Insert rule"},
         "de": {"text": "Regel einfügen"}
+      }
+    },
+    {
+      "id": "rules.into",
+      "description": "Before the place and the kind of the group that gets the condition, such as 1.1 At least one.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Move to the end of"},
+        "de": {"text": "Verschieben ans Ende von"}
       }
     },
     {
@@ -5115,6 +5155,16 @@
       }
     },
     {
+      "id": "rules.remove_not",
+      "description": "Takes a condition or a group out of its Not.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove Not"},
+        "de": {"text": "„Nicht“ entfernen"}
+      }
+    },
+    {
       "id": "rules.remove_trigger",
       "description": "Button that removes a trigger with its conditions, and what it did.",
       "parameters": {},
@@ -5465,6 +5515,16 @@
       }
     },
     {
+      "id": "rules.ungroup",
+      "description": "Puts the conditions of a group in its place.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Ungroup"},
+        "de": {"text": "Gruppierung aufheben"}
+      }
+    },
+    {
       "id": "rules.unknown",
       "description": "A rule of the server uses something that this version of the app does not know.",
       "parameters": {},
@@ -5495,6 +5555,26 @@
       }
     },
     {
+      "id": "rules.use_all",
+      "description": "Makes All of a group of which at least one condition had to hold.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change to All"},
+        "de": {"text": "In „Alle“ ändern"}
+      }
+    },
+    {
+      "id": "rules.use_any",
+      "description": "Makes At least one of a group whose conditions all had to hold.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change to At least one"},
+        "de": {"text": "In „Mindestens eine“ ändern"}
+      }
+    },
+    {
       "id": "rules.value",
       "description": "Label of what a condition of a rule compares with, also where a change was refused.",
       "parameters": {},
@@ -5512,6 +5592,26 @@
       "translations": {
         "en": {"text": "When"},
         "de": {"text": "Wann"}
+      }
+    },
+    {
+      "id": "rules.wrap_all",
+      "description": "Puts a condition or a group into a new group of its own.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Group under All"},
+        "de": {"text": "Unter „Alle“ gruppieren"}
+      }
+    },
+    {
+      "id": "rules.wrap_not",
+      "description": "Turns the result of a condition or a group around.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Put under Not"},
+        "de": {"text": "Unter „Nicht“ stellen"}
       }
     },
     {
