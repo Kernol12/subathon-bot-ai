@@ -111,7 +111,7 @@ TestCase {
             return [lines[first + 1], lines[first + 3], lines[third + 1]]
         }
         compare(guide(text), ['Look for "revision": 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.',
-                              "The server can supply the return address without a Twitch entry. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.",
+                              "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.",
                               "Under OAuth Redirect URLs enter the exact return address shown in Connections or confirmed by the administrator. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications."])
         ordered(text, ["Before you begin", "1. In a terminal on the server", '"revision": 2', "If the Twitch entry of step 5 is already correct",
                        "2. Only before the first timer Start", "3. Check that both services have stopped.",
@@ -151,7 +151,7 @@ TestCase {
         })
         verify(milestoneScenario.languageModel().setLanguage("de"))
         compare(guide(read()), ['Suchen Sie nach "revision": 2 und einem Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits oder steht bei Twitch unter „Konfiguriert“ „Ja“, lassen Sie den Server laufen und gehen Sie zu Schritt 11.',
-                                "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator.",
+                                "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Steht sie in dieser Datei, zählen vor der ersten Verknüpfung mit Twitch auch keine Tips. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator.",
                                 "Tragen Sie unter OAuth Redirect URLs die genaue Rücksprungadresse aus „Verbindungen“ oder die vom Administrator bestätigte Adresse ein. Wählen Sie Add, bestätigen Sie, dass Sie ein Mensch sind, und wählen Sie Create. Suchen Sie die App unter Developer Applications."])
     }
 

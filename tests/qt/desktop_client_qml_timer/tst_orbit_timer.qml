@@ -505,8 +505,8 @@ OrbitCase {
     // H. #1844: until the event has started, the pages Timer and Connections say what a Start without a
     // healthy Twitch link means. Texts and rows are the table of the pull request.
     readonly property var withTwitch: everything.concat("api.twitch-setup.v1")
-    readonly property var missing: ({en: "You can also link Twitch after Start. Subs, gifts and Bits can count only once Twitch is connected. If the return address is in the server file, tips do not count before the link either.",
-                                     de: "Twitch lässt sich auch nach dem Start verknüpfen. Subs, Geschenkabos und Bits zählen frühestens ab der Verbindung. Steht die Rücksprungadresse in der Serverdatei, zählen vor der Verknüpfung auch keine Tips."})
+    readonly property var missing: ({en: "You can also link Twitch after Start. Until then, no subs, gifts or Bits count, and on some servers no tips either.",
+                                     de: "Twitch ist auch nach dem Start verknüpfbar. Bis dahin zählen keine Subs, Geschenkabos und Bits, je nach Server auch keine Tips."})
     // What stood there until #1924. It must not come back.
     readonly property var former: ["Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.",
                                    "Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen."]
