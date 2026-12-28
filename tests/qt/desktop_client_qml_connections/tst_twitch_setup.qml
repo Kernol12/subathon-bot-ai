@@ -21,7 +21,7 @@ TestCase {
     readonly property var served: ["api.login.v1", "api.provider-status.v1", "api.twitch-setup.v1"]
     // English and German.
     readonly property var words: ({
-        missing: ["Set the return address in the server file first.", "Tragen Sie zuerst die Rücksprungadresse in die Serverdatei ein."],
+        missing: ["The server has no return address for Twitch. Before the first Start, enter it in the server file. After that, leave the file unchanged and ask the administrator.", "Der Server hat keine Rücksprungadresse für Twitch. Tragen Sie sie vor dem ersten Start in die Serverdatei ein. Danach lassen Sie die Datei unverändert und fragen den Administrator."],
         none: ["No Twitch application is set up.", "Es ist keine Twitch-Anwendung eingerichtet."],
         checking: ["Checking the application…", "Anwendung wird geprüft…"],
         ready: ["A Twitch application is set up.", "Eine Twitch-Anwendung ist eingerichtet."],
@@ -69,7 +69,7 @@ TestCase {
         earlier: ["A new attempt invalidates the previous address.", "Bei einem neuen Versuch wird die vorige Adresse ungültig."],
         browser: ["Open in browser", "Im Browser öffnen"],
         browser_failed: ["Could not open the browser. You can copy the address.", "Der Browser ließ sich nicht öffnen. Sie können die Adresse kopieren."],
-        help: ["Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private.", "Prüfen Sie Kanal und Anwendung bei Twitch. Fügen Sie dann hier die ganze Adresse ein, die der Browser zeigt, auch wenn die Seite nicht lädt. Halten Sie beide Adressen geheim."],
+        help: ["Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private. If the subathon is already running, StreamElements can reconnect once after the link. A tip sent in that moment may not count.", "Prüfen Sie Kanal und Anwendung bei Twitch. Fügen Sie dann hier die ganze Adresse ein, die der Browser zeigt, auch wenn die Seite nicht lädt. Halten Sie beide Adressen geheim. Läuft der Subathon schon, kann sich StreamElements nach der Verknüpfung einmal neu verbinden. Ein Tip in diesem Moment zählt möglicherweise nicht."],
         copy_note: ["A copied link may remain in clipboard history.", "Ein kopierter Link kann im Verlauf der Zwischenablage bleiben."],
         paste_action: ["Enter the address from the browser", "Adresse aus dem Browser eingeben"],
         paste: ["Address that the browser shows after you approve", "Adresse, die der Browser nach der Zustimmung zeigt"],
@@ -270,6 +270,7 @@ TestCase {
         tryVerify(() => orbit.twitchPending())
         verify(orbit.twitchReadLinked(long))
         settle()
+        compare(texts().filter(text => text.startsWith("Check the channel")), [en.help])
         verify(says([en.ready, en.link_again, en.application_changed, en.login, "example_login", en.callback, long, en.copy, en.change].concat(waits(en))))
         const seen = orbit.survey(shown("twitchPanel"))
         compare([seen.problems, texts().slice(0, 10).filter(text => !seen.drawn.includes(text))], ["", []])
@@ -297,7 +298,11 @@ TestCase {
         compare(orbit.copiedLine(), "before")
         press("twitchCopy")
         compare(orbit.copiedLine(), address)
+        now = ""
+        tryVerify(() => orbit.twitchPending())
         now = "missing"
+        settle()
+        compare(texts(), ["Twitch", en.missing])
         until(() => says(card(en, "missing")))
         verify(hidden("twitchCopy", "twitchEnter"))
         until(() => focused() === "menuConnections")

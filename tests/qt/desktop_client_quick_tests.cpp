@@ -489,7 +489,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1817/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1924/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -500,7 +500,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1905/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1924/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -707,7 +707,8 @@ class OrbitScenario final : public MilestoneScenario {
                                 : test::refusedTrial(answer));
     }
     // The known example with these two connection states, why StreamElements refused and the
-    // channel it named; alone "unknown" or a status.
+    // channel it named; alone "unknown" or a status. After "live" (#1924) both are linked and in
+    // one state; once connected, StreamElements has the gap of the example instead of Twitch.
     Q_INVOKABLE bool serviceReply(const QString &twitch, const QString &elements = {},
                                   const QString &refusal = {}, const QString &channel = {}) {
         if (elements.isEmpty())
@@ -716,7 +717,20 @@ class OrbitScenario final : public MilestoneScenario {
                                                               : test::reply(twitch.toInt(), {}));
         auto list = QJsonDocument::fromJson(test::providers().body)["providers"].toArray();
         auto first = list[0].toObject(), second = list[1].toObject();
-        first["health"] = twitch;
+        first["health"] = twitch == u"live" ? elements : twitch;
+        if (twitch == u"live") {
+            const bool connected = elements == u"connected";
+            for (const char *key : {"gap", "gap_count", "recent_gaps"}) {
+                const QJsonValue closed = first[key];
+                first[key] = QJsonValue(second[key]);
+                if (connected)
+                    second[key] = closed;
+            }
+            if (connected) {
+                first["gap"] = "none";
+                first["gap_count"] = "0";
+            }
+        }
         if (twitch == u"setup_required") { // no link, so both permissions are missing
             first["linked"] = false;
             first["missing_grants"] = QJsonArray{"bits:read", "channel:read:subscriptions"};
