@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The page Timer (#1665), the list of the milestones (#1667), the share of the maximum (#1666) and the
-// warning before the Start (#1844): rows O, S, Q and H1-H11 are the examples tables of their pull requests.
+// warning before the Start (#1844): rows O, S, Q and H1-H12 are the examples tables of their pull requests.
 // They stood in tst_orbit_main.qml until #1905; both files share OrbitCase.qml.
 import QtQuick
 import QtTest
@@ -703,6 +703,25 @@ OrbitCase {
         go("Connections")
         verify(cardSays(unlinked))
         warned("Connections", "")
+        compare([hidden("menuTimer", "timerPage"), usable(), sent()], [true, [], []])
+    }
+
+    // H12. #1905: without the reads of the timer and the setup, only the time settings say that the event is ahead.
+    function test_H12_time_only_data() { return [{tag: "editable"}, {tag: "locked"}] }
+    function test_H12_time_only(row) {
+        enterTwitch({capabilities: without("api.timer-lifecycle.v1", "api.setup-status.v1").concat("api.twitch-setup.v1", "api.setup-time.v1"),
+                     page: "Connections"})
+        orbit.time("G")
+        verify(cardSays(unlinked))
+        warned("Connections", missing.en)
+        if (row.tag === "locked") {
+            orbit.time("G locked")
+            go("TimeSettings")
+            tryVerify(() => texts().includes("The timer has started. These settings are fixed."))
+            go("Connections")
+            verify(cardSays(unlinked))
+            warned("Connections", "")
+        }
         compare([hidden("menuTimer", "timerPage"), usable(), sent()], [true, [], []])
     }
 

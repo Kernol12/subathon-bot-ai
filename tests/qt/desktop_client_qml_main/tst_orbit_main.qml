@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1602, #1656, #1663: the look of the signed-in pages. Rows A-M are the examples table of the
 // pull request. The window is the shipped one; every server answer is scripted and synthetic.
-// Rows O, S, Q and H1-H11 stand in desktop_client_qml_timer/tst_orbit_timer.qml (#1905), shared helpers in OrbitCase.qml.
+// Rows O, S, Q and H1-H12 stand in desktop_client_qml_timer/tst_orbit_timer.qml (#1905), shared helpers in OrbitCase.qml.
 import QtQuick
 import QtTest
 import Subathon.Desktop
