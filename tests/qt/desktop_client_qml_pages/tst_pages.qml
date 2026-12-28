@@ -3472,7 +3472,7 @@ TestCase {
 
     // #1956: the arrival or the amount of a tip as line `at` of the form, with both inputs after their hint and what they say.
     readonly property var pairInputs: ["rulesConditionText0", "rulesConditionText1"]
-    function pairOf(language, names, ...entries) {
+    function inputsOf(language, names, ...entries) {
         const words = conditionWords[language]
         return [words.fields[0], ...names.map(i => words.fields[i]), ...words.orders, ...entries]
     }
@@ -3495,7 +3495,7 @@ TestCase {
         const at = said => conditionWords[said].change, bits = said => "1 " + conditionWords[said].least + 100, [date, clock] = pairInputs
         const formOf = (said, line, below, ...outcome) => {
             const now = conditionWords[said], [hint, day, time] = now.arrival
-            return conditionsOf(said, "1 · " + at(said), [line], pairOf(said, [1, 2, 3, 4, 5], hint, day, time, ...below), ...outcome)
+            return conditionsOf(said, "1 · " + at(said), [line], inputsOf(said, [1, 2, 3, 4, 5], hint, day, time, ...below), ...outcome)
         }
         const right = said => "1 " + conditionWords[said].arrived + " 2024-03-31 01:30:00.000 UTC"
         begin("One cheer", "G")
@@ -3503,7 +3503,7 @@ TestCase {
         press("rulesConditions")
         press("rulesConditionChange1-1")
         reached("rulesConditionValue")
-        compare(trialTexts(), conditionsOf("en", "1 · " + at("en"), [bits("en")], pairOf("en", [1, 2, 3, 4, 5], conditionWords.en.value)))
+        compare(trialTexts(), conditionsOf("en", "1 · " + at("en"), [bits("en")], inputsOf("en", [1, 2, 3, 4, 5], conditionWords.en.value)))
         press("rulesConditionField4")
         press("rulesConditionComparison5")
         type(date, "2024-03-31")
@@ -3549,7 +3549,7 @@ TestCase {
         const formOf = (said, sum, why, ...outcome) => {
             const now = conditionWords[said], [hint, ...names] = now.tip
             const all = conditionsOf(said, "", ["1 " + now.least + 100, place(said), ...(sum ? ["1 " + now.all, now.status, "1.2 " + now.tipped + sum] : ["1 " + now.status.slice(4)])],
-                                     pairOf(said, [3, 5, 6], hint, names[0], ...why, names[1]), ...outcome)
+                                     inputsOf(said, [3, 5, 6], hint, names[0], ...why, names[1]), ...outcome)
             all[6] = place(said) + " · 1.2 · " + now.add
             return all
         }
