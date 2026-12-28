@@ -377,6 +377,54 @@ struct ChainCases {
         QVERIFY(s.step().outcome == TurnOutcome::conflict);
         QVERIFY(!s.host->rows(s.key("R2")) || s.host->rows(s.key("R2"))->units.empty());
     }
+    // T44 of streamelements-live-tips-v1 (#1971): FakeArrivals has no pages and hands over no
+    // contribution, so a payment with the rates F from it is refused before anything is written.
+    void t44RatesWithoutPagesConflict() {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        const auto rules =
+            configure({32, 256}, {rule("P", Kind::payment_received, {}, {add("p", 5000)}),
+                                  rule("S", Kind::cheer, {}, {add("s", 7000)})});
+        const auto payment = s.arrive("PAID", rules);
+        auto &arrival = s.arrivals.seeds.back().arrival;
+        arrival.kind = Kind::payment_received;
+        arrival.facts = {core::RuleMoney{core::RuleMoneyField::source_amount, {"5.04", "USD"}}};
+        // 1 EUR = 1.20 USD = 0.80 GBP.
+        arrival.arrival_rates = core::make_effective_rate_snapshot(
+            {"F",
+             {},
+             {},
+             {{{"O", "P", "C", "R", "E", {}, {}, {}, {}},
+               {{"EUR", "USD", "1.20"}, {"EUR", "GBP", "0.80"}}}},
+             {},
+             {core::FetchedRateConstraint{"O", 1}, core::FetchedRateConstraint{"O", 2}},
+             {{{{"EUR", "1", "1"}, {"GBP", "4", "5"}, {"USD", "6", "5"}}}}});
+        s.arrive("NEXT", rules);
+        const auto stored = [&s] {
+            QStringList out;
+            for (const auto *table :
+                 {"rule_chain_roots", "rule_chain_captures", "rule_chain_events",
+                  "rule_chain_units", "rule_chain_attempts", "plan_headers", "plan_revisions"})
+                out += QString("%1 %2").arg(table).arg(
+                    s.scalar(QString("SELECT count(*) FROM subathon_%1").arg(table)));
+            return out;
+        };
+        const auto before = stored();
+        const auto refused = s.step();
+        QCOMPARE(stored(), before);
+        QVERIFY(refused.outcome == TurnOutcome::conflict && refused.chain == s.key("PAID"));
+        const auto held = s.review();
+        QVERIFY(held.size() == 1 && held[0].receipt == payment &&
+                held[0].cause == StopCause::conflict);
+        const auto served = s.step();
+        QVERIFY(served.outcome == TurnOutcome::committed && served.chain == s.key("NEXT"));
+        QCOMPARE(s.credit("NEXT"), 7000);
+        QVERIFY(s.step().outcome == TurnOutcome::idle);
+        const auto after = stored();
+        CHAIN_OK(s.restart());
+        QVERIFY(s.step().outcome == TurnOutcome::conflict);
+        QCOMPARE(stored(), after);
+    }
     void c12OneCutoffAuditAndNotice() {
         Scenario s;
         CHAIN_OK(s.vn());
@@ -988,6 +1036,7 @@ class RulesChainState : public QObject, GuardedCases {
     void c8SecondRootForOccurrenceConflicts() {
         guard(&ChainCases::c8SecondRootForOccurrenceConflicts);
     }
+    void t44RatesWithoutPagesConflict() { guard(&ChainCases::t44RatesWithoutPagesConflict); }
     void c12OneCutoffAuditAndNotice() { guard(&ChainCases::c12OneCutoffAuditAndNotice); }
     void c13MaximaRefuseAndRetainOldLimits() {
         guard(&ChainCases::c13MaximaRefuseAndRetainOldLimits);

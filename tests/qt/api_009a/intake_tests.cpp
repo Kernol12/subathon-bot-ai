@@ -2123,6 +2123,61 @@ class IntakeTests final : public QObject {
                                      (void)rs::codec::encode_capture(cheer));
         });
     }
+    // #1971: one cell of the plan row of the credit disagrees with the documents beside it. The
+    // control changes nothing. The documents of the last case still name the first snapshot.
+    void T43_changed_column_data() {
+        QTest::addColumn<int>("cell");
+        int cell = -1;
+        for (const auto *name :
+             {"T43-control", "T43-original_decimal", "T43-currency", "T43-resolution_ref",
+              "T43-monetary", "T43-missing_rate", "T43-snapshot_key"})
+            QTest::newRow(name) << cell++;
+    }
+    void T43_changed_column() {
+        QFETCH(int, cell);
+        row([&] {
+            Converting c(fileIn("EUR"));
+            const auto name = QByteArray::fromStdString(c.rates.head().data().snapshot_ref);
+            QVERIFY(c.sends("USD", "5.04"));
+            earned(c.p.c);
+            c.p.detach();
+            const QStringList columns{"original_decimal", "currency",     "resolution_ref",
+                                      "monetary",         "missing_rate", "exact_snapshot_ref"};
+            const QString plan = " WHERE plan_ref=CAST('rule-chain.plan:" + unitOperation(1, 1) +
+                                 "' AS BLOB) AND revision=X'0000000000000001'";
+            const auto stored = [&] {
+                return c.p.c.r.inspect("SELECT " + columns.join(',') +
+                                       " FROM subathon_plan_revisions" + plan);
+            };
+            SqlRow cells{QByteArray("5.04"), QByteArray("USD"), name, 1, 0, name};
+            QCOMPARE(stored(), SqlRows{cells});
+            if (cell >= 0) {
+                auto other = name;
+                other[0] = name[0] == 'x' ? 'y' : 'x';
+                const auto text = [](const QByteArray &value) {
+                    return "CAST('" + QString::fromLatin1(value) + "' AS BLOB)";
+                };
+                account_sessions_fixture::Observer store(c.p.c.r.db);
+                store.rows("PRAGMA foreign_keys=ON");
+                if (cell == 5)
+                    store.rows("INSERT INTO subathon_valuation_snapshots SELECT " + text(other) +
+                               ",format_ref,document FROM subathon_valuation_snapshots");
+                cells[cell] =
+                    SqlRow{QByteArray("9.00"), QByteArray("GBP"), other, 0, 1, other}[cell];
+                const bool flag = cell == 3 || cell == 4;
+                store.rows("UPDATE subathon_plan_revisions SET " + columns[cell] + "=" +
+                           (flag ? cells[cell].toString() : text(cells[cell].toByteArray())) +
+                           plan);
+                QCOMPARE(stored(), SqlRows{cells});
+            }
+            const auto image = c.p.c.r.image();
+            Host host(c.p.c);
+            QCOMPARE(host.host.load({"I", "rule-intake:1"}),
+                     cell < 0 ? rs::ChainRefusal::none : rs::ChainRefusal::history_unavailable);
+            earned(c.p.c);
+            QCOMPARE(c.p.c.r.image(), image);
+        });
+    }
     // Today's review list is only for Twitch. The held tip beside it changes nothing there.
     void K01_review_list() {
         row([] {
