@@ -3340,7 +3340,7 @@ TestCase {
         const formOf = (said, ...outcome) => {
             const now = conditionWords[said], second = now.trigger + "2 · " + now.payment
             const all = conditionsOf(said, "", ["1 " + now.least + 100, second, "1 " + now.all, now.status, now.named + own + (said === "en" ? "”" : "“")],
-                    [now.fields[0], now.fields[3], ...now.orders.slice(0, 3), now.nameHint, now.value, own, now.empty], ...outcome)
+                    [now.fields[0], now.fields[3], ...now.orders.slice(0, 3), now.nameHint, now.value, now.empty], ...outcome)
             all[6] = second + " · 1.2 · " + now.add
             return all
         }
@@ -3365,7 +3365,7 @@ TestCase {
         use("rulesConditionComparison0")
         type(text, own)
         type("rulesBits", "100")
-        compare([trialTexts("condition-name-" + row.tag), orbit.survey(win.contentItem).problems], [formOf(language), ""])
+        compare([trialTexts("condition-name-" + row.tag), item(text).text, orbit.survey(win.contentItem).problems], [formOf(language), own, ""])
         drawn(words.nameHint)
         drawn(words.named + own + (dark ? "“" : "”"))
         const area = shown(text), at = words.trigger + "2 · " + words.payment + " · 1.2 · " + words.value
@@ -3410,7 +3410,7 @@ TestCase {
         const ids = ["rulesConditionText0", "rulesConditionText1"], move = (key, name) => { keyClick(key); settle(); return reached(name) }
         const formOf = (said, ...outcome) => {
             const now = conditionWords[said]
-            return conditionsOf(said, "1 · " + now.change, [now.person], [...now.fields, ...now.orders.slice(0, 3), now.personHint, now.provider, now.ids[0], "42", now.ids[1], "7"], ...outcome)
+            return conditionsOf(said, "1 · " + now.change, [now.person], [...now.fields, ...now.orders.slice(0, 3), now.personHint, now.provider, ...now.ids], ...outcome)
         }
         begin("One cheer", "G")
         press("rulesConditions")
@@ -3427,7 +3427,7 @@ TestCase {
         for (const look of ["de-dark", "en-light"]) {
             const language = look.slice(0, 2), ink = look.endsWith("dark") ? "#52bfe0" : "#0b6685"
             choose(language, look.endsWith("dark"))
-            compare([trialTexts("condition-person-" + look), orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], [formOf(language), "", true])
+            compare([trialTexts("condition-person-" + look), ...ids.map(name => item(name).text), orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], [formOf(language), "42", "7", "", true])
             compare([namedOf(language, "1", ids), ids.map(name => orbit.roleOf(item(name)))], [conditionWords[language].ids, Array(2).fill(Accessible.EditableText)])
             drawn(conditionWords[language].personHint)
             shown("rulesConditionComparison1").forceActiveFocus(Qt.TabFocusReason)
@@ -3444,7 +3444,7 @@ TestCase {
         compare([orbit.draftPending(), ...ids.map(name => item(name).readOnly), item("rulesDiscard").enabled], [true, true, true, false])
         verify(orbit.draftAnswer("a6"))
         settle()
-        compare(trialTexts("condition-person-tried"), formOf("en", trialWords.en.missing_fact, saveWords.en.save))
+        compare([trialTexts("condition-person-tried"), ...ids.map(name => item(name).text)], [formOf("en", trialWords.en.missing_fact, saveWords.en.save), "42", "7"])
         orbit.rules("hold")
         press("rulesSave")
         compare([orbit.ruleSaves(), ...ids.map(name => item(name).readOnly), item("rulesDiscard").enabled], [["1. Alpha on from 0"], true, true, false])

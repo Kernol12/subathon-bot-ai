@@ -106,7 +106,8 @@ subscription tier or subscription type. Only fields that can vary on received ev
 payment offers only Display name. For all events together, Display name is available if the rule has
 a trigger this server can receive. With at least one Twitch trigger the owner can also compare the
 person or check whether the event was paused. A second condition beside a single one puts both under
-"All". Every other condition is shown and stays as it is.
+"All". Every other condition is shown and stays as it is. A name and an ID of a condition keep every
+character through an edit.
 The owner can also remove any one condition (#1912),
 even one that cannot be edited here. Only the groups that would be empty without it go with it. All
 other groups stay, also one with a single condition. The page shows what goes and what is left
@@ -114,9 +115,9 @@ before the trial. Without any condition a trigger takes every event of its kind.
 The owner can also insert a rule after the selected one, copy it,
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay
-as they are, except that a no-break space becomes a space and every line end a line feed in a text
-that is edited. The owner can also change the priority of a rule, its group and the rules that it
-excludes, all three in one change (#1839). A wrong priority stays and is never sent. A new group gets
+as they are, except that a no-break space becomes a space and every line end a line feed in a name
+or a description of a rule that is edited. The owner can also change the priority of a rule, its
+group and the rules that it excludes, all three in one change (#1839). A wrong priority stays and is never sent. A new group gets
 its number once it is saved. The page does not judge an exclusion: the trial says why one is wrong,
 and names both rules, also if the change breaks one of another rule. The trial saves nothing, and
 there is one such change at a time. The

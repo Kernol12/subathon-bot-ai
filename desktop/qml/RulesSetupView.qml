@@ -78,23 +78,19 @@ Row {
     }
 
     component Figure: TimeSetupView.Fact { width: (parent.width - parent.spacing) / 2 }
-    // The name or the description of a rule, or a text of a condition, of as many lines as it has: up
-    // to six stand in the field, which is one Tab stop. The model has the text, which only an edit
-    // here changes.
+    // The name or the description of a rule, of as many lines as it has: up to six stand in the
+    // field, which is one Tab stop. The model has the text, which only an edit here changes.
     component Words: Column {
         id: words
         required property int index
         required property Trial trial
-        property bool conditional: false // of a condition
-        property string place // before the accessible name
-        readonly property var entry: (conditional ? trial.draft.conditions?.form.texts : trial.texts)?.[index] ?? null
-        readonly property bool breaks: conditional ? entry?.word === "value" : index > 0 // takes line breaks
+        readonly property var entry: trial.texts[index] ?? null
         readonly property string label: entry ? qsTrId(entry.nameId) : ""
         readonly property string problem: entry?.problemId ? qsTrId(entry.problemId) : ""
         property string held // as the model last had it, with line ends that the input changes
         property bool filling: false
         function show() {
-            const draft = trial.model.draft, now = (conditional ? draft.conditions?.form.texts : draft.texts)?.[index]?.text ?? ""
+            const now = trial.model.draft.texts?.[index]?.text ?? ""
             if (now === held)
                 return
             filling = true
@@ -133,7 +129,7 @@ Row {
             }
             TextArea {
                 id: area
-                objectName: words.conditional ? "rulesConditionText" + words.index : words.index ? "rulesDescription" : "rulesName"
+                objectName: words.index ? "rulesDescription" : "rulesName"
                 focus: true
                 activeFocusOnTab: false
                 readOnly: words.trial.busy || !words.trial.draft.ready
@@ -143,26 +139,23 @@ Row {
                 leftPadding: 15
                 rightPadding: 15
                 font.pixelSize: 16
-                Accessible.name: words.place + words.label
+                Accessible.name: words.label
                 Accessible.description: words.problem
                 // Not textEdited, which leaves out what an assistive tool sets.
                 onTextChanged: {
                     if (words.filling)
                         return
                     words.held = text
-                    if (words.conditional)
-                        words.trial.model.editCondition(words.entry.word, text)
-                    else
-                        words.trial.model.editText(words.index, text)
+                    words.trial.model.editText(words.index, text)
                     words.show()
                 }
                 // Reached by keyboard. What is pressed stays under the pointer.
                 onActiveFocusChanged: if ([Qt.TabFocusReason, Qt.BacktabFocusReason].includes(focusReason)) words.follow()
                 Keys.onTabPressed: words.step(true)
                 Keys.onBacktabPressed: words.step(false)
-                // A line break only goes into the description and a name of a condition.
-                Keys.onReturnPressed: event => words.breaks ? event.accepted = false : words.step(true)
-                Keys.onEnterPressed: event => words.breaks ? event.accepted = false : words.step(true)
+                // A line break only goes into the description.
+                Keys.onReturnPressed: event => words.index ? event.accepted = false : words.step(true)
+                Keys.onEnterPressed: event => words.index ? event.accepted = false : words.step(true)
             }
         }
         TimeSetupView.Line { text: words.problem; font.pixelSize: 14; color: palette.linkVisited }
@@ -279,6 +272,21 @@ Row {
         }
     }
 
+    // A number, a name or an ID of a condition. The model has the text, also when it takes no edit.
+    component Entry: OrbitField {
+        required property Conditions within
+        required property string word
+        required property string held
+        onHeldChanged: if (text !== held) text = held
+        width: Math.min(parent.width, 420)
+        input.maximumLength: 2147483647
+        readOnly: within.trial.busy || !within.trial.draft.ready
+        Component.onCompleted: input.Accessible.name = Qt.binding(() => within.place + label)
+        onEdited: { within.trial.model.editCondition(word, text); if (text !== held) text = held }
+        onAccepted: if (within.form.done) within.trial.enter()
+        onEnabledChanged: within.trial.handOver(input)
+    }
+
     // The conditions of a rule, those for all events first, and what is entered for one of them.
     component Conditions: Column {
         id: conditions
@@ -298,12 +306,8 @@ Row {
                 return
             if (removed.length)
                 return trial.changeList(() => {})
-            const words = typed.itemAt(0)
-            if (words) {
-                words.focusInput()
-                return trial.panel.announced(words)
-            }
-            const next = form.text ? number.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
+            const input = typed.itemAt(0) ?? (form.text ? number : null)
+            const next = input ? input.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
             next.forceActiveFocus(Qt.TabFocusReason)
             trial.panel.announced(next)
         }
@@ -389,7 +393,16 @@ Row {
         Repeater {
             id: typed
             model: conditions.form.texts?.length ?? 0
-            Words { trial: conditions.trial; conditional: true; place: conditions.place }
+            Entry {
+                required property int index
+                readonly property var part: conditions.form.texts?.[index] ?? ({})
+                within: conditions
+                word: part.word ?? ""
+                held: part.text ?? ""
+                name: "rulesConditionText" + index
+                label: part.nameId ? qsTrId(part.nameId) : ""
+                problem: part.problemId ? qsTrId(part.problemId) : ""
+            }
             onItemRemoved: (index, item) => item.enabled = false
         }
         Choices {
@@ -403,22 +416,15 @@ Row {
             place: conditions.place + qsTrId("rules.value") + " · "
             pick: () => trial.model.editCondition("empty", "true")
         }
-        OrbitField {
+        Entry {
             id: number
-            // The model has the text, also when it takes no edit.
-            readonly property string held: conditions.form.text ?? ""
-            onHeldChanged: if (text !== held) text = held
+            within: conditions
+            word: "value"
+            held: conditions.form.text ?? ""
             visible: !!conditions.form.count
-            width: Math.min(parent.width, 420)
             name: "rulesConditionValue"
             label: qsTrId("rules.value")
             problem: conditions.form.problemId ? qsTrId(conditions.form.problemId) : ""
-            input.maximumLength: 2147483647
-            readOnly: conditions.trial.busy || !conditions.trial.draft.ready
-            Component.onCompleted: input.Accessible.name = Qt.binding(() => conditions.place + label)
-            onEdited: { conditions.trial.model.editCondition("value", text); if (text !== held) text = held }
-            onAccepted: if (conditions.form.done) conditions.trial.enter()
-            onEnabledChanged: conditions.trial.handOver(input)
         }
     }
 
