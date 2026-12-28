@@ -1186,7 +1186,7 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 485 rows in seven Qt suites.
+        # 487 rows in seven Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 7 || { echo "Expected exactly 7 API-009a-4 suites, found $count"; exit 1; }
@@ -3109,7 +3109,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 102 || { echo "Expected 102 Twitch setup tests, found $count"; exit 1; }
+          test "$count" = 115 || { echo "Expected 115 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run owner contribution review (#1330)
         if: github.event_name != 'pull_request'
