@@ -18,6 +18,7 @@ QJsonObject example978(QString name) {
         .object();
 }
 
+inline bool tips978 = false; // #1936: that of the console rows
 // The console rows use this same edge and writer, with local provider ports.
 void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     auto config = read978(API_009A_SAMPLE);
@@ -26,6 +27,11 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
             "\"providers\": {",
             R"("providers": {"twitch":{"installation_callback_url":"https://example.test/privatecb"},)");
     config.replace("\"settlement_policy\"", R"("channel_id":"room-1","settlement_policy")");
+    if (tips978) {
+        const auto from = config.indexOf("\"triggers\""), to = config.indexOf("\"actions\"");
+        config.replace(from, to - from, R"("triggers":[{"kind":"payment_received","condition":[
+{"money":{"field":"source_amount","op":"at_least","amount":"4.20","currency":"EUR"}}]}],)");
+    }
     r.writeOnce(r.file, config);
     auto d = r.deployment(true);
     d.providers = std::move(reader);

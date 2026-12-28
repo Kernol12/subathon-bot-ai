@@ -203,6 +203,15 @@ void earned(Credit &c, int receipt = 1, int unit = 1) {
     reached(c, tipTargets, {{receipt, 2500000, 2, unit}});
     require(figures(c) == std::vector<qint64>{2, 0, 1500000, 500000, 2000000}, "the way to m3");
 }
+// #1936: the one tip counts once, on the first connection, and nothing of Twitch counts.
+void onlyTip(Providers &p) {
+    earned(p.c);
+    require(p.c.r.count("subathon_receipts") == 1 && p.c.r.count("subathon_contributions") == 1 &&
+                p.c.r.count("subathon_intake_entries WHERE receipt_id IS NOT NULL AND provider="
+                            "CAST('streamelements' AS BLOB)") == 1,
+            "one receipt, and it is of StreamElements");
+    require(p.tipOpens == 1 && !p.tipCloses, "StreamElements stays connected");
+}
 // `passes` units that matched no rule, and no effect of any tip.
 void unpaid(Credit &c, int passes) {
     awards(c, passes, 0);
@@ -814,15 +823,17 @@ class IntakeTests final : public QObject {
     }
     void C02b_changed_broadcaster() {
         row([] {
-            Providers p(true, true);
-            QVERIFY(p.activate() && p.intake->status().lanes->twitch);
+            Providers p(tipFile(true), 2);
+            QVERIFY(p.activate() && p.intake->status().lanes->twitch && p.ack());
             auto old = p.intake->status().lanes->twitch->active;
             p.broadcaster = "1002";
-            auto result = p.drive();
-            QVERIFY(result.state == IntakeState::refused &&
-                    result.reason == IntakeReason::source_changed);
+            QCOMPARE(p.drive().state, IntakeState::committed);
+            QCOMPARE(p.opens.load(), 2);
             QVERIFY(receive(p, old, cheer()).state == IntakeState::refused);
             QVERIFY(!p.c.r.count("subathon_receipts") && p.c.follows(80000));
+            QVERIFY(p.final(paid(), 1, Verdict::admitted) && p.final(paid(), 2, Verdict::retry));
+            onlyTip(p);
+            QCOMPARE(p.opens.load(), 2);
         });
     }
     void C02c_substituted_proof() {
@@ -1745,11 +1756,14 @@ class IntakeTests final : public QObject {
             std::atomic<int> early{};
             p.opening = [&] { early += j.stored() != j.after(); };
             j.relaunch();
-            const auto held = p.drive();
-            QVERIFY(held.state == IntakeState::waiting &&
-                    held.reason == IntakeReason::missing_identity && !p.opens);
+            const auto alone = p.drive();
+            QCOMPARE(alone.state, IntakeState::committed);
+            QVERIFY(alone.lanes && alone.lanes->configuration.lanes.size() == 2 && p.opens == 1);
+            QVERIFY(p.ack() && p.final(paid(), 1, Verdict::admitted));
+            onlyTip(p);
             p.broadcaster = "1001";
-            j.connects();
+            QVERIFY(p.welcome() && p.opens == 2 && p.final(paid(), 2, Verdict::retry));
+            onlyTip(p);
             QCOMPARE(early.load(), 0);
             j.joined(kept);
         });
@@ -2077,24 +2091,34 @@ class ProfileIntakeTests final : public QObject {
     void I2_authority() {
         QFETCH(bool, changed);
         row([&] {
-            Providers p(true, true, Providers::BeforeStart{});
+            Providers p(changed ? tipFile(true) : providerFile(true, true), 2,
+                        Providers::BeforeStart{});
             launchAt(p.c, opening);
             p.c.begin();
             qualified(p);
             QVERIFY(p.activate());
-            if (changed)
+            const auto old = p.intake->status().lanes->twitch->active;
+            if (changed) {
+                QVERIFY(p.ack());
                 p.broadcaster = "1002";
-            else
+            } else
                 p.c.work([](auto &s) {
                     (void)s.execute({"UPDATE subathon_accounts SET application_access_enabled=0 "
                                      "WHERE account_ref=X'41'",
                                      {}});
                 });
             auto result = p.drive();
-            QCOMPARE(result.state, IntakeState::refused);
-            QCOMPARE(result.reason,
-                     changed ? IntakeReason::source_changed : IntakeReason::authority);
+            QCOMPARE(result.state, changed ? IntakeState::committed : IntakeState::refused);
+            if (changed)
+                QCOMPARE(receive(p, old, cheer()).state, IntakeState::refused);
+            else
+                QCOMPARE(result.reason, IntakeReason::authority);
             QVERIFY(!p.c.r.count("subathon_receipts") && p.c.follows(80000));
+            if (changed) {
+                QVERIFY(p.final(paid(), 1, Verdict::admitted) &&
+                        p.final(paid(), 2, Verdict::retry));
+                onlyTip(p);
+            }
         });
     }
 

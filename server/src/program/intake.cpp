@@ -782,12 +782,18 @@ struct Intake::State : QObject {
             {}};
         return support;
     }
-    void receive(ci::Selection source, ci::Item item, core::ReceiptArrival arrival,
-#ifdef SUBATHON_TWITCH_OBSERVER
-                 Completion done, std::uint64_t number = 0) {
-#else
-                 Completion done) {
-#endif
+    // Goes on at once. Only the hook of a test holds a delivery, which a stop then discards.
+    void delivery(bool checked, std::function<void()> next) {
+        const auto &hold = policy.hooks->before_delivery;
+        if (!hold)
+            return next();
+        hold(checked, [self = QPointer(this), next = std::move(next)] {
+            if (self && !self->stopping)
+                next();
+        });
+    }
+    void receive(ci::Selection source, ci::Item item, core::ReceiptArrival arrival, Completion done,
+                 [[maybe_unused]] std::uint64_t number = 0) {
         if (stopping || !started || program.unavailable() || !lanes.twitch ||
             source.scope != lanes.twitch->active.scope ||
             arrival.configuration_ref != file().configuration_ref ||
@@ -814,6 +820,13 @@ struct Intake::State : QObject {
             support.valuation.state = core::PlanValuationState::not_applicable;
             return support;
         }));
+        delivery(true, [this, in, source, item = std::move(item), done, number] {
+            write(in, source, item, done, number);
+        });
+    }
+    void write(const std::shared_ptr<ci::OwnerInputs> &in, const ci::Selection &source,
+               const ci::Item &item, const Completion &done,
+               [[maybe_unused]] std::uint64_t number) {
         auto service = owner(*in);
         ++deliveries;
 #ifdef SUBATHON_TWITCH_OBSERVER
@@ -853,8 +866,7 @@ struct Intake::State : QObject {
             if (done)
                 done(out);
         };
-        auto error =
-            rule_intake::receive(service, source, std::move(item), ruleCut(source.scope), complete);
+        auto error = rule_intake::receive(service, source, item, ruleCut(source.scope), complete);
         if (error != StorageError::none)
             complete({error});
     }
@@ -939,12 +951,12 @@ struct Intake::State : QObject {
                             this,
 #ifdef SUBATHON_TWITCH_OBSERVER
                             [this, s = std::move(s), i = std::move(i), a = std::move(a),
-                             number = observer.arrival()]() mutable {
-                                receive(std::move(s), std::move(i), std::move(a), {}, number);
+                             number = observer.arrival()] {
+                                delivery(false, [=, this] { receive(s, i, a, {}, number); });
                             },
 #else
-                            [this, s = std::move(s), i = std::move(i), a = std::move(a)]() mutable {
-                                receive(std::move(s), std::move(i), std::move(a), {});
+                            [this, s = std::move(s), i = std::move(i), a = std::move(a)] {
+                                delivery(false, [=, this] { receive(s, i, a, {}); });
                             },
 #endif
                             Qt::QueuedConnection);

@@ -264,6 +264,9 @@ struct IntakeHooks {
     std::function<void()> before_first_idle{};
     // True: this read of the registered set fails, after a refused join or for the next intake.
     std::function<bool()> read_fails{};
+    // A Twitch delivery is on Qt: not checked yet, or checked and not written yet (#1936). It goes
+    // on with the call of Resume, and nothing waits for it.
+    std::function<void(bool checked, Resume)> before_delivery{};
     connector_intake::StartupFaults join{};
     void at(Step step) const {
         if (reached)

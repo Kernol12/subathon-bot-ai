@@ -1,4 +1,4 @@
-# HTTP API — provider status v1, revision 5
+# HTTP API — provider status v1, revision 6
 
 [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), specification
 v0.45 §§10 and 14, AUTH-15. Identity `subathon.http-api.provider-status.v1`.
@@ -102,7 +102,9 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
   `handoff_lost`, `restart`.
 - Only the current driver contributes. Restarting the server or rebuilding
   intake after a new Twitch grant discards earlier entries. Each new driver
-  starts empty. The first connection of a resumed source records one `restart` with null start.
+  starts empty. Once both services take part, a change of the Twitch sign-in replaces only the
+  Twitch driver. The StreamElements entries stay.
+  The first connection of a resumed source records one `restart` with null start.
   First activation adds none. At the live join, StreamElements reconnects once and Twitch starts
   without a restart gap. On a subsequent server restart both resume. A tip sent during the gap
   can be missed.
@@ -130,7 +132,7 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
 | C07 | Drain, then a read | `unknown` and null; no wait, no access to an ended worker | console |
 | C08 | StreamElements refuses with an unlisted error; the same token is saved again; the new subscription gets `err_internal_error`; the retry is accepted | `disconnected` with `other`, `gap` `unknown`; no word if the link is unknown; a new attempt at once, without the word; `internal` until 1000 ms; then none while connecting and connected; never the provider's text | console and host |
 | C09 | StreamElements names `other-room`, 64 × `a`, 65 × `a`, `a b` or `é` as its channel, each after the same token is saved again; at last the configured one | one close, `disconnected` with `channel_mismatch`, `gap` `unknown`; the ID only for the first two; neither member if the link is unknown, while connecting or connected; the ID in no log line, audit row or setup reply, the configured ID nowhere | console and host |
-| C10 | With both providers, StreamElements names `other-room`, or refuses with `err_unauthorized`; the Twitch grant ends by itself and is linked again; then the same token is saved again. Also `err_internal_error` | through both rebuilds the same word, ID and `disconnected` and no new attempt; after the save exactly one, without the word. `internal`: the rebuild starts a new attempt | console |
+| C10 | With both providers, StreamElements names `other-room`, or refuses with `err_unauthorized`; the Twitch grant ends by itself and is linked again; then the same token is saved again. Also `err_internal_error` | Through loss and relink keep the same word, ID and `disconnected` and make no new attempt for a terminal refusal. After the save make exactly one attempt without the word. For `internal`, keep the scheduled retry. A Twitch change does not trigger it. | console |
 | H01 | No credential; a second enrolled account; the owner, then revoked | 401 with challenge; 403 without status; 200 then 401 | host |
 | H02 | Owner without consoles, before Start | 200, exact body (schema example) | host |
 | H03 | A reader with known values (test seam at the composition) | the exact second schema example; in the same state the setup status shows the same `linked` values | host |
