@@ -8070,11 +8070,13 @@ class DesktopClientTests : public QObject {
     // #1955: one condition with a name, a person, a tier or a type of a subscription, tried and
     // saved.
     void RulesFT1_saved_data() {
+        QTest::addColumn<QString>("tag");
         for (const auto *tag : {"FT1 change", "FT1 gifts", "FT2 new", "FT2 resub", "FT5 tip",
                                 "FT5 empty", "FT6 add", "FT6 change"})
-            QTest::newRow(tag);
+            QTest::newRow(tag) << QString(tag);
     }
     void RulesFT1_saved() {
+        QFETCH(QString, tag);
         struct Row {
             QJsonArray triggers; // or Solo
             QString fields, had; // what can be compared, and how it was
@@ -8129,7 +8131,7 @@ class DesktopClientTests : public QObject {
             senderOf("not_equal", "8"), wait + personWith("42", "7"), "actor_id=8",
             done + personWith("42", "8"), "rules.actor_not_equal" + kPersonLine + '8', kUnknownFact,
             "* Cheer | Not equal to Provider [twitch] Source account [42] Person ID [8]");
-        const auto row = rows[QTest::currentDataTag()];
+        const auto row = rows[tag];
         const bool person = row.leaf.contains("actor"), add = row.had.isEmpty();
         const int tree = row.shown == kPersonTrees ? -1 : 0;
         const auto part = row.leaf[person ? "actor" : "text"];
@@ -8184,12 +8186,13 @@ class DesktopClientTests : public QObject {
 
     // 2048 times "é" are the 4096 bytes that a text can have, but the request is then too large.
     void RulesFT7_limits_data() {
-        QTest::newRow("value");
-        QTest::newRow("source_account");
-        QTest::newRow("actor_id");
+        QTest::addColumn<QString>("part");
+        for (const auto *part : {"value", "source_account", "actor_id"})
+            QTest::newRow(part) << QString(part);
     }
     void RulesFT7_limits() {
-        const QString part = QTest::currentDataTag(), most(2048, QChar(0xE9));
+        QFETCH(QString, part);
+        const QString most(2048, QChar(0xE9));
         const bool name = part == u"value", account = part == u"source_account";
         EnglishRig r;
         QCOMPARE(first(r, soloWith({trigger("cheer")}), kConditions), "");
