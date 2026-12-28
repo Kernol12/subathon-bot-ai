@@ -4396,11 +4396,13 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.se.opens == still.opens + 1 && r.tw.opens == 1);
     }
     // Another account is linked. Twitch stays out until the one that takes part is back. It also
-    // follows a change while StreamElements always has a delivery that is not finished.
+    // follows a change while StreamElements always has a delivery that is not finished, also if the
+    // owner's right cannot be read once.
     void H139() {
         using enum streamelements_astro::Status;
         std::uint64_t sent = 2; // tips on this connection
         bool busy = true, always = true;
+        std::optional<bool> failed; // the one read
         MadeRig r(false, true);
         CHECKED(startJoined(r));
         const Unmoved still{r};
@@ -4425,6 +4427,8 @@ class TwitchSetup final : public QObject {
         r.hooks.reached = [&](auto step) {
             if (step != pg::IntakeHooks::Step::delivered || !busy)
                 return;
+            if (failed)
+                readable(r, true);
             const auto seen = r.consoles->intake().astro;
             always &= seen && sent > seen->completions;
             ++sent;
@@ -4438,6 +4442,17 @@ class TwitchSetup final : public QObject {
         CHECKED(connects(r, joined_set));
         QCOMPARE(r.tw.opens.load(), 3);
         CHECKED(unlinks(r));
+        r.hooks.before_healthy_update = [&] {
+            if (failed)
+                return;
+            readable(r, false);
+            failed = SqliteReader{}.open(r.db) != StorageError::none;
+        };
+        r.hook();
+        CHECKED(relinks(r));
+        QTRY_COMPARE_WITH_TIMEOUT(failed, true, 10000);
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(r.tw.opens.load(), 4);
         busy = false;
         QVERIFY(always && r.tipped(sent, retry, 1) && still());
     }
@@ -4471,6 +4486,40 @@ class TwitchSetup final : public QObject {
         };
         CHECKED(doubts(r, 3800000, reconnect));
         QVERIFY(still());
+    }
+    // The owner has no access when the renewed sign-in arrives, and the old driver ends after that.
+    // Its end starts no other one. Twitch connects once when the access is back.
+    void H142() {
+        using enum streamelements_astro::Status;
+        const auto access = [](MadeRig &r, int on) {
+            r.exec(QString("UPDATE subathon_accounts SET application_access_enabled=%1").arg(on));
+        };
+        bool refused = false;
+        MadeRig r(false, true);
+        CHECKED(startBoth(r, "400"));
+        const Unmoved still{r};
+        r.hooks.before_healthy_update = [&] {
+            if (!std::exchange(refused, true))
+                access(r, 0);
+        };
+        r.hook();
+        r.script.http.reply(SetupRig::Endpoint::token, 200,
+                            R"({"access_token":"at-2","refresh_token":"rt-2"})");
+        r.validates(r.user);
+        r.tick = 200000; // as in H132
+        QTRY_VERIFY_WITH_TIMEOUT(refused, 10000);
+        // The first answer comes after the end of the old driver, whose own answer Qt then handles.
+        // The second comes after a start that this has asked for.
+        QVERIFY(generation(r));
+        QCoreApplication::processEvents();
+        QVERIFY(generation(r));
+        QCOMPARE(r.tw.opens.load(), 1);
+        QVERIFY(!r.tw.id && still());
+        access(r, 1);
+        CHECKED(connects(r, pair_set));
+        QCOMPARE(r.gaps(), "1 0");
+        QVERIFY(r.tip(1, admitted) && still());
+        QCOMPARE(r.tw.opens.load(), 2);
     }
     // Twitch events from before the end of a link never count, also after a quick new link.
     void H141() {
@@ -4665,6 +4714,14 @@ class TwitchSetup final : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!r.tw.id, 10000);
         QVERIFY(*ran);
         QCOMPARE(r.tw.opens.load(), opens);
+    }
+    // Whether a new reader can reach the database. The writer keeps its connection. The rights of
+    // the file are not enough for this, because SQLite takes a descriptor that it still has.
+    static void readable(MadeRig &r, bool yes) {
+        QFileDevice::Permissions rights;
+        if (yes)
+            rights = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        QVERIFY(QFile::setPermissions(QFileInfo(r.db).path(), rights));
     }
     // The owner links the account that takes part again.
     static void relinks(MadeRig &r, bool replace = false) {
