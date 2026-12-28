@@ -10,6 +10,7 @@ Column {
     id: panel
     objectName: "elementsPanel"
     required property var model
+    property var login
     readonly property bool offered: !!model?.offered
     readonly property bool open: !!model?.open
     readonly property bool confirming: !!model?.confirming
@@ -73,6 +74,11 @@ Column {
     Connections {
         target: panel.model
         function onChanged() { Qt.callLater(panel.resume) }
+    }
+    // A new sign-in, also on another card, does not take over what was typed before it.
+    Connections {
+        target: panel.login
+        function onRenewed() { field.wipe() }
     }
 
     component Line: Label {

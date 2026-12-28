@@ -3,6 +3,7 @@
 #include "elements_setup_json.hpp"
 #include "http_json.hpp"
 
+#include <QCryptographicHash>
 #include <QPointer>
 
 namespace subathon::desktop {
@@ -70,7 +71,7 @@ void ElementsSetupModel::sessionChanged() {
         // The same session can come back. A save that was out is judged by the next read, and
         // before one nothing was stored.
         active_ = busy_ = open_ = false;
-        if (step_ == Step::Check && !stopped_)
+        if ((step_ == Step::Check && !stopped_) || first_)
             messages_ = {"elements.failed"};
         else if (step_ != Step::None && step_ != Step::Save)
             messages_ = {"elements.cancelled"};
@@ -125,8 +126,9 @@ void ElementsSetupModel::giveUp() {
 
 void ElementsSetupModel::end() {
     step_ = Step::None;
-    stopped_ = false;
+    stopped_ = first_ = false;
     token_.wipe();
+    digest_.wipe();
     handle_.clear();
     channel_.clear();
     current_.clear();
@@ -257,6 +259,7 @@ void ElementsSetupModel::save(QString token) {
         emit changed();
         return;
     }
+    digest_.bytes = QCryptographicHash::hash(token_.bytes, QCryptographicHash::Sha256);
     open_ = false;
     unsure_.reset();
     start(Step::Check);
@@ -304,8 +307,12 @@ void ElementsSetupModel::complete(bool command, const HttpReply *reply) {
             next_ = received + 1s;
         if (reply->status == 401) // for an earlier session: it tells nothing about the state
             return update();
-        if (step_ == Step::Ask && busy_) // The question is shown from now on.
-            deadline_ = received + 120s;
+        if (step_ == Step::Ask && busy_) {
+            if (received >= deadline_)
+                stop();
+            else
+                deadline_ = received + 120s; // The question is shown from now on.
+        }
         busy_ = false;
         acceptRead(*reply);
     }
@@ -315,7 +322,7 @@ void ElementsSetupModel::complete(bool command, const HttpReply *reply) {
 // Takes what the answer proves about the attempt, and its next step. If it proves nothing about a
 // save, the next reads judge it.
 void ElementsSetupModel::settle(const HttpReply &reply) {
-    const auto result = elements_setup::result(reply, token_.bytes);
+    auto result = elements_setup::result(reply, token_.bytes);
     const bool follows = !handle_.isEmpty(); // Only then can the check have a result to go on with.
     const bool stopped = stopped_ || now_() >= deadline_;
     if (step_ == Step::Cancel) {
@@ -324,6 +331,12 @@ void ElementsSetupModel::settle(const HttpReply &reply) {
         if (!result.endId.isEmpty())
             messages_ = {result.endId};
         return;
+    }
+    // A handle that is the token itself would be kept and sent again. It proves nothing.
+    if (!follows &&
+        QCryptographicHash::hash(result.handle, QCryptographicHash::Sha256) == digest_.bytes) {
+        result.handle.fill('\0');
+        result = {};
     }
     if (result.state == u"pending" && (!follows || result.handle == handle_)) {
         handle_ = result.handle;
@@ -337,10 +350,10 @@ void ElementsSetupModel::settle(const HttpReply &reply) {
         revision_ = result.revision;
         channel_ = result.channel;
         current_ = result.current;
-        // Without a channel in force there is nothing to replace. One that the server has but
-        // cannot name is replaced only after a yes.
-        const bool first = current_.isEmpty() && state_ && !state_->configured;
-        if (step_ == Step::Check && (first || current_ == channel_))
+        // Without a channel in force there is nothing to replace. But the server can have one that
+        // it cannot name, also since the last read, and that is replaced only after a yes.
+        first_ = step_ == Step::Check && current_.isEmpty() && state_ && !state_->configured;
+        if (step_ == Step::Check && current_ == channel_)
             start(Step::Save);
         else
             step_ = Step::Ask;
@@ -382,11 +395,20 @@ void ElementsSetupModel::acceptRead(const HttpReply &reply) {
         status_ = reply.status == 403   ? "elements.denied"
                   : reply.status == 503 ? "elements.unavailable"
                                         : "elements.protocol";
+        if (first_) {
+            end();
+            messages_ = {"elements.failed"};
+        }
         return;
     }
     status_.clear();
     expires_ = now_() + 3001ms;
-    const bool moved = state_->revision != revision_;
+    // The accepted revision fits a saved channel. Without one there is none to compare, and that
+    // fits an answer that named no current channel.
+    const bool moved = step_ == Step::Ask && !state_->configured ? !current_.isEmpty()
+                                                                 : state_->revision != revision_;
+    if (std::exchange(first_, false) && !state_->configured)
+        return start(Step::Save);
     if ((open_ || step_ == Step::Ask) && (moved || !state_->enterable())) {
         open_ = false;
         end();

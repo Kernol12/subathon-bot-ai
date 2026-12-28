@@ -92,7 +92,7 @@ class ElementsSetupModel final : public QObject {
     // An attempt: the token is checked, the owner is asked for its channel, the token is saved
     // with it. Cancel: the server is told to end a check that was given up.
     enum class Step { None, Check, Ask, Save, Cancel };
-    // The token of the attempt.
+    // Bytes that are wiped and never copied.
     struct Secret {
         Secret() = default;
         ~Secret() { wipe(); }
@@ -122,9 +122,7 @@ class ElementsSetupModel final : public QObject {
     // While a command runs, the last state stays, marked as running; otherwise for 3,001 ms.
     bool known() const { return state_ && (busy_ || now_() < expires_); }
     // The step has a limit, and it is not yet over.
-    bool limited() const {
-        return !stopped_ && (step_ == Step::Check || step_ == Step::Save || asking());
-    }
+    bool limited() const { return !stopped_ && step_ != Step::None && step_ != Step::Cancel; }
 
     Clock &wake_;
     std::function<Time()> now_;
@@ -149,7 +147,9 @@ class ElementsSetupModel final : public QObject {
     QStringList messages_;         // what is settled
     Step step_ = Step::None;
     bool stopped_ = false; // Only the answer that is out still counts.
+    bool first_ = false;   // The next read says whether there is still no channel to replace.
     Secret token_;
+    Secret digest_;     // of the token, until the attempt ends: no handle may be the token itself
     QByteArray handle_; // of the check that has begun
     QString channel_;   // the one that StreamElements named, kept after its save
     QString current_;   // the one in force then

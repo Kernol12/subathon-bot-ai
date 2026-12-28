@@ -158,9 +158,11 @@ a save have 60 seconds each and the question 120. Leaving the page, another sign
 answer ends the attempt, and only the owner begins another. After a save with a lost or unusable
 answer the program reads the state and says what that proves. The field is wiped before the token is sent, whenever the form closes and at a normal end of the
 program, not after a crash or a kill. The model overwrites its argument at once, its own copy at
-every end of the attempt, and each request body after the call. Not wiped are short-lived copies in QML and `QString`,
-Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
-and its history, swap and crash files.
+every end of the attempt, and each request body after the call. Until that end it also keeps a
+SHA-256 of the token, so that a reply that repeats the token is never used as the handle of a check.
+Not wiped are such a reply itself, short-lived copies in QML and `QString`, Qt's copy of the request
+until the reply is released, Qt's network and TLS buffers, the clipboard and its history, swap and
+crash files.
 
 StreamElements is optional (#1817), and its card and the guide say so. The guide has no console
 command for it and nobody has to look for or enter a channel ID. A server that does not offer the
