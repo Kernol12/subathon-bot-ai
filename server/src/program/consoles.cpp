@@ -665,12 +665,24 @@ struct ProviderConsoles::State : QObject {
                 snapshot.astro_restart = true;
         }
     }
-    void start() {
+    void start(bool asked = false) {
         changing = false;
         if (stopping || restart)
             return update();
         if (!intake && fenced)
             return;
+        // After a join the stored set decides first (#1924). `changing` stays set until the answer,
+        // so a stop or another change ends the wait.
+        if (!intake && automatic && !registered && !asked) {
+            changing = true;
+            return read_members(
+                this, bound.database, bound.installation, hooks,
+                [this] { return stopping || restart; },
+                [this](auto set) {
+                    registered = std::move(set).value_or(IntakePolicy::Registered{});
+                    start(true);
+                });
+        }
         auto current = [this] {
             const auto link = healthy();
             return link ? std::optional(link->user) : std::nullopt;
@@ -687,8 +699,6 @@ struct ProviderConsoles::State : QObject {
             return publishDrivers();
         }
         if (automatic) {
-            if (!registered && !hooks.fails())
-                registered = registered_members(bound.database, bound.installation);
             policy.automatic = [this] {
                 std::lock_guard lock(identityMutex);
                 return IntakePolicy::Automatic{
@@ -696,7 +706,14 @@ struct ProviderConsoles::State : QObject {
                     absent};
             };
             policy.registered = [this](auto set) { registered = std::move(set); };
-            policy.joining = {[this] { return healthy(); }, [this](auto end) { joinEnded(end); },
+            // The worker raises `generation` before it publishes a link, so read the link first.
+            const auto announced = [this] {
+                auto link = healthy();
+                if (published != generation.load())
+                    link.reset();
+                return link;
+            };
+            policy.joining = {announced, [this](auto end) { joinEnded(end); },
                               std::exchange(fresh, false)};
         }
         // Intake queues its Twitch report from start, socket and timer callbacks.

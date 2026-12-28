@@ -325,6 +325,8 @@ struct IntakePolicy {
     // runs with StreamElements alone: once, at the first idle turn and before anything connects.
     enum class JoinEnd { refused, joined, known, unknown };
     struct Joining {
+        // Only a link whose notification Qt has handled. It leads to one attempt, not to a second
+        // one when the notification comes.
         std::function<std::optional<Broadcaster>()> healthy;
         // Before the intake ends its drive. Only after `refused` it goes on.
         std::function<void(JoinEnd)> ended;
@@ -336,6 +338,12 @@ struct IntakePolicy {
 // The providers of the registered set in the store. No value if it cannot be read.
 [[nodiscard]] IntakePolicy::Registered registered_members(const QString &database,
                                                           const std::string &installation);
+// #1924. The same for `done`, but a failed read is repeated about once a second on Qt, never two at
+// a time. When `over` is true at a repeat, or `owner` is gone, it ends. `done` then gets no answer,
+// or is not called. An answer without a set is a set that this program did not write.
+void read_members(QObject *owner, const QString &database, const std::string &installation,
+                  const IntakeHooks &, std::function<bool()> over,
+                  std::function<void(std::optional<IntakePolicy::Registered>)> done);
 
 struct LaneSet {
     connector_intake::StartupConfiguration configuration;

@@ -186,10 +186,10 @@ bool acknowledged(const ci::IntakeOutcome &o) {
     auto w = o.completion ? std::get_if<SqliteWorkResult>(&*o.completion) : nullptr;
     return o.admission == StorageError::none && o.result && w && committed(*w);
 }
-} // namespace
-
-IntakePolicy::Registered registered_members(const QString &database,
-                                            const std::string &installation) {
+// No value if the read fails. A set that this program did not write is an answer without a set.
+std::optional<IntakePolicy::Registered> members(const QString &database,
+                                                const std::string &installation) {
+    const IntakePolicy::Registered other;
     SqliteReader reader;
     if (reader.open(database) != StorageError::none)
         return {};
@@ -200,8 +200,10 @@ IntakePolicy::Registered registered_members(const QString &database,
  LIMIT 3)",
                                     {id, id}},
                                    3);
-    if (found.error != StorageError::none || found.rows.empty() || found.rows.size() > 2)
+    if (found.error != StorageError::none)
         return {};
+    if (found.rows.empty() || found.rows.size() > 2)
+        return other;
     IntakePolicy::Registered set{std::in_place};
     const auto head = found.rows.front()[0].toLongLong();
     for (const auto &row : found.rows) {
@@ -210,10 +212,30 @@ IntakePolicy::Registered registered_members(const QString &database,
             return set;
         if (head < 1 || head > 3 || (provider != "twitch" && provider != "streamelements") ||
             !set->insert(provider).second)
-            return {};
+            return other;
     }
     // Only the join of the second provider writes revision 3 (#1924).
-    return head == 3 && set->size() != 2 ? std::nullopt : set;
+    return head == 3 && set->size() != 2 ? other : set;
+}
+} // namespace
+
+IntakePolicy::Registered registered_members(const QString &database,
+                                            const std::string &installation) {
+    return members(database, installation).value_or(IntakePolicy::Registered{});
+}
+void read_members(QObject *owner, const QString &database, const std::string &installation,
+                  const IntakeHooks &hooks, std::function<bool()> over,
+                  std::function<void(std::optional<IntakePolicy::Registered>)> done) {
+    std::optional<IntakePolicy::Registered> found;
+    if (!hooks.fails())
+        found = members(database, installation);
+    if (found || over())
+        return done(std::move(found));
+    QTimer::singleShot(1000, owner, [=, &hooks] {
+        if (over())
+            return done({});
+        read_members(owner, database, installation, hooks, over, done);
+    });
 }
 
 struct IntakeAuthority::State {
@@ -714,17 +736,27 @@ struct Intake::State : QObject {
     }
     void joinEnded(const ci::StartupOutcome &out, IntakeState idle) {
         using enum IntakePolicy::JoinEnd;
+        if (out.result && out.result->projection)
+            return joinEnded(out.result->status == ci::IntakeStatus::committed ? joined : known,
+                             idle);
         const bool unwritten =
             out.result || out.admission != StorageError::none ||
             (out.work && (out.work->transaction == TransactionOutcome::rolled_back ||
                           out.work->transaction == TransactionOutcome::not_started));
-        auto end = unknown;
-        if (out.result && out.result->projection)
-            end = out.result->status == ci::IntakeStatus::committed ? joined : known;
-        else if (unwritten && !policy.hooks->fails() &&
-                 registered_members(program.database_, policy.installation) ==
-                     std::set<QByteArray>{"streamelements"})
-            end = refused;
+        if (!unwritten)
+            return joinEnded(unknown, idle);
+        // The refusal is certain. StreamElements opens when the stored set confirms it, and the
+        // drive stays busy until then. Only a stop or a rebuild ends that without an answer.
+        read_members(
+            this, program.database_, policy.installation, *policy.hooks,
+            [this] { return stopping; },
+            [this, idle](const auto &set) {
+                const bool alone = !set || *set == std::set<QByteArray>{"streamelements"};
+                joinEnded(alone ? refused : unknown, idle);
+            });
+    }
+    void joinEnded(IntakePolicy::JoinEnd end, IntakeState idle) {
+        using enum IntakePolicy::JoinEnd;
         over = end != refused;
         policy.joining.ended(end);
         if (end == unknown)
