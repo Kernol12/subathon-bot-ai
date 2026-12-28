@@ -2,6 +2,9 @@
 #include "../support/fresh_head_fixture.hpp"
 #include "boundary_fixture.hpp"
 
+#include <QCryptographicHash>
+#include <subathon/server/rule_intake_handover.hpp>
+
 using namespace api_006_fixture;
 
 namespace {
@@ -194,6 +197,274 @@ std::string named(const char *message, const QByteArray &field) {
     return std::string(message) + ": " + field.toStdString();
 }
 } // namespace mutation
+
+// #1162 (decision 1162.3): the intake keeps an exact valuation in full. Every expected byte is
+// written from literal fields in the layouts of AIC1 and exact-valuation-storage-v1 §5.
+namespace exact {
+using P = intake::Phase;
+using storage::be32;
+using storage::be64;
+using storage::frame_fields;
+
+QByteArray hex(const char *digits) { return QByteArray::fromHex(digits); }
+
+// Snapshot S: one observation o of `quotes` from `base`, all selected in order. CHF to USD is n/d.
+struct Table {
+    QByteArray base;
+    QList<QByteArray> quotes;
+    QByteArray decimal, n, d;
+    QList<QList<QByteArray>> members;
+};
+Table small(QByteArray decimal = "1.20", QByteArray n = "5", QByteArray d = "6") {
+    return {"USD", {"CHF"}, decimal, n, d, {{"CHF", "1", "1"}, {"USD", n, d}}};
+}
+Table large() { // the 29 EUR pairs of server/src/frankfurter_ecb.hpp, each at a long 1
+    Table t{"EUR", {}, "1e+" + QByteArray(509, '0'), "1", "1", {}};
+    t.quotes = QByteArray("AUD BRL CAD CHF CNY CZK DKK GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR "
+                          "NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR")
+                   .split(' ');
+    for (const auto &code : t.quotes + QList<QByteArray>{"EUR"})
+        t.members.append({code, "1", "1"});
+    std::ranges::sort(t.members);
+    return t;
+}
+core::PlanValuation valuation(const Table &t) {
+    const auto s = [](const QByteArray &bytes) { return bytes.toStdString(); };
+    core::EffectiveRateSnapshotInput snapshot{
+        "S", {}, {}, {{{"o", "p", "c", "q", "e", {}, {}, {}, {}}, {}}}, {}, {}, {}};
+    for (const auto &quote : t.quotes) {
+        auto &quotes = snapshot.sources[0].quotes;
+        quotes.push_back({s(t.base), s(quote), s(t.decimal)});
+        snapshot.constraints.push_back(core::FetchedRateConstraint{"o", quotes.size()});
+    }
+    snapshot.components.emplace_back();
+    for (const auto &m : t.members)
+        snapshot.components[0].members.push_back({s(m[0]), s(m[1]), s(m[2])});
+    return {core::PlanValuationState::resolved,
+            {},
+            core::make_exact_retained_valuation({"VL",
+                                                 {"12.34", "CHF"},
+                                                 "USD",
+                                                 s(t.n),
+                                                 s(t.d),
+                                                 core::SnapshotValuationInput{snapshot}})};
+}
+QByteArray erv1(const Table &t) {
+    const auto count = be32(quint32(t.quotes.size()));
+    auto b = "RSV1" + frame("S") + hex("000000000001") + frame_fields({"o", "p", "c", "q", "e"}) +
+             hex("000000000000") + count;
+    for (const auto &quote : t.quotes)
+        b += frame_fields({t.base, quote, t.decimal});
+    b += hex("00000000") + count;
+    for (qint64 ordinal = 1; ordinal <= t.quotes.size(); ++ordinal)
+        b += hex("00") + frame("o") + be64(ordinal);
+    b += hex("00000001") + be32(quint32(t.members.size()));
+    for (const auto &member : t.members)
+        b += frame_fields(member);
+    return "ERV1" + frame_fields({"VL", "12.34", "CHF", "USD", t.n, t.d}) + hex("01") + frame(b);
+}
+
+const QByteArray policy_ref = "server-file/1/" + QByteArray(64, '0') + "/file";
+
+// The AIC1 document of item("L", "12") in version 2, 3 (open settlement, accepted) or 4.
+QByteArray document(int version, int n, const QByteArray &rate = {}) {
+    auto b = "AIC1" + QByteArray(1, char(version)) + hex("000200") + frame("individual") +
+             hex("00") + frame_fields({"12", "ordered-membership", ""}) + be64(8000) +
+             frame_fields({"connection", "cfg", "arrival-L"}) + hex("0101") +
+             frame_fields({"12.34", "CHF"}) + hex("01") + frame("VL") + hex("000101") +
+             frame("arrival-evidence-policy") + hex(version == 3 ? "00000000" : "00000001");
+    if (version == 3)
+        b += hex("01") + frame(policy_ref) + hex("0100");
+    if (version == 4)
+        b += hex("0002") + frame(rate);
+    else
+        b += hex("0201") + frame("VL") + hex("01") + frame_fields({"12.34", "CHF", "CHF", "1.00"}) +
+             hex("00") + frame("snapshot") + hex("01") + frame("fixture-feed") + hex("01") +
+             be64(40) + hex("01") + be64(41) + hex("00");
+    return b + be64(1) + frame_fields({"arrival-rule", "rule-L"}) + hex("01") +
+           frame(QByteArray(n, 'x')) + be64(0) + be64(0);
+}
+
+struct Case {
+    Fixture f{fresh_head_fixture::production()};
+    intake::Item input{item("L", "12")};
+    core::PlanValuation legacy{
+        core::PlanValuationState::resolved,
+        core::HistoricalValuation{
+            "VL", {"12.34", "CHF"}, "CHF", "1.00", {}, "snapshot", "fixture-feed", 40, 41, {}},
+        {}};
+    core::PlanValuation live{legacy};
+    int samples{};
+
+    explicit Case(int n = 0) {
+        configure(f, M::automatic);
+        f.inputs.capture = [this, original = f.inputs.capture, n](const intake::Item &received) {
+            ++samples;
+            auto support = original(received);
+            support.valuation = live;
+            support.rules = {{"arrival-rule", "rule-L", true, std::string(size_t(n), 'x')}};
+            support.modifiers.clear();
+            support.requests.clear();
+            return support;
+        };
+    }
+    intake::IntakeResult step(P phase, const std::function<bool()> &before_commit = {}) {
+        const auto received = phase == P::receipt ? std::optional{input} : std::nullopt;
+        return f.phase("L", phase, received, {}, before_commit, live_source(f))
+            .result.value_or(intake::IntakeResult{});
+    }
+    void received() {
+        const auto result = step(P::receipt);
+        require(result.status == S::committed && result.attempt == intake::AttemptLocator{{1}, 1},
+                "The receipt commits as attempt (1,1)");
+    }
+    SqlRows counts() {
+        SqlRows all;
+        for (const auto *table : {"receipt_attempts", "intake_entries", "intake_basis",
+                                  "retained_contexts", "rule_intake", "contributions"})
+            all += f.store.db.rows(QString("SELECT count(*) FROM main.subathon_") + table);
+        return all;
+    }
+    // Both columns hold `expected` inline, or its 37-byte key beside the whole document.
+    void kept(const QByteArray &expected) {
+        auto stored = expected;
+        if (expected[4] == 4) {
+            stored =
+                expected.first(5) + QCryptographicHash::hash(expected, QCryptographicHash::Sha256);
+            require(f.store.db.rows("SELECT document,configuration_ref FROM "
+                                    "main.subathon_retained_contexts WHERE reference=?",
+                                    {stored}) == SqlRows{{expected, QByteArray("cfg")}},
+                    "The whole literal document is an arrival context of its configuration");
+        }
+        require(f.store.db.rows("SELECT e.provenance,b.capture FROM main.subathon_intake_entries e "
+                                "JOIN main.subathon_intake_basis b "
+                                "USING(installation,provider,account,stream,intake_ref) "
+                                "WHERE e.intake_ref=X'4c'") == SqlRows{{stored, stored}},
+                "Entry and basis hold the same literal capture");
+    }
+    // One attempt and one sample with the original arrival, and the whole valuation in the plan.
+    void planned(const core::PlanValuation &expected) {
+        require(samples == 1 &&
+                    f.attempts() == SqlRows{{be64(1), 1, 8000, QByteArray("arrival-L")}},
+                "One attempt with the original arrival and no further sample");
+        const auto refs = f.store.db.rows(
+            "SELECT h.plan_ref FROM main.subathon_plan_headers h "
+            "JOIN main.subathon_intake_entries e USING(receipt_id) WHERE e.intake_ref=X'4c'");
+        require(refs.size() == 1, "The original owns one plan");
+        f.store.db.write([&](const auto &session) {
+            const auto plan = SqliteApplicationPlanStore(session).find_revision(
+                refs[0][0].toByteArray().toStdString(), 1);
+            require(plan && plan->revision.captured.valuation == expected,
+                    "Plan revision 1 holds the complete original valuation");
+        });
+        f.no_award();
+    }
+};
+
+// R2-R4 and, with a repeated receipt, D2-D4.
+void restart(int version, bool repeat) {
+    Case c;
+    if (version == 3) {
+        c.f.settlement = core::SettlementGate::unresolved;
+        c.f.settlement_admission = {core::SettlementPolicy::accept_provider_settlement,
+                                    policy_ref.toStdString(),
+                                    core::UnresolvedSettlementReason::refund_coverage_unverified,
+                                    {}};
+    } else if (version == 4) {
+        c.live = valuation(small());
+    }
+    const auto original = c.live;
+    const auto expected = document(version, 0, erv1(small()));
+    require(version != 4 || expected.size() == 401, "The calculated exact document has 401 bytes");
+    c.received();
+    c.f.store.db.reopen(work_profile);
+    c.f.arrival = 99000;
+    c.live = valuation(small("1.25", "4", "5"));
+    if (repeat) {
+        expect(c.step(P::receipt), S::exact_replay, "The same receipt replays");
+        c.kept(expected);
+    }
+    expect(c.step(P::evidence), S::committed, "The retained capture commits its evidence");
+    expect(c.step(P::capture), S::committed, "The retained capture commits its plan");
+    c.kept(expected);
+    c.planned(original);
+    if (repeat) {
+        c.input.facts.money->original_decimal = "12.35";
+        expect(c.step(P::receipt), S::conflict, "Changed delivered facts conflict");
+    }
+}
+
+// B0 and B2: `size` is the calculated document. Its rest without B(ERV1) may have 16,384 bytes.
+void custody(const Table &table, int n, qsizetype size, bool fits) {
+    Case c(n);
+    const auto original = c.live = valuation(table);
+    const auto rate = erv1(table), expected = document(4, n, rate);
+    require(expected.size() == size && size - 4 - rate.size() == 213 + n &&
+                (213 + n <= 16384) == fits,
+            "The calculated sizes follow from the literal fields");
+    const auto before = c.counts();
+    const auto own = [&](auto start) {
+        return c.f.complete(api_031_fixture::session_lookup, start);
+    };
+    const auto received = own([&](auto &owner, auto done) {
+        const auto cut = [](const auto &) { return rule_intake::Cut{false, "author"}; };
+        return rule_intake::receive(owner, live_source(c.f), c.input, cut, std::move(done));
+    });
+    if (!fits) {
+        expect(received, S::limit_exceeded, "The rest above its limit is refused");
+        require(c.counts() == before, "The refusal writes nothing");
+        return;
+    }
+    require(received.status == S::committed && received.custody, "Receipt and custody commit");
+    c.f.store.db.reopen(work_profile);
+    for (int phase = 0; phase < 3; ++phase) {
+        if (phase)
+            expect(own([](auto &owner, auto done) {
+                       return rule_intake::advance(owner, std::move(done));
+                   }),
+                   S::committed, phase == 1 ? "Evidence commits" : "The plan commits");
+        require(c.f.store.db.rows("SELECT phase FROM main.subathon_rule_intake") ==
+                    SqlRows{{phase}},
+                "Custody advances by one phase");
+    }
+    c.kept(expected);
+    c.planned(original);
+    require(c.f.store.db.rows("SELECT c.review FROM main.subathon_contributions c "
+                              "JOIN main.subathon_intake_entries e USING(contribution_id)") ==
+                SqlRows{{int(core::ContributionReview::not_required)}},
+            "The size adds no review");
+}
+
+void refused_or_vetoed(bool both) {
+    Case c;
+    c.live.exact = valuation(small()).exact;
+    if (!both)
+        c.live.historical.reset();
+    const auto before = c.counts();
+    bool staged = false;
+    expect(c.step(P::receipt, [&] { return !(staged = true); }),
+           both ? S::invalid_input : S::unavailable,
+           "Two valuation bodies are refused, and a veto rolls the staged receipt back");
+    require(staged != both && c.counts() == before, "Nothing of the receipt stays");
+    if (both)
+        return;
+    c.received();
+    c.kept(document(4, 0, erv1(small())));
+    require(c.samples == 2, "The retry of a rolled back receipt samples again");
+}
+
+void missing_context() {
+    Case c;
+    c.live = valuation(small());
+    c.received();
+    storage::mutate(c.f.store.db, "DELETE FROM main.subathon_retained_contexts WHERE reference IN "
+                                  "(SELECT provenance FROM main.subathon_intake_entries)");
+    const auto before = c.counts();
+    expect(c.step(P::receipt), S::conflict, "A receipt without its retained capture conflicts");
+    require(c.counts() == before && c.samples == 1, "The conflict writes and samples nothing");
+    c.f.no_award();
+}
+} // namespace exact
 
 class Api006PolicyTests final : public QObject {
     Q_OBJECT
@@ -1605,6 +1876,32 @@ class Api006PolicyTests final : public QObject {
             expect(f.submit(same, live_source(f)), S::exact_replay,
                    "Null and empty byte fields are the same quarantined input");
         });
+    }
+
+    // R2, R3, D2 and D3 are controls. The other rows need AIC1\4 (intended red).
+    void exactCapture_data() {
+        QTest::addColumn<std::function<void()>>("row");
+        const auto add = [](const char *name, std::function<void()> row) {
+            QTest::newRow(name) << row;
+        };
+        add("R2", [] { exact::restart(2, false); });
+        add("R3", [] { exact::restart(3, false); });
+        add("R4", [] { exact::restart(4, false); });
+        add("D2", [] { exact::restart(2, true); });
+        add("D3", [] { exact::restart(3, true); });
+        add("D4", [] { exact::restart(4, true); });
+        add("B0", [] {
+            exact::custody(exact::small(), 16171, 16572, true);
+            exact::custody(exact::small(), 16172, 16573, false);
+        });
+        add("B2", [] { exact::custody(exact::large(), 0, 16617, true); });
+        add("I", [] { exact::refused_or_vetoed(true); });
+        add("A", [] { exact::refused_or_vetoed(false); });
+        add("X", [] { exact::missing_context(); });
+    }
+    void exactCapture() {
+        QFETCH(std::function<void()>, row);
+        check(row);
     }
 };
 
