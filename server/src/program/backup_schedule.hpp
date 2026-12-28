@@ -54,15 +54,20 @@ class BackupSchedule final : public QObject {
     [[nodiscard]] const BackupStatus &status() const { return status_; }
 
   private:
+    // An end that the exit code does not tell: its line for the log and its result.
+    struct End {
+        const char *line;
+        BackupStatus::Result result;
+    };
     void arm(std::int64_t delay_ms);
-    void end(const char *reason);
-    void settle(const char *problem);
+    void end(End reason);
+    void settle(std::optional<End> problem);
 
     detail::LiveScheduler &wake_;
     QStringList paths_;
     BackupStatus status_;
     QByteArray out_, err_;
-    const char *ended_ = nullptr; // The line for a child that this class killed.
+    std::optional<End> ended_; // For a child that this class killed.
     bool first_ = true, draining_ = false;
     std::function<void()> drained_; // Waits for the end of the child.
     QProcess process_{this};        // The last member, because its end still uses the others.

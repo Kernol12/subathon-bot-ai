@@ -75,9 +75,9 @@ constexpr std::string_view twitch_complete_target = "/api/v1/providers/twitch/li
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
                         setup_time_index = 7, setup_rules_index = 8, details_index = 9,
-                        setup_milestones_index = 10, start_index = 11, pause_index = 12,
-                        trial_index = 13, twitch_enter_index = 14, twitch_complete_index = 16,
-                        token_enter_index = 17, token_check_index = 18;
+                        setup_milestones_index = 10, backup_index = 11, start_index = 12,
+                        pause_index = 13, trial_index = 14, twitch_enter_index = 15,
+                        twitch_complete_index = 17, token_enter_index = 18, token_check_index = 19;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -175,6 +175,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     streamelements_setup::Ports streamelements;
     streamelements_check::Checker *checker = nullptr;
     review::Port review;
+    backup_routes::Ports backups;
     SqliteWriter *writer = nullptr;
     std::uint32_t review_index = 0; // the first of the four; set with `pin`
     const std::vector<std::string> *advertised = nullptr;
@@ -248,6 +249,8 @@ struct ReadResult {
     setup::Observation facts;
     twitch::SessionBinding actor; // twitch_route, token check: the session of this unit
     bool stale = false;           // token check: this session signed in too long ago
+    // Backup status: read for the owner alone.
+    std::optional<BackupPublicKeyStatus> key;
 };
 
 api_negotiation::Reply sign_in_again() {
@@ -329,6 +332,8 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                                                : streamelements_setup::Entry::unavailable;
                         return access;
                     }
+                    if (access == milestone::Access::permit && route == backup_index && backups.key)
+                        result.key = backups.key();
                     if (access != milestone::Access::permit || route != setup_index)
                         return access;
                     return setup_facts(session, lookup, *now, file().timer.timer_ref, result.facts);
@@ -363,6 +368,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         : route == provider_index ? provider_capability
                         : route == trial_index    ? trial_capability
                         : route == setup_index    ? setup_capability
+                        : route == backup_index   ? backup_routes::capability
                         : route == details_index  ? details_capability
                                                   : progress_capability;
                     return std::ranges::find(*advertised, capability) != advertised->end();
@@ -390,6 +396,12 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     }
                     if (route == trial_index)
                         return setup::trial(file(), bits);
+                    if (route == backup_index) {
+                        const auto status =
+                            result.key && backups.status ? backups.status() : std::nullopt;
+                        return status ? backup_routes::project(*status, *result.key)
+                                      : public_reply::failure(503, "unavailable");
+                    }
                     const auto reason = program->unavailable();
                     if (route == setup_index || route == provider_index) {
                         if (reason && *reason != detail::LiveUnavailable::not_started)
@@ -650,7 +662,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     } else {
         if (get->route == progress_index || get->route == details_index ||
             get->route == setup_index || get->route == provider_index ||
-            get->route == twitch_state_index || get->route == token_state_index)
+            get->route == twitch_state_index || get->route == token_state_index ||
+            get->route == backup_index)
             return read(std::move(handle), std::move(*get));
         if (get->route == std::uint32_t(tl::Route::state))
             command = std::move(*get);
@@ -948,7 +961,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    setup_time::capability,
                    setup_rules::capability,
                    details_capability,
-                   setup_milestones::capability};
+                   setup_milestones::capability,
+                   backup_routes::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -980,7 +994,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(setup_time::state_target), false},
                                      {std::string(setup_rules::target), false},
                                      {std::string(details_target), false},
-                                     {std::string(setup_milestones::target), false}};
+                                     {std::string(setup_milestones::target), false},
+                                     {std::string(backup_routes::status_target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
@@ -1109,6 +1124,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     i.checker = std::make_unique<streamelements_check::Checker>(d.check_io);
     timer->checker = i.checker.get();
     timer->review = d.review;
+    timer->backups = d.backups;
     timer->writer = &bound.writer;
     timer->advertised = &i.advertised;
     timer->session_clock = i.grant_clock.get();

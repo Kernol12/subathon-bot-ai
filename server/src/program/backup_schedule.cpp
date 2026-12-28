@@ -3,6 +3,7 @@
 
 #include "backup_request.hpp"
 
+#include <QDateTime>
 #include <QRegularExpression>
 #include <QUuid>
 #include <algorithm>
@@ -19,17 +20,27 @@ void keep(QByteArray &kept, const QByteArray &more) {
     kept += more.left(output_limit + 1 - kept.size());
 }
 
-// Only the three facts of a backup that is not due, with dates that exist.
-bool not_due(const QByteArray &out) {
-    static const QRegularExpression facts(
-        R"(\Abackup\.last_complete=(?:none|(\d{8}T\d{6}Z))\n)"
-        R"(backup\.last_failure=(?:none|(\d{8}T\d{6}Z) (?:failed|incomplete|pending))\n)"
+// The three facts that end every readable output, with dates that exist.
+std::optional<BackupStatus::Facts> read_facts(const QByteArray &out, const QByteArray &observed) {
+    using enum BackupStatus::Failure::Reason;
+    static const QRegularExpression lines(
+        R"((?:\A|\n)backup\.last_complete=(?:none|(\d{8}T\d{6}Z))\n)"
+        R"(backup\.last_failure=(?:none|(\d{8}T\d{6}Z) (failed|incomplete|pending))\n)"
         R"(backup\.next_due=(\d{8}T\d{6}Z)\n\z)");
-    const auto match = facts.match(QString::fromLatin1(out));
-    return match.hasMatch() && std::ranges::all_of(std::array{1, 2, 3}, [&](int at) {
-               const auto utc = match.captured(at).toLatin1();
-               return utc.isEmpty() || is_utc(utc);
-           });
+    const auto match = lines.match(QString::fromLatin1(out));
+    const auto text = [&](int at) { return match.captured(at).toLatin1(); };
+    if (!match.hasMatch() || !std::ranges::all_of(std::array{1, 2, 4}, [&](int at) {
+            return text(at).isEmpty() || is_utc(text(at));
+        }))
+        return std::nullopt;
+    BackupStatus::Facts facts{observed, {}, {}, text(4)};
+    if (match.hasCaptured(1))
+        facts.last_complete = text(1);
+    if (match.hasCaptured(2))
+        facts.last_failure = {text(2), text(3) == "failed"       ? failed
+                                       : text(3) == "incomplete" ? incomplete
+                                                                 : pending};
+    return facts;
 }
 } // namespace
 
@@ -61,10 +72,12 @@ BackupSchedule::BackupSchedule(detail::LiveScheduler &wake, const QString &progr
     });
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) // The only end without `finished`.
-            settle("Backup could not be started.");
+            settle(End{"Backup could not be started.", BackupStatus::Result::start_failed});
     });
     connect(&process_, &QProcess::finished, this, [this](int, QProcess::ExitStatus status) {
-        settle(status == QProcess::NormalExit ? nullptr : ended_ ? ended_ : "Backup crashed.");
+        if (status == QProcess::NormalExit)
+            return settle({});
+        settle(ended_.value_or(End{"Backup crashed.", BackupStatus::Result::crashed}));
     });
     arm(first_wake_ms);
 }
@@ -74,16 +87,17 @@ void BackupSchedule::arm(std::int64_t delay_ms) {
     wake_.arm(delay_ms, [this] {
         arm(hour_ms);
         if (process_.state() != QProcess::NotRunning)
-            return end("Backup stopped after one hour.");
+            return end({"Backup stopped after one hour.", BackupStatus::Result::timed_out});
         process_.setArguments(paths_ + QStringList{"--kind", "automatic", "--request",
                                                    QUuid::createUuid().toString(QUuid::Id128),
                                                    "--keep", "14", "--every", "24"});
+        status_.running = true; // First, because a failed start may settle at once.
         process_.start(QIODevice::ReadOnly);
     });
 }
 
 // Kills the present child, if any. `settle` follows with its end. The first reason stays.
-void BackupSchedule::end(const char *reason) {
+void BackupSchedule::end(End reason) {
     if (process_.state() == QProcess::NotRunning)
         return;
     if (!ended_)
@@ -91,8 +105,10 @@ void BackupSchedule::end(const char *reason) {
     process_.kill();
 }
 
-// Once per child: its output goes to the log unless it only says that no backup is due.
-void BackupSchedule::settle(const char *problem) {
+// Once per child: its output goes to the log unless it only says that no backup is due. The status
+// takes its result and, from accepted output only, its facts.
+void BackupSchedule::settle(std::optional<End> problem) {
+    using enum BackupStatus::Result;
     static const QRegularExpression lines(R"(\A(?:[ -~]{0,256}\n)*+\z)");
     keep(out_, process_.readAllStandardOutput());
     keep(err_, process_.readAllStandardError());
@@ -100,18 +116,30 @@ void BackupSchedule::settle(const char *problem) {
     const auto matches = [](const QRegularExpression &pattern, const QByteArray &text) {
         return pattern.match(QString::fromLatin1(text)).hasMatch();
     };
-    if (out.size() + err.size() > output_limit || !matches(lines, out) || !matches(lines, err))
+    const bool accepted =
+        out.size() + err.size() <= output_limit && matches(lines, out) && matches(lines, err);
+    const auto utc = QDateTime::currentDateTimeUtc().toString("yyyyMMdd'T'HHmmss'Z'").toLatin1();
+    const auto facts = accepted ? read_facts(out, utc) : std::nullopt;
+    const bool not_due = facts && out.count('\n') == 3;
+    if (!accepted)
         qWarning("Backup output refused.");
     else if (!problem && out.count('\n') + err.count('\n') == out.size() + err.size())
         qWarning("Backup ended without a message (exit code %d).", process_.exitCode());
-    else if (first_ || problem || process_.exitCode() != 0 || !err.isEmpty() || !not_due(out))
+    else if (first_ || problem || process_.exitCode() != 0 || !err.isEmpty() || !not_due)
         for (const auto &line : (out + err).split('\n'))
             if (!line.isEmpty())
                 qInfo("%s", line.constData());
     if (problem)
-        qWarning("%s", problem);
+        qWarning("%s", problem->line);
+    if (facts)
+        status_.facts = facts;
+    status_.running = false;
+    status_.last_check = {utc, problem                             ? problem->result
+                               : process_.exitCode() == 0 && facts ? ok
+                               : process_.exitCode() == 2          ? incomplete
+                                                                   : failed};
     first_ = false;
-    ended_ = nullptr;
+    ended_.reset();
     // Queued, so that QProcess is done with this child first.
     if (drained_)
         QMetaObject::invokeMethod(this, std::exchange(drained_, {}), Qt::QueuedConnection);
@@ -119,7 +147,7 @@ void BackupSchedule::settle(const char *problem) {
 
 void BackupSchedule::stop() {
     wake_.cancel();
-    end("Backup ended with the server.");
+    end({"Backup ended with the server.", BackupStatus::Result::failed});
 }
 
 BackupSchedule::Drain BackupSchedule::drain(const std::unique_ptr<BackupSchedule> &schedule,
