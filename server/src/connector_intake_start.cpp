@@ -1237,10 +1237,10 @@ struct EvaluationContext {
     Permits permits;
     Preparation prepared;
 
-    std::optional<Status> replay_gate() const {
+    std::optional<Status> replay_gate(std::optional<qint64> policy = {}) const {
         if (inspecting)
             return {};
-        auto decision = authorize(session, owner, StartupAction::inspect, scopes);
+        auto decision = authorize(session, owner, StartupAction::inspect, scopes, policy);
         if (const auto *failure = std::get_if<Status>(&decision))
             return *failure;
         return {};
@@ -1732,7 +1732,7 @@ Evaluation evaluate(const EvaluationContext &context, const JoinRequest &request
     if (context.policy_head > joined_policy)
         return StartupResult{Status::conflict};
     if (replay)
-        if (const auto refusal = context.replay_gate())
+        if (const auto refusal = context.replay_gate(joined_policy))
             return StartupResult{*refusal};
     for (const auto &entry : config.lanes)
         if (entry.member.document != configured_member_document(config, entry))
