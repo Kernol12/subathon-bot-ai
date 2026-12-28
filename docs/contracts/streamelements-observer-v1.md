@@ -28,7 +28,8 @@ No other fields, identifiers, text, hashes, values or timestamps are permitted.
 
 - G1, G2, R11. Construction writes ready first. Report activation changes only.
   Waiting before Start requires an observed gate check. Mode stays unknown until
-  activation is known. Committed activation after gate opening precedes the first open.
+  activation is known. StreamElements reports `resumed` on the rebuild after the join and
+  on a later restart. Committed activation after gate opening precedes the first open.
   Only clean drain writes end, once after all results and before notifying callers.
   A fault silences the observer permanently, including end, without changing intake.
   Missing ready, a sequence gap or missing end invalidates that sequence.

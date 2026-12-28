@@ -255,12 +255,17 @@ struct ProviderConsoles::State : QObject {
     // `unsaid`: a link that was stored before the set was known.
     bool absent{}, excluded{}, unsaid{};
     bool listening{}, stopping{}, changing{}, reload{}, restart{}, grantChanged{};
+    IntakeHooks hooks;
     std::vector<Intake::Drained> drained;
     State(const Program::Bound &b, ProviderIO i, decltype(limits) l, std::optional<std::string> c)
         : bound(b), io(std::move(i)), limits(l), authority(b.writer, clock),
           callback(c ? std::move(c) : b.configuration.twitch_installation_callback_url),
           automatic(callback && !b.configuration.twitch_installation_callback_url) {}
 
+    bool healthy() {
+        std::lock_guard lock(identityMutex);
+        return user.has_value();
+    }
     // After the read and after the registration, on Qt.
     void know(IntakePolicy::Registered set) {
         registered = std::move(set);
@@ -356,6 +361,8 @@ struct ProviderConsoles::State : QObject {
                                     keep(std::move(*setup));
                                 published = version;
                                 snapshot.grant = grant;
+                                if (rebuild && hooks.before_healthy_update && healthy())
+                                    hooks.before_healthy_update();
                                 // Without Twitch in this event its link changes nothing else.
                                 if (rebuild && !excluded) {
                                     snapshot.twitch = {};
@@ -571,6 +578,7 @@ struct ProviderConsoles::State : QObject {
         if (intake && (stopping || rebuild))
             return intake->stop([this] {
                 intake.reset();
+                hooks.at(IntakeHooks::Step::retired);
                 prepare();
             });
         prepare();
@@ -643,6 +651,7 @@ struct ProviderConsoles::State : QObject {
             return user;
         };
         IntakePolicy policy{bound.installation, current, &*key, limits, {}, {}};
+        policy.hooks = hooks;
         if (jwt && !ended)
             policy.with_jwt = [this](auto use) {
                 if (jwt)
@@ -806,6 +815,13 @@ api_negotiation::Reply ProviderConsoles::review(const review::Call &call) {
     });
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
+IntakeHooks &ProviderConsoles::hooks() { return state_->hooks; }
+void ProviderConsoles::on_authorization_thread(std::function<void(twitch::Authorization &)> call) {
+    QMetaObject::invokeMethod(
+        &state_->worker,
+        [s = state_.get(), call = std::move(call)] { call(s->authorization->auth); },
+        Qt::QueuedConnection);
+}
 
 std::variant<Inert, std::optional<int>> provider_client(const QStringList &args, int fd,
                                                         std::ostream &out) {

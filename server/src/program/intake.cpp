@@ -574,6 +574,8 @@ struct Intake::State : QObject {
                     observer.activation(IntakeState::committed, IntakeReason::none, resumed);
 #endif
                     result.lanes = lanes;
+                    if (policy.hooks.before_recovery)
+                        return policy.hooks.before_recovery([this] { advance(); });
                     advance();
                 });
             });
@@ -796,6 +798,7 @@ struct Intake::State : QObject {
                                                                   out.intake.result->custody;
                                              --deliveries;
                                              done(std::move(out));
+                                             policy.hooks.at(IntakeHooks::Step::delivered);
                                              if (stopping)
                                                  drain();
                                              else if (custody)

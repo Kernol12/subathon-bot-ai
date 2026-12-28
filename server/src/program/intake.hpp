@@ -249,6 +249,24 @@ class TwitchDriver final {
     std::unique_ptr<State> state_;
 };
 
+// Tests only (#1924). The program sets none of them, and an empty one changes nothing. On Qt.
+struct IntakeHooks {
+    using Resume = std::function<void()>;
+    // A StreamElements delivery has ended, the consoles have released a drained intake, and a
+    // join of Twitch is about to be submitted.
+    enum class Step { delivered, retired, joining };
+    std::function<void(Step)> reached{};
+    // A change to a healthy Twitch sign-in is here, and the rebuild is not decided yet.
+    std::function<void()> before_healthy_update{};
+    // The rules have started. The recovery of stored work goes on with the call of Resume.
+    std::function<void(Resume)> before_recovery{};
+    connector_intake::StartupFaults join{};
+    void at(Step step) const {
+        if (reached)
+            reached(step);
+    }
+};
+
 // For the first running version, the installation operator's explicit provider setup and the
 // matching configured source authorize only registration, first activation, inspection for
 // recovery, live intake and resume for that installation and source. Bind the enrolled, provisioned
@@ -291,6 +309,7 @@ struct IntakePolicy {
     };
     std::function<Automatic()> automatic{};
     std::function<void(Registered)> registered{}; // after the first registration
+    IntakeHooks hooks{};
 };
 
 // The providers of the registered set in the store. No value if it cannot be read.
@@ -458,6 +477,9 @@ class ProviderConsoles final {
     void stop(Intake::Drained);
 
   private:
+    friend struct SwitchFixture; // tests only: the hooks and a call on the authorization thread
+    IntakeHooks &hooks();
+    void on_authorization_thread(std::function<void(twitch::Authorization &)>);
     struct State;
     std::unique_ptr<State> state_;
 };

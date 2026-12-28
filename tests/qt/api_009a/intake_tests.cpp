@@ -689,6 +689,18 @@ struct Joining {
         answers(join(), Status::committed);
         joined(kept);
     }
+    // Repeats the stored join. The live user changes after its admission, before Qt goes on.
+    void denies(std::optional<std::string> user) {
+        const auto image = p.c.r.image();
+        const auto out = awaitResult<ci::StartupOutcome>([&](auto done) {
+            require(Intake::join(*p.c.r.program, p.policy, old, {"1001", 1}, done) ==
+                        StorageError::none,
+                    "the join is queued");
+            p.broadcaster = user;
+        });
+        answers(out, Status::denied);
+        require(p.c.r.image() == image && p.opens == 1, "nothing is written or opened");
+    }
     void refuses(Status status) {
         const auto image = p.c.r.image();
         answers(join(), status);
@@ -1654,7 +1666,7 @@ class IntakeTests final : public QObject {
             unpaid(p.c, 0);
         });
     }
-    // #1924: J01 to J18. Twitch joins an event that runs with StreamElements alone.
+    // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
     void J01_joins() {
         row([] {
             Joining j;
@@ -1958,6 +1970,22 @@ class IntakeTests final : public QObject {
             j.p.detach();
             j.refuses(ci::IntakeStatus::unavailable);
             QVERIFY(j.stored() == damaged && damaged.policies.size() == 3);
+        });
+    }
+    void J21_denies_a_repeat_without_the_user() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            j.commits();
+            j.denies({});
+        });
+    }
+    void J22_denies_a_repeat_with_another_user() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            j.commits();
+            j.denies("1002");
         });
     }
 };

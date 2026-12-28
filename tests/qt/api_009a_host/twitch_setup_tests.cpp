@@ -8,7 +8,8 @@
 // audit rows of the StreamElements token (#1688). H76 to H90 are the callback address that the
 // server makes itself, and the services that then take part in the event (#1844). H91 to H106 are
 // the check of a StreamElements token without saving it (#1817). H107 to H119 save the token
-// together with the channel that the owner confirmed.
+// together with the channel that the owner confirmed. H86 and H120 to H132 are a Twitch link that
+// joins the running event (#1924).
 #include "provider_status_tests.cpp"
 
 #include "program/deployment.hpp"
@@ -33,6 +34,7 @@ bool orphan978 = false;
 // Set before a rig is made (#1844): the program is launched with a protected deployment record, and
 // its one rule gives the minute of the sample for a tip.
 bool launch978 = false, tips978 = false;
+bool gifts978 = false; // the rule also gives its minute for a bundle of three gifts (#1924)
 // The check's own socket, clock and alarm (#1817), apart from the live lanes. One process has one
 // rig, so one is enough. `sent` keeps every command of every check.
 struct Checking {
@@ -100,6 +102,8 @@ struct Checking {
         call();
     }
 } checking;
+// The owner's session of the last Twitch command (#1924).
+std::optional<twitch::SessionBinding> owner978;
 // While true, the drain of the rig stops the consoles first, as main.cpp does.
 bool drain978 = false;
 pg::Launch parsed978(AssemblyRig &r, const QByteArray &authority = "timer.example") {
@@ -120,6 +124,9 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
         config.replace(from, to - from, R"("triggers":[{"kind":"payment_received","condition":[
 {"money":{"field":"source_amount","op":"at_least","amount":"4.20","currency":"EUR"}}]}],)");
     }
+    if (gifts978)
+        config.replace("\"triggers\": [", R"("triggers": [{"kind":"gift_bundle","condition":[
+{"count":{"field":"gift_count","op":"equal","value":3}}]},)");
     r.config = config;
     r.writeOnce(r.file, config);
     auto d = r.deployment(true);
@@ -130,6 +137,7 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
         return made ? made->setup().read(who) : std::nullopt;
     };
     d.twitch.enter = [&made](auto who, auto pair) {
+        owner978 = who;
         return made->setup().enter(std::move(who), std::move(pair));
     };
     using Entry = pg::streamelements_setup::Entry;
@@ -851,6 +859,15 @@ const QString both_services =
     "not_available twitch true true connected streamelements true true connected";
 const QString only_tips = "streamelements:room-1:1 (1 of 1)",
               both_sources = "streamelements:room-1:1 twitch:777777777:1 (2 of 2)", no_source = "";
+// #1924. What MadeRig::history then shows, by hand from the issue: StreamElements alone, the same
+// event after the join of Twitch, both from the Start, and Twitch alone.
+const QString alone_set = "1:room-1 2:room-1 | streamelements 2/2 | 0",
+              joined_set =
+                  "1:room-1 2:room-1 3:room-1+777777777 | streamelements 3/3 twitch 2/3 | 1",
+              pair_set =
+                  "1:room-1+777777777 2:room-1+777777777 | streamelements 2/2 twitch 2/2 | 0",
+              twitch_set = "1:777777777 2:777777777 | twitch 2/2 | 0";
+const QString both_on = "linked twitch token tips", tips_on = "linked - token tips";
 
 // The scripted rig behind a protected record, by default without an address in the server file.
 struct MadeRig : SetupRig {
@@ -871,20 +888,22 @@ struct MadeRig : SetupRig {
         return named != QString::fromStdString(callback) || empty ? named : "not empty";
     }
     // Enters the application and links the broadcaster over HTTP.
-    bool join() {
+    bool join(const std::string &seconds = "5011271") {
         if (!configured(first))
             return false;
         const auto to = started();
         link(user, loginMarker);
+        script.http.replies[Endpoint::validate].clear();
+        validates(user, seconds);
         return !to.empty() && completed(pasted(to)) == "";
     }
     // Twitch accepts the stored token at the next check, for this user and with both scopes.
-    void validates(const std::string &id) {
+    void validates(const std::string &id, const std::string &seconds = "5011271") {
         script.http.reply(
             Endpoint::validate, 200,
             R"({"client_id":"cid-A","login":")" + loginMarker +
                 R"(","scopes":["bits:read","channel:read:subscriptions"],"user_id":")" + id +
-                R"(","expires_in":5011271})");
+                R"(","expires_in":)" + seconds + "}");
     }
     // The registered set: each member with the number of its sources, then all members and sources.
     QString sources() {
@@ -916,13 +935,71 @@ struct MadeRig : SetupRig {
     static auto said() {
         return std::ranges::count(messages(), "Twitch linked but not included in this event");
     }
-    // Sends the same tip of 4.20 EUR, the n-th of this connection, and waits for its result.
-    bool tip(std::uint64_t n, streamelements_astro::Status verdict) {
+    // #1924. The lines about a join: "included not-yet".
+    static QString joins() {
+        return QString("%1 %2")
+            .arg(std::ranges::count(messages(), "Twitch included in this event"))
+            .arg(std::ranges::count(messages(), "Twitch not included yet"));
+    }
+    // The accounts of each policy, then revision and policy of each source, then the joins. A
+    // source that is not live has a mark.
+    QString history() {
+        return value("SELECT ifnull((SELECT group_concat(n,' ') FROM (SELECT p.revision||':'||"
+                     "(SELECT group_concat(a,'+') FROM (SELECT CAST(account AS TEXT) a FROM "
+                     "subathon_intake_members m WHERE m.policy_revision=p.revision ORDER BY "
+                     "provider)) n FROM subathon_intake_policies p ORDER BY revision)),'')||' | '||"
+                     "ifnull((SELECT group_concat(n,' ') FROM (SELECT CAST(provider AS TEXT)||' '||"
+                     "revision||'/'||policy_revision||CASE baseline_state WHEN 1 THEN '' ELSE '!' "
+                     "END n FROM subathon_intake_sources ORDER BY provider)),'')||' | '||(SELECT "
+                     "count(*) FROM subathon_intake_operations WHERE operation_ref="
+                     "CAST('twitch.eventsub.join' AS BLOB))")
+            .toString();
+    }
+    // The subscriptions that the server asked Twitch for.
+    int creates() { return script.http.count(Endpoint::other); }
+    // The number of gaps of Twitch and StreamElements, if each is a restart without a start.
+    QString gaps() const {
+        const auto seen = consoles->providers();
+        const auto of = [](const auto &driver, auto restart) {
+            return std::ranges::all_of(
+                       driver.records,
+                       [&](const auto &gap) { return gap.reason == restart && !gap.start; })
+                       ? QString::number(driver.records.size())
+                       : QString("other");
+        };
+        return of(seen.twitch, T::restart) + ' ' + of(seen.astro, A::restart);
+    }
+    // Sends one Twitch event over the live connection and waits for the result of its receipt.
+    bool event(const std::string &type, const std::string &fields,
+               connector_intake::IntakeStatus status) {
+        const auto text = R"({"metadata":{"message_id":"id-)" + type +
+                          R"(","message_type":"notification","subscription_type":")" + type +
+                          R"(","subscription_version":"1"},"payload":{"subscription":{"type":")" +
+                          type + R"(","version":"1","condition":{"broadcaster_user_id":")" + user +
+                          R"("}},"event":{"broadcaster_user_id":")" + user +
+                          R"(","user_id":"2001","user_name":"Viewer",)" + fields + "}}}";
+        tw.invoke([&] { tw.receive(ws978::Text{tw.id, text}); });
+        return QTest::qWaitFor(
+            [&] {
+                const auto seen = consoles->intake().intake;
+                return seen && seen->result && seen->result->status == status;
+            },
+            10000);
+    }
+    // Sends the tip `id` of 4.20 EUR.
+    void send(const std::string &id = "one") {
         se.receive(ws978::Text{
-            se.id, R"({"type":"message","topic":"channel.tips","room":"room-1","id":"event-one",)"
-                   R"("data":{"channel":"room-1","_id":"one","transactionId":"paid-one",)"
-                   R"("createdAt":"2026-01-02T03:04:05.123Z","status":"success","donation":{)"
-                   R"("amount":4.20,"currency":"EUR","user":{"username":"Viewer"}}}})"});
+            se.id, R"({"type":"message","topic":"channel.tips","room":"room-1","id":"event-)" + id +
+                       R"(","data":{"channel":"room-1","_id":")" + id +
+                       R"(","transactionId":"paid-)" + id +
+                       R"(","createdAt":"2026-01-02T03:04:05.123Z","status":"success","donation":{)"
+                       R"("amount":4.20,"currency":"EUR","user":{"username":"Viewer"}}}})"});
+    }
+    // Sends the same tip of 4.20 EUR, the n-th of this connection, and waits for its result. After
+    // it `total` tips count.
+    bool tip(std::uint64_t n, streamelements_astro::Status verdict, const std::string &id = "one",
+             int total = 1) {
+        send(id);
         return QTest::qWaitFor(
                    [&] {
                        const auto seen = consoles->intake().astro;
@@ -930,15 +1007,21 @@ struct MadeRig : SetupRig {
                               seen->terminal->verdict == verdict;
                    },
                    10000) &&
-               QTest::qWaitFor([&] { return credited(); }, 10000) && through_writer("SELECT 1") &&
-               credited();
+               counted(total);
     }
-    // One tip counted once: 3600000 + 60000 ms.
-    bool credited() {
+    // Waits until `total` events count, and until the writer has nothing left before that.
+    bool counted(int total) {
+        return QTest::qWaitFor([&] { return credited(total); }, 10000) &&
+               through_writer("SELECT 1") && credited(total);
+    }
+    // Each event counted once: 3600000 + 60000 ms for each.
+    bool credited(int total = 1) {
         return std::ranges::all_of(
-            QStringList{"receipts", "contributions", "rule_intake", "rule_intake WHERE phase=4",
-                        "app_claims", "app_effects", "clock_checkpoint WHERE main_ms=3660000"},
-            [&](const auto &rows) { return count("subathon_" + rows) == 1; });
+                   QStringList{"receipts", "contributions", "rule_intake",
+                               "rule_intake WHERE phase=4", "app_claims", "app_effects"},
+                   [&](const auto &rows) { return count("subathon_" + rows) == total; }) &&
+               count("subathon_clock_checkpoint WHERE main_ms=" +
+                     QString::number(3600000 + 60000 * total)) == 1;
     }
     // The next lifetime on the same file, store and key, not listening yet. It has no Host, because
     // a process can have only one.
@@ -1045,6 +1128,14 @@ struct SaveRig : MadeRig {
                child.exitCode() == 1 && child.readAllStandardOutput() == "unavailable\n";
     }
 };
+
+// Runs shared checks and ends the row if one of them failed.
+#define CHECKED(checks)                                                                            \
+    do {                                                                                           \
+        checks;                                                                                    \
+        if (QTest::currentTestFailed())                                                            \
+            return;                                                                                \
+    } while (false)
 
 class TwitchSetup final : public QObject {
     Q_OBJECT
@@ -2867,31 +2958,41 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
         QVERIFY(!r.tw.id && !MadeRig::said() && r.seClean());
     }
-    // A link during that event is kept and does not count in it.
+    // A link during that event joins it: StreamElements reconnects once and nothing counts twice.
     void H86() {
         MadeRig r(false, true);
         startAlone(r);
         if (QTest::currentTestFailed())
             return;
         const QPointer<QObject> live = r.se.port.load();
-        const int closes = r.closes;
-        QVERIFY(r.join());
-        QTRY_COMPARE(services(r), "not_available twitch true true unknown "
-                                  "streamelements true true connected");
-        QCOMPARE(MadeRig::said(), 1);
+        const int closes = r.closes, opened = r.se.opens, closed = r.se.closes;
+        QVERIFY(live);
+        CHECKED(linkLive(r));
+        QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
+        QCOMPARE(MadeRig::said(), 0);
+        QCOMPARE(MadeRig::joins(), "1 0");
+        const QPointer<QObject> next = r.se.port.load();
+        const auto same = [&] {
+            return !live && next && next == r.se.port.load() && r.closes == closes + 1 &&
+                   r.se.closes == closed + 1 && r.se.opens == opened + 1 && r.tw.opens == 1;
+        };
+        QVERIFY(same());
         using enum streamelements_astro::Status;
         QVERIFY(r.tip(1, admitted) && r.tip(2, retry));
-        QVERIFY(live && live == r.se.port.load() && r.closes == closes);
-        QCOMPARE(r.sources(), only_tips);
+        QVERIFY(same());
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(r.sources(), "streamelements:room-1:1 (1 of 2)"); // the first policy stays
         r.reopen();
         QVERIFY(r.listen());
-        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "linked - token tips", 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "linked twitch token tips", 10000);
         QTRY_VERIFY(r.consoles->setup().read({})->link == twitch::GrantState::healthy);
         QVERIFY(r.tip(1, retry));
-        QCOMPARE(r.drivers(), "linked - token tips");
-        QCOMPARE(r.sources(), only_tips);
-        QVERIFY(!r.tw.id);
-        QCOMPARE(MadeRig::said(), 1);
+        QCOMPARE(r.drivers(), "linked twitch token tips");
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(r.gaps(), "1 1");
+        QVERIFY(r.tw.id);
+        QCOMPARE(MadeRig::said(), 0);
+        QCOMPARE(MadeRig::joins(), "1 0");
     }
     // Both take part. After a restart they wait until the stored link is confirmed.
     void H87() {
@@ -2971,6 +3072,330 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.seClean());
     }
 
+    // --- #1924, Twitch joins the running event
+    // -------------------------------------------------------------------------------
+    // A tip arrives directly before the change. The old intake finishes it before the join.
+    void H120() {
+        std::vector<QString> order;
+        bool clean = false; // nothing opened and the tip counted under policy 2, at the join
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens, closed = r.se.closes;
+        r.hooks.before_healthy_update = [&] {
+            if (r.healthy++)
+                return;
+            r.send();
+            const auto seen = r.consoles->intake().astro;
+            const bool held =
+                seen && !seen->completions && seen->admission &&
+                *seen->admission == streamelements_intake::DeliveryAdmission{StorageError::none};
+            order.push_back(held && r.se.closes == closed ? "admitted" : "not admitted");
+        };
+        r.hooks.before_recovery = [&](auto next) {
+            order.push_back("recovery");
+            next();
+        };
+        r.hooks.reached = [&](pg::IntakeHooks::Step step) {
+            using enum pg::IntakeHooks::Step;
+            order.push_back(step == delivered ? "delivered" : step == retired ? "retired" : "join");
+            if (step == joining)
+                clean =
+                    r.credited() && r.history() == alone_set && r.se.opens == opened && !r.tw.opens;
+        };
+        r.hook();
+        CHECKED(linkLive(r));
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(order, (std::vector<QString>{"admitted", "delivered", "retired", "recovery",
+                                              "join", "retired", "recovery"}));
+        QVERIFY(clean);
+        QVERIFY(r.se.closes == closed + 1 && r.se.opens == opened + 1 && r.tw.opens == 1);
+        QVERIFY(r.tip(1, streamelements_astro::Status::retry));
+        QCOMPARE(MadeRig::joins(), "1 0");
+    }
+    // Both take part from the Start. A new token during the recovery waits for its end.
+    void H121() {
+        MadeRig r(false, true);
+        r.hooks.before_recovery = [&](auto next) { r.paused = next; };
+        r.hook();
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.join() && r.seStored(r.seA));
+        QTRY_VERIFY(r.consoles->providers().token == true);
+        QVERIFY(r.startTimer());
+        QTRY_VERIFY_WITH_TIMEOUT(r.paused, 10000);
+        const auto loads = r.consoles->status().loads;
+        QVERIFY(r.seStored(r.seB));
+        QTRY_VERIFY(r.consoles->status().loads > loads && r.consoles->providers().token == true);
+        const int tips = r.se.opens, twitch = r.tw.opens;
+        r.go();
+        QTRY_VERIFY(r.consoles->intake().state == pg::IntakeState::committed); // the first idle
+        QCOMPARE(tips, 0);
+        QCOMPARE(twitch, 0);
+        CHECKED(connects(r, pair_set));
+        QVERIFY(r.se.opens == 1 && r.tw.opens == 1);
+        QVERIFY(r.se.tokens == std::vector{r.seB});
+        // After that a new token reconnects StreamElements alone, as before.
+        QVERIFY(r.seStored(r.seA));
+        QTRY_COMPARE(r.se.tokens.size(), 2U);
+        CHECKED(connects(r, pair_set));
+        QVERIFY(r.se.opens == 2 && r.se.closes == 1 && r.tw.opens == 1 && !r.tw.closes);
+        QVERIFY(r.se.tokens.back() == r.seA);
+        QCOMPARE(MadeRig::joins(), "0 0");
+    }
+    // A sub, a gift of three and Bits count from their first receipt on the live connection.
+    void H122() {
+        gifts978 = true;
+        MadeRig r;
+        CHECKED(startAlone(r));
+        CHECKED(linkLive(r));
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(r.count("subathon_receipts"), 0);
+        int total = 0;
+        for (const auto &[type, fields] :
+             {std::pair{"channel.subscribe", R"("tier":"1000","is_gift":false)"},
+              {"channel.subscription.gift", R"("tier":"1000","total":3,"is_anonymous":false)"},
+              {"channel.cheer", R"("is_anonymous":false,"bits":250)"}}) {
+            using enum connector_intake::IntakeStatus;
+            QVERIFY2(r.event(type, fields, committed) && r.counted(++total), type);
+            const auto rows = r.snapshot();
+            QVERIFY2(r.event(type, fields, exact_replay) && r.counted(total), type);
+            QVERIFY2(r.snapshot() == rows, type);
+        }
+        QCOMPARE(r.creates(), 4);
+    }
+    // A tip from before the join does not count again, and a new one counts once.
+    void H123() {
+        using enum streamelements_astro::Status;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        QVERIFY(r.tip(1, admitted));
+        CHECKED(linkLive(r));
+        CHECKED(connects(r, joined_set));
+        QVERIFY(r.tip(1, retry));
+        QVERIFY(r.tip(2, admitted, "two", 2) && r.tip(3, retry, "two", 2));
+        const auto got = r.wire(request("GET", "/api/v1/providers/status", r.auth()));
+        QVERIFY(got.bytes == ok_reply(payload(got)));
+        const auto shown = QJsonDocument::fromJson(bytes_of(payload(got)))["providers"];
+        QCOMPARE(shown[0]["gap_count"], QJsonValue("0"));
+        QCOMPARE(shown[0]["recent_gaps"], QJsonValue(QJsonArray{}));
+        QCOMPARE(shown[1]["gap_count"], QJsonValue("1"));
+        QCOMPARE(shown[1]["recent_gaps"], QJsonValue(QJsonArray{QJsonObject{{"reason", "restart"},
+                                                                            {"started_at_ms", {}},
+                                                                            {"ended_at_ms", "1000"},
+                                                                            {"open", false}}}));
+    }
+    // The join is rolled back. StreamElements goes on alone until the next start.
+    void H124() {
+        int asked = 0;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.join.before_commit = [&] { return ++asked > 1; };
+        r.hook();
+        CHECKED(linkLive(r));
+        QTRY_COMPARE_WITH_TIMEOUT(MadeRig::joins(), "0 1", 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), tips_on, 10000);
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
+        QCOMPARE(r.history(), alone_set);
+        QCOMPARE(asked, 1);
+        QVERIFY(r.se.opens == opened + 1 && !r.tw.opens);
+        QCOMPARE(MadeRig::joins(), "0 1");
+        r.reopen();
+        QVERIFY(r.listen());
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(asked, 2);
+        QCOMPARE(MadeRig::joins(), "1 1");
+        QVERIFY(r.credited() && r.tw.opens == 1);
+    }
+    // Nobody knows whether the join was stored. Nothing connects until a fresh start reads it.
+    void H125() {
+        int prepared = 0;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.join.lose_commit_ack = true;
+        r.hooks.join.on_prepared = [&](auto next) {
+            ++prepared;
+            r.paused = next;
+        };
+        r.hook();
+        CHECKED(linkLive(r));
+        QTRY_VERIFY_WITH_TIMEOUT(r.paused, 10000);
+        r.go();
+        QTRY_VERIFY(r.consoles->intake().state == pg::IntakeState::unknown);
+        QVERIFY(r.idle() && r.se.opens == opened && !r.tw.opens);
+        QVERIFY(!r.consoles->intake().astro && !r.consoles->intake().twitch);
+        QCOMPARE(prepared, 1);
+        QCOMPARE(MadeRig::joins(), "0 0");
+    }
+    // The server stops directly after the join is stored. The next start finds both services.
+    void H126() {
+        int stored = 0, drained = 0;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.join.on_prepared = [&](auto next) { r.paused = next; };
+        r.hooks.join.after_commit = [&] {
+            ++stored;
+            r.consoles->stop([&] { ++drained; });
+        };
+        r.hook();
+        CHECKED(linkLive(r));
+        QTRY_VERIFY_WITH_TIMEOUT(r.paused, 10000);
+        r.go();
+        QTRY_COMPARE_WITH_TIMEOUT(drained, 1, 10000);
+        QVERIFY(stored == 1 && r.se.opens == opened && !r.tw.opens);
+        r.reopen();
+        QCOMPARE(r.history(), joined_set);
+        QVERIFY(r.listen());
+        CHECKED(connects(r, joined_set));
+        QVERIFY(stored == 1 && r.se.opens == opened + 1 && r.tw.opens == 1);
+        QCOMPARE(MadeRig::joins(), "1 0");
+    }
+    // Twitch is unlinked after the join. The event keeps both and waits, as from the Start.
+    void H127() {
+        QSemaphore done;
+        bool unlinked = false;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        CHECKED(linkLive(r));
+        CHECKED(connects(r, joined_set));
+        const int opened = r.se.opens;
+        r.script.http.reply(SetupRig::Endpoint::revoke, 200, "");
+        pg::SwitchFixture::authorization(*r.consoles, [&, who = owner978.value()](auto &auth) {
+            const auto out = auth.disconnect(who, twitch::GrantRole::broadcaster);
+            const auto *report = std::get_if<twitch::DisconnectReport>(&out);
+            unlinked = report && report->health.state == twitch::GrantState::absent;
+            done.release();
+        });
+        QVERIFY(QTest::qWaitFor([&] { return done.tryAcquire(); }, 10000) && unlinked);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            r.idle() && r.consoles->intake().reason == pg::IntakeReason::missing_identity, 10000);
+        QVERIFY(r.through_writer("SELECT 1") && r.idle());
+        QCOMPARE(r.history(), joined_set);
+        QVERIFY(r.se.opens == opened && r.tw.opens == 1);
+        QCOMPARE(MadeRig::joins(), "1 0");
+    }
+    // The server stops while the join is on its way: it waits for the end of the join.
+    void H128() {
+        int stored = 0, drained = 0;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.join.on_prepared = [&](auto next) { r.paused = next; };
+        r.hooks.join.after_commit = [&] { ++stored; };
+        r.hook();
+        CHECKED(linkLive(r));
+        QTRY_VERIFY_WITH_TIMEOUT(r.paused, 10000);
+        r.consoles->stop([&] { ++drained; });
+        QVERIFY(r.through_writer("SELECT 1"));
+        QVERIFY(!drained && !stored);
+        QCOMPARE(r.history(), alone_set);
+        r.go();
+        QTRY_COMPARE_WITH_TIMEOUT(drained, 1, 10000);
+        QCOMPARE(stored, 1);
+        QCOMPARE(r.history(), joined_set);
+        QVERIFY(r.idle() && r.se.opens == opened && !r.tw.opens);
+        QVERIFY(r.through_writer("SELECT 1") && drained == 1);
+        QCOMPARE(MadeRig::joins(), "1 0");
+    }
+    // Control: without StreamElements the first link after the Start registers Twitch alone.
+    void H129() {
+        channel978 = false;
+        MadeRig r;
+        r.beginListen();
+        QTRY_VERIFY(r.report && r.report->state == pg::IntakeState::admitted);
+        QVERIFY(r.startTimer() && r.waits());
+        QCOMPARE(r.mainTime(false), 3600000);
+        QVERIFY(!r.tw.opens && r.join());
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "linked twitch - -", 10000);
+        QCOMPARE(r.history(), twitch_set);
+        QVERIFY(r.tw.opens == 1 && r.creates() == 4 && !r.se.opens);
+        QCOMPARE(MadeRig::said(), 0);
+        QCOMPARE(MadeRig::joins(), "0 0");
+    }
+    // Control: the same with the link before the Start, and after a restart.
+    void H130() {
+        channel978 = false;
+        MadeRig r;
+        r.beginListen();
+        QTRY_VERIFY(r.report && r.report->state == pg::IntakeState::admitted);
+        QVERIFY(r.join() && r.startTimer());
+        for (int lifetime = 1; lifetime <= 2; ++lifetime) {
+            QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "linked twitch - -", 10000);
+            QCOMPARE(r.history(), twitch_set);
+            QVERIFY(r.tw.opens == lifetime && r.creates() == 4 * lifetime && !r.se.opens);
+            if (lifetime == 1) {
+                r.reopen();
+                r.beginListen();
+                QTRY_VERIFY(r.report && r.report->state == pg::IntakeState::admitted);
+            }
+        }
+        QCOMPARE(MadeRig::joins(), "0 0");
+    }
+    // The Start comes while the success of the first link cannot be read yet (H90 reversed).
+    void H131() {
+        QSemaphore stands, leave;
+        MadeRig r(false, true);
+        const auto end = qScopeGuard([&] { leave.release(); });
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.seStored(r.seA));
+        QTRY_VERIFY(r.consoles->providers().token == true);
+        QVERIFY(r.configured(r.first));
+        const auto address = r.started();
+        const auto before = r.revision(), completed = SetupRig::next(before);
+        r.link(r.user, r.loginMarker);
+        pg::SwitchFixture::authorization(*r.consoles, [&](auto &) {
+            stands.release();
+            leave.acquire();
+        });
+        QVERIFY(QTest::qWaitFor([&] { return stands.tryAcquire(); }, 10000));
+        QVERIFY(r.complete(before, SetupRig::pasted(address)) == SetupRig::accepted(completed));
+        QVERIFY(r.startTimer());
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "- - token tips", 10000);
+        QCOMPARE(r.state()["last_command"], QJsonValue(command("running", {}, "complete")));
+        QCOMPARE(r.history(), alone_set);
+        QVERIFY(r.se.opens == 1 && !r.tw.opens);
+        leave.release();
+        QTRY_VERIFY_WITH_TIMEOUT(r.healthy, 10000);
+        QCOMPARE(MadeRig::said(), 0);
+        CHECKED(connects(r, joined_set));
+        QVERIFY(r.se.opens == 2 && r.tw.opens == 1);
+        QCOMPARE(MadeRig::joins(), "1 0");
+    }
+    // The server renews the sign-in while the join is on its way, for example for an older link.
+    void H132() {
+        int prepared = 0;
+        QString kept; // the stored set at the second attempt
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        r.hooks.join.on_prepared = [&](auto next) {
+            if (++prepared == 1) {
+                r.paused = next;
+                return;
+            }
+            kept = r.history();
+            next();
+        };
+        r.hook();
+        CHECKED(linkLive(r, "400"));
+        QTRY_VERIFY_WITH_TIMEOUT(r.paused, 10000);
+        // 200 s later the sign-in ends in less than 300 s, so the server renews it.
+        const int before = r.healthy;
+        r.script.http.reply(SetupRig::Endpoint::token, 200,
+                            R"({"access_token":"at-2","refresh_token":"rt-2"})");
+        r.validates(r.user);
+        r.tick = 200000;
+        QTRY_VERIFY_WITH_TIMEOUT(r.healthy > before, 10000);
+        QCOMPARE(r.history(), alone_set);
+        QCOMPARE(MadeRig::joins(), "0 0");
+        r.go();
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(kept, alone_set);
+        QCOMPARE(prepared, 2);
+        QCOMPARE(MadeRig::joins(), "1 1");
+    }
     // --- #1817, a token is checked and nothing is saved
     // ------------------------------------------------------------------
     // Without an Account ID in the server file, as soon as the provider setup is ready.
@@ -3762,6 +4187,19 @@ class TwitchSetup final : public QObject {
                                   "streamelements true true connected",
                                   10000);
         QCOMPARE(r.sources(), only_tips);
+    }
+    // Links Twitch in the running event, up to the notification on Qt. The old line stays away.
+    static void linkLive(MadeRig &r, const std::string &seconds = "5011271") {
+        const int before = r.healthy;
+        QVERIFY(r.join(seconds));
+        QTRY_VERIFY_WITH_TIMEOUT(r.healthy > before, 10000);
+        QCOMPARE(MadeRig::said(), 0);
+    }
+    // Both services are connected on this stored set, with four subscriptions after each welcome.
+    static void connects(MadeRig &r, const QString &set) {
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), both_on, 10000);
+        QCOMPARE(r.history(), set);
+        QCOMPARE(r.creates(), 4 * r.tw.opens);
     }
 };
 } // namespace

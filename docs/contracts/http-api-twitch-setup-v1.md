@@ -58,6 +58,8 @@ and the checks above, a POST is decided in this order:
 3. Otherwise the revision goes up by one, the command is marked as running and handed
    to the authorization thread. The reply is 200 with the closed body
    `{"revision":"<new>"}`. It says only that the command was accepted.
+   A healthy broadcaster can join an event already running with StreamElements when the server
+   made the callback URL. A linked account can still be waiting for a live connection.
 
 The result arrives in memory together with the facts read after it. The
 [state read](#4-state-read) shows it. Every way out of a command has a result, so

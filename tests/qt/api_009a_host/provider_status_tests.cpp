@@ -18,6 +18,16 @@ using Conn = ConnectorConnection;
 using Gap = ConnectorGap;
 using Installation = ConnectorInstallation;
 
+// Reaches the empty hooks of the consoles (#1924).
+namespace subathon::server::program {
+struct SwitchFixture {
+    static IntakeHooks &hooks(ProviderConsoles &c) { return c.hooks(); }
+    static void authorization(ProviderConsoles &c, std::function<void(twitch::Authorization &)> f) {
+        c.on_authorization_thread(std::move(f));
+    }
+};
+} // namespace subathon::server::program
+
 void open978(AssemblyRig &, p::Reader, bool);
 int runHost978(int, char **);
 QJsonObject example978(QString);
@@ -52,6 +62,15 @@ struct Consoles : AssemblyRig {
         std::string nonce;
     };
     std::optional<Asked> asked;
+    // #1924: the hooks of the consoles once `hook` has run, the healthy Twitch sign-ins that they
+    // got, and the one step that waits in a hook. It goes on at the latest before the end.
+    pg::IntakeHooks hooks{.before_healthy_update = [this] { ++healthy; }};
+    int healthy = 0;
+    std::function<void()> paused;
+    void go() {
+        if (const auto next = std::exchange(paused, {}))
+            next();
+    }
     std::unique_ptr<pg::ProviderConsoles> consoles;
     // The callback address of a bound launch (#1844). Without one the server file alone decides.
     std::optional<std::string> callback_address;
@@ -63,6 +82,8 @@ struct Consoles : AssemblyRig {
         std::function<void()> retry;
         std::atomic<QObject *> port{};
         std::atomic<uint64_t> id{};
+        std::atomic<int> opens{}, closes{};
+        std::vector<std::string> tokens; // of each StreamElements subscription; never printed
         void invoke(std::function<void()> f) {
             if (port.load()->thread() == QThread::currentThread())
                 f();
@@ -89,9 +110,12 @@ struct Consoles : AssemblyRig {
         }
         void execute(const ws978::Command &cmd) override {
             ++r.sends;
-            if (std::holds_alternative<ws978::Close>(cmd))
+            if (std::holds_alternative<ws978::Close>(cmd)) {
                 ++r.closes;
+                ++lane.closes;
+            }
             if (auto o = std::get_if<ws978::Open>(&cmd)) {
+                ++lane.opens;
                 lane.id = o->id;
                 if (&lane == &r.se && r.hold)
                     return;
@@ -104,10 +128,9 @@ struct Consoles : AssemblyRig {
                             : R"({"type":"welcome"})"});
                 });
             } else if (auto send = std::get_if<ws978::Send>(&cmd)) {
-                auto nonce = QJsonDocument::fromJson(bytes_of(send->text))
-                                 .object()["nonce"]
-                                 .toString()
-                                 .toStdString();
+                const auto sent = QJsonDocument::fromJson(bytes_of(send->text)).object();
+                auto nonce = sent["nonce"].toString().toStdString();
+                lane.tokens.push_back(sent["data"]["token"].toString().toStdString());
                 if (!r.answer) {
                     r.asked = {send->id, nonce};
                     return;
@@ -162,7 +185,7 @@ struct Consoles : AssemblyRig {
     void drain() {
         bool done = false;
         consoles->stop([&] { done = true; });
-        if (!QTest::qWaitFor([&] { return done; }, 30000))
+        if (!QTest::qWaitFor([&] { return go(), done; }, 30000))
             std::_Exit(90);
     }
     ~Consoles() {
@@ -185,7 +208,9 @@ struct Consoles : AssemblyRig {
         pg::Program::Bound bound{"I", run, *program->configuration(), *writer, {}, *program, db};
         consoles = std::make_unique<pg::ProviderConsoles>(
             bound, io, rule_chain_state::ChainStoreLimits{}, callback_address);
+        hook();
     }
+    void hook() { pg::SwitchFixture::hooks(*consoles) = hooks; }
     std::optional<pg::ConsoleReport> report;
     void beginListen(const QString &key = "key") {
         report.reset();
