@@ -240,7 +240,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt."
+        "text": "Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Der Server fragt zuerst StreamElements, zu welchem Kanal es gehört. Nach dem Speichern wird es nicht mehr angezeigt."
       }
     },
     "elements.invalid": {

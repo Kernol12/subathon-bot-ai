@@ -7,10 +7,10 @@ namespace subathon::desktop {
 
 // The server's state of the StreamElements token, as it reports it.
 struct ElementsState {
-    bool configured = false; // the server file has a channel ID
-    qint64 revision = 0;
-    QString token; // none, stored, unreadable or unknown
-    bool enterable() const { return configured && token != u"unreadable"; }
+    bool configured = false; // the server has a channel ID
+    qint64 revision = 0;     // 0 without one
+    QString token;           // none, stored, unreadable or unknown
+    bool enterable() const { return token != u"unreadable"; }
 };
 
 // One operation at a time, completed on the owning event loop. The names are this port's own,
@@ -18,16 +18,18 @@ struct ElementsState {
 struct ElementsSetupTransport {
     using Completion = std::function<void(TransportResult)>;
     virtual ~ElementsSetupTransport() = default;
-    // Reads the state, or stores a token when there is a `body`.
+    // Reads the state, or sends the command `body` for the check of a token when there is one.
     virtual void requestElements(const QByteArray &authorization, const QByteArray &body,
                                  Completion completion) = 0;
     virtual void cancelElements() = 0;
 };
 
 // The StreamElements token (http-api-streamelements-setup-v1). It reads the server's state every
-// second and sends a token only when the owner saves one, never a second time by itself. After an
-// answer that proves nothing it keeps the revision that was sent, never the token, and every later
-// read judges it.
+// second. When the owner saves a token, the server first asks StreamElements for its channel, and
+// then the token is sent once more with that channel to be saved. Another channel than the one in
+// force needs the owner's yes. The token is kept only for this one attempt and wiped at its every
+// end, and only the owner begins another. After a save whose answer proves nothing it keeps the
+// revision that was sent, and every later read judges it.
 class ElementsSetupModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY changed)
@@ -35,7 +37,7 @@ class ElementsSetupModel final : public QObject {
     Q_PROPERTY(QString stateId READ stateId NOTIFY changed)
     // What became of the last action, in the order to show it.
     Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
-    // In the present state a token can be entered; `ready`: and no command runs.
+    // In the present state a token can be entered; `ready`: and no check or save runs.
     Q_PROPERTY(bool enterable READ enterable NOTIFY changed)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     // The form is open. It closes by itself when the state it was opened for is gone.
@@ -62,23 +64,23 @@ class ElementsSetupModel final : public QObject {
     bool enterable() const { return known() && state_->enterable(); }
     bool ready() const { return enterable() && !busy_; }
     bool open() const { return open_; }
-    bool asking() const { return false; }
-    QString currentId() const { return {}; }
-    QString channelId() const { return {}; }
+    bool asking() const { return step_ == Step::Ask && !busy_; }
+    QString currentId() const { return asking() ? current_ : QString(); }
+    QString channelId() const { return busy_ || asking() || known() ? channel_ : QString(); }
     bool confirming() const { return confirm_ == Confirm::Open || confirm_ == Confirm::Sent; }
     QString confirmId() const { return confirming() ? confirmId_ : QString(); }
 
     // Opens the form, or first the question for the password when the sign-in is too old for it.
     Q_INVOKABLE void enter();
-    // Cancel, and leaving the page: closes the form and drops what is settled, but not while a
-    // command runs. Its result waits for the next visit.
+    // Cancel, and leaving the page: closes the form, ends a check, answers its question with no,
+    // and drops what is settled. What a running command still brings waits for the next visit.
     Q_INVOKABLE void dismiss();
     // Answers the open question once. The form opens after an accepted password.
     Q_INVOKABLE void confirm(QString password);
-    // Sends the token of the open form once, or says that it cannot be used.
+    // Has the token of the open form checked and saved, or says that it cannot be used.
     Q_INVOKABLE void save(QString token);
     // Answers the question for the channel with yes. dismiss() is the no.
-    Q_INVOKABLE void useChannel() {}
+    Q_INVOKABLE void useChannel();
 
   signals:
     void changed();
@@ -87,12 +89,31 @@ class ElementsSetupModel final : public QObject {
     // The question for the password. Wanted: it opens with the first state that allows an entry.
     // Sent: the answer is out. Passed: the form opens with the first state that is ready.
     enum class Confirm { None, Wanted, Open, Sent, Passed };
+    // An attempt: the token is checked, the owner is asked for its channel, the token is saved
+    // with it. Cancel: the server is told to end a check that was given up.
+    enum class Step { None, Check, Ask, Save, Cancel };
+    // The token of the attempt.
+    struct Secret {
+        Secret() = default;
+        ~Secret() { wipe(); }
+        Q_DISABLE_COPY_MOVE(Secret)
+        void wipe() {
+            bytes.fill('\0');
+            bytes.clear();
+        }
+        QByteArray bytes;
+    };
 
     void sessionChanged();
     void renewed();
     void begin();
     void cancel();
     void forget();
+    void start(Step step);
+    void stop();
+    void giveUp();
+    void end();
+    QByteArray command() const;
     void update();
     void request(const QByteArray &body);
     void complete(bool command, const HttpReply *reply);
@@ -100,6 +121,10 @@ class ElementsSetupModel final : public QObject {
     void acceptRead(const HttpReply &reply);
     // While a command runs, the last state stays, marked as running; otherwise for 3,001 ms.
     bool known() const { return state_ && (busy_ || now_() < expires_); }
+    // The step has a limit, and it is not yet over.
+    bool limited() const {
+        return !stopped_ && (step_ == Step::Check || step_ == Step::Save || asking());
+    }
 
     Clock &wake_;
     std::function<Time()> now_;
@@ -111,7 +136,7 @@ class ElementsSetupModel final : public QObject {
     bool offered_ = false;
     bool active_ = false; // offered, and the server can be asked
     bool pending_ = false;
-    bool busy_ = false; // from a command to the outcome of the read after it
+    bool busy_ = false; // from a command to the outcome of the read after the last one
     bool open_ = false;
     Confirm confirm_ = Confirm::None;
     QString confirmId_; // what became of the last answer to the question
@@ -119,9 +144,16 @@ class ElementsSetupModel final : public QObject {
     Time expires_{};
     std::optional<ElementsState> state_;
     QString status_;               // why there is no state
-    std::optional<qint64> unsure_; // the revision sent, while no answer has settled the command
-    qint64 revision_ = 0;          // of the open form, or of the stored token
+    std::optional<qint64> unsure_; // the revision sent, while no answer has settled the save
+    qint64 revision_ = 0;          // of the open form, the accepted check or the stored token
     QStringList messages_;         // what is settled
+    Step step_ = Step::None;
+    bool stopped_ = false; // Only the answer that is out still counts.
+    Secret token_;
+    QByteArray handle_; // of the check that has begun
+    QString channel_;   // the one that StreamElements named, kept after its save
+    QString current_;   // the one in force then
+    Time deadline_{};   // of the step
 };
 
 } // namespace subathon::desktop

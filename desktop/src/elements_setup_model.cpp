@@ -47,6 +47,7 @@ void ElementsSetupModel::cancel() {
 void ElementsSetupModel::forget() {
     offered_ = active_ = busy_ = open_ = false;
     confirm_ = Confirm::None;
+    end();
     state_.reset();
     unsure_.reset();
     status_.clear();
@@ -66,8 +67,14 @@ void ElementsSetupModel::sessionChanged() {
     const auto state = connection_->state();
     if (offered_ && signedIn &&
         (state == ConnectionState::Reconnecting || state == ConnectionState::Offline)) {
-        // The same session can come back. A command that was out is judged by the next read.
+        // The same session can come back. A save that was out is judged by the next read, and
+        // before one nothing was stored.
         active_ = busy_ = open_ = false;
+        if (step_ == Step::Check && !stopped_)
+            messages_ = {"elements.failed"};
+        else if (step_ != Step::None && step_ != Step::Save)
+            messages_ = {"elements.cancelled"};
+        end();
         if (confirm_ != Confirm::Wanted)
             confirm_ = Confirm::None;
         state_.reset();
@@ -78,23 +85,84 @@ void ElementsSetupModel::sessionChanged() {
     emit changed();
 }
 
+// Begins the check of the token, or its save with the accepted channel. The server forgets a check
+// after a minute.
+void ElementsSetupModel::start(Step step) {
+    cancel(); // The command overtakes a read that is out.
+    step_ = step;
+    handle_.clear();
+    busy_ = true;
+    messages_.clear();
+    if (step == Step::Save)
+        unsure_ = revision_;
+    next_ = now_();
+    deadline_ = next_ + 60s;
+}
+
+// The attempt goes no further. What is out still counts, since it can be the read that stores.
+void ElementsSetupModel::stop() {
+    token_.wipe();
+    if (step_ == Step::Ask || !pending_)
+        giveUp();
+    else
+        stopped_ = true;
+}
+
+// Ends an attempt that has stored nothing. The server is told only by the session that began it.
+void ElementsSetupModel::giveUp() {
+    if (step_ == Step::Cancel)
+        return;
+    const auto handle =
+        step_ != Step::Ask && session_ == login_->session() ? handle_ : QByteArray();
+    end();
+    if (!handle.isEmpty())
+        step_ = Step::Cancel;
+    handle_ = handle;
+    unsure_.reset();
+    messages_ = {"elements.cancelled"};
+    next_ = now_();
+}
+
+void ElementsSetupModel::end() {
+    step_ = Step::None;
+    stopped_ = false;
+    token_.wipe();
+    handle_.clear();
+    channel_.clear();
+    current_.clear();
+}
+
+// The next command of the attempt, which the caller wipes, or nothing for a read of the state.
+QByteArray ElementsSetupModel::command() const {
+    if (step_ == Step::Cancel)
+        return elements_setup::follow("cancel", handle_);
+    if (step_ != Step::Check && step_ != Step::Save)
+        return {};
+    return handle_.isEmpty() ? elements_setup::begin(token_.bytes, channel_, revision_)
+                             : elements_setup::follow("check_id", handle_);
+}
+
 void ElementsSetupModel::update() {
     const auto now = now_();
+    if (limited() && now >= deadline_)
+        stop();
     if (state_ && !known()) {
         state_.reset();
         status_ = "elements.unavailable";
     }
-    const bool read = active_ && !pending_ && now >= next_;
-    if (read) {
+    const bool send = active_ && !pending_ && now >= next_;
+    if (send) {
         cancel();
         next_ = now + 1s;
     }
-    // The state must still expire while a read is out.
+    // The state must still expire while a read is out, and so must the step.
     std::optional<Time> due;
-    if (active_ && !pending_ && !read)
+    if (active_ && !pending_ && !send)
         due = next_;
     if (state_ && !busy_ && (!due || expires_ < *due))
         due = expires_;
+    if (limited() && (!due || deadline_ < *due))
+        due = deadline_;
     wake_.cancel();
     if (due) {
         wake_.singleShot(*due - now, [self = QPointer(this), operation = operation_] {
@@ -102,14 +170,17 @@ void ElementsSetupModel::update() {
                 self->update();
         });
     }
-    if (read)
-        request({});
-    else
+    if (!send) {
         emit changed();
+        return;
+    }
+    auto body = command();
+    request(body);
+    body.fill('\0');
 }
 
 void ElementsSetupModel::enter() {
-    if (!ready() || open_ || confirming())
+    if (!ready() || open_ || confirming() || asking())
         return;
     begin();
     emit changed();
@@ -117,6 +188,7 @@ void ElementsSetupModel::enter() {
 
 void ElementsSetupModel::begin() {
     messages_.clear();
+    channel_.clear();
     confirmId_.clear();
     open_ = login_->fresh();
     confirm_ = open_ ? Confirm::None : Confirm::Open;
@@ -124,11 +196,17 @@ void ElementsSetupModel::begin() {
 }
 
 void ElementsSetupModel::dismiss() {
+    if (step_ != Step::None) {
+        stop();
+        return update();
+    }
     open_ = false;
     if (!busy_ || confirm_ != Confirm::Wanted)
         confirm_ = Confirm::None;
-    if (!busy_)
+    if (!busy_) {
         messages_.clear();
+        channel_.clear();
+    }
     emit changed();
 }
 
@@ -148,7 +226,8 @@ void ElementsSetupModel::confirm(QString password) {
     emit changed();
 }
 
-// The password was accepted here or on another card, whose answer also closes this question.
+// The password was accepted here or on another card, whose answer also closes this question. An
+// attempt belongs to the session before it.
 void ElementsSetupModel::renewed() {
     if (confirm_ == Confirm::Sent) {
         confirm_ = Confirm::Passed;
@@ -157,42 +236,52 @@ void ElementsSetupModel::renewed() {
             begin();
     } else {
         confirm_ = Confirm::None;
+        if (step_ != Step::None)
+            stop();
+        else
+            channel_.clear();
+        return update();
     }
     emit changed();
 }
 
 void ElementsSetupModel::save(QString token) {
     const bool wanted = open_ && ready();
-    auto body = wanted ? elements_setup::command(revision_, token) : QByteArray();
+    if (wanted)
+        token_.bytes = elements_setup::token(token);
     token.fill(QChar::Null); // At once: every signal and the request come after it.
     if (!wanted)
         return;
-    if (body.isEmpty()) {
+    if (token_.bytes.isEmpty()) {
         messages_ = {"elements.invalid"};
         emit changed();
         return;
     }
-    cancel(); // The command overtakes a read that is out.
     open_ = false;
-    busy_ = true;
-    messages_.clear();
-    unsure_ = revision_;
-    request(body);
-    body.fill('\0');
+    unsure_.reset();
+    start(Step::Check);
+    update();
+}
+
+void ElementsSetupModel::useChannel() {
+    if (!asking() || !ready() || now_() >= deadline_)
+        return;
+    start(Step::Save);
+    update();
 }
 
 void ElementsSetupModel::request(const QByteArray &body) {
-    pending_ = true;
     const bool command = !body.isEmpty();
     const auto operation = operation_;
     const QPointer self(this);
-    emit changed();
+    emit changed(); // A listener can end the attempt before the request leaves.
     if (!self || operation != operation_)
         return;
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
     session_ = login_->session();
+    pending_ = true;
     transport_->requestElements(authorization, body,
                                 [self, operation, command](const TransportResult &result) {
                                     if (self && self->operation_ == operation && self->pending_)
@@ -208,22 +297,58 @@ void ElementsSetupModel::complete(bool command, const HttpReply *reply) {
         return;
     const auto received = now_();
     if (command) {
-        next_ = received; // Only a read tells what the state is now.
+        next_ = received; // Only a read tells what the state is now, or the check's own.
         settle(*reply);
     } else {
         if (received >= next_)
             next_ = received + 1s;
         if (reply->status == 401) // for an earlier session: it tells nothing about the state
             return update();
+        if (step_ == Step::Ask && busy_) // The question is shown from now on.
+            deadline_ = received + 120s;
         busy_ = false;
         acceptRead(*reply);
     }
     update();
 }
 
-// Takes what the answer proves about the command. If it proves nothing, the next reads judge it.
+// Takes what the answer proves about the attempt, and its next step. If it proves nothing about a
+// save, the next reads judge it.
 void ElementsSetupModel::settle(const HttpReply &reply) {
-    const auto sent = *unsure_;
+    const auto result = elements_setup::result(reply, token_.bytes);
+    const bool follows = !handle_.isEmpty(); // Only then can the check have a result to go on with.
+    const bool stopped = stopped_ || now_() >= deadline_;
+    if (step_ == Step::Cancel) {
+        // The check can have ended before it. No other answer matters any more.
+        end();
+        if (!result.endId.isEmpty())
+            messages_ = {result.endId};
+        return;
+    }
+    if (result.state == u"pending" && (!follows || result.handle == handle_)) {
+        handle_ = result.handle;
+        next_ += 1s;
+        if (stopped)
+            giveUp();
+        return;
+    }
+    if (result.state == u"accepted" && follows && !stopped) {
+        unsure_.reset();
+        revision_ = result.revision;
+        channel_ = result.channel;
+        current_ = result.current;
+        // Without a channel in force there is nothing to replace. One that the server has but
+        // cannot name is replaced only after a yes.
+        const bool first = current_.isEmpty() && state_ && !state_->configured;
+        if (step_ == Step::Check && (first || current_ == channel_))
+            start(Step::Save);
+        else
+            step_ = Step::Ask;
+        return;
+    }
+    const bool saving = step_ == Step::Save;
+    const auto channel = channel_;
+    end();
     if (reply.status == 403) {
         messages_ = {"elements.refused"};
         if (http_json::hasExactlyOne(reply, "x-subathon-reauthenticate", "1", Qt::CaseSensitive)) {
@@ -237,9 +362,14 @@ void ElementsSetupModel::settle(const HttpReply &reply) {
         messages_ = {"elements.elsewhere"};
     } else if (http_json::requestRefused(reply)) {
         messages_ = {"elements.refused"};
-    } else if (http_json::nextRevision(reply, sent)) {
+    } else if (result.state == u"stored" && saving && follows && result.revision - 1 == revision_) {
         messages_ = {"elements.saved"};
-        revision_ = sent + 1;
+        revision_ = result.revision;
+        channel_ = channel;
+    } else if (!result.endId.isEmpty()) {
+        messages_ = {result.endId};
+    } else if (!saving || (result.state == u"accepted" && follows)) {
+        messages_ = {stopped ? "elements.cancelled" : "elements.failed"};
     } else {
         return;
     }
@@ -257,8 +387,9 @@ void ElementsSetupModel::acceptRead(const HttpReply &reply) {
     status_.clear();
     expires_ = now_() + 3001ms;
     const bool moved = state_->revision != revision_;
-    if (open_ && (moved || !state_->enterable())) {
+    if ((open_ || step_ == Step::Ask) && (moved || !state_->enterable())) {
         open_ = false;
+        end();
         messages_ = {"elements.elsewhere"};
         // The own command can be what moved it, so nobody else is blamed.
         if (unsure_)
@@ -266,6 +397,8 @@ void ElementsSetupModel::acceptRead(const HttpReply &reply) {
     }
     if (moved)
         messages_.removeOne("elements.saved");
+    if (step_ == Step::None && (moved || state_->token != u"stored"))
+        channel_.clear();
     if (state_->token == u"unreadable") // A 409 can also mean this, and the state says it.
         messages_.removeOne("elements.elsewhere");
     // The question is not bound to a revision, since the form takes the present one.
@@ -291,9 +424,9 @@ QStringList ElementsSetupModel::messageIds() const {
         return {"overlay.running"};
     QStringList ids;
     if (unsure_)
-        ids << (!known()                       ? "elements.unread"
-                : state_->revision == *unsure_ ? "elements.unsure"
-                                               : "elements.open");
+        ids << (!known()                                            ? "elements.unread"
+                : !state_->revision || state_->revision == *unsure_ ? "elements.unsure"
+                                                                    : "elements.open");
     return ids + messages_;
 }
 

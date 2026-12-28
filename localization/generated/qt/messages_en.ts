@@ -168,9 +168,9 @@
       <translation>You can only add StreamElements before the first Start.</translation>
     </message>
     <message id="elements.hint">
-      <source>Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.</source>
+      <source>Copy the JWT of your channel in StreamElements, not the overlay token. The server first asks StreamElements which channel it belongs to. It is not shown again after saving.</source>
       <extracomment>StreamElements token card, hint.</extracomment>
-      <translation>Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.</translation>
+      <translation>Copy the JWT of your channel in StreamElements, not the overlay token. The server first asks StreamElements which channel it belongs to. It is not shown again after saving.</translation>
     </message>
     <message id="elements.invalid">
       <source>This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent.</source>

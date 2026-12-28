@@ -389,10 +389,11 @@ class ElementsSetupHttp final : public ElementsSetupTransport {
         if (pending_ || authorization.isEmpty())
             return completion(TransportFailure{});
         const bool read = body.isEmpty();
-        auto *reply = beginRequest(network_, origin_, timeout_, read ? "GET" : "POST",
-                                   read ? QStringLiteral("/api/v1/providers/streamelements/setup")
-                                        : QStringLiteral("/api/v1/providers/streamelements/token"),
-                                   {{"Authorization", authorization}}, body);
+        auto *reply =
+            beginRequest(network_, origin_, timeout_, read ? "GET" : "POST",
+                         read ? QStringLiteral("/api/v1/providers/streamelements/setup")
+                              : QStringLiteral("/api/v1/providers/streamelements/token/check"),
+                         {{"Authorization", authorization}}, body);
         finishProtected(pending_, reply, std::move(completion));
     }
 
