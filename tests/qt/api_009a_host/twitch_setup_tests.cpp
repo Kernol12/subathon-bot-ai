@@ -3431,17 +3431,22 @@ class TwitchSetup final : public QObject {
         QCOMPARE(asked, 1);
         QVERIFY(r.se.opens == opened + 1 && !r.tw.opens);
         QCOMPARE(MadeRig::joins(), "0 1");
-        // The next lifetime tries again. It stops while the read keeps failing.
+        // The next lifetime connects StreamElements until the stored link is confirmed, and then it
+        // tries again. It stops while the read keeps failing.
         r.failReads(1000);
         r.reopen();
-        QVERIFY(r.listen());
+        r.gate->armed = true;
+        QVERIFY(r.listen() && r.held());
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "- - token tips", 10000);
+        QCOMPARE(r.se.opens, opened + 2);
+        r.open();
         QTRY_VERIFY_WITH_TIMEOUT(r.behind.size() > 1, 10000);
         r.consoles->stop([&] { ++drained; });
         QTRY_COMPARE_WITH_TIMEOUT(drained, 1, 10000);
         QCOMPARE(asked, 2);
         QCOMPARE(MadeRig::joins(), "0 1");
         QCOMPARE(r.history(), alone_set);
-        QVERIFY(r.idle() && r.se.opens == opened + 1 && !r.tw.opens);
+        QVERIFY(r.idle() && r.se.opens == opened + 2 && !r.tw.opens);
     }
     // The join is stored, and then the set cannot be read once. No intake starts without it.
     void H134() {
