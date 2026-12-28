@@ -428,6 +428,10 @@ inline HttpReply rulesReply(const QString &name) {
         return rulesWithTriggers(
             rulesOf("71", {ruleLike("61", "Alpha")}), "7337",
             {bigCheer(), trigger("payment_received", {state("payment_evidence", "confirmed")})});
+    if (name == u"Exact name") // R1955-1: a line end and a no-break space in a saved condition
+        return rulesWithTriggers(rulesOf("71", {ruleLike("61", "Alpha")}), "7338",
+                                 {trigger("cheer", {leaf("text", "actor_display_name", "equal",
+                                                         QString("A\r\nB") + QChar(0xA0) + 'c')})});
     if (name == u"Thirty") { // R1901-1: a condition that is taller than the window
         QJsonArray children, nodes;
         for (int i = 1; i <= 30; ++i) {

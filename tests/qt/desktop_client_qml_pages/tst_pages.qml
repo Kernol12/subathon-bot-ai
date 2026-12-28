@@ -3384,6 +3384,25 @@ TestCase {
         use("rulesDiscard")
         reached("rulesConditions")
         compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], []])
+
+        // R1955-1: an edit of a saved name keeps every other character, and a paste its own.
+        begin("Exact name", "G", {language, darkTheme: dark})
+        use("rulesConditions")
+        use("rulesConditionChange1-1")
+        const name = reached(text), opened = name.text, held = () => orbit.rulesSetup().draft.conditions.form.texts[0].text
+        compare(held(), "A\r\nB\u00a0c")
+        name.cursorPosition = name.length
+        keyClick("d")
+        settle()
+        compare(held(), "A\r\nB\u00a0cd")
+        orbit.setClipboard("\r\ne\u00a0f")
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        settle()
+        compare([held(), opened, name.text], ["A\r\nB\u00a0cd\r\ne\u00a0f", "A\r\nB\u00a0c", "A\r\nB\u00a0cd\r\ne\u00a0f"])
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare(orbit.sentText(), "A\r\nB\u00a0cd\r\ne\u00a0f")
     }
 
     // A person in place of the Bits by keyboard. A refused save keeps what was entered.

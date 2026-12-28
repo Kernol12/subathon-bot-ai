@@ -950,9 +950,12 @@ QString conditionsAt(const DraftRig &r) {
     return said.join(" | ") + (all["open"].toBool() ? " / open" : " / closed");
 }
 // The form: what is done at which place, then the fields, the comparisons and the values with the
-// chosen one in brackets, or the number as typed, and whether it can be tried.
+// chosen one in brackets, or the number as typed, and whether it can be tried. A choice without a
+// catalog name is a literal one.
 QString formAt(const DraftRig &r) {
     const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (form.isEmpty())
+        return "an empty form";
     if (const auto no = missing(form, {"changeId", "tree", "path", "fields", "comparisons",
                                        "values", "text", "problemId", "done"});
         !no.isEmpty())
@@ -961,7 +964,8 @@ QString formAt(const DraftRig &r) {
         QStringList said;
         for (const auto &entry : form[key].toList()) {
             const auto one = entry.toMap();
-            const auto name = one[one.contains("text") ? "text" : "nameId"].toString();
+            const auto name = one.contains("nameId") ? one["nameId"].toString()
+                                                     : "literal " + one["text"].toString();
             said << (one["on"].toBool() ? '[' + name + ']' : name);
         }
         return said.join(", ");
@@ -7513,7 +7517,7 @@ class DesktopClientTests : public QObject {
             const int at = place == u" 0:1" ? -1 : 0;
             const QString expected = add ? "rules.common" + line + ") / closed" + kAdd + place +
                                                " / " + kNamed + " /  /  / waiting"
-                                         : open + "a form: no changeId";
+                                         : open + "an empty form";
             QCOMPARE(conditionsAt(r), open);
             for (const QString field : {"payment_evidence", "paused", "bits"})
                 for (const auto &[entry, value] : {std::pair<QString, QString>{"field", field},
@@ -7524,7 +7528,8 @@ class DesktopClientTests : public QObject {
                     r.model.editCondition(entry, value);
                     QCOMPARE(now(), expected);
                 }
-            QCOMPARE(unsent(r) + now(), kUnsent + expected);
+            QCOMPARE(unsent(r), kUnsent);
+            QCOMPARE(now(), expected);
             r.model.discard();
             QCOMPARE(begun(r, kConditions), "");
         }
@@ -8311,7 +8316,7 @@ class DesktopClientTests : public QObject {
                               "rules.equal a !) (1.3 provider.connection rules.equal c !) / open";
         for (int node = 0; node <= 3; ++node) {
             old.model.startCondition(0, node, kChange);
-            QCOMPARE(conditionsAt(old) + formAt(old), shown + "a form: no changeId");
+            QCOMPARE(conditionsAt(old) + formAt(old), shown + "an empty form");
         }
 
         // What is no choice of the field, or no entry of it, is refused. Another comparison keeps
@@ -8348,6 +8353,7 @@ class DesktopClientTests : public QObject {
     }
 
     // A tier that is no choice stays with another comparison, and so does everything else of Alpha.
+    // It is the only choice that has no name of the catalog.
     void RulesFT10_legacy() {
         EnglishRig r;
         const auto triggers = [](const QString &op) {
@@ -8362,7 +8368,7 @@ class DesktopClientTests : public QObject {
         r.model.startCondition(0, 2, kChange);
         const auto form = [](const QString &op) {
             return formWith(kChange + " 1:1.1", kSubscriptionFields, kTierField, op) + kTiers +
-                   ", [old]";
+                   ", [literal old]";
         };
         QCOMPARE(formAt(r), form("equal") + " / waiting");
         r.model.editCondition("comparison", "not_equal");

@@ -703,6 +703,11 @@ class OrbitScenario final : public MilestoneScenario {
         }
         return shell->server.rulesValid ? sent : QStringList{"invalid"};
     }
+    // The text of the only condition in the last rule that was tried.
+    Q_INVOKABLE QString sentText() const {
+        const auto request = test::draftIn(shell->server.drafts.last());
+        return request["definition"]["triggers"][0]["condition"][0]["text"]["value"].toString();
+    }
     Q_INVOKABLE bool draftPending() const { return bool(shell->server.draftPending); }
     Q_INVOKABLE bool draftAnswer(const QString &name) {
         return shell->server.draftAnswer(test::draftReply(name));
