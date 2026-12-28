@@ -606,7 +606,8 @@ struct Reviewing {
     void previews(const Pair &pair, rv::credit::Intent intent, const char *status,
                   const QJsonValue &blockers) {
         auto body = undecided(pair, intent, status, blockers);
-        body["award"] = body["expected_revision"] = QJsonValue::Null;
+        body["award"] = QJsonValue::Null;
+        body["expected_revision"] = QJsonValue::Null;
         reads(rv::PreviewRequest{pair, intent}, body);
     }
     // The revision of a ready Reject.
