@@ -111,19 +111,21 @@ struct TargetsPeer : MilestoneSetupTransport {
     int targetsReads = 0;
     bool targetsValid = true; // every read came alone and from the session
     std::optional<HttpReply> targetsAlways;
+    QByteArrayList targetsGiven; // the body of every answer
     Completion targetsPending, targetsLate;
 
     void readTargets(const QByteArray &authorization, Completion completion) override {
         ++targetsReads;
         targetsValid &= !targetsPending && authorization == timerAuthorization();
-        if (targetsAlways)
-            return completion(*targetsAlways);
         targetsPending = std::move(completion);
+        if (targetsAlways)
+            targetsAnswer(*targetsAlways);
     }
     void cancelTargets() override { targetsLate = std::exchange(targetsPending, {}); }
     bool targetsAnswer(HttpReply result) {
         if (!targetsValid || !targetsPending)
             return false;
+        targetsGiven << result.body;
         std::exchange(targetsPending, {})(std::move(result));
         return true;
     }

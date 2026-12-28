@@ -663,6 +663,10 @@ class OrbitScenario final : public MilestoneScenario {
         if (peer.targetsPending)
             peer.targetsAnswer(*peer.targetsAlways);
     }
+    // How often a read got this answer.
+    Q_INVOKABLE int targetsGiven(const QString &name) const {
+        return int(shell->server.targetsGiven.count(test::targetsReply(name).body));
+    }
     Q_INVOKABLE bool targetsPending() const { return bool(shell->server.targetsPending); }
     Q_INVOKABLE bool selectedOf(QQuickItem *item) const {
         return QAccessible::queryAccessibleInterface(item)->state().selected;

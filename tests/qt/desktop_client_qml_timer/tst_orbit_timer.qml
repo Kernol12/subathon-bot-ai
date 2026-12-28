@@ -1082,6 +1082,7 @@ OrbitCase {
         savedPage(saved.en, 0)
         orbit.timer("running")
         orbit.targets("G locked")
+        tryVerify(() => orbit.targetsGiven("G locked") > 0, 5000, "the settings after the Start")
         tell({setup: 1, progress: 209})
         tryVerify(() => !hidden("milestoneList"), 5000, "the progress")
         settle()
@@ -1092,7 +1093,9 @@ OrbitCase {
             compare([shown("milestoneBar").position, hidden("savedTargets"), stops()], [0, true, ["milestoneTarget0"]], "nothing to edit")
         })
         // Without a present progress the settings can still be read, but they stay fixed.
+        const given = orbit.targetsGiven("G")
         orbit.targets("G")
+        tryVerify(() => orbit.targetsGiven("G") > given, 5000, "the later editable settings")
         tell({progress: 503})
         tryVerify(() => !hidden("savedTargets"), 5000, "the settings")
         savedPage(saved.en, 0, saved.en.locked)
