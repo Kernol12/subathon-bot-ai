@@ -1,6 +1,9 @@
 # StreamElements live tips v1 (#1587, #1577)
 
-Revision 4. It says how a tip from the live StreamElements connection reaches the ledger and is
+Revision 5: #1971 also compares the columns of the plan of a reopened converted chain, and refuses
+a payment with rates from a source without pages.
+Revision 4: #1962 compares a reopened converted chain with its plan, and #1847 lets the owner list
+and reject held tips. It says how a tip from the live StreamElements connection reaches the ledger and is
 credited by the rules of the server file. The wire of `streamelements_astro.hpp`, the storage
 schema, the configuration version and the stored activation stay as they are. No console command and
 no provider call is added. The mapping without credit (#1078) and `deliver` (#1392) stay for calls
@@ -112,8 +115,9 @@ For converted tips the next two statements replace line 39 and section 3.2 of `r
 
 ## 6. Why a tip is held
 
-Every reason that applies is stored. #1847 shows them in the program. Until then the review list
-shows Twitch only, and there is no way to accept or reject a held tip.
+Every reason that applies is stored. The review list shows a held tip with all of them, and the
+owner can reject it ([contribution review](http-api-contribution-review-v1.md)). There is no way to
+accept a held tip yet.
 
 | Stored reason | Cause |
 |---|---|
@@ -152,7 +156,8 @@ reached, and again only after that warning has ended or the server has started a
 - After a gap, compare the tips in StreamElements with the program. Missed tips are not fetched.
 - A tip in another currency counts with the rates in force at its receipt. Choose the source of the
   rates before the first such tip: one without a rate waits, also after the rate arrives.
-- A tip with an unknown status or received during a manual pause waits.
+- A tip with an unknown status or received during a manual pause waits. The review list names every
+  reason. A tip can be rejected there, but not accepted yet. One with a repeated transaction stays held.
 - Old rates stay in use. Watch the server log for the two lines of section 6.
 - A refund after the credit changes nothing here (#372, #1050).
 
@@ -181,7 +186,7 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T17 | The commit of the credit is not acknowledged | The host stops, the next start finds T01, no second pass |
 | T18 | A repeated payment stopped after its receipt loses its stored hold, then a tip with its own payment | The first tip is credited once, the damaged one held with `no_root_capture`, the new one credited: 82,000 ms, 5 points |
 | T19 | A tip paused at its receipt, its stored review changed to not required, pause ended | Held with `no_root_capture`, no credit |
-| K01 | A held Cheer and a held tip | The review list shows the Cheer only, both stay held |
+| K01 | A held Cheer and a held tip | The review list shows both, both stay held. K02 to K15 are in the contribution review contract |
 
 Rates F: 1 EUR = 1.20 USD = 0.80 GBP, for 1 December 2026, fetched at 08:00 UTC. G is a later sync with
 1.40 USD. P pins 1 EUR = 1.50 USD. "Counts" means the totals of T01. The rule asks for at least 4.20 in

@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 28 (#1849); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 30 (#1849, #1874, #1847); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -1811,7 +1811,7 @@
     "/api/v1/review/list": {
       "post": {
         "operationId": "listHeldContributions",
-        "summary": "List the held Twitch contributions",
+        "summary": "List the held Twitch contributions and StreamElements tips",
         "description": "Owner only, capability api.contribution-review.v1, no fresh authentication. A read by POST without operation_id. See docs/contracts/http-api-contribution-review-v1.md.",
         "security": [
           {"DesktopAccountSession": []},
@@ -2936,14 +2936,27 @@
         "properties": {
           "contribution_id": {"$ref": "#/components/schemas/MilestoneDistance"},
           "receipt_id": {"$ref": "#/components/schemas/ReviewReceipt"},
-          "kind": {"type": "string", "enum": ["cheer", "gift_bundle", "new_subscription", "reported_resub"]},
+          "kind": {"type": "string", "enum": ["cheer", "gift_bundle", "new_subscription", "reported_resub", "tip"]},
           "amount": {"anyOf": [{"$ref": "#/components/schemas/MilestoneDistance"}, {"type": "null"}], "description": "Bits or gifts."},
           "arrival_utc_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
           "supporter_name": {"type": ["string", "null"]},
           "needs_resume": {"type": "boolean"},
-          "resume_unit": {"anyOf": [{"$ref": "#/components/schemas/ReviewUnit"}, {"type": "null"}]}
+          "resume_unit": {"anyOf": [{"$ref": "#/components/schemas/ReviewUnit"}, {"type": "null"}]},
+          "tip": {
+            "type": "object", "additionalProperties": false, "required": ["amount", "currency", "settlement_reason", "reasons"],
+            "properties": {
+              "amount": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Positive, spelled as it was received."},
+              "currency": {"type": "string", "pattern": "^[A-Z]{3}(?![\\s\\S])"},
+              "settlement_reason": {"enum": ["refund_coverage_unverified", "unclassified"]},
+              "reasons": {
+                "type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true, "description": "In the order of the enum.",
+                "items": {"enum": ["evidence_review_required", "settlement_review_required", "settlement_record_only", "missing_rate", "valuation_unresolved", "paused", "repeated_payment_reference"]}
+              }
+            }
+          }
         },
         "allOf": [
+          {"if": {"properties": {"kind": {"const": "tip"}}}, "then": {"required": ["tip"]}, "else": {"not": {"required": ["tip"]}}},
           {"if": {"properties": {"kind": {"enum": ["cheer", "gift_bundle"]}}}, "then": {"properties": {"amount": {"type": "string"}}}, "else": {"properties": {"amount": {"type": "null"}}}},
           {"if": {"properties": {"needs_resume": {"const": true}}}, "then": {"properties": {"resume_unit": {"type": "string"}}}, "else": {"properties": {"resume_unit": {"type": "null"}}}}
         ]

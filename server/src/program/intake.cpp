@@ -1323,8 +1323,8 @@ StorageError Intake::join(Program &program, IntakePolicy policy, LaneSet old, Br
 }
 RulePorts *Intake::idle_rules() const {
     const auto &s = *state_;
-    const bool idle = s.started && s.link() && !s.busy && !s.scheduled && !s.stopping &&
-                      !s.deliveries && s.result.state != IntakeState::unknown &&
+    const bool idle = s.started && (s.link() || s.lanes.astro) && !s.busy && !s.scheduled &&
+                      !s.stopping && !s.deliveries && s.result.state != IntakeState::unknown &&
                       !s.program.unavailable();
     return idle ? s.rules.get() : nullptr;
 }

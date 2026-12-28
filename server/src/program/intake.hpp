@@ -445,8 +445,9 @@ class Intake final {
     void drive(Completion);
     void stop(Drained);
     IntakeResult status() const;
-    // The started rule host between turns (#1681). Null before its start, without a Twitch setup
-    // and while a turn, a delivery, a stop or an unavailable clock is in the way. The connection
+    // The started rule host between turns (#1681). Null before its start, with neither a
+    // linked Twitch nor an active StreamElements lane (#1847), and while a turn, a delivery, a stop
+    // or an unavailable clock is in the way. The connection
     // does not matter. Connects nothing and starts nothing. Valid only within the caller's own
     // turn.
     [[nodiscard]] RulePorts *idle_rules() const;

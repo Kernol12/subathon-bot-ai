@@ -41,7 +41,8 @@ positive first target the bar starts at zero. Between targets it uses the server
 interval. A nonpositive first target, an empty track or a completed track has no bar.
 A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
-ends the shared session if the request belongs to the present one. Editing and
+ends the shared session if the request belongs to the present one.
+With `api.setup-milestones.v1` the owner can inspect the saved targets before the first Start. Editing and
 actions remain unavailable. At the left stands every target of the read (#1667), marked as reached,
 next or later by the server's count alone; the list goes with the other values.
 With `api.milestone-details.v1` (#1794) the same poll reads the names and the times instead, never both

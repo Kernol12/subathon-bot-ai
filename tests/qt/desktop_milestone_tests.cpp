@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTest>
 
 #include <array>
@@ -401,6 +402,18 @@ QJsonObject detailsWith(int index, const QString &key, const QJsonValue &value) 
     auto entries = body.value("milestones").toArray();
     entries[index] = changed(entries.at(index).toObject(), key, value);
     return changed(body, "milestones", entries);
+}
+
+// #1515: what the page shows of the saved milestones; one without a name has an empty one.
+QVariantMap saved(const QStringList &targets, const QStringList &names) {
+    return {{"targets", targets}, {"names", names}};
+}
+// The i-th of many such milestones in an answer.
+QByteArray entry(int i, const QByteArray &points, const QByteArray &name) {
+    return QByteArray(R"({"milestone_ref":"REF","target_micro_points":"POINTS","name":NAME})")
+        .replace("REF", QByteArray::number(i + 15, 16))
+        .replace("POINTS", points)
+        .replace("NAME", name);
 }
 
 } // namespace
@@ -1003,6 +1016,143 @@ class DesktopMilestoneTests : public QObject {
         QVERIFY(!f.model.view());
         QCOMPARE(f.model.statusId(), "milestone.protocol");
         QCOMPARE(f.progress.routes, QByteArrayList(2, "progress"));
+    }
+
+    // #1515 A1 to A5: the saved milestones before the first Start.
+    void A1_setupAlone() {
+        const QLocale before;
+        QLocale::setDefault(QLocale::c());
+        const auto restore = qScopeGuard([&] { QLocale::setDefault(before); });
+        test::TargetsRig other("api.setup-milestones.v10");
+        QCOMPARE(other.begin(), "the setup is not offered");
+        other.model.enter();
+        QCOMPARE(other.targetsReads, 0);
+
+        test::TargetsRig f;
+        QCOMPARE(f.begin(), "");
+        QCOMPARE(f.connection.capabilities(),
+                 (QStringList{"api.login.v1", "api.setup-milestones.v1"}));
+        QCOMPARE(f.model.statusId(), "time.loading");
+        QVERIFY(f.targetsAnswer(test::targetsReply("G")));
+        const auto expected = saved({"100", "250.5"}, {"First", ""});
+        QCOMPARE(f.model.display(), expected);
+        QCOMPARE(f.model.statusId(), "");
+        QCOMPARE(f.model.stateId(), "milestone.before");
+        QCOMPARE(f.model.selected(), 0);
+        f.model.select(1);
+        QVERIFY(f.next(test::targetsReply("G")));
+        QCOMPARE(f.model.display(), expected);
+        QCOMPARE(f.model.selected(), 1);
+        // The chosen one stays chosen where another save put it first.
+        auto moved = test::targetsReply("G");
+        moved.body.replace("6d31", "x").replace("6d32", "6d31").replace("x", "6d32");
+        QVERIFY(f.next(moved));
+        QCOMPARE(f.model.selected(), 0);
+        QVERIFY(f.wire.calls.isEmpty());
+    }
+
+    void A2_broken_data() {
+        QTest::addColumn<QByteArray>("from");
+        QTest::addColumn<QByteArray>("to");
+        const auto row = [](const char *tag, const QByteArray &from, const QByteArray &to) {
+            QTest::newRow(tag) << from << to;
+        };
+        row("duplicate ref", "6d32", "6d31");
+        row("equal targets", "250500000", "100000000");
+        row("0 points", "100000000", "0");
+        row("revision 01", R"("revision":"0")", R"("revision":"01")");
+        row("name missing", R"(,"name":null)", "");
+        row("name of 161 bytes", "First", QByteArray(161, 'a'));
+        row("editable a string", "true", R"("true")");
+        QByteArray more; // 63 below the two of G
+        for (int i = 1; i <= 63; ++i)
+            more += entry(i, QByteArray::number(i), "null") + ',';
+        row("65 targets", R"("targets":[)", R"("targets":[)" + more);
+    }
+    void A2_broken() {
+        QFETCH(QByteArray, from);
+        QFETCH(QByteArray, to);
+        test::TargetsRig f;
+        QCOMPARE(f.begin(), "");
+        QVERIFY(f.targetsAnswer(test::targetsReply("G")));
+        QVERIFY(!f.model.display().isEmpty());
+        auto broken = test::targetsReply("G");
+        QCOMPARE(broken.body.count(from), 1);
+        broken.body.replace(from, to);
+        QVERIFY(f.next(broken));
+        QCOMPARE(f.model.display(), QVariantMap());
+        QCOMPARE(f.model.selected(), -1);
+        QCOMPARE(f.model.statusId(), "time.protocol");
+    }
+
+    void A3_slow() {
+        test::TargetsRig f;
+        QCOMPARE(f.begin(), "");
+        QVERIFY(f.targetsAnswer(test::targetsReply("G")));
+        f.poll.advance(1000ms);
+        QVERIFY(f.targetsPending);
+        f.poll.advance(2000ms);
+        QVERIFY(!f.model.display().isEmpty());
+        f.poll.advance(1ms);
+        QCOMPARE(f.model.display(), QVariantMap());
+        QCOMPARE(f.model.statusId(), "time.unavailable");
+        QCOMPARE(f.targetsReads, 2);
+        f.model.leave();
+        QVERIFY(!f.targetsPending && f.targetsLate);
+        f.model.enter();
+        QCOMPARE(f.targetsReads, 3);
+        std::exchange(f.targetsLate, {})(test::targetsReply("G"));
+        QCOMPARE(f.model.display(), QVariantMap());
+        QCOMPARE(f.model.statusId(), "time.loading");
+        QVERIFY(f.targetsAnswer(test::targetsReply("none")));
+        QCOMPARE(f.model.statusId(), "scene.track.position.empty");
+        QCOMPARE(f.model.stateId(), "milestone.before");
+    }
+
+    void A4_refused_data() {
+        QTest::addColumn<HttpReply>("refusal");
+        QTest::addColumn<QString>("status");
+        QTest::newRow("403") << test::reply(403, {}) << "time.denied";
+        QTest::newRow("503") << test::unavailable() << "time.unavailable";
+        QTest::newRow("401") << test::challenge() << "";
+    }
+    void A4_refused() {
+        QFETCH(HttpReply, refusal);
+        QFETCH(QString, status);
+        test::TargetsRig f;
+        QCOMPARE(f.begin(), "");
+        QVERIFY(f.targetsAnswer(test::targetsReply("G")));
+        QVERIFY(!f.model.display().isEmpty());
+        QVERIFY(f.next(refusal));
+        QCOMPARE(f.model.display(), QVariantMap());
+        QCOMPARE(f.model.statusId(), status);
+        QCOMPARE(f.model.offered(), refusal.status != 401);
+        QCOMPARE(f.login.canSignIn(), refusal.status == 401);
+    }
+
+    void A5_largeThenStarted() {
+        QByteArrayList entries;
+        QStringList points, names;
+        for (int i = 1; i <= 64; ++i) {
+            points << QString::number(i);
+            names << QString(80, QChar(0x00E9));
+            entries << entry(i, points.last().toLatin1() + "000000",
+                             '"' + names.last().toUtf8() + '"');
+        }
+        auto open = test::targetsReply("none"), locked = test::targetsReply("none locked");
+        for (auto *reply : {&open, &locked})
+            reply->body.replace("[]", "[" + entries.join(',') + "]");
+        test::TargetsRig f;
+        QCOMPARE(f.begin(), "");
+        QVERIFY(f.targetsAnswer(open));
+        QCOMPARE(f.model.display(), saved(points, names));
+        f.model.select(63);
+        for (const auto &reply : {locked, open}) {
+            QVERIFY(f.next(reply));
+            QCOMPARE(f.model.display(), saved(points, names));
+            QCOMPARE(f.model.selected(), 63);
+            QCOMPARE(f.model.stateId(), "time.locked");
+        }
     }
 
     void snapshots_data() {

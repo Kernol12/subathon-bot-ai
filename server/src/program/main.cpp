@@ -248,7 +248,7 @@ int main(int argc, char **argv) {
                     deployment->providers = [&consoles] {
                         return consoles ? consoles->providers() : program::provider::Snapshot{};
                     };
-                if (callback)
+                if (callback || bound.configuration.streamelements_channel_id)
                     deployment->review = [&consoles](const program::review::Call &call) {
                         return consoles ? consoles->review(call)
                                         : public_reply::failure(503, "unavailable");

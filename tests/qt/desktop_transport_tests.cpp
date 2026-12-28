@@ -10,6 +10,7 @@
 #include "desktop_client_fake_server.hpp"
 #include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
+#include "desktop_milestone_view_fixture.hpp"
 #include "desktop_rules_setup_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
@@ -440,6 +441,33 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
         r.fields.insert("content-type", "application/json"); // the rest as for a POST
         QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/rules HTTP/1.1", peer.serverPort()));
+    }
+
+    // #1515 AX: the same for the saved milestones.
+    void MilestonesAX_read() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const QStringList both{"api.login.v1", "api.setup-milestones.v1"};
+        peer.answers = {negotiatedWith(both), loginSuccess(), targetsReply("G")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QCOMPARE(desktop.connection()->capabilities(), both);
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        auto *targets = desktop.milestoneSetup();
+        targets->enter();
+        QVERIFY(QTest::qWaitFor([&] { return !targets->display().isEmpty(); }, 2000));
+        QCOMPARE(targets->display()["names"].toStringList(), (QStringList{"First", ""}));
+        QCOMPARE(peer.requests.size(), 3);
+        auto r = peer.requests.at(2);
+        QVERIFY(r.body.isEmpty() && !r.fields.contains("content-type"));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+        r.fields.insert("content-type", "application/json"); // the rest as for a POST
+        QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/milestones HTTP/1.1", peer.serverPort()));
     }
 
     // #1785 (R1784-2, D5 through the real port): the largest body arrives whole, one more byte ends

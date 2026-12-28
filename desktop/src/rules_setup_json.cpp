@@ -434,8 +434,8 @@ QString read(const QJsonObject &body, Rules &out) {
     return {};
 }
 
-// What a refusal says. Without the server's own code it says nothing, except for a 403, which comes
-// without its body.
+} // namespace
+
 QString refusal(const HttpReply &reply) {
     const int status = reply.status;
     const auto says = [&](const char *code) { return guided::failure(reply, status, code); };
@@ -452,6 +452,7 @@ QString refusal(const HttpReply &reply) {
     return QList{413, 431}.contains(status) && says("resource_limit") ? "time.large" : kMalformed;
 }
 
+namespace {
 // A change with its sign.
 QString signedAmount(bool time, qint64 whole, const QLocale &locale) {
     return time ? guided::duration(whole, locale, true)
