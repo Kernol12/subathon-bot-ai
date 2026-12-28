@@ -3597,6 +3597,137 @@ TestCase {
         compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
     }
 
+    // #1764: a condition or a group arranged. Rows FV9 and FV10 are the brief's table.
+    readonly property var arrangeWords: ({
+        en: {tool: "Arrange conditions", meaning: "All requires every condition. At least one needs just one. Not reverses the result of the whole condition or group below it. An unknown result stays unknown.",
+             all: "Group under All", not: "Put under Not", out: "Remove Not", up: "Move up", into: "Move to the end of 1.1 At least one",
+             named: ["1 Not", "1.1 Display name equal to “x”"], twice: ["1 Not", "1.1 Not", "1.1.1 Display name equal to “x”"],
+             tier: ["Trigger 1 · Subscription", "1 Subscription tier equal to “1000”", "Trigger 2 · Cheer", "1 Bits at least 100"],
+             nested: ["1 All", "1.1 At least one", "1.1.1 Not", "1.1.1.1 Not equal to (Provider “p”, Source account “a”, Person ID “u”)", "1.1.2 Provider equal to Empty text"], paused: " Paused equal to No",
+             paid: ["Trigger 1 · Gift bundle", "1 Gifts at most 18446744073709551615", "Trigger 2 · Payment received", "1 Original amount less than -0.40 EUR"],
+             refused: ["Invalid value.", "1. Alpha, Required for every event, Condition 1.1.3"]},
+        de: {tool: "Bedingungen anordnen", meaning: "Bei „Alle“ muss jede Bedingung erfüllt sein. Bei „Mindestens eine“ genügt eine. „Nicht“ kehrt das Ergebnis der ganzen Bedingung oder Gruppe darunter um. Ein unbekanntes Ergebnis bleibt unbekannt.",
+             all: "Unter „Alle“ gruppieren", not: "Unter „Nicht“ stellen", out: "„Nicht“ entfernen", up: "Nach oben", into: "Verschieben ans Ende von 1.1 Mindestens eine",
+             named: ["1 Nicht", "1.1 Anzeigename gleich „x“"], twice: ["1 Nicht", "1.1 Nicht", "1.1.1 Anzeigename gleich „x“"],
+             tier: ["Auslöser 1 · Abonnement", "1 Abostufe gleich „1000“", "Auslöser 2 · Cheer", "1 Bits mindestens 100"],
+             nested: ["1 Alle", "1.1 Mindestens eine", "1.1.1 Nicht", "1.1.1.1 Ungleich (Anbieter „p“, Quellkonto „a“, Personenkennung „u“)", "1.1.2 Anbieter gleich Leerer Text"], paused: " Pausiert gleich Nein",
+             paid: ["Auslöser 1 · Geschenkpaket", "1 Geschenke höchstens 18446744073709551615", "Auslöser 2 · Zahlung eingegangen", "1 Ursprungsbetrag kleiner als -0.40 EUR"],
+             refused: ["Ungültiger Wert.", "1. Alpha, Für jedes Ereignis erforderlich, Bedingung 1.1.3"]}})
+    // The draft while the common condition is arranged: what is done, with the old line and what can be done, then all lines.
+    function arrangedOf(language, how, lines, ...said) {
+        const [heading, name, state, intro, ...below] = draftOf(language, "1. Alpha", "on", ...said), words = conditionWords[language], place = words.common[0]
+        return [heading, words.tool, name, state, intro, words.hint, arrangeWords[language].meaning, ...(how.length ? [place + " · " + how[0], ...how.slice(1)] : []), place, ...lines, ...below]
+    }
+    // The names of the buttons for all these lines, and of those for what can be done with one of them.
+    function sourcesOf(language, lines, triggers) {
+        return lines.map(line => conditionWords[language].common[0] + " · " + line).concat(triggers[0] + " · " + triggers[1], triggers[2] + " · " + triggers[3])
+    }
+    function waysOf(language, path, ways) { return ways.map(way => conditionWords[language].common[0] + " · " + path + " · " + arrangeWords[language][way]) }
+    // These buttons, of which the first has the focus, in both languages and looks by Tab and back, with the whole trial.
+    function checkTools(names, picture, said, called) {
+        const move = key => { keyClick(key); settle() }
+        for (const look of ["en-light", "de-dark"]) {
+            const language = look.slice(0, 2), ink = look.endsWith("dark") ? "#52bfe0" : "#0b6685"
+            choose(language, look.endsWith("dark"))
+            compare([trialTexts("arrange-" + picture + "-" + look), orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], [said(language), "", true])
+            names.forEach((name, i) => {
+                const tool = reached(name), marked = orbit.framePixels(tool, ink)
+                compare([orbit.nameOf(tool), orbit.roleOf(tool), orbit.look(labels(tool)[0])], [called(language)[i], Accessible.Button, ""])
+                move(Qt.Key_Tab)
+                verify(marked > orbit.framePixels(tool, ink), "focus mark: " + name)
+            })
+            reached("rulesDiscard")
+            names.slice().reverse().forEach(name => { move(Qt.Key_Backtab); reached(name) })
+        }
+        compare(stops(), rulesStops.concat("rule1", names, "rulesDiscard", "rulesBits"))
+        verify(!item("rulesRun").enabled)
+    }
+
+    // A second Not around the first by keyboard. A refused save keeps it.
+    function test_RulesFV9_not() {
+        const sources = ["0-1", "0-1.1", "1-1", "2-1"].map(line => "rulesArrange" + line), ways = ["wrap_all", "wrap_not", "remove_not"].map(way => "rulesArrange-" + way)
+        const linesOf = (said, common) => [...arrangeWords[said][common], ...arrangeWords[said].tier]
+        const formOf = (said, ...outcome) => arrangedOf(said, ["1 · " + arrangeWords[said].not + " → 1.1", arrangeWords[said].named[0]], linesOf(said, "twice"), ...outcome)
+        begin("missing_fact", "G")
+        compare([win.width, win.height], [940, 600])
+        press("rulesConditions")
+        shown("rulesArrange")
+        tabTo("rulesArrange")
+        compare([orbit.nameOf(item("rulesArrange")), orbit.roleOf(item("rulesArrange"))], [arrangeWords.en.tool, Accessible.Button])
+        keyClick(Qt.Key_Space)
+        settle()
+        checkTools(sources, "not-sources", said => arrangedOf(said, [], linesOf(said, "named")), said => sourcesOf(said, arrangeWords[said].named, arrangeWords[said].tier))
+        press(sources[0])
+        checkTools(ways, "not-ways", said => arrangedOf(said, ["1 · " + arrangeWords[said].tool, arrangeWords[said].named[0], ...["all", "not", "out"].map(way => arrangeWords[said][way])], linesOf(said, "named")),
+                   said => waysOf(said, "1", ["all", "not", "out"]))
+        choose("en")
+        press(ways[1])
+        reached("rulesBits")
+        compare([trialTexts("arrange-not-done"), hidden("rulesArrange", ...sources, ...ways), orbit.survey(win.contentItem).problems], [formOf("en"), true, ""])
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare([orbit.draftPending(), item("rulesBits").readOnly, item("rulesDiscard").enabled, item("rulesRun").enabled], [true, true, false, false])
+        verify(orbit.draftAnswer("a6"))
+        settle()
+        compare(trialTexts("arrange-not-tried"), formOf("en", trialWords.en.missing_fact, saveWords.en.save))
+        orbit.rules("hold")
+        press("rulesSave")
+        compare([orbit.ruleSaves(), item("rulesDiscard").enabled, item("rulesBits").readOnly], [["1. Alpha on from 0"], false, true])
+        verify(orbit.ruleSaveAnswer("author_grant rules.definitions[0].actions[0].delta") && orbit.rulesPending())
+        answerRules("missing_fact")
+        for (const look of ["de-dark", "en-light"]) {
+            const language = look.slice(0, 2)
+            choose(language, look.endsWith("dark"))
+            compare([trialTexts("arrange-not-refused-" + look), orbit.survey(win.contentItem).problems], [formOf(language, triggerWords[language].refused), ""])
+            compare([item("rulesBits").text, hidden("rulesSave")], ["100", true])
+            drawn(arrangeWords[language].meaning)
+        }
+        press("rulesDiscard")
+        reached("rulesConditions")
+        press("rulesConditions")
+        compare(trialTexts().filter(text => /^1(\.1)* (Not|Display)/.test(text)), arrangeWords.en.named)
+        press("rulesDiscard")
+        compare([trialTexts(), orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), [], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
+    }
+
+    // A condition moved into the group beside it by mouse, in German. A refusal names it at its new place.
+    function test_RulesFV10_move() {
+        const sources = ["0-1", "0-1.1", "0-1.1.1", "0-1.1.1.1", "0-1.1.2", "0-1.2", "1-1", "2-1"].map(line => "rulesArrange" + line), ways = ["wrap_all", "wrap_not", "move_up", "into/2"].map(way => "rulesArrange-" + way)
+        const linesOf = (said, path) => [...arrangeWords[said].nested, path + arrangeWords[said].paused]
+        const formOf = (said, path, how, ...outcome) => arrangedOf(said, how, [...linesOf(said, path), ...arrangeWords[said].paid], ...outcome)
+        const moved = (said, ...outcome) => formOf(said, "1.1.3", ["1.2 · " + arrangeWords[said].into + " → 1.1.3", "1.2" + arrangeWords[said].paused], ...outcome)
+        begin("Nested", "G", {language: "de", darkTheme: true})
+        click("rulesConditions")
+        shown("rulesArrange")
+        click("rulesArrange")
+        checkTools(sources, "move-sources", said => formOf(said, "1.2", []), said => sourcesOf(said, linesOf(said, "1.2"), arrangeWords[said].paid))
+        click(sources[5])
+        checkTools(ways, "move-ways", said => formOf(said, "1.2", ["1.2 · " + arrangeWords[said].tool, "1.2" + arrangeWords[said].paused, ...["all", "not", "up", "into"].map(way => arrangeWords[said][way])]),
+                   said => waysOf(said, "1.2", ["all", "not", "up", "into"]))
+        click(ways[3])
+        reached("rulesBits")
+        type("rulesBits", "100")
+        compare([trialTexts("arrange-move-done"), hidden("rulesArrange", ...sources, ...ways), orbit.survey(win.contentItem).problems], [moved("de"), true, ""])
+        click("rulesRun")
+        compare([orbit.draftPending(), item("rulesBits").readOnly, item("rulesDiscard").enabled, item("rulesRun").enabled], [true, true, false, false])
+        verify(orbit.draftAnswer("invalid_value rules.definitions[0].common_condition[1].any[2]"))
+        settle()
+        for (const look of ["en-light", "de-dark"]) {
+            const language = look.slice(0, 2)
+            choose(language, look.endsWith("dark"))
+            compare([trialTexts("arrange-move-refused-" + look), orbit.survey(win.contentItem).problems], [moved(language, arrangeWords[language].refused), ""])
+            compare([item("rulesBits").text, hidden("rulesSave")], ["100", true])
+            drawn(arrangeWords[language].meaning)
+        }
+        click("rulesDiscard")
+        reached("rulesConditions")
+        click("rulesConditions")
+        compare(trialTexts().filter(text => /^1(\.\d+)* /.test(text)).slice(0, 6), linesOf("de", "1.2"))
+        click("rulesDiscard")
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], []])
+    }
+
     // #1926. What an assistive tool sets in a field is in the draft at once, as if it were typed.
     function test_Tool_draft() {
         begin("G", "G")
