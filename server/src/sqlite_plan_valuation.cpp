@@ -11,7 +11,6 @@ namespace subathon::server::plan_valuation {
 namespace {
 using namespace core;
 using Input = SqlitePlanInputError;
-using Reason = SqlitePlanStorageReason;
 
 constexpr std::size_t byte_limit = 1048576;
 constexpr std::size_t item_limit = 8192;
@@ -225,17 +224,10 @@ std::optional<ExactRow> admit(const std::string &plan_ref, const CapturedPlanRev
     }
 }
 
-Reason stored_reason(ExactValuationError error) {
-    switch (error) {
-    case ExactValuationError::resource_limit:
-        return Reason::result_limit;
-    case ExactValuationError::unsupported_format:
-        return Reason::unsupported_valuation_format;
-    case ExactValuationError::allocation_failure:
-        return Reason::valuation_allocation_failure;
-    default:
-        return Reason::invalid_stored_data;
-    }
+Extent extent(const ExactRetainedValuation &v) {
+    Extent e;
+    Walk(e.bytes, e.items).add(v);
+    return e;
 }
 
 Size::Size(const std::string &plan_ref, bool full_result) : full_result_(full_result) {

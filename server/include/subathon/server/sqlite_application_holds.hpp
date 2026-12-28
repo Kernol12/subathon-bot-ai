@@ -54,7 +54,13 @@ enum class SqliteHoldStorageReason {
     missing_reference,
     source_mismatch,
     invalid_stored_data,
-    sequence_exhausted
+    sequence_exhausted,
+    // #1564: exact valuations, with the meaning they have in SqlitePlanStorageReason.
+    unsupported_valuation_format,
+    unsupported_valuation_schema,
+    valuation_allocation_failure,
+    snapshot_identity_conflict,
+    missing_valuation_snapshot
 };
 class SqliteHoldStorageFailure final : public std::runtime_error {
   public:
@@ -315,8 +321,8 @@ struct ApplicationHoldMutationResult {
 class SqliteApplicationHoldStore final {
   public:
     explicit SqliteApplicationHoldStore(SqliteWorkSession session, SqliteHoldLimits limits = {});
-    // At authenticated v23, a captured legacy revision can have exact ancestors.
-    // A required exact plan body causes invalid_stored_data.
+    // Reading a selected plan reference checks its captured revision, legacy or exact, with the
+    // complete valuation.
     [[nodiscard]] std::optional<ApplicationHoldView> find(const std::string &hold_ref) const;
     [[nodiscard]] ApplicationHoldActiveSet active(const ApplicationHoldSubject &subject) const;
     [[nodiscard]] ApplicationHoldHistoryResult

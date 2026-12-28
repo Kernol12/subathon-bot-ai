@@ -131,7 +131,6 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
     bool wrote_{false};
     enum class ReadPolicy { legacy, selected };
     ReadPolicy policy_;
-    bool owning_plan_read_{false};
     bool review_history_{false};
     // Only enabled for composed reads without writes between consumers.
     bool immutable_reads_{false};
@@ -174,9 +173,10 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
     std::optional<CapturedPlanRevision> selected_scalar(const std::string &ref,
                                                         std::uint64_t revision, const Header &h);
     // Bounded keyset pages audit old structural metadata only. They do not load
-    // or certify historical child strings/ordinals/rationals, nor impose read caps.
+    // or certify historical child strings/ordinals/rationals or the bodies of unselected
+    // snapshots, nor impose read caps. An exact `wanted` row is returned not hydrated.
     std::optional<CapturedPlanRevision> audit(const std::string &ref, const Header &h,
-                                              std::uint64_t wanted, bool owning_read);
+                                              std::uint64_t wanted);
     using Values = QList<QVariant>;
     guarded_sql::Projection projection() { return guarded_sql::Projection::triples(bounds()); }
     // A projection of reference columns only (C1 kind ref) and their entries.
@@ -220,8 +220,7 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
         CapturedPlanRevision selected;
         std::uint64_t head;
     };
-    std::optional<Plan> plan(const ApplicationPlanKey &key_, bool current_only = false,
-                             bool owning_read = false);
+    std::optional<Plan> plan(const ApplicationPlanKey &key_, bool current_only = false);
     ApplicationEnvelope envelope(const SqlRow &r, const EnvelopeEntries &e);
     ApplicationStateSnapshot state(const std::string &token, bool metadata = false);
     std::optional<ApplicationStateSnapshot> current();

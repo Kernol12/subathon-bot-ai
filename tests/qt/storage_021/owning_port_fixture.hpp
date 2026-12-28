@@ -622,14 +622,22 @@ const PortCase owning_ports[] = {
     {"reference capture", capture_port, refuse_exact<ReferenceCaptureStorageFailure, ReferenceCaptureStorageReason>},
 };
 
-// RATES-009, SC §6. install_exact links the independently frozen RSV1-02.
-[[maybe_unused]] void check_exact_history(SqliteWriter &writer) {
-    committed_work(writer, [](auto s) {
-        const auto plan = SqliteApplicationPlanStore(s).find("P");
-        require(plan && plan->plan_ref == "P" && plan->revisions.size() == 3 &&
-                    plan->revisions[1].revision == 2,
-                "Complete mixed history includes revision two");
-        const auto &v = plan->revisions[1].captured.valuation;
+// Commits one healthy read; a refusal by the owning port names its numeric reason.
+template <class Body> void exact_work(SqliteWriter &writer, Body body) {
+    try {
+        committed_work(writer, body);
+    } catch (const SqliteBundleStorageFailure &e) {
+        require(false, QString("Exact data refused with bundle reason %1").arg(int(e.reason())));
+    } catch (const SqliteHoldStorageFailure &e) {
+        require(false, QString("Exact data refused with hold reason %1").arg(int(e.reason())));
+    }
+}
+
+// RATES-009, SC §6. install_exact links the independently frozen RSV1-02. `read` returns the
+// valuation of one exact revision from an owning port.
+template <class Read> void check_exact_value(SqliteWriter &writer, Read read) {
+    exact_work(writer, [&](auto s) {
+        const core::PlanValuation v = read(s);
         require(v.state == core::PlanValuationState::resolved && !v.historical && v.exact,
                 "Only the exact alternative is present");
         const auto &d = v.exact->data();
@@ -675,6 +683,133 @@ const PortCase owning_ports[] = {
                     w[1].currency == "GBP" && w[1].weight == core::Exact(9) / 10 &&
                     w[2].currency == "USD" && w[2].weight == core::Exact(6) / 5,
                 "Ordered constraints and exact component weights");
+    });
+}
+[[maybe_unused]] void check_exact_history(SqliteWriter &writer) {
+    check_exact_value(writer, [](auto s) {
+        const auto plan = SqliteApplicationPlanStore(s).find("P");
+        require(plan && plan->plan_ref == "P" && plan->revisions.size() == 3 &&
+                    plan->revisions[1].revision == 2,
+                "Complete mixed history includes revision two");
+        return plan->revisions[1].captured.valuation;
+    });
+}
+
+// #1564: the literal W1 state of attempt_w1, or its successor with another token and Main.
+[[maybe_unused]] void check_state(const ApplicationStateSnapshot &v, const std::string &token = "A",
+                                  std::int64_t main = 10000) {
+    require(v.token == token && v.envelope.format_ref == "E" && v.envelope.document == "active" &&
+                v.configuration_ref == "W" && v.timer.lifecycle == core::TimerLifecycle::Active &&
+                v.timer.phase == core::CountdownPhase::Main && v.timer.main_remaining_ms == main &&
+                v.timer.grace_remaining_ms == 0 && !v.timer.awaiting_confirmation &&
+                v.time_debt_ms == 0 && v.balances.empty(),
+            "Every field of the application state");
+}
+// R3B: exact P3 on 011. The literals are frozen capture A, seed_owning_ports and install_exact.
+[[maybe_unused]] void check_exact_inputs(SqliteWriter &writer) {
+    check_exact_value(writer, [](auto s) {
+        const auto value = SqliteApplicationBundleStore(s).read_inputs(
+            {"P", 3}, ApplicationSubjectKind::contribution);
+        require(value.disposition == SqliteBundleInputDisposition::ready && value.inputs,
+                "Exact current revision is ready");
+        const auto &i = *value.inputs;
+        const core::ReceiptIdentity identity{{"synthetic.reference.v1", "A"}, "N", "E"};
+        const core::ReceiptFacts facts{"synthetic.reference.support.v1", 1, {}, {}, {},
+                                       core::ReceiptMoney{"10", "EUR"}, {}, {}};
+        const core::ReceiptArrival arrival{0, "Q", "C", "X"};
+        core::ContributionState state{core::PaymentEvidence::not_applicable, {}};
+        state.conditions.valuation.monetary = false;
+        state.conditions.review = core::ContributionReview::not_required;
+        state.conditions.evidence_admission.policy_ref = "C";
+        state.conditions.settlement = core::SettlementGate::clear;
+        core::CapturedPlanRevision plan{};
+        plan.revision = 3;
+        plan.parent_revision = 2;
+        plan.captured = {{"V", {}, "V", {7}, identity, facts, arrival, core::ContributionId{0}},
+                         state,
+                         i.selected_plan.captured.valuation, // Checked by check_exact_value.
+                         {{"a", "b", "R", "T", core::RequestedUnit::milliseconds, false,
+                           core::Exact(600000), 600000, "reference.integer-ms.v1",
+                           "reference.original-time.v1"}}};
+        plan.captured.contribution_state.conditions.valuation = {
+            true, core::ReceiptMoney{"10", "EUR"}, "R", false};
+        plan.rules = {{"R", "r", true, "reference.single-rule.match.v1"}};
+        plan.override_decision = {core::OverrideAuthority::authorized, "actor", "revision reason",
+                                  "decision"};
+        require(i.subject_kind == ApplicationSubjectKind::contribution && i.plan.plan_ref == "P" &&
+                    i.plan.revision == 3 && i.actual_plan_head == 3 && i.selected_plan == plan,
+                "Every field of exact P3 with its provenance, rule and request");
+        check_state(i.current_state);
+        require(i.current_contribution &&
+                    i.current_contribution->contribution ==
+                        ContributionRecord{{0}, {}, {7}, facts, arrival, state} &&
+                    i.current_contribution->support_anchor ==
+                        ContributionEvidenceRecord{{{{7}, identity, facts, arrival},
+                                                    ContributionObservationKind::support,
+                                                    core::PaymentEvidence::not_applicable,
+                                                    {},
+                                                    state.conditions},
+                                                   core::ContributionId{0}},
+                "Unchanged current contribution and support anchor");
+        return i.selected_plan.captured.valuation;
+    });
+}
+// The detection part that seed_owning_ports writes the same way for hold-1, hold-2 and hold-3.
+[[maybe_unused]] void check_detection(const ApplicationHoldCause &c,
+                                      const ApplicationHoldDetectionData &d,
+                                      const ApplicationHoldVersion &v, std::uint64_t n) {
+    const auto name = "hold-" + std::to_string(n);
+    const auto envelope = [](const ApplicationEnvelope &e, const char *format) {
+        return e.format_ref == format && !e.document.isNull() && e.document.isEmpty();
+    };
+    const auto observation = [&](const ApplicationHoldObservation &o) {
+        return o.persisted_state_token == "A" && envelope(o.annotation, "o") &&
+               !o.policy_revision_ref && !o.permission_revision_ref && !o.actor_ref &&
+               !o.decision_ref && !o.observed_utc_ms && !o.elapsed_ms;
+    };
+    const auto *subject = std::get_if<core::ContributionId>(&c.source.subject.id);
+    require(c.hold_ref == name && subject && subject->value == 0 &&
+                c.source.receipt_id.value == 7 && c.source.event_ref == "V" &&
+                !c.source.parent_event_ref && c.source.root_event_ref == "V" &&
+                c.source.configuration_ref == "C" && c.source.arrival_context_ref == "X" &&
+                c.command.operation.operation_scope == "s" &&
+                c.command.operation.operation_ref == name && envelope(c.command.intent, "i") &&
+                observation(c.first_observation) &&
+                c.kind == ApplicationHoldCauseKind::unresolved_policy && !c.failure && !c.timer &&
+                c.missing_policy_reason == "p" && !c.supersedes_hold_ref,
+            "Hold source, command, first observation and unresolved policy");
+    const auto &e = c.plan_evidence;
+    require(e.kind == ApplicationHoldPlanKind::captured_revision && e.plan &&
+                e.plan->plan_ref == "P" && e.plan->revision == n &&
+                e.extent == ApplicationHoldExtent::captured_complete && !e.stopped_for &&
+                !e.failed_capture && e.occurrences.size() == 1,
+            "Complete captured plan evidence");
+    const auto &o = e.occurrences.front();
+    require(o.ordinal == 1 && o.action_ref == "a" && o.action_version_ref == "b" &&
+                o.rule_ref == "R" && o.target_ref == "T" &&
+                o.unit == core::RequestedUnit::milliseconds &&
+                o.attempted_units == core::Exact(600000) && o.finalized_units == 600000 &&
+                o.explanation == "reference.integer-ms.v1",
+            "Complete occurrence of the captured revision");
+    require(d.mutation_ref == name && !d.expected_version_ref && d.proposed_version_ref == "v1" &&
+                observation(d.observation) && envelope(d.audit, "a"),
+            "First detection");
+    require(v.locator.hold_ref == name && v.locator.version_ref == "v1" && v.position == 1 &&
+                !v.parent_version_ref && v.state == ApplicationHoldState::active &&
+                v.producer_mutation_ref == name && !v.replacement,
+            "Active version v1");
+}
+[[maybe_unused]] void check_hold(const ApplicationHoldView &v, std::uint64_t n) {
+    check_detection(v.cause, v.first_detection, v.first_version, n);
+    check_detection(v.cause, v.first_detection, v.current_version, n);
+    require(!v.current_event, "The first version is current");
+}
+// R3H: the hold on exact P2 of 010.
+[[maybe_unused]] void check_exact_hold(SqliteWriter &writer) {
+    exact_work(writer, [](auto s) {
+        const auto value = SqliteApplicationHoldStore(s).find("hold-2");
+        require(value.has_value(), "Hold on an exact revision is found");
+        check_hold(*value, 2);
     });
 }
 

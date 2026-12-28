@@ -299,24 +299,9 @@ Access::selected_scalar(const std::string &ref, std::uint64_t revision, const He
 }
 
 std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const Header &h,
-                                                  std::uint64_t wanted, bool owning_read) {
+                                                  std::uint64_t wanted) {
     summary(ref, h);
-    // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26, 27, 28, 29, 30, 31} (C4,
-    // 872.6, K19, 1046.14, #1387, #882, #963, #1470).
-    const bool v23 = owning_read && (detail::CatalogWriterAccess::verified_v23(session_) ||
-                                     detail::CatalogWriterAccess::verified_v24(session_) ||
-                                     detail::CatalogWriterAccess::verified_rules007(session_) ||
-                                     detail::CatalogWriterAccess::verified_v26(session_) ||
-                                     detail::CatalogWriterAccess::verified_v27(session_) ||
-                                     detail::CatalogWriterAccess::verified_v28(session_) ||
-                                     detail::CatalogWriterAccess::verified_v29(session_) ||
-                                     detail::CatalogWriterAccess::verified_v30(session_) ||
-                                     detail::CatalogWriterAccess::verified_v31(session_) ||
-                                     detail::CatalogWriterAccess::verified_v32(session_) ||
-                                     detail::CatalogWriterAccess::verified_v33(session_) ||
-                                     detail::CatalogWriterAccess::verified_v34(session_) ||
-                                     detail::CatalogWriterAccess::verified_v35(session_) ||
-                                     detail::CatalogWriterAccess::verified_v36(session_));
+    const bool v23 = exact_plan_schema(session_);
     auto p = projection();
     const auto e = revision_entries(p, v23);
     std::optional<CapturedPlanRevision> result;
@@ -330,18 +315,11 @@ std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const 
         for (qsizetype index = 0; index < std::min<qsizetype>(64, rows.size()); ++index) {
             const auto &row = rows[index];
             shape(row, p.size());
-            CapturedPlanRevision r;
-            if (v23 && enumeration(row, *e.valuation_format, 1) == 1) {
-                // An unselected exact revision contributes only chain metadata.
-                r = revision_key(row, e, ref);
-                if (r.revision == wanted)
-                    fail(Reason::invalid_stored_data);
-                validate_revision_metadata(row, e, r);
-            } else {
-                r = scalar(row, e, ref, h, p.size());
-            }
+            auto r = scalar(row, e, ref, h, p.size());
             if (previous == std::numeric_limits<std::uint64_t>::max() || r.revision != previous + 1)
                 fail(Reason::invalid_stored_data);
+            if (unhydrated(r) && r.revision != wanted)
+                check_exact(ref, r);
             previous = r.revision;
             if (r.revision == wanted)
                 result = std::move(r);
@@ -443,8 +421,10 @@ size_t Access::add_result_items(size_t a, size_t b) {
 }
 
 size_t Access::plan_items(const CapturedPlanRevision &p) {
+    const auto &exact = p.captured.valuation.exact;
     return add_result_items(add_result_items(p.rules.size(), p.modifiers.size()),
-                            p.captured.requested_effects.size());
+                            add_result_items(p.captured.requested_effects.size(),
+                                             exact ? plan_valuation::extent(*exact).items : 0));
 }
 
 void Access::record_bytes(bundle_detail::ByteCount &count, const RecordedApplicationBundle &v) {
@@ -468,8 +448,7 @@ void Access::record_bytes(bundle_detail::ByteCount &count, const RecordedApplica
     bundle_detail::count_bytes(count, v.audit);
 }
 
-std::optional<Access::Plan> Access::plan(const ApplicationPlanKey &key_, bool current_only,
-                                         bool owning_read) {
+std::optional<Access::Plan> Access::plan(const ApplicationPlanKey &key_, bool current_only) {
     auto h = header(key_.plan_ref);
     if (!h)
         return std::nullopt;
@@ -477,7 +456,8 @@ std::optional<Access::Plan> Access::plan(const ApplicationPlanKey &key_, bool cu
     if (selected())
         selected_max(key_.plan_ref, *h);
     else
-        r = audit(key_.plan_ref, *h, key_.revision, owning_read);
+        // A stale key selects nothing, so its row is checked like every other one.
+        r = audit(key_.plan_ref, *h, current_only && h->head != key_.revision ? 0 : key_.revision);
     if (current_only && h->head != key_.revision)
         return Plan{{}, h->head};
     if (selected())
@@ -489,7 +469,18 @@ std::optional<Access::Plan> Access::plan(const ApplicationPlanKey &key_, bool cu
             fail(Reason::invalid_stored_data);
         parent_target(key_.plan_ref, *r);
     }
+    if (unhydrated(*r))
+        hydrate(key_.plan_ref, *r);
     body(key_.plan_ref, *r);
+    if (r->captured.valuation.exact) {
+        // Before any further copy, also where the caller only returns a key.
+        decoded([&] {
+            plan_valuation::Size size(key_.plan_ref, false);
+            if (!size.add(*r))
+                fail(Reason::result_limit);
+            result_bytes(plan_items(*r), [&](auto &n) { bundle_detail::count_bytes(n, *r); });
+        });
+    }
     return Plan{std::move(*r), h->head};
 }
 
@@ -636,7 +627,7 @@ ApplicationBundleInputResult Access::inputs(const ApplicationPlanKey &key_,
         checked_arrival_.reset();
         checked_receipt_.reset();
     }
-    auto p = plan(key_, true, owning_plan_read_);
+    auto p = plan(key_, true);
     if (review_plan_cost)
         *review_plan_cost = before - remaining();
     if (!p)

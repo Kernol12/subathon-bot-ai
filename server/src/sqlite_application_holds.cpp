@@ -328,6 +328,16 @@ class HoldAccess : public Access {
             return HR::resource_limit;
         case Reason::result_limit:
             return HR::result_limit;
+        case Reason::unsupported_valuation_format:
+            return HR::unsupported_valuation_format;
+        case Reason::unsupported_valuation_schema:
+            return HR::unsupported_valuation_schema;
+        case Reason::valuation_allocation_failure:
+            return HR::valuation_allocation_failure;
+        case Reason::snapshot_identity_conflict:
+            return HR::snapshot_identity_conflict;
+        case Reason::missing_valuation_snapshot:
+            return HR::missing_valuation_snapshot;
         default:
             return HR::invalid_stored_data;
         }
@@ -1022,7 +1032,7 @@ class HoldAccess : public Access {
         } else if (subject_id(s.subject) != s.receipt_id.value)
             reference_failure(incoming);
         if (c.plan_evidence.plan) {
-            auto p = Access::plan(*c.plan_evidence.plan, false, owning_plan_read_);
+            auto p = Access::plan(*c.plan_evidence.plan);
             if (!p)
                 reference_failure(incoming, true);
             Access::result_size(Access::plan_items(p->selected),
@@ -2426,7 +2436,6 @@ SqliteApplicationHoldStore::SqliteApplicationHoldStore(SqliteWorkSession s, Sqli
 std::optional<ApplicationHoldView> SqliteApplicationHoldStore::find(const std::string &h) const {
     hold_detail::validate_find(h, limits_);
     HoldAccess a(session_, limits_);
-    a.owning_plan_read_ = true;
     return a.guarded([&] {
         auto v = a.find_output(h);
         a.returned(v);
