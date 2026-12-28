@@ -21,6 +21,10 @@ class MilestoneSetupTransport {
     using Completion = std::function<void(TransportResult)>;
     virtual ~MilestoneSetupTransport() = default;
     virtual void readTargets(const QByteArray &authorization, Completion completion) = 0;
+    // One request at a time, a read or a save; cancelTargets() ends either.
+    virtual void saveTargets(const QByteArray &authorization, const QByteArray &body,
+                             Completion completion) = 0;
+    virtual QByteArray targetsHost() const = 0; // as the field of a request names the server
     virtual void cancelTargets() = 0;
 };
 
@@ -35,6 +39,17 @@ class MilestoneSetupModel final : public QObject {
     Q_PROPERTY(QString stateId READ stateId NOTIFY changed)
     Q_PROPERTY(QVariantMap display READ display NOTIFY changed) // targets and names, or empty
     Q_PROPERTY(int selected READ selected NOTIFY changed)       // an index, or -1
+    // Whether a draft can begin, and with a new milestone.
+    Q_PROPERTY(bool canEdit READ canEdit NOTIFY changed)
+    Q_PROPERTY(bool canAdd READ canAdd NOTIFY changed)
+    // The draft, or empty: its "kind" ("edit", "add" or "remove"), "points" and "name" as typed and
+    // the "index" of its milestone in display() or -1. It is "saving"; it is "compared" and can
+    // only be discarded, since the server has fixed or changed the settings; or it is "matching"
+    // them, and then "canSave" if there is something to save. "field" is the first input that is
+    // wrong, "milestonePoints" or "milestoneName", and "problem" says why.
+    Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
+    // What became of the draft, apart from what statusId and stateId say.
+    Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
@@ -54,10 +69,22 @@ class MilestoneSetupModel final : public QObject {
     QString stateId() const;
     QVariantMap display() const;
     int selected() const;
+    bool canEdit() const { return false; }
+    bool canAdd() const { return false; }
+    QVariantMap draft() const { return {}; }
+    QStringList messageIds() const { return {}; }
 
     Q_INVOKABLE void enter(); // reads from now on, as soon as the server offers it
     Q_INVOKABLE void leave(); // ends that and forgets what was read
     Q_INVOKABLE void select(int index);
+    // Begin a draft of the chosen milestone, of a new one, or of the end of the chosen one.
+    Q_INVOKABLE void edit() {}
+    Q_INVOKABLE void add() {}
+    Q_INVOKABLE void remove() {}
+    Q_INVOKABLE void change(const QString &, const QString &) {} // the points and the name as typed
+    // Checks the draft and sends it once, never again by itself.
+    Q_INVOKABLE void save() {}
+    Q_INVOKABLE void discard() {}
 
   signals:
     void changed();

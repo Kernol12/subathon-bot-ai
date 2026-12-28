@@ -106,22 +106,69 @@ inline HttpReply startedDetails() {
         R"("completed_count":"0","deficit_micro_points":"0","remaining_micro_points":"100000000","interval":null})");
 }
 
-// Answers a read at once with `targetsAlways`, or holds it until the test does.
+// Settings as "62 1 6d32 250500000;6d31 251250000 First": the configuration, the revision and the
+// entries, each with its points and its name, if it has one. "locked " can stand in front.
+inline HttpReply targetsAt(const QString &text) {
+    const auto rest = text.mid(text.startsWith(u"locked ") ? 7 : 0);
+    QJsonArray entries;
+    for (const auto &entry : rest.section(' ', 2).split(';', Qt::SkipEmptyParts))
+        entries << QJsonObject{
+            {"milestone_ref", entry.section(' ', 0, 0)},
+            {"target_micro_points", entry.section(' ', 1, 1)},
+            {"name", entry.count(' ') > 1 ? QJsonValue(entry.section(' ', 2)) : QJsonValue()}};
+    auto body = QJsonDocument::fromJson(targetsReply("none").body).object();
+    body["configuration_ref"] = rest.section(' ', 0, 0);
+    body["revision"] = rest.section(' ', 1, 1);
+    body["editable"] = rest == text;
+    body["targets"] = entries;
+    return reply(200, QJsonDocument(body).toJson().replace("\xEF\xBB\xBF", "\\uFEFF"));
+}
+// The answer to a save: "true" with the revision and the configuration, or "false" with the code
+// and the place.
+inline HttpReply targetsSaved(const QString &text) {
+    const QString body = text.startsWith(u"true")
+                             ? R"({"accepted":true,"revision":"%1","configuration_ref":"%2"})"
+                             : R"({"accepted":false,"code":"%1","place":"%2"})";
+    return reply(200, body.arg(text.section(' ', 1, 1), text.section(' ', 2)).toLatin1());
+}
+
+// Answers a read at once with `targetsAlways`, or holds it until the test does. A save always waits
+// for the test.
 struct TargetsPeer : MilestoneSetupTransport {
     int targetsReads = 0;
-    bool targetsValid = true; // every read came alone and from the session
+    bool targetsValid = true; // every request came alone and from the session
     std::optional<HttpReply> targetsAlways;
     QByteArrayList targetsGiven; // the body of every answer
     Completion targetsPending, targetsLate;
+    QByteArrayList targetsSaves;
+    Completion targetsSavePending;
 
     void readTargets(const QByteArray &authorization, Completion completion) override {
         ++targetsReads;
-        targetsValid &= !targetsPending && authorization == timerAuthorization();
+        targetsValid &= !targetsPending && !targetsSavePending;
+        targetsValid &= authorization == timerAuthorization();
         targetsPending = std::move(completion);
         if (targetsAlways)
             targetsAnswer(*targetsAlways);
     }
-    void cancelTargets() override { targetsLate = std::exchange(targetsPending, {}); }
+    void saveTargets(const QByteArray &authorization, const QByteArray &body,
+                     Completion completion) override {
+        targetsValid &= !targetsPending && !targetsSavePending;
+        targetsValid &= authorization == timerAuthorization();
+        targetsSaves << QByteArray(body.constData(), body.size());
+        targetsSavePending = std::move(completion);
+    }
+    QByteArray targetsHost() const override { return "127.0.0.1"; }
+    void cancelTargets() override {
+        targetsLate = std::exchange(targetsPending, {});
+        targetsSavePending = {};
+    }
+    bool targetsSaveAnswer(TransportResult result) {
+        if (!targetsValid || !targetsSavePending)
+            return false;
+        std::exchange(targetsSavePending, {})(std::move(result));
+        return true;
+    }
     bool targetsAnswer(HttpReply result) {
         if (!targetsValid || !targetsPending)
             return false;
@@ -135,8 +182,9 @@ struct TargetsRig : TimerRig, TargetsPeer {
     FakeClock poll;
     MilestoneSetupModel model{poll, [this] { return poll.now(); }};
 
-    explicit TargetsRig(const QString &capability = "api.setup-milestones.v1")
-        : TimerRig(timerCapabilities(capability)) {
+    explicit TargetsRig(const QString &capability = "api.setup-milestones.v1",
+                        const QStringList &more = {})
+        : TimerRig(negotiatedWith(QStringList{"api.login.v1", capability} + more)) {
         model.bind(connection, login, *this);
     }
     // Opens the page after the sign-in. Says what is missing, or nothing.

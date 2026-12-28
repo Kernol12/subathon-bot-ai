@@ -1009,9 +1009,20 @@ OrbitCase {
     // The server's answers are targetsReply() and startedDetails().
     readonly property var saved: ({
         en: Object.assign({before: "Progress appears after the first Start.", locked: "The timer has started. These settings are fixed.",
-                           server: "On the server", points: "Points"}, words.en),
+                           server: "On the server", points: "Points", edits: ["Edit milestone", "Remove milestone", "Add milestone"], draft: "Your edits", name: "Name",
+                           enter: "Enter a positive number with up to six decimal places and without thousands separators. Use a dot or comma.", wrong: "Invalid value.",
+                           visible: "The name is visible on stream. Leave it blank for no name. Use one line of up to 160 UTF-8 bytes. Spaces alone are not enough.",
+                           check: "Check your rules before saving. Removing this milestone leaves any rules that refer to it unchanged.", ends: ["Save", "Discard edits"], done: "Changes saved.",
+                           source: "Before the first Start, edit milestones on the Milestones page. Saved milestones override the server file.",
+                           file: "The console steps explain how to edit the time settings in the file."}, words.en),
         de: Object.assign({before: "Der Fortschritt erscheint nach dem ersten Start.", locked: "Der Timer wurde gestartet. Diese Einstellungen stehen fest.",
-                           server: "Auf dem Server", points: "Punkte"}, words.de)})
+                           server: "Auf dem Server", points: "Punkte", edits: ["Meilenstein bearbeiten", "Meilenstein entfernen", "Meilenstein hinzufügen"], draft: "Ihre Eingaben", name: "Name",
+                           enter: "Geben Sie eine positive Zahl mit bis zu sechs Nachkommastellen und ohne Tausendertrennzeichen ein. Punkt oder Komma ist möglich.", wrong: "Ungültiger Wert.",
+                           visible: "Der Name ist im Stream sichtbar. Lassen Sie das Feld für einen Meilenstein ohne Namen leer. Verwenden Sie eine Zeile mit höchstens 160 UTF-8-Bytes und nicht nur Leerzeichen.",
+                           check: "Prüfen Sie vor dem Speichern Ihre Regeln. Wenn Sie diesen Meilenstein entfernen, bleiben alle Regeln unverändert, die sich darauf beziehen.", ends: ["Speichern", "Eingaben verwerfen"], done: "Änderungen gespeichert.",
+                           source: "Bearbeiten Sie Meilensteine vor dem ersten Start auf der Seite „Meilensteine“. Gespeicherte Meilensteine haben Vorrang vor der Serverdatei.",
+                           file: "Die Konsolenanleitung erklärt, wie Sie die Datei für Zeiten ändern."}, words.de)})
+    readonly property var edits: ["milestoneEdit", "milestoneRemove", "milestoneAdd"]
     readonly property string secondPoints: "250" + Qt.locale().decimalPoint + "5"
 
     function enterTargets(more = []) {
@@ -1025,16 +1036,17 @@ OrbitCase {
         return !root.visible ? [] : Array.from(root.children).reduce((found, child) => found.concat(stops(child)),
             root.activeFocusOnTab || root instanceof TextInput ? [root.objectName] : [])
     }
-    // The page with the saved milestones while this one is chosen, under this word on their state.
+    // The page with the saved milestones while this one is chosen, under this word on their state. Before the
+    // Start they can be edited.
     function savedPage(w, chosen, state = w.before) {
         const second = w.numbered + 2, lines = [0, 1].map(i => shown("savedTarget" + i))
         compare(texts(shown("targetsPage")), [state, w.list, "100", "First", secondPoints, second, w.server].concat(
-            chosen ? [second, w.points, secondPoints] : ["First", w.points, "100"], w.notice))
+            chosen ? [second, w.points, secondPoints] : ["First", w.points, "100"], state === w.before ? w.edits : w.notice))
         compare(lines.map(line => orbit.nameOf(line)), ["100, First", secondPoints + ", " + second])
         compare(lines.map(line => orbit.selectedOf(line)), [!chosen, !!chosen])
         compare([orbit.nameOf(shown("savedTargets")), orbit.roleOf(item("savedTargets")), orbit.roleOf(lines[0])], [w.list, Accessible.List, Accessible.ListItem])
         verify(labels(item("targetsPage")).filter(label => label.text === "First").every(label => label.textFormat === Text.PlainText))
-        compare([hidden("milestonePage"), stops()], [true, ["savedTarget" + chosen]])
+        compare([hidden("milestonePage"), stops()], [true, ["savedTarget" + chosen].concat(state === w.before ? edits : [])])
     }
     // Pictures in both languages and themes, which leave the turn of the others as it was.
     function pictures(name, check) {
@@ -1058,7 +1070,7 @@ OrbitCase {
             if (key)
                 keyClick(key, key === Qt.Key_Backtab ? Qt.ShiftModifier : Qt.NoModifier)
             settle()
-            compare(win.activeFocusItem.objectName, chosen < 0 ? "menuTimer" : "savedTarget" + chosen)
+            compare(win.activeFocusItem.objectName, chosen < 0 ? "milestoneEdit" : "savedTarget" + chosen)
             inWindow(win.activeFocusItem, "after the key")
             verify(marked(win.activeFocusItem), "focus mark")
             savedPage(saved.en, Math.abs(chosen))
@@ -1071,9 +1083,9 @@ OrbitCase {
         tryVerify(() => hidden("savedTargets"), 5000, "the next read")
         settle()
         pictures("targets-none", w => {
-            compare(texts(shown("targetsPage")), [w.before, w.server, w.none, w.notice])
+            compare(texts(shown("targetsPage")), [w.before, w.server, w.none, w.edits[2]])
             const page = at(item("targetsPage")), own = at(card(labels(item("targetsPage")).find(label => label.text === w.none)))
-            compare([own.x, own.right, stops()], [page.x, page.right, []], "the whole width")
+            compare([own.x, own.right, stops()], [page.x, page.right, ["milestoneAdd"]], "the whole width")
         })
     }
 
@@ -1099,5 +1111,74 @@ OrbitCase {
         tell({progress: 503})
         tryVerify(() => !hidden("savedTargets"), 5000, "the settings")
         savedPage(saved.en, 0, saved.en.locked)
+    }
+
+    // BU. #1515: one milestone is edited or removed. The page while First is chosen, with these last texts.
+    function draftPage(w, ...rest) {
+        compare(texts(shown("targetsPage")), [w.before, w.list, "100", "First", secondPoints, w.numbered + 2, w.server, "First", w.points, "100", w.draft, ...rest, ...w.ends])
+    }
+    function focused(name) { compare(win.activeFocusItem.objectName, name) }
+
+    function test_BU1_rename() {
+        enterTargets()
+        tabIn("savedTarget0")
+        keyClick(Qt.Key_Tab)
+        keyClick(Qt.Key_Space)
+        settle()
+        focused("milestonePoints")
+        const name = shown("milestoneName"), inputs = () => [item("milestonePoints").text, name.text]
+        compare(inputs(), ["100", "First"])
+        orbit.setByTool(name, "<b>A</b>")
+        walk(["milestonePoints", "milestoneName", "milestoneSave", "milestoneDiscard"])
+        pictures("targets-edit", w => {
+            draftPage(w, w.points, w.enter, w.name, w.visible)
+            compare(names(["milestonePoints", "milestoneName"]), [w.points, w.name])
+        })
+        press("milestoneSave")
+        take(orbit.targetsSaveAnswer("false invalid_value name"))
+        focused("milestoneName")
+        pictures("targets-refused", w => {
+            draftPage(w, w.points, w.enter, w.name, w.wrong, w.visible)
+            compare([orbit.describe(name), inputs()], [w.wrong, ["100", "<b>A</b>"]])
+        })
+        press("milestoneDiscard")
+        focused("savedTarget0")
+        savedPage(saved.en, 0)
+        compare(orbit.targetsSaves(), ["61 0 set 6d31 100000000 <b>A</b>"])
+
+        for (const time of [false, true]) {
+            if (time) {
+                orbit.close()
+                enterTargets("api.setup-time.v1")
+            }
+            go("Server")
+            press("setupToggle")
+            for (const language of ["en", "de"]) {
+                choose(language, false)
+                const all = texts(shown("guidedSetup"))
+                compare([saved[language].source, saved[language].file].map(text => all.filter(other => other === text).length), [1, time ? 0 : 1])
+                legible(item("guidedSetup"), saved[language].source)
+            }
+        }
+    }
+
+    function test_BU2_remove() {
+        enterTargets("api.setup-rules.v1")
+        choose("de", true)
+        orbit.rules("milestone m1")
+        go("Rules")
+        const rule = texts(shown("rulesPanel")), w = saved.de
+        compare([rule.includes("1. Alpha"), rule.includes("Meilenstein erreicht"), rule.includes("Meilenstein gleich „m1“")], [true, true, true])
+        go("Milestones")
+        click("milestoneRemove")
+        focused("milestoneDiscard")
+        pictures("targets-remove", w => draftPage(w, "First", w.points, "100", w.check))
+        choose("de", true)
+        click("milestoneSave")
+        orbit.targets("62 1 6d32 250500000")
+        take(orbit.targetsSaveAnswer("true 1 62"))
+        compare(texts(shown("targetsPage")), [w.before, w.list, secondPoints, "Meilenstein 1", w.server, w.done, "Meilenstein 1", w.points, secondPoints, ...w.edits])
+        focused("savedTarget0")
+        compare([orbit.targetsSaves(), orbit.ruleSaves(), orbit.drafts()], [["61 0 remove 6d31"], [], []])
     }
 }

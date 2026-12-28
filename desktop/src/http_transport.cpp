@@ -222,6 +222,10 @@ class MilestoneHttp final : public MilestoneTransport, public MilestoneSetupTran
     void readTargets(const QByteArray &authorization, Completion completion) override {
         read("/api/v1/setup/milestones", authorization, std::move(completion));
     }
+    void saveTargets(const QByteArray &, const QByteArray &, Completion completion) override {
+        completion(TransportFailure{});
+    }
+    QByteArray targetsHost() const override { return {}; }
 
     void cancelProgress() override { cancelProtected(pending_); }
     void cancelTargets() override { cancelProtected(pending_); }

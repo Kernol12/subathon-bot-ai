@@ -659,7 +659,7 @@ class OrbitScenario final : public MilestoneScenario {
     // #1515: the saved milestones, named as targetsReply reads them, in the same way.
     Q_INVOKABLE void targets(const QString &name) {
         auto &peer = shell->server;
-        peer.targetsAlways = test::targetsReply(name);
+        peer.targetsAlways = name[0].isDigit() ? test::targetsAt(name) : test::targetsReply(name);
         if (peer.targetsPending)
             peer.targetsAnswer(*peer.targetsAlways);
     }
@@ -668,6 +668,24 @@ class OrbitScenario final : public MilestoneScenario {
         return int(shell->server.targetsGiven.count(test::targetsReply(name).body));
     }
     Q_INVOKABLE bool targetsPending() const { return bool(shell->server.targetsPending); }
+    // Answers the save that is out, as targetsSaved reads it.
+    Q_INVOKABLE bool targetsSaveAnswer(const QString &answer) {
+        return shell->server.targetsSaveAnswer(test::targetsSaved(answer));
+    }
+    // Every save as "61 0 set 6d31 100000000 First".
+    Q_INVOKABLE QStringList targetsSaves() const {
+        QStringList sent;
+        for (const auto &body : shell->server.targetsSaves) {
+            const auto request = QJsonDocument::fromJson(body).object();
+            QStringList words;
+            for (auto key : {"configuration_ref", "expected_revision", "kind", "milestone_ref",
+                             "target_micro_points", "name"})
+                if (request.contains(key))
+                    words << request[key].toString("none");
+            sent << words.join(' ');
+        }
+        return shell->server.targetsValid ? sent : QStringList{"invalid"};
+    }
     Q_INVOKABLE bool selectedOf(QQuickItem *item) const {
         return QAccessible::queryAccessibleInterface(item)->state().selected;
     }
@@ -677,7 +695,12 @@ class OrbitScenario final : public MilestoneScenario {
         peer.rulesAlways.reset();
         if (name == u"hold")
             return;
-        peer.rulesAlways = test::rulesReply(name);
+        using namespace test;
+        const auto m1 =
+            trigger("milestone_completion", {leaf("text", "milestone_ref", "equal", "m1")});
+        peer.rulesAlways = name == u"milestone m1"
+                               ? rulesOf("61", {ruleWhen("61", "Alpha", {}, {m1})})
+                               : rulesReply(name);
         if (peer.rulesPending)
             peer.rulesAnswer(*peer.rulesAlways);
     }
