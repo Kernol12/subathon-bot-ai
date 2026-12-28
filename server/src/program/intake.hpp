@@ -249,6 +249,30 @@ class TwitchDriver final {
     std::unique_ptr<State> state_;
 };
 
+// Tests only (#1924). The program sets none of them, and an empty one changes nothing. On Qt.
+struct IntakeHooks {
+    using Resume = std::function<void()>;
+    // A StreamElements delivery has ended, the consoles have released a drained intake, and a
+    // join of Twitch is about to be submitted.
+    enum class Step { delivered, retired, joining };
+    std::function<void(Step)> reached{};
+    // A change to a healthy Twitch sign-in is here, and the rebuild is not decided yet.
+    std::function<void()> before_healthy_update{};
+    // The rules have started. The recovery of stored work goes on with the call of Resume.
+    std::function<void(Resume)> before_recovery{};
+    // The first idle turn is here, and whether Twitch joins is not decided yet.
+    std::function<void()> before_first_idle{};
+    // True: this read of the registered set fails, after a refused join or for the next intake.
+    std::function<bool()> read_fails{};
+    connector_intake::StartupFaults join{};
+    void at(Step step) const {
+        if (reached)
+            reached(step);
+    }
+    bool fails() const { return read_fails && read_fails(); }
+};
+inline const IntakeHooks no_hooks{};
+
 // For the first running version, the installation operator's explicit provider setup and the
 // matching configured source authorize only registration, first activation, inspection for
 // recovery, live intake and resume for that installation and source. Bind the enrolled, provisioned
@@ -258,8 +282,9 @@ class TwitchDriver final {
 
 // All policy inputs come from trusted startup. Read the broadcaster from the
 // current grant, the channel and callback from the program's validated file.
-// No registration until every configured identity is known. An acknowledged
-// replacement retires the old connection, never the lane's activation.
+// No registration until every identity that takes part is known. An acknowledged
+// replacement retires the old connection, never the lane's activation. The key and
+// everything that the callbacks use must live until the intake has drained.
 struct IntakePolicy {
     std::string installation;
     std::function<std::optional<std::string>()> broadcaster;
@@ -291,11 +316,34 @@ struct IntakePolicy {
     };
     std::function<Automatic()> automatic{};
     std::function<void(Registered)> registered{}; // after the first registration
+    // A healthy link: the user and the generation of the stored grant.
+    struct Broadcaster {
+        std::string user;
+        std::uint64_t generation;
+    };
+    // Only the consoles set it, together with `automatic` (#1924). Twitch then joins an event that
+    // runs with StreamElements alone: once, at the first idle turn and before anything connects.
+    enum class JoinEnd { refused, joined, known, unknown };
+    struct Joining {
+        // Only a link whose notification Qt has handled. It leads to one attempt, not to a second
+        // one when the notification comes.
+        std::function<std::optional<Broadcaster>()> healthy;
+        // Before the intake ends its drive. Only after `refused` it goes on.
+        std::function<void(JoinEnd)> ended;
+        bool fresh = false; // the intake directly after the join: Twitch is new, not resumed
+    } joining{};
+    const IntakeHooks *hooks = &no_hooks; // of the owner of the intake, read at each use
 };
 
 // The providers of the registered set in the store. No value if it cannot be read.
 [[nodiscard]] IntakePolicy::Registered registered_members(const QString &database,
                                                           const std::string &installation);
+// #1924. The same for `done`, but a failed read is repeated about once a second on Qt, never two at
+// a time. When `over` is true at a repeat, or `owner` is gone, it ends. `done` then gets no answer,
+// or is not called. An answer without a set is a set that this program did not write.
+void read_members(QObject *owner, const QString &database, const std::string &installation,
+                  const IntakeHooks &, std::function<bool()> over,
+                  std::function<void(std::optional<IntakePolicy::Registered>)> done);
 
 struct LaneSet {
     connector_intake::StartupConfiguration configuration;
@@ -309,9 +357,10 @@ struct LaneSet {
 // facts fail closed. The grant identity must still match the activated lane.
 class IntakeAuthority final : public connector_intake::StartupAuthority {
   public:
-    // Only `joins` permits the write of a join, to policy 3 (#1924).
+    // Only `joins` permits the write of a join, to policy 3 (#1924). It gives the user who is
+    // healthy now, and a join that is already stored is answered for that user only.
     IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &,
-                    bool joins = false);
+                    std::function<IntakePolicy::Automatic()> joins = {});
     ~IntakeAuthority() override;
     connector_intake::StartupDecision
     resolve(const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
@@ -396,13 +445,13 @@ class Intake final {
     Answer<connector_intake::CapturedSupport>
     capture(const streamelements_intake::DeliveryContext &, const connector_intake::Item &) const;
     // #1924. Adds Twitch to an event that runs with StreamElements alone, in one transaction, if
-    // the server made the callback address. On Qt, after the intake has drained. `old` are its
-    // lanes and `healthy` is the user and the generation of the grant that the caller found
-    // healthy. Without a result the store must be read again with a new writer.
-    struct Broadcaster {
-        std::string user;
-        std::uint64_t generation;
-    };
+    // the server made the callback address. On Qt, while nothing is connected. `old` are the lanes
+    // of the event and `healthy` is the link that the caller found healthy. The key and everything
+    // that the callbacks of the policy use must live until the completion. An error returned here
+    // means that there is no completion. Without a result a refused admission, a work that did
+    // not start or a rollback has written nothing. After any other end without a result the
+    // store must be read again with a new writer. No answer permits a connection.
+    using Broadcaster = IntakePolicy::Broadcaster;
     [[nodiscard]] static StorageError join(Program &, IntakePolicy, LaneSet old,
                                            Broadcaster healthy, connector_intake::StartupCompletion,
                                            connector_intake::StartupFaults = {});
@@ -458,6 +507,9 @@ class ProviderConsoles final {
     void stop(Intake::Drained);
 
   private:
+    friend struct SwitchFixture; // tests only: the hooks and a call on the authorization thread
+    IntakeHooks &hooks();
+    void on_authorization_thread(std::function<void(twitch::Authorization &)>);
     struct State;
     std::unique_ptr<State> state_;
 };

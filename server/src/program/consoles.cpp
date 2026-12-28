@@ -50,7 +50,7 @@ struct AuthorizationWorker final : QObject,
     ProviderIO io;
     ConnectorSetupContext context;
     // Without setup facts, those reported last stay.
-    std::function<void(std::optional<std::string>, bool, provider::Grant,
+    std::function<void(std::optional<IntakePolicy::Broadcaster>, bool, provider::Grant,
                        std::optional<twitch_setup::State>)>
         changed;
     std::function<void(std::uint64_t)> endedCallback;
@@ -85,31 +85,39 @@ struct AuthorizationWorker final : QObject,
     void ended(twitch::GrantRole role, std::uint64_t generation) override {
         if (role != broadcaster)
             return;
+        // Counts as the last report, so that the next refresh sees a renewed sign-in as a change.
+        user.reset();
+        absent = false;
         // Revoke the cross-thread identity before any queued writer decision.
         changed(std::nullopt, true, {}, {});
         if (endedCallback)
             endedCallback(generation);
-        QTimer::singleShot(0, this, [this] { refresh(true); });
+        QTimer::singleShot(0, this, [this] { refresh(); });
     }
     void record(const twitch::AuditFact &fact) override {
         if (linked && fact.operation == twitch::Operation::link_grant && fact.role == broadcaster)
             linked();
         // The management unit already persisted its audit. Refresh after the call returns.
-        QTimer::singleShot(0, this, [this] { refresh(false); });
+        QTimer::singleShot(0, this, [this] { refresh(); });
     }
-    void refresh(bool force) {
+    // Asks for a rebuild only if the user or the absence differs from the last report. A healthy
+    // sign-in changes its generation only through ended().
+    void refresh() {
         auto health = auth.health(broadcaster);
         auto value = health.state == twitch::GrantState::healthy ? health.user_id : std::nullopt;
         const bool none = linked && health.state == twitch::GrantState::absent;
-        const bool rebuild = force || user != value || absent != none;
+        const bool rebuild = user != value || absent != none;
         user = value;
+        std::optional<IntakePolicy::Broadcaster> healthy;
+        if (value)
+            healthy.emplace(*value, health.generation);
         absent = none;
         auto facts = auth.report(broadcaster);
         // Session declarations apply even before the driver has a connection.
         auto session = twitch_eventsub_session::Session{}.report(facts);
         facts.capabilities.features.merge(session.capabilities.features);
         const auto &missing = health.missing.values;
-        changed(value, rebuild,
+        changed(std::move(healthy), rebuild,
                 {facts.account_consent, facts.installation,
                  std::ranges::find(missing, "bits:read") != missing.end(),
                  std::ranges::find(missing, "channel:read:subscriptions") != missing.end(),
@@ -185,10 +193,10 @@ struct AuthorizationWorker final : QObject,
             console.reset();
             return false;
         }
-        refresh(false);
+        refresh();
         connect(&maintenance, &QTimer::timeout, this, [this] {
             auth.maintain();
-            refresh(false);
+            refresh();
         });
         maintenance.start(1000);
         return true;
@@ -245,31 +253,60 @@ struct ProviderConsoles::State : QObject {
     // The result of a command whose message to Qt failed: 1 for success, 2 and up for the refusal.
     std::atomic<int> unposted{};
     std::mutex identityMutex;
-    std::optional<std::string> user;
+    // The user and the generation of the healthy grant, always of the same refresh.
+    std::optional<IntakePolicy::Broadcaster> broadcaster;
     // The callback address in use. If the server made it, `registered` and the link decide which
     // services take part (IntakePolicy::Automatic). `registered` is Qt only.
     const std::optional<std::string> callback;
     const bool automatic;
     IntakePolicy::Registered registered;
-    // Under identityMutex. `excluded`: the registered set has no Twitch, only Qt writes it.
-    // `unsaid`: a link that was stored before the set was known.
-    bool absent{}, excluded{}, unsaid{};
+    bool absent{}; // under identityMutex
+    // Qt only (#1924). `fresh`: Twitch joined, and the next intake is the first with it. `fenced`:
+    // nobody knows whether the join is stored, so nothing starts before the next server start.
+    bool fresh{}, fenced{};
     bool listening{}, stopping{}, changing{}, reload{}, restart{}, grantChanged{};
+    IntakeHooks hooks;
     std::vector<Intake::Drained> drained;
     State(const Program::Bound &b, ProviderIO i, decltype(limits) l, std::optional<std::string> c)
         : bound(b), io(std::move(i)), limits(l), authority(b.writer, clock),
           callback(c ? std::move(c) : b.configuration.twitch_installation_callback_url),
           automatic(callback && !b.configuration.twitch_installation_callback_url) {}
 
-    // After the read and after the registration, on Qt.
-    void know(IntakePolicy::Registered set) {
-        registered = std::move(set);
+    std::optional<IntakePolicy::Broadcaster> healthy() {
         std::lock_guard lock(identityMutex);
-        excluded = registered && !registered->empty() && !registered->contains("twitch");
-        if (excluded && std::exchange(unsaid, false))
-            sayExcluded();
+        return broadcaster;
     }
-    static void sayExcluded() { qWarning("Twitch linked but not included in this event"); }
+    // The next intake starts with another Twitch link or with another set.
+    void renew() {
+        snapshot.twitch = {};
+        snapshot.astro = {};
+        snapshot.item_gaps = 0;
+        snapshot.astro_restart = false;
+        snapshot.refusal.reset();
+        snapshot.reported_channel.clear();
+        grantChanged = true;
+        update();
+    }
+    // The end of a join of Twitch (#1924), also during a stop.
+    void joinEnded(IntakePolicy::JoinEnd end) {
+        using enum IntakePolicy::JoinEnd;
+        if (end == refused) {
+            if (!stopping)
+                qWarning("Twitch not included yet");
+            return;
+        }
+        registered = {}; // start() reads the stored set again
+        if (end == unknown) {
+            fenced = true;
+            return;
+        }
+        if (end == joined) {
+            fresh = true;
+            qInfo("Twitch included in this event");
+        }
+        if (!stopping)
+            renew();
+    }
 
     void listen(const QStringList &args, std::function<void(ConsoleReport)> done) {
         auto i = args.indexOf("--credential-key");
@@ -290,7 +327,7 @@ struct ProviderConsoles::State : QObject {
         }
         report.reason = IntakeReason::storage;
         if (automatic) {
-            know(registered_members(bound.database, bound.installation));
+            registered = registered_members(bound.database, bound.installation);
             if (!registered)
                 return done(report);
         }
@@ -339,12 +376,13 @@ struct ProviderConsoles::State : QObject {
                 authorization = std::make_unique<AuthorizationWorker>(
                     io, *store, authority, options,
                     [this](auto id, bool rebuild, auto grant, auto setup) {
-                        if (rebuild) {
+                        if (rebuild)
                             ++generation;
+                        {
                             std::lock_guard lock(identityMutex);
-                            user = std::move(id);
-                            absent = setup && setup->link == twitch::GrantState::absent;
-                            unsaid = unsaid && !absent;
+                            broadcaster = std::move(id);
+                            if (rebuild)
+                                absent = setup && setup->link == twitch::GrantState::absent;
                         }
                         QMetaObject::invokeMethod(
                             this,
@@ -356,28 +394,26 @@ struct ProviderConsoles::State : QObject {
                                     keep(std::move(*setup));
                                 published = version;
                                 snapshot.grant = grant;
-                                // Without Twitch in this event its link changes nothing else.
-                                if (rebuild && !excluded) {
-                                    snapshot.twitch = {};
-                                    snapshot.astro = {};
-                                    snapshot.item_gaps = 0;
-                                    snapshot.astro_restart = false;
-                                    snapshot.refusal.reset();
-                                    snapshot.reported_channel.clear();
-                                    grantChanged = true;
-                                    update();
-                                }
+                                // A link counts only with its own report, not with an older one.
+                                // The worker raises `generation` before it publishes a link, so
+                                // read the link first.
+                                const bool linked = healthy() && version == generation.load();
+                                if (rebuild && hooks.before_healthy_update && linked)
+                                    hooks.before_healthy_update();
+                                // An event without Twitch changes only for a healthy link,
+                                // which then joins it (#1924).
+                                if (rebuild && (linked || !registered || registered->empty() ||
+                                                registered->contains("twitch")))
+                                    renew();
                             },
                             Qt::QueuedConnection);
                     });
                 if (automatic)
                     authorization->linked = [this] {
                         std::lock_guard lock(identityMutex);
-                        // The refresh comes later. Until then the event waits for the identity.
+                        // The refresh comes later. Until then an event without a registered set
+                        // waits for the identity.
                         absent = false;
-                        if (excluded)
-                            sayExcluded();
-                        unsaid = !excluded;
                     };
                 bool ok = authorization->listen();
                 QMetaObject::invokeMethod(this, [ready, ok] { ready(ok); }, Qt::QueuedConnection);
@@ -567,10 +603,11 @@ struct ProviderConsoles::State : QObject {
             return;
         changing = true;
         restart = false;
-        bool rebuild = std::exchange(grantChanged, false);
+        const bool rebuild = std::exchange(grantChanged, false) && !fenced;
         if (intake && (stopping || rebuild))
             return intake->stop([this] {
                 intake.reset();
+                hooks.at(IntakeHooks::Step::retired);
                 prepare();
             });
         prepare();
@@ -603,6 +640,9 @@ struct ProviderConsoles::State : QObject {
             });
         if (error != StorageError::none) {
             report.reason = IntakeReason::storage;
+            // A stop or a rebuild that waits is not lost with the token.
+            if (restart || !intake)
+                return start();
             changing = false;
         }
     }
@@ -634,15 +674,30 @@ struct ProviderConsoles::State : QObject {
                 snapshot.astro_restart = true;
         }
     }
-    void start() {
+    void start(bool asked = false) {
         changing = false;
         if (stopping || restart)
             return update();
+        if (!intake && fenced)
+            return;
+        // After a join the stored set decides first (#1924). `changing` stays set until the answer,
+        // so a stop or another change ends the wait.
+        if (!intake && automatic && !registered && !asked) {
+            changing = true;
+            return read_members(
+                this, bound.database, bound.installation, hooks,
+                [this] { return stopping || restart; },
+                [this](auto set) {
+                    registered = std::move(set).value_or(IntakePolicy::Registered{});
+                    start(true);
+                });
+        }
         auto current = [this] {
-            std::lock_guard lock(identityMutex);
-            return user;
+            const auto link = healthy();
+            return link ? std::optional(link->user) : std::nullopt;
         };
         IntakePolicy policy{bound.installation, current, &*key, limits, {}, {}};
+        policy.hooks = &hooks;
         if (jwt && !ended)
             policy.with_jwt = [this](auto use) {
                 if (jwt)
@@ -653,13 +708,22 @@ struct ProviderConsoles::State : QObject {
             return publishDrivers();
         }
         if (automatic) {
-            if (!registered)
-                know(registered_members(bound.database, bound.installation));
             policy.automatic = [this] {
                 std::lock_guard lock(identityMutex);
-                return IntakePolicy::Automatic{registered, user, absent};
+                return IntakePolicy::Automatic{
+                    registered, broadcaster ? std::optional(broadcaster->user) : std::nullopt,
+                    absent};
             };
-            policy.registered = [this](auto set) { know(std::move(set)); };
+            policy.registered = [this](auto set) { registered = std::move(set); };
+            // The worker raises `generation` before it publishes a link, so read the link first.
+            const auto announced = [this] {
+                auto link = healthy();
+                if (published != generation.load())
+                    link.reset();
+                return link;
+            };
+            policy.joining = {announced, [this](auto end) { joinEnded(end); },
+                              std::exchange(fresh, false)};
         }
         // Intake queues its Twitch report from start, socket and timer callbacks.
         // Queue observation behind that publication, never from a GET. Astro runs
@@ -806,6 +870,13 @@ api_negotiation::Reply ProviderConsoles::review(const review::Call &call) {
     });
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
+IntakeHooks &ProviderConsoles::hooks() { return state_->hooks; }
+void ProviderConsoles::on_authorization_thread(std::function<void(twitch::Authorization &)> call) {
+    QMetaObject::invokeMethod(
+        &state_->worker,
+        [s = state_.get(), call = std::move(call)] { call(s->authorization->auth); },
+        Qt::QueuedConnection);
+}
 
 std::variant<Inert, std::optional<int>> provider_client(const QStringList &args, int fd,
                                                         std::ostream &out) {

@@ -186,10 +186,10 @@ bool acknowledged(const ci::IntakeOutcome &o) {
     auto w = o.completion ? std::get_if<SqliteWorkResult>(&*o.completion) : nullptr;
     return o.admission == StorageError::none && o.result && w && committed(*w);
 }
-} // namespace
-
-IntakePolicy::Registered registered_members(const QString &database,
-                                            const std::string &installation) {
+// No value if the read fails. A set that this program did not write is an answer without a set.
+std::optional<IntakePolicy::Registered> members(const QString &database,
+                                                const std::string &installation) {
+    const IntakePolicy::Registered other;
     SqliteReader reader;
     if (reader.open(database) != StorageError::none)
         return {};
@@ -200,8 +200,10 @@ IntakePolicy::Registered registered_members(const QString &database,
  LIMIT 3)",
                                     {id, id}},
                                    3);
-    if (found.error != StorageError::none || found.rows.empty() || found.rows.size() > 2)
+    if (found.error != StorageError::none)
         return {};
+    if (found.rows.empty() || found.rows.size() > 2)
+        return other;
     IntakePolicy::Registered set{std::in_place};
     const auto head = found.rows.front()[0].toLongLong();
     for (const auto &row : found.rows) {
@@ -210,10 +212,30 @@ IntakePolicy::Registered registered_members(const QString &database,
             return set;
         if (head < 1 || head > 3 || (provider != "twitch" && provider != "streamelements") ||
             !set->insert(provider).second)
-            return {};
+            return other;
     }
     // Only the join of the second provider writes revision 3 (#1924).
-    return head == 3 && set->size() != 2 ? std::nullopt : set;
+    return head == 3 && set->size() != 2 ? other : set;
+}
+} // namespace
+
+IntakePolicy::Registered registered_members(const QString &database,
+                                            const std::string &installation) {
+    return members(database, installation).value_or(IntakePolicy::Registered{});
+}
+void read_members(QObject *owner, const QString &database, const std::string &installation,
+                  const IntakeHooks &hooks, std::function<bool()> over,
+                  std::function<void(std::optional<IntakePolicy::Registered>)> done) {
+    std::optional<IntakePolicy::Registered> found;
+    if (!hooks.fails())
+        found = members(database, installation);
+    if (found || over())
+        return done(std::move(found));
+    QTimer::singleShot(1000, owner, [=, &hooks] {
+        if (over())
+            return done({});
+        read_members(owner, database, installation, hooks, over, done);
+    });
 }
 
 struct IntakeAuthority::State {
@@ -221,7 +243,7 @@ struct IntakeAuthority::State {
     IntakePolicy policy;
     ServerFileConfiguration file;
     ci::StartupConfiguration config;
-    bool joins;
+    std::function<IntakePolicy::Automatic()> joins;
     QThread *thread = QThread::currentThread();
     bool bound(const ci::Scope &scope) const {
         auto scopes = selected(policy, file);
@@ -229,9 +251,10 @@ struct IntakeAuthority::State {
     }
 };
 IntakeAuthority::IntakeAuthority(QString db, IntakePolicy policy, ServerFileConfiguration file,
-                                 const LaneSet &lanes, bool joins)
+                                 const LaneSet &lanes,
+                                 std::function<IntakePolicy::Automatic()> joins)
     : state_(std::make_unique<State>(std::move(db), std::move(policy), std::move(file),
-                                     lanes.configuration, joins)) {}
+                                     lanes.configuration, std::move(joins))) {}
 IntakeAuthority::~IntakeAuthority() = default;
 ci::StartupDecision IntakeAuthority::resolve(const SqliteWorkSession &s,
                                              const ci::StartupAuthorityRequest &q) {
@@ -243,6 +266,9 @@ ci::StartupDecision IntakeAuthority::resolve(const SqliteWorkSession &s,
         (q.action != ci::StartupAction::register_first &&
          q.action != ci::StartupAction::activate_first && q.action != ci::StartupAction::inspect &&
          (q.action != ci::StartupAction::enroll_source || !a.joins || q.policy_revision != 3)))
+        return ci::StartupDenied{};
+    if (a.joins && q.action == ci::StartupAction::inspect &&
+        (q.policy_revision != 3 || a.joins().user != a.policy.automatic().user))
         return ci::StartupDenied{};
     auto rows = s.execute(evidence(a.policy, a.file));
     if (rows.size() != 1 || rows.front()[0].toByteArray() != binding->account)
@@ -301,6 +327,9 @@ struct Intake::State : QObject {
     std::unique_ptr<QObject> session;
     std::string twitchPolicy;
     bool joined{}; // the stored set has the join of #1924
+    // #1924: nothing connects before connectDrivers. After a join that is or may be stored these
+    // lanes are over: this intake neither connects nor runs a turn again.
+    bool open{}, over{};
     bool scheduled{}, busy{}, again{}, stopping{}, started{}, resumed{}, threadStarted{}, blocked{};
     int deliveries{};
     std::vector<Completion> waiting;
@@ -333,13 +362,23 @@ struct Intake::State : QObject {
             run();
         });
     }
+#if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
+    // Whether the observed service goes on. Directly after its join Twitch is new.
+    bool mode() const {
+#ifdef SUBATHON_TWITCH_OBSERVER
+        return resumed && !policy.joining.fresh;
+#else
+        return resumed;
+#endif
+    }
+#endif
     void finish(IntakeState state, IntakeReason reason = IntakeReason::none) {
         busy = false;
         result.state = stopping ? IntakeState::stopped : state;
         result.reason = reason;
 #if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
         if (!stopping)
-            observer.activation(state, reason, started ? std::optional(resumed) : std::nullopt);
+            observer.activation(state, reason, started ? std::optional(mode()) : std::nullopt);
 #endif
         if (!stopping && std::exchange(again, false) && state != IntakeState::unknown)
             return wake();
@@ -355,6 +394,8 @@ struct Intake::State : QObject {
     void run() {
         if (stopping)
             return finish(IntakeState::stopped);
+        if (over)
+            return finish(result.state, result.reason);
         if (!program.providers().is_open())
             return finish(IntakeState::waiting);
         if (!provider_limits_qualified(program.writer_, policy.limits))
@@ -531,8 +572,8 @@ struct Intake::State : QObject {
                         return false;
                     if (scope.provider == "twitch") {
                         twitchPolicy = ref;
-                        lanes.twitch =
-                            TwitchBinding{selection, resumed, file().configuration_ref, modifiers};
+                        lanes.twitch = TwitchBinding{selection, resumed && !policy.joining.fresh,
+                                                     file().configuration_ref, modifiers};
                     } else {
                         namespace a = streamelements_astro;
                         auto value = resolve_source_settlement(
@@ -571,9 +612,11 @@ struct Intake::State : QObject {
                             self->wake();
                     });
 #if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
-                    observer.activation(IntakeState::committed, IntakeReason::none, resumed);
+                    observer.activation(IntakeState::committed, IntakeReason::none, mode());
 #endif
                     result.lanes = lanes;
+                    if (policy.hooks->before_recovery)
+                        return policy.hooks->before_recovery([this] { advance(); });
                     advance();
                 });
             });
@@ -662,12 +705,65 @@ struct Intake::State : QObject {
             result.review = rules->held();
             if (!result.review->held)
                 return failed();
+            const auto idle = blocked || !result.review->held->empty() ? IntakeState::held
+                                                                       : IntakeState::committed;
             // Recover committed custody before admitting new provider traffic.
-            if (!stopping && !threadStarted && !astro)
+            if (!stopping && !threadStarted && !astro) {
+                if (!open && policy.hooks->before_first_idle)
+                    policy.hooks->before_first_idle();
+                if (const auto healthy = open ? std::nullopt : incoming())
+                    return join(*healthy, idle);
                 connectDrivers();
-            finish(blocked || !result.review->held->empty() ? IntakeState::held
-                                                            : IntakeState::committed);
+            }
+            finish(idle);
         });
+    }
+    // The link that joins now: the active set is StreamElements alone.
+    std::optional<Broadcaster> incoming() const {
+        if (!policy.joining.healthy || !lanes.astro || lanes.twitch ||
+            lanes.activation.policy_head != 2)
+            return {};
+        return policy.joining.healthy();
+    }
+    // The drive stays busy, so that a stop waits for the end.
+    void join(const Broadcaster &healthy, IntakeState idle) {
+        policy.hooks->at(IntakeHooks::Step::joining);
+        const auto error = Intake::join(
+            program, policy, lanes, healthy,
+            [this, idle](const auto &out) { joinEnded(out, idle); }, policy.hooks->join);
+        if (error != StorageError::none)
+            joinEnded({error, {}, {}}, idle);
+    }
+    void joinEnded(const ci::StartupOutcome &out, IntakeState idle) {
+        using enum IntakePolicy::JoinEnd;
+        if (out.result && out.result->projection)
+            return joinEnded(out.result->status == ci::IntakeStatus::committed ? joined : known,
+                             idle);
+        const bool unwritten =
+            out.result || out.admission != StorageError::none ||
+            (out.work && (out.work->transaction == TransactionOutcome::rolled_back ||
+                          out.work->transaction == TransactionOutcome::not_started));
+        if (!unwritten)
+            return joinEnded(unknown, idle);
+        // The refusal is certain. StreamElements opens when the stored set confirms it, and the
+        // drive stays busy until then. Only a stop or a rebuild ends that without an answer.
+        read_members(
+            this, program.database_, policy.installation, *policy.hooks,
+            [this] { return stopping; },
+            [this, idle](const auto &set) {
+                const bool alone = !set || *set == std::set<QByteArray>{"streamelements"};
+                joinEnded(alone ? refused : unknown, idle);
+            });
+    }
+    void joinEnded(IntakePolicy::JoinEnd end, IntakeState idle) {
+        using enum IntakePolicy::JoinEnd;
+        over = end != refused;
+        policy.joining.ended(end);
+        if (end == unknown)
+            return this->unknown();
+        if (!over && !stopping)
+            connectDrivers();
+        finish(idle);
     }
 
     ci::CapturedSupport valuation(const ci::Item &item) const {
@@ -763,8 +859,8 @@ struct Intake::State : QObject {
             complete({error});
     }
     void startAstro() {
-        if (!lanes.astro || !policy.with_jwt || stopping || !started || program.unavailable() ||
-            !allowed())
+        if (!open || !lanes.astro || !policy.with_jwt || stopping || !started ||
+            program.unavailable() || !allowed())
             return;
         if (!astro) {
 #ifdef SUBATHON_STREAMELEMENTS_OBSERVER
@@ -796,6 +892,7 @@ struct Intake::State : QObject {
                                                                   out.intake.result->custody;
                                              --deliveries;
                                              done(std::move(out));
+                                             policy.hooks->at(IntakeHooks::Step::delivered);
                                              if (stopping)
                                                  drain();
                                              else if (custody)
@@ -809,6 +906,7 @@ struct Intake::State : QObject {
         astro->start();
     }
     void connectDrivers() {
+        open = true;
         startAstro();
         if (lanes.twitch && policy.on_authorization_thread) {
             threadStarted = true;
@@ -967,7 +1065,8 @@ StorageError Intake::join(Program &program, IntakePolicy policy, LaneSet old, Br
         file->twitch_installation_callback_url || !file->streamelements_channel_id)
         return StorageError::invalid_work;
     auto j = std::make_shared<Join>(program, policy, healthy, policy.automatic, *file);
-    // The desired pair, whatever the stored set still says. Only this authority sees it.
+    // The desired pair, whatever the stored set still says. Only this authority sees it. It asks
+    // `current` for the user who is healthy at a repeat.
     j->policy.automatic = [user = healthy.user] {
         return IntakePolicy::Automatic{std::set<QByteArray>{"streamelements", "twitch"}, user};
     };
@@ -976,8 +1075,8 @@ StorageError Intake::join(Program &program, IntakePolicy policy, LaneSet old, Br
     cfg = configure(selected(j->policy, j->file), owner);
     for (const auto &lane : cfg.lanes)
         j->registry.bind(lane, cfg.revision);
-    j->authority =
-        std::make_unique<IntakeAuthority>(program.database_, j->policy, j->file, j->lanes, true);
+    j->authority = std::make_unique<IntakeAuthority>(program.database_, j->policy, j->file,
+                                                     j->lanes, j->current);
     j->startup =
         std::make_unique<ci::StartupOwner>(program.writer_, cfg, j->registry, *j->authority,
                                            ci::StartupExecutionAccount{cfg.installation, owner});

@@ -29,7 +29,8 @@ Z a count. All are unsigned decimal without padding. No other data is allowed.
 
 - G1. Construction writes ready first. Report only changes at activation or a
   completed drive. Waiting with reason none means the provider gate is closed.
-  Mode stays unknown until activation commits, before the first open. Only clean
+  Mode stays unknown until activation commits, before the first open. Twitch reports
+  `new` at the live join and `resumed` on a later restart. Only clean
   drain writes end, once, last, before notifying callers. A fault silences all
   further output including end. A line already started on the other thread may
   appear. Missing ready, a sequence gap or missing end invalidates the evidence.

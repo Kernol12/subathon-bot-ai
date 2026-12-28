@@ -102,8 +102,10 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
   `handoff_lost`, `restart`.
 - Only the current driver contributes. Restarting the server or rebuilding
   intake after a new Twitch grant discards earlier entries. Each new driver
-  starts empty. Its first connection on an already activated source records
-  one `restart` with null start for the preceding time. First activation adds none.
+  starts empty. The first connection of a resumed source records one `restart` with null start.
+  First activation adds none. At the live join, StreamElements reconnects once and Twitch starts
+  without a restart gap. On a subsequent server restart both resume. A tip sent during the gap
+  can be missed.
 
 ## 4. Examples
 
