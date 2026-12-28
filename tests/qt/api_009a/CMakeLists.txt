@@ -148,6 +148,17 @@ if(SUBATHON_BUILD_WRITER_PROFILE_889_TESTS)
     endforeach()
 endif()
 
+# #1847: the tip reviews of intake_tests.cpp start from the JSON text of a request.
+set(review_routes "${PROJECT_SOURCE_DIR}/server/src/program/review_routes.cpp")
+set_source_files_properties(${review_routes} PROPERTIES COMPILE_DEFINITIONS QT_NO_KEYWORDS)
+foreach(target IN ITEMS server_api_009a_4_intake server_twitch_007_intake
+        server_streamelements_005_intake server_writer_profile_889_intake)
+    if(TARGET ${target})
+        target_sources(${target} PRIVATE ${review_routes})
+        target_link_libraries(${target} PRIVATE subathon_auth_body_decoders Sodium::Sodium)
+    endif()
+endforeach()
+
 # #1468 (API-009a-3): the program's first Start, its timer ports under the #280 Dispatcher, the
 # pending pair at opening and the provider gate (start_tests.cpp). Opt-in
 # (SUBATHON_BUILD_API_009A_3_TESTS, default OFF, with SUBATHON_BUILD_API_009A_TESTS).
