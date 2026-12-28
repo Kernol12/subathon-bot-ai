@@ -152,6 +152,21 @@ bool damaged(const store::StoredChain &stored) {
            });
 }
 
+// Whether this exact value resolves the root's original money with the root's own rates.
+bool values_root(const codec::CaptureDocument &root,
+                 const core::ExactRetainedValuationData &exact) {
+    const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact.basis);
+    return basis && root.arrival_rates &&
+           basis->snapshot.data().snapshot_ref == exact.resolution_ref &&
+           std::ranges::any_of(root.facts,
+                               [&](const auto &fact) {
+                                   const auto *money = std::get_if<core::RuleMoney>(&fact);
+                                   return money && money->value == exact.original_money;
+                               }) &&
+           core::encode_valuation_snapshot(basis->snapshot).document ==
+               core::encode_valuation_snapshot(*root.arrival_rates).document;
+}
+
 // The stored chain as the core's ModeledHistory. Every document is bounded before any is
 // decoded (resource_limit); a missing row, a gap or a document that does not decode is
 // history_unavailable (C5, C16, A1).
@@ -189,6 +204,11 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
         for (const auto &[ref, capture] : *out.captures)
             if (capture->document.arrival_rates && ref != root_event.binding.capture)
                 return ChainRefusal::history_unavailable; // Only the root has rates (#1577).
+        const auto &root = out.captures->at(root_event.binding.capture)->document;
+        if (root.arrival_rates && // They stay those of the plan of the first credit (#1962).
+            (!stored.credit ||
+             !values_root(root, decode_retained_exact_valuation(*stored.credit).data())))
+            return ChainRefusal::history_unavailable;
         history.root = {root_event.binding, stored.root->normalized_occurrence};
         history.admission = stored.root->admission;
         history.admitted_profile = stored.root->profile;
@@ -609,15 +629,7 @@ bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &pla
     return plan.valuation.state == core::PlanValuationState::resolved && !value.missing_rate &&
            plan.event.facts.money == exact->original_money &&
            value.original_money == exact->original_money &&
-           value.resolution_ref == exact->resolution_ref &&
-           basis->snapshot.data().snapshot_ref == exact->resolution_ref &&
-           std::ranges::any_of(root.facts,
-                               [&](const auto &fact) {
-                                   const auto *money = std::get_if<core::RuleMoney>(&fact);
-                                   return money && money->value == exact->original_money;
-                               }) &&
-           core::encode_valuation_snapshot(basis->snapshot).document ==
-               core::encode_valuation_snapshot(*root.arrival_rates).document;
+           value.resolution_ref == exact->resolution_ref && values_root(root, *exact);
 }
 
 // #1577: whether the plan has the whole exact value that the receipt froze: the pair, the rate, the
@@ -1371,7 +1383,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             } else {
                 // A release unit offers the source unit's groups in rank order, up to the
                 // first one still awaiting release (§6 restart order, §3.1 ranks).
-                const auto stored = store::read_chain(s, oc.key);
+                const auto stored = store::read_chain(s, oc.key, true, false);
                 const auto unit_row = std::ranges::find_if(
                     stored.units, [&](const auto &u) { return u.unit == source_unit; });
                 if (unit_row == stored.units.end())
@@ -2193,7 +2205,7 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
 std::optional<ChainRows> RuleChainHost::rows(const chain::ChainKey &key) const {
     auto &st = *state_;
     auto read = read_work(st.writer, [&](const SqliteWorkSession &s) {
-        auto chain_rows = store::read_chain(s, key);
+        auto chain_rows = store::read_chain(s, key, true, false);
         const auto done = terminal(st.ports.milestones, s, chain_rows);
         return std::pair{std::move(chain_rows), done};
     });
@@ -2292,7 +2304,7 @@ std::optional<std::vector<Notice>> RuleChainHost::notices() const {
     auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<Notice> out;
         for (const auto &root : store::chain_roots(s, st.installation)) {
-            const auto stored = store::read_chain(s, {st.installation, root});
+            const auto stored = store::read_chain(s, {st.installation, root}, true, false);
             if (!stored.cutoff)
                 continue;
             const auto last = std::ranges::find_if(stored.events, [&](const auto &e) {
@@ -2321,7 +2333,7 @@ std::optional<std::vector<Audit>> RuleChainHost::audits() const {
     auto derived = read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<Audit> out;
         for (const auto &root : store::chain_roots(s, st.installation)) {
-            const auto stored = store::read_chain(s, {st.installation, root});
+            const auto stored = store::read_chain(s, {st.installation, root}, true, false);
             if (stored.cutoff)
                 out.push_back({AuditKind::cutoff, stored.key, stored.cutoff->last_event,
                                std::nullopt, std::nullopt, std::nullopt});
@@ -2695,7 +2707,7 @@ ChainRefusal RuleChainHost::end_chains(std::span<const chain::ChainKey> keys,
                 return ChainRefusal::not_offered;
             // Strict (round 6): a read or classification that throws is not_offered for the
             // whole batch, a SqliteWorkFailure unavailable; nothing is written (1026.21).
-            const auto rows = std::optional{store::read_chain(s, key)};
+            const auto rows = std::optional{store::read_chain(s, key, true, false)};
             // A stopped chain is classified before the group owner is read, so a failing owner
             // read cannot refuse it (V1026b2-17, 1026.33). The marker is read only in
             // strict_item(), after the open-attempt and stop checks (V1026b2-18).
