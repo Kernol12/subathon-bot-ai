@@ -451,7 +451,7 @@ struct EditRig : test::TargetsRig, test::TimePeer, test::SetupPeer {
                : !model.canEdit() ? "no edit is offered"
                                   : "";
     }
-    // The draft with what can be done with it, or what can begin. Then every message and what is
+    // What can begin, and the draft with what can be done with it. Then every message and what is
     // wrong. Then the milestones, the chosen one with a star, or why there are none.
     QString said() const {
         const auto draft = model.draft(), shown = model.display();
@@ -459,9 +459,9 @@ struct EditRig : test::TargetsRig, test::TimePeer, test::SetupPeer {
         QStringList words{login.canSignIn() ? "signed out"
                           : model.canAdd()  ? "canAdd"
                           : model.canEdit() ? "canEdit"
-                          : draft.isEmpty()
-                              ? ""
-                              : text("kind") + " [" + text("points") + "][" + text("name") + ']'};
+                                            : ""};
+        if (!draft.isEmpty())
+            words << text("kind") + " [" + text("points") + "][" + text("name") + ']';
         for (auto state : {"saving", "compared", "canSave"})
             words << (draft[state].toBool() ? state : "");
         words << model.messageIds() << text("field") << text("problem")
@@ -1291,7 +1291,7 @@ class DesktopMilestoneTests : public QObject {
         const QString two = "6d31 100000000 First;6d32 250500000", G = "61 0 " + two,
                       g = " / *100 First 250.5", first = "sends 61 0 set 6d31 ",
                       typed = "edit 2|First => edit [2][First] canSave" + g,
-                      save = first + "2000000 First", saved = "answer true 1 62", none;
+                      save = first + "2000000 First", saved = "answer true 1 62";
         const auto row = [&](const QString &tag, const QStringList &steps, const QString &read,
                              const QLocale &numbers = QLocale::c()) {
             QTest::newRow(qPrintable(tag)) << steps << read << numbers;
@@ -1408,7 +1408,7 @@ class DesktopMilestoneTests : public QObject {
             G);
         QStringList many, all;
         for (int i = 1; i <= 64; ++i) {
-            many << QString("%1 %2000000 %3").arg(i + 15, 0, 16).arg(i).arg(longest);
+            many << QString("%1 %2 %3").arg(i + 15, 0, 16).arg(i * 1000000).arg(longest);
             all << QString::number(i) + ' ' + longest;
         }
         const auto full = " / *" + all.join(' ');
