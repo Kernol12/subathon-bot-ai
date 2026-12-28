@@ -3326,4 +3326,13 @@ TestCase {
         orbit.setByTool(shown("trialBits"), "8")
         compare(drafts.concat(time.initial, guide.bits).join("|"), "Tool|a\nb|7|0:00:01|8")
     }
+
+    // What the program fills in is no edit: the draft keeps the line ends that the field changes.
+    function test_Tool_filled() {
+        begin("G", "G")
+        press("rulesTexts")
+        const rules = item("rulesPanel").model
+        rules.editText(1, "a\r\nb")
+        compare([item("rulesDescription").text, rules.draft.texts[1].text], ["a\nb", "a\r\nb"])
+    }
 }
