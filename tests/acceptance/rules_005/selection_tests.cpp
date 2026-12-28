@@ -343,4 +343,119 @@ TEST(Rules005, PreparedPlanUsesEntryRevisionBeforeTimerCut) {
     }
 }
 
+// #1162 S1 to S3: one unit of U at resolution r, as the healthy legacy quote and as the
+// exact identity value 1/1.
+const HistoricalValuation legacy_unit{"r", {"1", "U"}, "U", "1", {}, "s", {}, {}, {}, {}};
+
+ExactRetainedValuation exact_unit() {
+    return make_exact_retained_valuation(
+        {"r", {"1", "U"}, "U", "1", "1", IdentityValuationBasis{}});
+}
+
+RuleConfiguration money_configuration() {
+    return validate_rule_configuration(
+        {"money-config", {}, {named("money-rule", "money", {time("money-time", "1000")})}});
+}
+
+EventCapture money_capture(const RootBinding &binding) {
+    return retain(binding.event, money_configuration(), Kind::named_event, "named_event",
+                  {RuleText{RuleTextField::event_name, "money"}}, legacy_unit);
+}
+
+// The refusal comes before any charge, turn or owner callback.
+void expect_exact_refused(const Scenario &scenario, const Limits &selected) {
+    const auto result = inspect_simulation(scenario, selected);
+    EXPECT_EQ(result.completion, Completion::unavailable);
+    EXPECT_TRUE(result.simulated);
+    EXPECT_EQ(result.scenario, scenario.ref);
+    EXPECT_EQ(result.mode, std::holds_alternative<CapturedReplay>(scenario.input)
+                               ? Mode::captured_replay
+                               : Mode::hypothetical);
+    EXPECT_EQ(result.trace.size(), 0U);
+    EXPECT_EQ(result.final_state.timer.main_remaining_ms, 10'000);
+    EXPECT_EQ(result.final_state.state_revision, "S1");
+    EXPECT_EQ(result.owner_callbacks, 0U);
+}
+
+TEST(Rules005, ExactValuationOfReplayedEventIsUnavailable) {
+    const auto r = root("exact-event");
+    auto in = inputs(10'000);
+    add_root(in, r);
+    in.captures.push_back(money_capture(r));
+    turn(in, "money-admitted", event(r.event));
+
+    const auto healthy = replay("legacy-event", in);
+    const auto result = inspect_simulation(healthy, limits);
+    expect_complete(result, healthy);
+    ASSERT_EQ(result.trace.size(), 1U);
+    ASSERT_TRUE(result.trace.front().quote);
+    EXPECT_EQ(result.trace.front().quote->converted, Exact(1));
+    EXPECT_EQ(result.final_state.timer.main_remaining_ms, 11'000);
+
+    in.captures.front().valuation = {PlanValuationState::resolved, {}, exact_unit()};
+    expect_exact_refused(replay("exact-event", std::move(in)), limits);
+}
+
+TEST(Rules005, ExactValuationBesideLegacyOfUnusedCaptureIsUnavailable) {
+    const auto r = root("exact-unused");
+    auto in = inputs(10'000);
+    add_root(in, r);
+    in.captures.push_back(money_capture(r));
+    const Scenario healthy{"legacy-unused", 1, Hypothetical{"unused-capture", in}};
+    in.captures.front().valuation.exact = exact_unit();
+    const Scenario both{"exact-unused", 1, Hypothetical{"unused-capture", std::move(in)}};
+    // One byte cannot hold the scenario, so the refusal must come before the first charge.
+    auto one_byte = limits;
+    one_byte.owned_bytes = 1;
+
+    const auto result = inspect_simulation(healthy, limits);
+    expect_complete(result, healthy);
+    EXPECT_EQ(result.final_state.timer.main_remaining_ms, 10'000);
+    EXPECT_EQ(inspect_simulation(healthy, one_byte).completion, Completion::resource_hold);
+    for (const auto &selected : {limits, one_byte}) {
+        SCOPED_TRACE(selected.owned_bytes);
+        expect_exact_refused(both, selected);
+    }
+}
+
+TEST(Rules005, ExactValuationOfUnselectedPreparedRevisionIsUnavailable) {
+    const auto r = root("exact-prepared");
+    const auto retained = money_capture(r);
+    const PlanCapture original{
+        retained.receipt,
+        retained.eligibility,
+        retained.valuation,
+        {{"money-time", "v1", "money-rule", "Main", RequestedUnit::milliseconds, false, Exact(1000),
+          1000, "captured fixed request", "reverse-actual"}}};
+    PlanRules rules;
+    PlanModifiers modifiers;
+    auto plan = capture_application_plan("P", original, rules, modifiers);
+    for (const std::uint64_t head : {1U, 2U})
+        plan = revise_application_plan(plan, head, original,
+                                       {OverrideAuthority::authorized, "author",
+                                        "same fixed request", "override-" + std::to_string(head)},
+                                       rules, modifiers);
+    const auto prepared = [&](std::string ref) {
+        auto in = inputs(10'000);
+        add_root(in, r);
+        in.captures.push_back(retained);
+        auto attempt = event(r.event);
+        attempt.prepared = PreparedPlan{plan, {1, "S1"}};
+        turn(in, "try-old-preview", std::move(attempt));
+        return replay(std::move(ref), std::move(in));
+    };
+
+    const auto healthy = prepared("legacy-prepared");
+    const auto result = inspect_simulation(healthy, limits);
+    expect_complete(result, healthy);
+    ASSERT_EQ(result.trace.size(), 1U);
+    ASSERT_TRUE(result.trace.front().plan);
+    EXPECT_EQ(result.trace.front().plan->preview, PlanPreviewValidity::stale_plan);
+    EXPECT_EQ(result.trace.front().plan->head, 3U);
+    EXPECT_EQ(result.final_state.timer.main_remaining_ms, 10'000);
+
+    plan.revisions[1].captured.valuation = {PlanValuationState::resolved, {}, exact_unit()};
+    expect_exact_refused(prepared("exact-prepared"), limits);
+}
+
 } // namespace
