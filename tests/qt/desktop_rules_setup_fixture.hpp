@@ -424,6 +424,14 @@ inline HttpReply rulesReply(const QString &name) {
                                  name == u"Schedule" ? "7333" : "7334",
                                  name == u"Schedule" ? QJsonArray{trigger("schedule"), bigCheer()}
                                                      : QJsonArray{bigCheer()});
+    if (name == u"Tips") // #1955: a cheer, and a payment that has to be confirmed
+        return rulesWithTriggers(
+            rulesOf("71", {ruleLike("61", "Alpha")}), "7337",
+            {bigCheer(), trigger("payment_received", {state("payment_evidence", "confirmed")})});
+    if (name == u"Exact name") // R1955-1: a line end and a no-break space in a saved condition
+        return rulesWithTriggers(rulesOf("71", {ruleLike("61", "Alpha")}), "7338",
+                                 {trigger("cheer", {leaf("text", "actor_display_name", "equal",
+                                                         QString("A\r\nB") + QChar(0xA0) + 'c')})});
     if (name == u"Thirty") { // R1901-1: a condition that is taller than the window
         QJsonArray children, nodes;
         for (int i = 1; i <= 30; ++i) {
@@ -677,6 +685,11 @@ inline QByteArray soloHit(const QByteArray &settings) {
     return tried(settings, "100", {}, "1 60000 3660000 0 false",
                  '[' + decided("61", "selected", minute) + ']');
 }
+// The same if a fact is missing, so that nothing is known of Alpha.
+inline QByteArray soloUnknown(const QByteArray &settings) {
+    return tried(settings, "100", "missing_fact", {},
+                 '[' + decided("61", "condition_unknown") + ']');
+}
 // "G off" and "K on", which is K0 with Alpha on again; one of amountsReply or orderReply; "Duel b4
 // 61 excluded tie" for a duel; "rank 0 1" if the first rule may not exclude the second one; a code
 // with its place, or a status with its code.
@@ -697,6 +710,10 @@ inline HttpReply draftReply(const QString &name) {
         return reply(200, acceptedBody(soloHit("e2")));
     if (name == u"f6") // #1912
         return reply(200, acceptedBody(soloHit("f6")));
+    if (name == u"a5") // #1955
+        return reply(200, acceptedBody(soloHit("a5")));
+    if (name == u"a6")
+        return reply(200, acceptedBody(soloUnknown("a6")));
     if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
         return amountsReply(name);
     if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))

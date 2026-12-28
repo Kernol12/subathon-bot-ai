@@ -3121,13 +3121,23 @@ TestCase {
     // #1911: one condition of one rule added or changed. Rows FV1 and FV2 are the brief's table.
     readonly property var conditionWords: ({
         en: {tool: "Edit conditions", hint: "Change one condition at a time. When you add a second condition to the first, both must be met.", common: ["Required for every event", "None"],
-             trigger: "Trigger ", add: "Add condition", change: "Change condition", all: "All", fields: ["Field", "Bits", "Paused"], value: "Value",
-             remove: "Remove condition",
+             trigger: "Trigger ", add: "Add condition", change: "Change condition", all: "All", fields: ["Field", "Bits", "Paused", "Display name", "Person"], value: "Value",
+             remove: "Remove condition", readonly: "You cannot edit this condition here yet.", count: "Enter 0 to 18446744073709551615 using digits only, without leading zeros.",
+             payment: "Payment received", status: "1.1 Payment status equal to Confirmed", named: "1.2 Display name equal to “", empty: "Empty text",
+             nameHint: "Capital letters and spaces count. With a tip, anyone can enter any name. An event without a name never meets this condition.",
+             person: "1 Equal to (Provider “twitch”, Source account “42”, Person ID “7”)", ids: ["Source account", "Person ID"], provider: "Provider: Twitch",
+             personHint: "Enter the numeric IDs of your Twitch channel and of the person. This program does not show them. Anonymous gifts and Bits never meet this condition.",
+             refused: ["Invalid value.", "1. Alpha, Trigger 1, Condition 1, Person ID"],
              orders: ["Comparison", "equal to", "not equal to", "less than", "at most", "greater than", "at least"], least: "Bits at least ", most: "Bits at most 500",
              hit: ["100", "1", "+0:01:00", "1:01:00", "0", "No", "1. Alpha", "Selected", "Time: Requested +0:01:00, Applied +0:01:00, Time limited by the cap: No"]},
         de: {tool: "Bedingungen bearbeiten", hint: "Ändern Sie jeweils eine Bedingung. Wenn Sie zu einer einzelnen Bedingung eine zweite hinzufügen, müssen beide erfüllt sein.",
-             common: ["Für jedes Ereignis erforderlich", "Keine"], trigger: "Auslöser ", add: "Bedingung hinzufügen", change: "Bedingung ändern", all: "Alle", fields: ["Feld", "Bits", "Pausiert"], value: "Wert",
-             remove: "Bedingung entfernen",
+             common: ["Für jedes Ereignis erforderlich", "Keine"], trigger: "Auslöser ", add: "Bedingung hinzufügen", change: "Bedingung ändern", all: "Alle", fields: ["Feld", "Bits", "Pausiert", "Anzeigename", "Person"], value: "Wert",
+             remove: "Bedingung entfernen", readonly: "Diese Bedingung können Sie hier noch nicht bearbeiten.", count: "Geben Sie 0 bis 18446744073709551615 ein. Verwenden Sie nur Ziffern ohne führende Nullen.",
+             payment: "Zahlung eingegangen", status: "1.1 Zahlungsstatus gleich Bestätigt", named: "1.2 Anzeigename gleich „", empty: "Leerer Text",
+             nameHint: "Groß- und Kleinschreibung und Leerzeichen zählen. Bei einem Tip kann jeder einen beliebigen Namen angeben. Ein Ereignis ohne Namen erfüllt diese Bedingung nie.",
+             person: "1 Gleich (Anbieter „twitch“, Quellkonto „42“, Personenkennung „7“)", ids: ["Quellkonto", "Personenkennung"], provider: "Anbieter: Twitch",
+             personHint: "Geben Sie die numerischen IDs Ihres Twitch-Kanals und der Person ein. Dieses Programm zeigt sie nicht an. Anonyme Geschenkabos und Bits erfüllen diese Bedingung nie.",
+             refused: ["Ungültiger Wert.", "1. Alpha, Auslöser 1, Bedingung 1, Personenkennung"],
              orders: ["Vergleich", "gleich", "ungleich", "kleiner als", "höchstens", "größer als", "mindestens"], least: "Bits mindestens ", most: "Bits höchstens 500",
              hit: ["100", "1", "+0:01:00", "1:01:00", "0", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:01:00, Angewendet +0:01:00, Zeit durch Höchstzeit begrenzt: Nein"]}})
     // The draft of the conditions of Alpha: what is done, these lines about the triggers, the form, then what is said of it.
@@ -3137,13 +3147,25 @@ TestCase {
     }
     // The accessible names of these, without the place of the condition in the first trigger that they are for.
     function namedOf(language, path, names) {
-        return names.map(name => orbit.nameOf(shown(name)).replace(conditionWords[language].trigger + "1 · Cheer · " + path + " · ", ""))
+        const place = conditionWords[language].trigger + "1 · Cheer · " + path + " · "
+        return names.map(name => {
+            verify(orbit.nameOf(shown(name)).startsWith(place), "its place: " + name)
+            return orbit.nameOf(item(name)).slice(place.length)
+        })
+    }
+    // Scrolls to the line of the trial with this text, which is then drawn as a whole.
+    function drawn(text) {
+        const line = labels(item("rulesTrial")).find(one => one.text === text), flick = view()
+        verify(!!line, "the line is there")
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, line.mapToItem(flick.contentItem, 0, 0).y - 24))
+        settle()
+        compare(orbit.look(line), "")
     }
 
     function test_RulesFV1_range_data() { return test_RulesGV1_edit_data() }
     function test_RulesFV1_range(row) {
         const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = conditionWords[language], use = name => dark ? click(name) : press(name)
-        const fields = ["rulesConditionField0", "rulesConditionField1"], orders = [0, 1, 2, 3, 4, 5].map(i => "rulesConditionComparison" + i), entries = [...fields, ...orders, "rulesConditionValue"]
+        const fields = [0, 1, 2, 3].map(i => "rulesConditionField" + i), orders = [0, 1, 2, 3, 4, 5].map(i => "rulesConditionComparison" + i), entries = [...fields, ...orders, "rulesConditionValue"]
         begin("One cheer", "G", {language, darkTheme: dark})
         const open = shown("rulesConditions")
         compare([orbit.nameOf(open), orbit.roleOf(open), trialTexts()], [words.tool, Accessible.Button, switchOf(language, "off")])
@@ -3168,7 +3190,7 @@ TestCase {
         const formOf = (said, ...outcome) => conditionsOf(said, how(said), lines(said), [...conditionWords[said].fields, ...conditionWords[said].orders, conditionWords[said].value], ...outcome)
         compare([trialTexts("condition-full-" + row.tag), orbit.survey(win.contentItem).problems], [formOf(language), ""])
         compare(namedOf(language, "1.2", entries), [...words.fields.slice(1).map(name => words.fields[0] + " · " + name), ...words.orders.slice(1).map(name => words.orders[0] + " · " + name), words.value])
-        compare([entries.map(name => orbit.roleOf(item(name))), chosenOf(entries.slice(0, -1))], [[...Array(8).fill(Accessible.RadioButton), Accessible.EditableText], [fields[0], orders[3]]])
+        compare([entries.map(name => orbit.roleOf(item(name))), chosenOf(entries.slice(0, -1))], [[...Array(10).fill(Accessible.RadioButton), Accessible.EditableText], [fields[0], orders[3]]])
         const order = [...entries, "rulesDiscard", ...trialStops], ink = dark ? "#52bfe0" : "#0b6685"
         compare(stops(), rulesStops.concat("rule1", order))
         const plain = entries.map(name => orbit.framePixels(item(name), ink))
@@ -3188,7 +3210,7 @@ TestCase {
             settle()
             reached("rulesBits")
         }
-        compare([orbit.draftPending(), item("rulesBits").readOnly, ...["rulesDiscard", "rulesRun", ...fields, ...orders].map(name => item(name).enabled), item("rulesConditionValue").readOnly], [true, true, ...Array(10).fill(false), true])
+        compare([orbit.draftPending(), item("rulesBits").readOnly, ...["rulesDiscard", "rulesRun", ...fields, ...orders].map(name => item(name).enabled), item("rulesConditionValue").readOnly], [true, true, ...Array(12).fill(false), true])
         compare([chosenOf(entries.slice(0, -1)), trialTexts("condition-running-" + row.tag)], [[fields[0], orders[3]], formOf(language, switchWords[language].running)])
         verify(orbit.draftAnswer("e2"))
         settle()
@@ -3205,7 +3227,7 @@ TestCase {
         const names = ruleWords[language]
         compare(rulesTexts("condition-saved-" + row.tag), rulesOf(names, ["Alpha"], 1, plainOf(names, "One minute per qualifying event", [names.when[0], "Cheer", names.when[2], ...lines(language)])))
         compare(trialTexts(), [...switchOf(language, "off"), saveWords[language].saved])
-        compare([orbit.tries(), orbit.drafts()], [[], ["100 1. Alpha on"]])
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
     }
 
     // The last of thirty conditions is reached, changed and given back by keyboard.
@@ -3308,6 +3330,138 @@ TestCase {
         settle()
         compare([win.activeFocusItem === focused, trialTexts(), hidden("rulesConditionField0")], [true, said, true])
         compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
+    }
+
+    // #1955: a name beside a condition that can only be read, the same by keyboard and by mouse.
+    function test_RulesFV5_name_data() { return test_RulesGV1_edit_data() }
+    function test_RulesFV5_name(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = conditionWords[language], use = name => dark ? click(name) : press(name)
+        const own = ownText + "x".repeat(96), text = "rulesConditionText0"
+        const formOf = (said, ...outcome) => {
+            const now = conditionWords[said], second = now.trigger + "2 · " + now.payment
+            const all = conditionsOf(said, "", ["1 " + now.least + 100, second, "1 " + now.all, now.status, now.named + own + (said === "en" ? "”" : "“")],
+                    [now.fields[0], now.fields[3], ...now.orders.slice(0, 3), now.nameHint, now.value, now.empty], ...outcome)
+            all[6] = second + " · 1.2 · " + now.add
+            return all
+        }
+        begin("Tips", "G", {language, darkTheme: dark})
+        use("rulesConditions")
+        reached("rulesConditionAdd0")
+        drawn(words.readonly)
+        use("rulesConditionChange1-1")
+        type("rulesConditionValue", "01")
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        drawn(words.count)
+        compare([orbit.drafts(), item("rulesRun").enabled], [[], false])
+        use("rulesDiscard")
+        reached("rulesConditions")
+
+        use("rulesConditions")
+        use("rulesConditionAdd2-1")
+        reached("rulesConditionField0")
+        use("rulesConditionField0")
+        use("rulesConditionComparison0")
+        type(text, own)
+        type("rulesBits", "100")
+        compare([trialTexts("condition-name-" + row.tag), item(text).text, orbit.survey(win.contentItem).problems], [formOf(language), own, ""])
+        drawn(words.nameHint)
+        drawn(words.named + own + (dark ? "“" : "”"))
+        const area = shown(text), at = words.trigger + "2 · " + words.payment + " · 1.2 · " + words.value
+        compare([area, item("rulesConditionEmpty0")].map(one => [orbit.nameOf(one), orbit.roleOf(one)]), [[at, Accessible.EditableText], [at + " · " + words.empty, Accessible.RadioButton]])
+        shown("rulesBits").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        settle()
+        compare([orbit.draftPending(), area.readOnly, ...["rulesConditionField0", "rulesConditionEmpty0", "rulesDiscard"].map(name => item(name).enabled)], [true, true, false, false, false])
+        verify(orbit.draftAnswer("a5"))
+        settle()
+        for (const said of [other, language]) {
+            choose(said, dark)
+            compare([trialTexts("condition-name-tried-" + row.tag + "-" + said), area.text, orbit.survey(win.contentItem).problems],
+                    [formOf(said, saidOf(said, conditionWords[said].hit), saveWords[said].save), own, ""])
+        }
+        use("rulesDiscard")
+        reached("rulesConditions")
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], []])
+
+        // R1955-1: an edit of a saved name keeps every other character, and a paste its own.
+        begin("Exact name", "G", {language, darkTheme: dark})
+        use("rulesConditions")
+        use("rulesConditionChange1-1")
+        const name = reached(text), opened = name.text, held = () => orbit.rulesSetup().draft.conditions.form.texts[0].text
+        compare(held(), "A\r\nB\u00a0c")
+        name.cursorPosition = name.length
+        keyClick("d")
+        settle()
+        compare(held(), "A\r\nB\u00a0cd")
+        orbit.setClipboard("\r\ne\u00a0f")
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        settle()
+        compare([held(), opened, name.text], ["A\r\nB\u00a0cd\r\ne\u00a0f", "A\r\nB\u00a0c", "A\r\nB\u00a0cd\r\ne\u00a0f"])
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare(orbit.sentText(), "A\r\nB\u00a0cd\r\ne\u00a0f")
+    }
+
+    // A person in place of the Bits by keyboard. A refused save keeps what was entered.
+    function test_RulesFV6_person() {
+        const ids = ["rulesConditionText0", "rulesConditionText1"], move = (key, name) => { keyClick(key); settle(); return reached(name) }
+        const formOf = (said, ...outcome) => {
+            const now = conditionWords[said]
+            return conditionsOf(said, "1 · " + now.change, [now.person], [...now.fields, ...now.orders.slice(0, 3), now.personHint, now.provider, ...now.ids], ...outcome)
+        }
+        begin("One cheer", "G")
+        press("rulesConditions")
+        reached("rulesConditionAdd0")
+        press("rulesConditionChange1-1")
+        reached("rulesConditionValue")
+        press("rulesConditionField3")
+        press("rulesConditionComparison0")
+        type(ids[0], "42")
+        orbit.setByTool(shown(ids[1]), "7")
+        const form = orbit.rulesSetup().draft.conditions.form
+        compare([form.texts[1].text, form.done], ["7", true])
+        settle()
+        for (const look of ["de-dark", "en-light"]) {
+            const language = look.slice(0, 2), ink = look.endsWith("dark") ? "#52bfe0" : "#0b6685"
+            choose(language, look.endsWith("dark"))
+            compare([trialTexts("condition-person-" + look), ...ids.map(name => item(name).text), orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], [formOf(language), "42", "7", "", true])
+            compare([namedOf(language, "1", ids), ids.map(name => orbit.roleOf(item(name)))], [conditionWords[language].ids, Array(2).fill(Accessible.EditableText)])
+            drawn(conditionWords[language].personHint)
+            shown("rulesConditionComparison1").forceActiveFocus(Qt.TabFocusReason)
+            const plain = orbit.framePixels(item(ids[0]), ink)
+            verify(orbit.framePixels(move(Qt.Key_Tab, ids[0]), ink) > plain, "focus mark")
+            move(Qt.Key_Tab, ids[1])
+            move(Qt.Key_Tab, "rulesDiscard")
+            move(Qt.Key_Backtab, ids[1])
+            move(Qt.Key_Backtab, ids[0])
+            move(Qt.Key_Backtab, "rulesConditionComparison1")
+        }
+        type("rulesBits", "100")
+        move(Qt.Key_Return, "rulesBits")
+        compare([orbit.draftPending(), ...ids.map(name => item(name).readOnly), item("rulesDiscard").enabled], [true, true, true, false])
+        verify(orbit.draftAnswer("a6"))
+        settle()
+        compare([trialTexts("condition-person-tried"), ...ids.map(name => item(name).text)], [formOf("en", trialWords.en.missing_fact, saveWords.en.save), "42", "7"])
+        orbit.rules("hold")
+        press("rulesSave")
+        compare([orbit.ruleSaves(), ...ids.map(name => item(name).readOnly), item("rulesDiscard").enabled], [["1. Alpha on from 0"], true, true, false])
+        verify(orbit.ruleSaveAnswer("invalid_value rules.definitions[0].triggers[0].condition[0].actor.actor_id") && orbit.rulesPending())
+        answerRules("One cheer")
+        for (const look of ["de-dark", "en-light"]) {
+            const language = look.slice(0, 2)
+            choose(language, look.endsWith("dark"))
+            compare([trialTexts("condition-person-refused-" + look), orbit.survey(win.contentItem).problems], [formOf(language, conditionWords[language].refused), ""])
+            compare([...ids, "rulesBits"].map(name => item(name).text).concat(hidden("rulesSave")), ["42", "7", "100", true])
+        }
+        press("rulesDiscard")
+        reached("rulesConditions")
+        press("rulesConditions")
+        verify(trialTexts().includes("1 " + conditionWords.en.least + 100), "the condition is back")
+        press("rulesDiscard")
+        compare([trialTexts(), orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), [], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
     }
 
     // #1926. What an assistive tool sets in a field is in the draft at once, as if it were typed.

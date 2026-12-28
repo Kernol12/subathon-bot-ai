@@ -2965,6 +2965,13 @@
         "text": "Beschreibung"
       }
     },
+    "rules.display_name_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Groß- und Kleinschreibung und Leerzeichen zählen. Bei einem Tip kann jeder einen beliebigen Namen angeben. Ein Ereignis ohne Namen erfüllt diese Bedingung nie."
+      }
+    },
     "rules.draft_action": {
       "parameters": {},
       "plural": null,
@@ -3364,6 +3371,13 @@
         "text": "Aus. Gilt für jeden Cheer. Noch keine Aktionen."
       }
     },
+    "rules.new_subscription": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Neues Abonnement"
+      }
+    },
     "rules.next": {
       "parameters": {},
       "plural": null,
@@ -3469,6 +3483,20 @@
         "text": "Zahlung eingegangen"
       }
     },
+    "rules.person": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Person"
+      }
+    },
+    "rules.person_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie die numerischen IDs Ihres Twitch-Kanals und der Person ein. Dieses Programm zeigt sie nicht an. Anonyme Geschenkabos und Bits erfüllen diese Bedingung nie."
+      }
+    },
     "rules.points": {
       "parameters": {},
       "plural": null,
@@ -3544,6 +3572,13 @@
       "plural": null,
       "forms": {
         "text": "Die Änderung überschreitet eine Servergrenze."
+      }
+    },
+    "rules.resub": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Im Chat geteilte Verlängerung"
       }
     },
     "rules.save_conflict": {
@@ -3651,6 +3686,27 @@
       "plural": null,
       "forms": {
         "text": "„{text}“"
+      }
+    },
+    "rules.tier_1": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stufe 1 (1000)"
+      }
+    },
+    "rules.tier_2": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stufe 2 (2000)"
+      }
+    },
+    "rules.tier_3": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stufe 3 (3000)"
       }
     },
     "rules.ties": {

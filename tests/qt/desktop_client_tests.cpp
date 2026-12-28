@@ -950,9 +950,12 @@ QString conditionsAt(const DraftRig &r) {
     return said.join(" | ") + (all["open"].toBool() ? " / open" : " / closed");
 }
 // The form: what is done at which place, then the fields, the comparisons and the values with the
-// chosen one in brackets, or the number as typed, and whether it can be tried.
+// chosen one in brackets, or the number as typed, and whether it can be tried. A choice without a
+// catalog name is a literal one.
 QString formAt(const DraftRig &r) {
     const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (form.isEmpty())
+        return "an empty form";
     if (const auto no = missing(form, {"changeId", "tree", "path", "fields", "comparisons",
                                        "values", "text", "problemId", "done"});
         !no.isEmpty())
@@ -961,7 +964,8 @@ QString formAt(const DraftRig &r) {
         QStringList said;
         for (const auto &entry : form[key].toList()) {
             const auto one = entry.toMap();
-            const auto name = one["nameId"].toString();
+            const auto name = one.contains("nameId") ? one["nameId"].toString()
+                                                     : "literal " + one["text"].toString();
             said << (one["on"].toBool() ? '[' + name + ']' : name);
         }
         return said.join(", ");
@@ -983,9 +987,20 @@ QString ordersOf(const QString &chosen, int count = 6) {
     return said.first(count).join(", ");
 }
 const QString kPaused = "timer.status.paused";
-const QString kBitsForm = " / [guided.bits], " + kPaused + " / ";
+// The fields for all events, of a cheer, of gifts, of a subscription and of a payment.
+const QString kNamed = "rules.actor_display_name", kActor = "rules.person";
+const QString kCommonFields = kPaused + ", " + kNamed + ", " + kActor;
+const QString kCheerFields = "guided.bits, " + kCommonFields;
+const QString kGiftFields = "rules.gift_count, " + kCommonFields + ", rules.subscription_tier";
+const QString kSubscriptionFields =
+    kCommonFields + ", rules.subscription_tier, rules.subscription_classification";
+// These with one of them chosen.
+QString marked(const QString &all, const QString &one) {
+    return QString(all).replace(one, '[' + one + ']');
+}
+const QString kBitsForm = " / " + marked(kCheerFields, "guided.bits") + " / ";
 const QString kSoloTrees = "rules.common + | " + kS +
-                           " (1 rules.subscription_tier rules.equal 1000 + !) | "
+                           " (1 rules.subscription_tier rules.equal 1000 * +) | "
                            "rules.cheer (1 guided.bits rules.at_least 100 * +)";
 // Goes to the place and enters all of a condition there.
 void entered(DraftRig &r, int tree, int node, const QString &what, const QString &field,
@@ -1004,7 +1019,7 @@ QString answered(DraftRig &r, const HttpReply &rules, int index, const QJsonObje
     if (const auto why = sendDraft(r, all); !why.isEmpty())
         return why;
     if (orderIn(r.drafts.last()) != sent)
-        return "another change: " + r.drafts.last();
+        return "another change";
     return r.draftAnswer(reply(200, answer)) ? QString() : QString("no answer");
 }
 // The same with these triggers of Alpha, then saved. Says what the page says of the trial, then of
@@ -1096,6 +1111,77 @@ QString removal(DraftRig &r, int tree, int node) {
     }
     return formAt(r) + " - " + gone.join(", ") + " - " + conditionsAt(r);
 }
+
+// #1955: names, persons and subscriptions in one condition. Rows FT1-FT13 are those of the brief's
+// table.
+const QString kTierField = "rules.subscription_tier",
+              kTypeField = "rules.subscription_classification";
+const QString kTiers = "rules.tier_1, rules.tier_2, rules.tier_3";
+const QString kTypes = "rules.new_subscription, rules.resub";
+QJsonObject textOf(const QString &field, const QString &op, const QString &value) {
+    return leaf("text", field, op, value);
+}
+// The sender with this ID, for the channel with the ID 42.
+QJsonObject senderOf(const QString &op, const QString &id) {
+    return {{"actor",
+             QJsonObject{
+                 {"provider", "twitch"}, {"source_account", "42"}, {"actor_id", id}, {"op", op}}}};
+}
+// The form, then what only a text or a person has in it: the service, each input with what is typed
+// and what is wrong with it, whether the empty text can be chosen and is, and the hint.
+QString textsAt(const DraftRig &r) {
+    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (const auto no = missing(form, {"texts", "provider", "empty", "hintId"}); !no.isEmpty())
+        return "a form: " + no;
+    QStringList said{formAt(r)};
+    for (const auto &part : form["provider"].toMap())
+        said << part.toString();
+    for (const auto &entry : form["texts"].toList()) {
+        const auto one = entry.toMap();
+        if (const auto no = missing(one, {"nameId", "text", "problemId"}); !no.isEmpty())
+            return "a text: " + no;
+        said << one["nameId"].toString() + " [" + one["text"].toString() + ']' +
+                    one["problemId"].toString();
+    }
+    for (const auto &entry : form["empty"].toList())
+        said << entry.toMap()["nameId"].toString() +
+                    (entry.toMap()["on"].toBool() ? " on" : " off");
+    return (said << form["hintId"].toString()).join(" / ");
+}
+QString nameWith(const QString &text, const QString &empty = "off") {
+    return " / rules.value [" + text + "] / rules.no_text " + empty + " / rules.display_name_hint";
+}
+QString personWith(const QString &account, const QString &id) {
+    return " / provider.twitch / rules.source_account [" + account + "] / rules.actor_id [" + id +
+           "] / rules.person_hint";
+}
+// The form of a field out of `all`, up to the values.
+QString formWith(const QString &place, const QString &all, const QString &field,
+                 const QString &op) {
+    return place + " / " + marked(all, field) + " / " + ordersOf(op, 2) + " / ";
+}
+const QString kUnknownFact = "100 / guided.missing_fact / 1. Alpha: Missing information" + kToSave;
+// Tries and saves what cannot be sent. Says how the page stands then.
+QString unsent(DraftRig &r) {
+    r.model.edit("100");
+    r.model.submit();
+    r.model.save();
+    return saveAt(r) + sentBy(r);
+}
+const QString kUnsent = kSoloDraft + "0 0 0";
+// The form as `read` tells it, then what `unsent` says. The attempt must not change the form.
+QString unsentWith(DraftRig &r, QString (*read)(const DraftRig &)) {
+    const auto before = read(r);
+    const auto said = unsent(r);
+    const auto after = read(r);
+    if (before != after)
+        return "the form changed: " + before + " -> " + after;
+    return before + said;
+}
+const QString kPersonLine = " rules.provider twitch rules.source_account 42 rules.actor_id ";
+const QString kSoloClosed = kSoloLeft + " (1 guided.bits rules.at_least 100) / closed";
+const QString kPersonTrees =
+    "rules.common (1 rules.actor_equal" + kPersonLine + "7) | " + kSoloClosed.section(" | ", 1);
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -7360,7 +7446,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(first(r, rules, kConditions), "");
         QCOMPARE(conditionsAt(r), "rules.common + | rules.cheer + / open");
         r.model.startCondition(0, -1, kAdd);
-        QCOMPARE(formAt(r), kAdd + " 1:1 / guided.bits, " + kPaused + " /  /  / waiting");
+        QCOMPARE(formAt(r), kAdd + " 1:1 / " + kCheerFields + " /  /  / waiting");
         r.model.editCondition("field", "bits");
         r.model.editCondition("comparison", "at_least");
         r.model.editCondition("value", "100");
@@ -7417,34 +7503,45 @@ class DesktopClientTests : public QObject {
         const auto rules = soloWith({trigger("gift_bundle")});
         QCOMPARE(first(r, rules, kConditions), "");
         entered(r, 0, -1, kAdd, "gift_count", op, value);
-        QCOMPARE(formAt(r), kAdd + " 1:1 / [rules.gift_count], " + kPaused + " / " + ordersOf(op) +
-                                " / " + value + " / done");
+        QCOMPARE(formAt(r), kAdd + " 1:1 / " + marked(kGiftFields, "rules.gift_count") + " / " +
+                                ordersOf(op) + " / " + value + " / done");
         QCOMPARE(carried(r, rules,
                          {trigger("gift_bundle", {leaf("count", "gift_count", op, value)})},
                          soloMiss("e4")),
                  kMiss + kSoloKept + "* Gift bundle | Gifts " + when);
     }
 
-    // Only a confirmed payment that came without a pause reaches a rule, so that nothing is
-    // offered.
+    // Only a confirmed payment that came without a pause reaches a rule. So a payment offers
+    // neither its status nor Paused, only the name.
     void RulesFC5_payment() {
         EnglishRig r;
         const auto paid = trigger("payment_received", {state("payment_evidence", "confirmed")});
         QCOMPARE(first(r, soloWith({paid}), kConditions), "");
-        const QString shown = "rules.common | rules.payment_received (1 rules.payment_evidence "
-                              "rules.equal rules.confirmed !) / open";
-        QCOMPARE(conditionsAt(r), shown);
-        for (const auto &field : {"payment_evidence", "paused", "bits"}) {
-            entered(r, -1, -1, kAdd, field, "equal", "false");
-            entered(r, 0, 0, kAdd, field, "equal", "false");
-            entered(r, 0, 0, kChange, field, "not_equal", "unconfirmed");
+        const QString line = " | rules.payment_received (1 rules.payment_evidence rules.equal "
+                             "rules.confirmed",
+                      open = "rules.common +" + line + " + !) / open";
+        const auto now = [&r] { return conditionsAt(r) + formAt(r); };
+        for (const QString place : {" 0:1", " 1:1.2", ""}) { // the last to change it
+            const bool add = !place.isEmpty();
+            const int at = place == u" 0:1" ? -1 : 0;
+            const QString expected = add ? "rules.common" + line + ") / closed" + kAdd + place +
+                                               " / " + kNamed + " /  /  / waiting"
+                                         : open + "an empty form";
+            QCOMPARE(conditionsAt(r), open);
+            for (const QString field : {"payment_evidence", "paused", "bits"})
+                for (const auto &[entry, value] : {std::pair<QString, QString>{"field", field},
+                                                   {"comparison", add ? "equal" : "not_equal"},
+                                                   {"value", add ? "false" : "unconfirmed"}}) {
+                    r.model.startCondition(at, at, add ? kAdd : kChange);
+                    QCOMPARE(now(), expected);
+                    r.model.editCondition(entry, value);
+                    QCOMPARE(now(), expected);
+                }
+            QCOMPARE(unsent(r), kUnsent);
+            QCOMPARE(now(), expected);
+            r.model.discard();
+            QCOMPARE(begun(r, kConditions), "");
         }
-        r.model.edit("100");
-        r.model.submit();
-        r.model.save();
-        QCOMPARE(conditionsAt(r) + saveAt(r), shown + kSoloDraft);
-        QVERIFY(r.model.draft()["conditions"].toMap()["form"].toMap().isEmpty());
-        QCOMPARE(sentBy(r), "0 0 0");
     }
 
     // Another field takes nothing along, also on the way back.
@@ -7453,7 +7550,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(first(r, solo(), kConditions), "");
         r.model.edit("100");
         r.model.startCondition(1, 0, kChange);
-        const auto paused = " / guided.bits, [" + kPaused + "] / ";
+        const auto paused = " / " + marked(kCheerFields, kPaused) + " / ";
         const auto empty =
             kChange + " 2:1" + paused + ordersOf("", 2) + " / provider.yes, provider.no / waiting";
         const QList<std::pair<QString, QString>> switches{
@@ -7523,7 +7620,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(first(r, soloWith(kinds), kConditions), "");
         const auto open = conditionsAt(r);
         QVERIFY(open.contains(" | rules.cheer (1 rules.all +) (1.1 guided.bits rules.at_least 100 "
-                              "*) | rules.payment_received | "));
+                              "*) | rules.payment_received + | "));
         QStringList offers;
         for (int tree = -1; tree < kinds.size(); ++tree) {
             r.model.startCondition(tree, tree == 2 ? 0 : -1, kAdd);
@@ -7536,15 +7633,14 @@ class DesktopClientTests : public QObject {
             r.model.discard();
             QCOMPARE(begun(r, kConditions), "");
         }
-        auto expected = QStringList{kPaused, kPaused, "rules.gift_count, " + kPaused,
-                                    "guided.bits, " + kPaused};
-        expected.resize(16); // the payment and all kinds that do not arrive offer nothing
+        QStringList expected{kCommonFields, kSubscriptionFields, kGiftFields, kCheerFields, kNamed};
+        expected.resize(16); // all kinds that do not arrive offer nothing
         QCOMPARE(offers, expected);
         const auto cheer = trigger("cheer"), gifts = trigger("gift_bundle");
         const QStringList alike{common({cheer}), common({cheer, cheer}), common({gifts}),
                                 common({gifts, gifts})};
-        QCOMPARE(alike.join(" | "), QStringList(4, kPaused).join(" | "));
-        QCOMPARE(common(cheerWith({bitsOf("at_least", "100")})), kPaused);
+        QCOMPARE(alike.join(" | "), QStringList(4, kCommonFields).join(" | "));
+        QCOMPARE(common(cheerWith({bitsOf("at_least", "100")})), kCommonFields);
 
         const QList<std::tuple<int, int, QString>> impossible{
             {-2, -1, kAdd},  {15, -1, kAdd},    {-1, 0, kAdd},         {0, 0, kAdd},
@@ -7573,7 +7669,7 @@ class DesktopClientTests : public QObject {
                 r.model.editCondition("value", value);
                 r.model.editCondition("comparison", "less");
                 r.model.editCondition("value", "yes");
-                QCOMPARE(formAt(r), form + " / guided.bits, [" + kPaused + "] / " +
+                QCOMPARE(formAt(r), form + " / " + marked(kCheerFields, kPaused) + " / " +
                                         ordersOf(op, 2) +
                                         (value == u"true" ? " / [provider.yes], provider.no"
                                                           : " / provider.yes, [provider.no]") +
@@ -7926,8 +8022,9 @@ class DesktopClientTests : public QObject {
         QCOMPARE(sentBy(r), "0 1 1");
     }
 
-    // The conditions behind it in the list move up, and with them every link, also those that lead
-    // back. No order changes. The cheer says neither who sent it nor whether there was a pause.
+    // The conditions behind it in the list move up, and with them every link, also where the walk
+    // of the page takes them in another order than the list. No order changes. The cheer says
+    // neither who sent it nor whether there was a pause.
     void RulesFR4_nested() {
         EnglishRig r;
         const auto rules = soloWith(cheerWith(nestedTree()));
@@ -7967,7 +8064,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(conditionsAt(r), open);
         r.model.startCondition(-1, 0, kAdd);
         r.model.editCondition("field", "timer_lifecycle");
-        QCOMPARE(formAt(r), kAdd + " 0:1.2 / " + kPaused + " /  /  / waiting");
+        QCOMPARE(formAt(r), kAdd + " 0:1.2 / " + kCommonFields + " /  /  / waiting");
         r.model.edit("100");
         r.model.submit();
         QCOMPARE(sentBy(r) + saveAt(r), "0 0 0" + kSoloDraft);
@@ -7982,6 +8079,398 @@ class DesktopClientTests : public QObject {
         QCOMPARE(" / " + saved + " / " + whenOf(r.model),
                  kSoloKept + kSoloWhen + " | " + kCheerWhen);
         QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // #1955: one condition with a name, a person, a tier or a type of a subscription, tried and
+    // saved.
+    void RulesFT1_saved_data() {
+        QTest::addColumn<QString>("tag");
+        for (const auto *tag : {"FT1 change", "FT1 gifts", "FT2 new", "FT2 resub", "FT5 tip",
+                                "FT5 empty", "FT6 add", "FT6 change"})
+            QTest::newRow(tag) << QString(tag);
+    }
+    void RulesFT1_saved() {
+        QFETCH(QString, tag);
+        struct Row {
+            QJsonArray triggers; // or Solo
+            QString fields, had; // what can be compared, and how it was
+            QJsonObject leaf;
+            // The form once the field is chosen, the entries of which only the last completes it,
+            // the form and the conditions then, what the trial says, and what is in force.
+            QString open, steps, done, shown, said, when;
+        };
+        const QString tier = "subscription_tier", type = "subscription_classification";
+        const QString wait = " / waiting", done = " / done", name = "actor_display_name";
+        QMap<QString, Row> rows;
+        rows["FT1 change"] =
+            Row({}, kSubscriptionFields, "equal", textOf(tier, "equal", "2000"),
+                marked(kTiers, "rules.tier_1") + wait + " / ", "value=2000",
+                marked(kTiers, "rules.tier_2") + done + " / ",
+                QString(kSoloClosed).replace("1000", "2000"), kHit,
+                "* Subscription | Subscription tier equal to [2000] | " + kCheerWhen);
+        rows["FT1 gifts"] =
+            Row({trigger("gift_bundle")}, kGiftFields, "", textOf(tier, "not_equal", "3000"),
+                kTiers + wait + " / ", "comparison=not_equal\tvalue=3000",
+                marked(kTiers, "rules.tier_3") + done + " / ", kTierField + " rules.not_equal 3000",
+                kMiss, "* Gift bundle | Subscription tier not equal to [3000]");
+        rows["FT2 new"] =
+            Row({trigger("subscription")}, kSubscriptionFields, "", textOf(type, "equal", "new"),
+                kTypes + wait + " / ", "comparison=equal\tvalue=new",
+                marked(kTypes, "rules.new_subscription") + done + " / ",
+                kTypeField + " rules.equal new", kMiss,
+                "* Subscription | Subscription type equal to [new]");
+        rows["FT2 resub"] = Row(
+            {trigger("subscription")}, kSubscriptionFields, "", textOf(type, "not_equal", "resub"),
+            kTypes + wait + " / ", "comparison=not_equal\tvalue=resub",
+            marked(kTypes, "rules.resub") + done + " / ", kTypeField + " rules.not_equal resub",
+            kMiss, "* Subscription | Subscription type not equal to [resub]");
+        rows["FT5 tip"] =
+            Row({trigger("payment_received")}, kNamed, "", textOf(name, "equal", ownText()),
+                wait + nameWith(""), "comparison=equal\tvalue=" + ownText(),
+                done + nameWith(ownText()), kNamed + " rules.equal " + ownText(), kMiss,
+                "* Payment received | Display name equal to [" + ownText() + ']');
+        rows["FT5 empty"] = Row(
+            {trigger("cheer", {textOf(name, "equal", ownText())})}, kCheerFields, "equal",
+            textOf(name, "not_equal", ""), wait + nameWith(ownText()),
+            "value=\tcomparison=not_equal\tempty=true", done + nameWith("", "on"),
+            kNamed + " rules.not_equal ", kUnknownFact, "* Cheer | Display name not equal to []");
+        rows["FT6 add"] =
+            Row({}, kCommonFields, "", senderOf("equal", "7"), wait + personWith("", ""),
+                "source_account=42\tactor_id=7\tcomparison=equal", done + personWith("42", "7"),
+                kPersonTrees, kUnknownFact,
+                "Equal to Provider [twitch] Source account [42] Person ID [7] | " + kSoloWhen +
+                    " | " + kCheerWhen);
+        rows["FT6 change"] = Row(
+            {trigger("cheer", {senderOf("not_equal", "7")})}, kCheerFields, "not_equal",
+            senderOf("not_equal", "8"), wait + personWith("42", "7"), "actor_id=8",
+            done + personWith("42", "8"), "rules.actor_not_equal" + kPersonLine + '8', kUnknownFact,
+            "* Cheer | Not equal to Provider [twitch] Source account [42] Person ID [8]");
+        const auto row = rows[tag];
+        const bool person = row.leaf.contains("actor"), add = row.had.isEmpty();
+        const int tree = row.shown == kPersonTrees ? -1 : 0;
+        const auto part = row.leaf[person ? "actor" : "text"];
+        const auto field = person ? QString("actor") : part["field"].toString();
+        const auto form = [&](const QString &op, const QString &rest) {
+            return formWith((add ? kAdd : kChange) + (tree < 0 ? " 0:1" : " 1:1"), row.fields,
+                            person ? kActor : "rules." + field, op) +
+                   rest;
+        };
+        EnglishRig r;
+        const auto rules = row.triggers.isEmpty() ? solo() : soloWith(row.triggers);
+        QCOMPARE(first(r, rules, kConditions), "");
+        r.model.startCondition(tree, add ? -1 : 0, add ? kAdd : kChange);
+        r.model.editCondition("field", field);
+        QCOMPARE(textsAt(r), form(row.had, row.open));
+        QString choices;
+        for (const QString in : {"de", "en"}) {
+            r.language.setLanguage(in);
+            for (const auto &one :
+                 r.model.draft()["conditions"].toMap()["form"].toMap()["values"].toList())
+                choices += qtTrId(one.toMap()["nameId"].toByteArray().constData()) + '.';
+        }
+        QCOMPARE(choices, field == tier   ? "Stufe 1 (1000).Stufe 2 (2000).Stufe 3 (3000)."
+                                            "Tier 1 (1000).Tier 2 (2000).Tier 3 (3000)."
+                          : field == type ? "Neues Abonnement.Im Chat geteilte Verlängerung."
+                                            "New subscription.Renewal shared in chat."
+                                          : "");
+        for (const auto &step : row.steps.split('\t')) {
+            QCOMPARE(unsent(r), kUnsent);
+            r.model.editCondition(step.section('=', 0, 0), step.section('=', 1));
+        }
+        QCOMPARE(textsAt(r), form(part["op"].toString(), row.done));
+        auto alpha = listOf(rules)[0].toObject();
+        auto triggers = alpha["triggers"].toArray();
+        const auto kind = triggers[0].toObject()["kind"].toString();
+        const auto nameId = kind == u"subscription" ? kS : "rules." + kind;
+        QCOMPARE(conditionsAt(r), row.triggers.isEmpty() ? row.shown
+                                                         : "rules.common | " + nameId + " (1 " +
+                                                               row.shown + ") / closed");
+        if (tree < 0)
+            alpha["common_condition"] = QJsonArray{row.leaf};
+        else
+            triggers[0] = trigger(kind, {row.leaf});
+        alpha["triggers"] = triggers;
+        const auto trial = row.said == kHit    ? soloHit("a1")
+                           : row.said == kMiss ? soloMiss("a1")
+                                               : soloUnknown("a1");
+        QCOMPARE(answered(r, rules, 0, alpha, acceptedBody(trial)), "");
+        auto said = orderAt(r).section(" / ", 2); // before it is saved
+        said += " / " + kept(r, rules, 0, alpha, "a1");
+        QCOMPARE(said + " / " + whenOf(r.model), row.said + kSoloKept + row.when);
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // 2048 times "é" are the 4096 bytes that a text can have, but the request is then too large.
+    void RulesFT7_limits_data() {
+        QTest::addColumn<QString>("part");
+        for (const auto *part : {"value", "source_account", "actor_id"})
+            QTest::newRow(part) << QString(part);
+    }
+    void RulesFT7_limits() {
+        QFETCH(QString, part);
+        const QString most(2048, QChar(0xE9));
+        const bool name = part == u"value", account = part == u"source_account";
+        EnglishRig r;
+        QCOMPARE(first(r, soloWith({trigger("cheer")}), kConditions), "");
+        entered(r, 0, -1, kAdd, name ? "actor_display_name" : "actor", "", "");
+        r.model.editCondition(account ? "actor_id" : "source_account", "7");
+        // With this input, whether it can be tried, and what is wrong with it.
+        const auto form = [&](const QString &op, const QString &text, const QString &problem = "") {
+            return formWith(kAdd + " 1:1", kCheerFields, name ? kNamed : kActor, op) +
+                   (problem == u"done" ? " / done" : " / waiting") +
+                   (name      ? nameWith("#")
+                    : account ? personWith("#", "7")
+                              : personWith("7", "#"))
+                       .replace("#]", text + ']' + (problem == u"done" ? "" : problem));
+        };
+        QCOMPARE(unsentWith(r, textsAt), form("", "") + kUnsent);
+        r.model.editCondition("comparison", "equal");
+        QCOMPARE(unsentWith(r, textsAt), form("equal", "") + kUnsent);
+        for (const auto &[text, problem] : {std::pair<QString, QString>{"x", "done"},
+                                            {"", name ? "" : "rules.invalid_value"},
+                                            {QChar(0xD800), "rules.invalid_value"},
+                                            {most, "done"},
+                                            {most + 'x', "rules.resource_limit"}}) {
+            r.model.editCondition(part, text);
+            QCOMPARE(saveAt(r), kSoloDraft); // nothing is left of a trial
+            QVERIFY2(textsAt(r) == form("equal", text, problem),
+                     "the input, and what is wrong with it");
+            if (text != u"x") {
+                QCOMPARE(unsent(r),
+                         text == most ? kAlphaOn + " / 100 / time.large /  // 0 0 0" : kUnsent);
+                QVERIFY2(textsAt(r) == form("equal", text, problem), "the input stays");
+            }
+        }
+    }
+
+    // Another field takes nothing along but the service of a person, also on the way back.
+    void RulesFT8_switch() {
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        r.model.startCondition(1, 0, kChange);
+        const auto blank = [](const QString &name, const QString &rest) {
+            return formWith(kChange + " 2:1", kCheerFields, name, "") + rest + kUnsent;
+        };
+        const auto person = blank(kActor, " / waiting" + personWith("", ""));
+        r.model.editCondition("field", "actor");
+        QCOMPARE(unsentWith(r, textsAt), person);
+        r.model.editCondition("source_account", "42");
+        r.model.editCondition("actor_id", "7");
+        r.model.editCondition("comparison", "equal");
+        QVERIFY(textsAt(r).endsWith(" / done" + personWith("42", "7")));
+        r.model.editCondition("field", "actor_display_name");
+        QCOMPARE(unsentWith(r, textsAt), blank(kNamed, " / waiting" + nameWith("")));
+        r.model.editCondition("field", "actor");
+        QCOMPARE(unsentWith(r, textsAt), person);
+        r.model.editCondition("field", "bits");
+        const auto bits = kChange + " 2:1" + kBitsForm;
+        QCOMPARE(unsentWith(r, formAt), bits + ordersOf("") + " /  / waiting" + kUnsent);
+        r.model.editCondition("comparison", "at_least");
+        r.model.editCondition("value", "100");
+        QCOMPARE(unsentWith(r, formAt), bits + ordersOf("at_least") + " / 100 / waiting" + kUnsent);
+    }
+
+    // The fields of every place, that for all events first. Whatever else is refused at once.
+    void RulesFT9_offers() {
+        LanguageModel language("en_US", std::nullopt);
+        // What is taken at each place, which is what the form shows.
+        const auto offers = [](const QJsonArray &triggers) {
+            DraftRig r;
+            QStringList said{first(r, soloWith(triggers), kConditions)};
+            const auto now = [&r] { return conditionsAt(r) + formAt(r) + sentBy(r); };
+            for (int tree = -1; tree < triggers.size(); ++tree) {
+                const bool bare = tree < 0 || triggers[tree]["condition"].toArray().isEmpty();
+                QStringList taken, shown;
+                for (const QString field :
+                     {"bits", "gift_count", "paused", "actor_display_name", "actor",
+                      "subscription_tier", "subscription_classification", "provider",
+                      "source_account", "connection_ref", "payment_evidence", "source_utc_ms",
+                      "chat_vip", "future"}) {
+                    r.model.startCondition(tree, bare ? -1 : 0, kAdd);
+                    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+                    shown = form.isEmpty() ? QStringList{"none"} : QStringList();
+                    for (const auto &one : form["fields"].toList())
+                        shown << one.toMap()["word"].toString();
+                    const auto open = now();
+                    r.model.editCondition("field", field);
+                    if (now() != open)
+                        taken << field;
+                    r.model.discard();
+                    said.first() += begun(r, kConditions);
+                }
+                if (taken.isEmpty())
+                    taken << "none";
+                said << (taken == shown ? taken.join(' ') : "shown: " + shown.join(' '));
+            }
+            return said.join(" | ");
+        };
+        const QString all = " | paused actor_display_name actor", cheer = " | bits" + all.mid(2),
+                      tip = " | actor_display_name",
+                      gifts = " | gift_count" + all.mid(2) + " subscription_tier",
+                      subscribed = all + " subscription_tier subscription_classification";
+        QCOMPARE(offers(allKinds()),
+                 all + subscribed + gifts + cheer + tip + QString(" | none").repeated(11));
+        QCOMPARE(offers({trigger("cheer"), trigger("payment_received")}), all + cheer + tip);
+        QCOMPARE(offers(cheerWith({bitsOf("at_least", "100")})), all + subscribed + cheer);
+        QCOMPARE(offers({trigger("cheer"), trigger("cheer")}), all + cheer + cheer);
+        QCOMPARE(offers({trigger("payment_received")}), tip + tip);
+        QCOMPARE(offers({trigger("schedule")}), " | none | none");
+
+        // Saved conditions with the three that are not offered can only be read.
+        DraftRig old;
+        const auto three =
+            group("all", {textOf("provider", "equal", "p"), textOf("source_account", "equal", "a"),
+                          textOf("connection_ref", "equal", "c")});
+        QCOMPARE(first(old, soloWith({trigger("cheer", three)}), kConditions), "");
+        const QString shown = "rules.common + | rules.cheer (1 rules.all +) (1.1 rules.provider "
+                              "rules.equal p !) (1.2 rules.source_account "
+                              "rules.equal a !) (1.3 provider.connection rules.equal c !) / open";
+        for (int node = 0; node <= 3; ++node) {
+            old.model.startCondition(0, node, kChange);
+            QCOMPARE(conditionsAt(old) + formAt(old), shown + "an empty form");
+        }
+
+        // What is no choice of the field, or no entry of it, is refused. Another comparison keeps
+        // the rest.
+        for (const auto &[field, entry, value, wrong] :
+             {std::tuple<QString, QString, QString, QString>{"subscription_tier", "value", "3000",
+                                                             "4000"},
+              {"subscription_classification", "value", "resub", "gift"},
+              {"actor_display_name", "value", "x", "x"},
+              {"actor", "actor_id", "7", "x"}}) {
+            DraftRig r;
+            QCOMPARE(first(r, solo(), kConditions), "");
+            entered(r, 0, 0, kAdd, field, "", "");
+            r.model.editCondition("source_account", "42");
+            r.model.editCondition(entry, value);
+            const auto now = [&r] { return conditionsAt(r) + textsAt(r) + sentBy(r); };
+            for (const QString op : {"equal", "not_equal"}) {
+                r.model.editCondition("comparison", op);
+                const auto done = now();
+                QVERIFY(done.contains(ordersOf(op, 2)) && done.contains(" / done") &&
+                        done.contains(value + ") | rules.cheer"));
+                for (const auto &[other, text] :
+                     {std::pair<QString, QString>{"comparison", "less"},
+                      {"comparison", ""},
+                      {"value", wrong},
+                      {"provider", "p"},
+                      {field == u"actor" ? "empty" : "actor_id", "true"},
+                      {"future", "x"}}) {
+                    r.model.editCondition(other, text);
+                    QCOMPARE(now(), done);
+                }
+            }
+        }
+    }
+
+    // A tier that is no choice stays with another comparison, and so does everything else of Alpha.
+    // It is the only choice that has no name of the catalog.
+    void RulesFT10_legacy() {
+        EnglishRig r;
+        const auto triggers = [](const QString &op) {
+            return QJsonArray{trigger("subscription", {linked("all", {"2", "1"}),
+                                                       money("subscription_valuation", "at_least",
+                                                             "1.20e+03", "EUR"),
+                                                       textOf("subscription_tier", op, "old")}),
+                              bigCheer()};
+        };
+        const auto rules = rulesWithTriggers(rulesPair(), "7336", triggers("equal"));
+        QCOMPARE(first(r, rules, kConditions), "");
+        r.model.startCondition(0, 2, kChange);
+        const auto form = [](const QString &op) {
+            return formWith(kChange + " 1:1.1", kSubscriptionFields, kTierField, op) + kTiers +
+                   ", [literal old]";
+        };
+        QCOMPARE(formAt(r), form("equal") + " / waiting");
+        r.model.editCondition("comparison", "not_equal");
+        QCOMPARE(formAt(r), form("not_equal") + " / done");
+        r.model.select(1);
+        auto order = orderOf(rules, "replace", 0, triggered(rules, triggers("not_equal")));
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(probed(r), "");
+        QVERIFY(ruleIn(r.drafts.last()).contains(R"({"all":["2","1"]})") &&
+                ruleIn(r.drafts.last()).contains(R"("1.20e+03")"));
+        QVERIFY(r.draftAnswer(reply(200, acceptedBody(pairHit("aa")))));
+        const QString beta = "offered | Alpha | [Beta] / ";
+        QCOMPARE(saveAt(r), beta + "1. Alpha on / 100 /  / " + kPairHit + kToSave);
+        QCOMPARE(savedOf(r, order).size(), 32);
+        order["bits"] = "100";
+        QVERIFY(orderIn(r.drafts.last()) == order);
+        QCOMPARE(probed(r), "");
+        QVERIFY(r.saveAnswer(reply(200, savedBody("aa"))) && r.rulesPending &&
+                r.rulesAnswer(savedTriggers(rules, "aa", triggers("not_equal"))));
+        QCOMPARE(saveAt(r), beta + "saved / 100 /  /  // time.saved");
+        r.model.select(0);
+        QCOMPARE(whenOf(r.model), "* Subscription | 1 All | 1.1 Subscription tier not equal to "
+                                  "[old] | 1.2 Subscription value at least 1.20e+03 EUR | " +
+                                      kCheerWhen);
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // FT11 names the entry of a person that is wrong. FT12 names one that no person has, which is
+    // not believed. All that was entered stays.
+    void RulesFT11_cited_data() {
+        QTest::addColumn<bool>("saving");
+        QTest::addColumn<QString>("said"); // the entry, or what is said instead
+        QTest::newRow("FT11 provider") << false << "rules.provider";
+        QTest::newRow("FT11 source_account") << false << "rules.source_account";
+        QTest::newRow("FT11 actor_id") << true << "rules.actor_id";
+        QTest::newRow("FT11 op") << true << "rules.comparison";
+        QTest::newRow("FT12 try value") << false << "guided.trial_invalid /  // ";
+        QTest::newRow("FT12 save value") << true << " /  // time.unsure";
+    }
+    void RulesFT11_cited() {
+        QFETCH(bool, saving);
+        QFETCH(QString, said);
+        const auto tag = QByteArray(QTest::currentDataTag());
+        const bool known = tag.startsWith("FT11");
+        const auto refused =
+            refusedBody("invalid_value",
+                        "rules.definitions[0].common_condition[0].actor." + tag.split(' ').last());
+        const auto alpha =
+            ruleWith(solo(), 0, {{0, "common_condition", QJsonArray{senderOf("equal", "7")}}});
+        const auto form = formWith(kAdd + " 0:1", kCommonFields, kActor, "equal") + " / done" +
+                          personWith("42", "7");
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        entered(r, -1, -1, kAdd, "actor", "equal", "");
+        r.model.editCondition("source_account", "42");
+        r.model.editCondition("actor_id", "7");
+        QCOMPARE(textsAt(r), form);
+        QCOMPARE(answered(r, solo(), 0, alpha, saving ? acceptedBody(soloUnknown("ab")) : refused),
+                 "");
+        if (saving) {
+            QCOMPARE(savedOf(r, orderOf(solo(), "replace", 0, alpha)).size(), 32);
+            QVERIFY(r.saveAnswer(reply(200, refused)) && r.rulesPending && r.rulesAnswer(solo()));
+        }
+        if (known)
+            QCOMPARE(citedAt(r), "0 true 0 1 " + said);
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 / " +
+                                (known ? " / no selection / Invalid value. @0.0 // " : said));
+        QCOMPARE(conditionsAt(r) + textsAt(r), kPersonTrees + form);
+        QCOMPARE(sentBy(r), saving ? "0 1 1" : "0 1 0");
+    }
+
+    // R1911-2. Nothing that is no choice ends an accepted trial, but another choice does.
+    void RulesFT13_kept() {
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        entered(r, 1, 0, kChange, "paused", "equal", "false");
+        QCOMPARE(answered(r, solo(), 0,
+                          triggered(solo(), cheerWith({leaf("flag", "paused", "equal", false)})),
+                          acceptedBody(soloUnknown("ad"))),
+                 "");
+        const auto now = [&r] {
+            return conditionsAt(r) + formAt(r) + orderAt(r).section(" / ", 2) + sentBy(r);
+        };
+        const auto accepted = now();
+        QVERIFY(accepted.contains(" / done") && accepted.endsWith(kUnknownFact + "0 1 0"));
+        for (const auto &entry : {"comparison", "value"}) {
+            r.model.editCondition(entry, "");
+            QCOMPARE(now(), accepted);
+        }
+        r.model.editCondition("value", "true");
+        QCOMPARE(saveAt(r) + sentBy(r), kSoloDraft + "0 1 0");
     }
 };
 

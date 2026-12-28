@@ -185,7 +185,7 @@ Row {
                 id: pick
                 required property int index
                 readonly property var entry: choices.entries[index] ?? ({})
-                readonly property string title: entry.nameId ? qsTrId(entry.nameId)
+                readonly property string title: entry.nameId ? qsTrId(entry.nameId) : entry.text !== undefined ? choices.trial.panel.quoted(entry.text)
                     : (entry.group ? qsTrId("rules.group") + " " + entry.group + " · " : "") + (entry.index + 1) + ". " + entry.name
                 objectName: choices.name + (choices.single ? index : entry.index + 1)
                 width: parent.width
@@ -272,6 +272,21 @@ Row {
         }
     }
 
+    // A number, a name or an ID of a condition. The model has the text, also when it takes no edit.
+    component Entry: OrbitField {
+        required property Conditions within
+        required property string word
+        required property string held
+        onHeldChanged: if (text !== held) text = held
+        width: Math.min(parent.width, 420)
+        input.maximumLength: 2147483647
+        readOnly: within.trial.busy || !within.trial.draft.ready
+        Component.onCompleted: input.Accessible.name = Qt.binding(() => within.place + label)
+        onEdited: { within.trial.model.editCondition(word, text); if (text !== held) text = held }
+        onAccepted: if (within.form.done) within.trial.enter()
+        onEnabledChanged: within.trial.handOver(input)
+    }
+
     // The conditions of a rule, those for all events first, and what is entered for one of them.
     component Conditions: Column {
         id: conditions
@@ -283,15 +298,16 @@ Row {
         width: parent.width
         spacing: 14
         function titleOf(tree, path) { return (tree ? trial.triggerOf(tree, trees[tree]?.nameId) : qsTrId("rules.common")) + (path ? " · " + path : "") }
-        // Goes on with the number that there is, or else with the field, and after a removal with the
-        // Bits. A press that comes too late does nothing.
+        // Goes on with the text or the number that there is, or else with the field, and after a
+        // removal with the Bits. A press that comes too late does nothing.
         function start(tree, node, operation) {
             trial.model.startCondition(tree, node, operation)
             if (!form.changeId)
                 return
             if (removed.length)
                 return trial.changeList(() => {})
-            const next = form.text ? number.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
+            const input = typed.itemAt(0) ?? (form.text ? number : null)
+            const next = input ? input.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
             next.forceActiveFocus(Qt.TabFocusReason)
             trial.panel.announced(next)
         }
@@ -367,22 +383,48 @@ Row {
                 pick: entry => trial.model.editCondition(modelData[0], entry.word)
             }
         }
-        OrbitField {
+        // A name, or the service of a person and both IDs.
+        TimeSetupView.Line { text: conditions.form.hintId ? qsTrId(conditions.form.hintId) : ""; font.pixelSize: 14 }
+        TimeSetupView.Line {
+            readonly property var provider: conditions.form.provider ?? ({})
+            text: provider.id ? qsTrId("rules.provider") + ": " + qsTrId(provider.id)
+                : provider.text ? qsTrId("rules.provider") + ": " + conditions.trial.panel.quoted(provider.text) : ""
+        }
+        Repeater {
+            id: typed
+            model: conditions.form.texts?.length ?? 0
+            Entry {
+                required property int index
+                readonly property var part: conditions.form.texts?.[index] ?? ({})
+                within: conditions
+                word: part.word ?? ""
+                held: part.text ?? ""
+                name: "rulesConditionText" + index
+                label: part.nameId ? qsTrId(part.nameId) : ""
+                problem: part.problemId ? qsTrId(part.problemId) : ""
+            }
+            onItemRemoved: (index, item) => item.enabled = false
+        }
+        Choices {
+            visible: entries.length > 0
+            trial: conditions.trial
+            entries: conditions.form.empty ?? []
+            label: ""
+            hint: ""
+            single: true
+            name: "rulesConditionEmpty"
+            place: conditions.place + qsTrId("rules.value") + " · "
+            pick: () => trial.model.editCondition("empty", "true")
+        }
+        Entry {
             id: number
-            // The model has the text, also when it takes no edit.
-            readonly property string held: conditions.form.text ?? ""
-            onHeldChanged: if (text !== held) text = held
+            within: conditions
+            word: "value"
+            held: conditions.form.text ?? ""
             visible: !!conditions.form.count
-            width: Math.min(parent.width, 420)
             name: "rulesConditionValue"
             label: qsTrId("rules.value")
             problem: conditions.form.problemId ? qsTrId(conditions.form.problemId) : ""
-            input.maximumLength: 2147483647
-            readOnly: conditions.trial.busy || !conditions.trial.draft.ready
-            Component.onCompleted: input.Accessible.name = Qt.binding(() => conditions.place + label)
-            onEdited: { conditions.trial.model.editCondition("value", text); if (text !== held) text = held }
-            onAccepted: if (conditions.form.done) conditions.trial.enter()
-            onEnabledChanged: conditions.trial.handOver(input)
         }
     }
 

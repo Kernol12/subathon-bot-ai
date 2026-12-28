@@ -2112,6 +2112,11 @@
       <extracomment>Label of the description of a rule.</extracomment>
       <translation>Beschreibung</translation>
     </message>
+    <message id="rules.display_name_hint">
+      <source>Capital letters and spaces count. With a tip, anyone can enter any name. An event without a name never meets this condition.</source>
+      <extracomment>Above the display name that a condition of a rule compares with.</extracomment>
+      <translation>Groß- und Kleinschreibung und Leerzeichen zählen. Bei einem Tip kann jeder einen beliebigen Namen angeben. Ein Ereignis ohne Namen erfüllt diese Bedingung nie.</translation>
+    </message>
     <message id="rules.draft_action">
       <source>Action</source>
       <extracomment>Before the number of an action of a rule.</extracomment>
@@ -2397,6 +2402,11 @@
       <extracomment>What a new rule does until it is edited.</extracomment>
       <translation>Aus. Gilt für jeden Cheer. Noch keine Aktionen.</translation>
     </message>
+    <message id="rules.new_subscription">
+      <source>New subscription</source>
+      <extracomment>Choice of a condition of a rule: the first subscription.</extracomment>
+      <translation>Neues Abonnement</translation>
+    </message>
     <message id="rules.next">
       <source>Next rules</source>
       <extracomment>Button: shows the next five rules.</extracomment>
@@ -2472,6 +2482,16 @@
       <extracomment>Kind of event that a rule waits for.</extracomment>
       <translation>Zahlung eingegangen</translation>
     </message>
+    <message id="rules.person">
+      <source>Person</source>
+      <extracomment>What a condition of a rule can compare: who sent the event.</extracomment>
+      <translation>Person</translation>
+    </message>
+    <message id="rules.person_hint">
+      <source>Enter the numeric IDs of your Twitch channel and of the person. This program does not show them. Anonymous gifts and Bits never meet this condition.</source>
+      <extracomment>Above both IDs of the person that a condition of a rule compares with.</extracomment>
+      <translation>Geben Sie die numerischen IDs Ihres Twitch-Kanals und der Person ein. Dieses Programm zeigt sie nicht an. Anonyme Geschenkabos und Bits erfüllen diese Bedingung nie.</translation>
+    </message>
     <message id="rules.points">
       <source>Points</source>
       <extracomment>Name of the points that a rule adds or takes away.</extracomment>
@@ -2526,6 +2546,11 @@
       <source>The change exceeds a server limit.</source>
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>Die Änderung überschreitet eine Servergrenze.</translation>
+    </message>
+    <message id="rules.resub">
+      <source>Renewal shared in chat</source>
+      <extracomment>Choice of a condition of a rule: a renewal, which Twitch only reports when the person shares it.</extracomment>
+      <translation>Im Chat geteilte Verlängerung</translation>
     </message>
     <message id="rules.save_conflict">
       <source>Save refused. Check the current rules and try your change again before saving.</source>
@@ -2601,6 +2626,21 @@
       <source>“{text}”</source>
       <extracomment>Quotation marks around a text exactly as it is in the settings.</extracomment>
       <translation>„{text}“</translation>
+    </message>
+    <message id="rules.tier_1">
+      <source>Tier 1 (1000)</source>
+      <extracomment>Choice of a condition of a rule, with the value that Twitch sends.</extracomment>
+      <translation>Stufe 1 (1000)</translation>
+    </message>
+    <message id="rules.tier_2">
+      <source>Tier 2 (2000)</source>
+      <extracomment>Choice of a condition of a rule, with the value that Twitch sends.</extracomment>
+      <translation>Stufe 2 (2000)</translation>
+    </message>
+    <message id="rules.tier_3">
+      <source>Tier 3 (3000)</source>
+      <extracomment>Choice of a condition of a rule, with the value that Twitch sends.</extracomment>
+      <translation>Stufe 3 (3000)</translation>
     </message>
     <message id="rules.ties">
       <source>Equal priority</source>

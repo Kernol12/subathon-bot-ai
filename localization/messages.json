@@ -4225,6 +4225,16 @@
       }
     },
     {
+      "id": "rules.display_name_hint",
+      "description": "Above the display name that a condition of a rule compares with.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Capital letters and spaces count. With a tip, anyone can enter any name. An event without a name never meets this condition."},
+        "de": {"text": "Groß- und Kleinschreibung und Leerzeichen zählen. Bei einem Tip kann jeder einen beliebigen Namen angeben. Ein Ereignis ohne Namen erfüllt diese Bedingung nie."}
+      }
+    },
+    {
       "id": "rules.draft_action",
       "description": "Before the number of an action of a rule.",
       "parameters": {},
@@ -4795,6 +4805,16 @@
       }
     },
     {
+      "id": "rules.new_subscription",
+      "description": "Choice of a condition of a rule: the first subscription.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "New subscription"},
+        "de": {"text": "Neues Abonnement"}
+      }
+    },
+    {
       "id": "rules.next",
       "description": "Button: shows the next five rules.",
       "parameters": {},
@@ -4945,6 +4965,26 @@
       }
     },
     {
+      "id": "rules.person",
+      "description": "What a condition of a rule can compare: who sent the event.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Person"},
+        "de": {"text": "Person"}
+      }
+    },
+    {
+      "id": "rules.person_hint",
+      "description": "Above both IDs of the person that a condition of a rule compares with.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter the numeric IDs of your Twitch channel and of the person. This program does not show them. Anonymous gifts and Bits never meet this condition."},
+        "de": {"text": "Geben Sie die numerischen IDs Ihres Twitch-Kanals und der Person ein. Dieses Programm zeigt sie nicht an. Anonyme Geschenkabos und Bits erfüllen diese Bedingung nie."}
+      }
+    },
+    {
       "id": "rules.points",
       "description": "Name of the points that a rule adds or takes away.",
       "parameters": {},
@@ -5052,6 +5092,16 @@
       "translations": {
         "en": {"text": "The change exceeds a server limit."},
         "de": {"text": "Die Änderung überschreitet eine Servergrenze."}
+      }
+    },
+    {
+      "id": "rules.resub",
+      "description": "Choice of a condition of a rule: a renewal, which Twitch only reports when the person shares it.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Renewal shared in chat"},
+        "de": {"text": "Im Chat geteilte Verlängerung"}
       }
     },
     {
@@ -5202,6 +5252,36 @@
       "translations": {
         "en": {"text": "“{text}”"},
         "de": {"text": "„{text}“"}
+      }
+    },
+    {
+      "id": "rules.tier_1",
+      "description": "Choice of a condition of a rule, with the value that Twitch sends.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Tier 1 (1000)"},
+        "de": {"text": "Stufe 1 (1000)"}
+      }
+    },
+    {
+      "id": "rules.tier_2",
+      "description": "Choice of a condition of a rule, with the value that Twitch sends.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Tier 2 (2000)"},
+        "de": {"text": "Stufe 2 (2000)"}
+      }
+    },
+    {
+      "id": "rules.tier_3",
+      "description": "Choice of a condition of a rule, with the value that Twitch sends.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Tier 3 (3000)"},
+        "de": {"text": "Stufe 3 (3000)"}
       }
     },
     {
