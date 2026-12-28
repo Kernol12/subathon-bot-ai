@@ -3,11 +3,14 @@
 
 #include <QtEndian>
 #include <bit>
+#include <subathon/core/valuation_snapshot_codec.hpp>
 
 namespace subathon::server::rule_chain_state::codec {
 namespace {
 
 constexpr QByteArrayView capture_magic{"RCC1"};
+constexpr QByteArrayView converted_magic{"RCC2"};
+constexpr qsizetype snapshot_bytes = 32768; // The ceiling of an RSV1 document.
 constexpr QByteArrayView pass_magic{"RCP1"};
 
 [[noreturn]] void fail() { throw ChainDocumentFailure(); }
@@ -323,22 +326,37 @@ core::RuleStop read_stop(Reader &r) {
 
 QByteArray encode_capture(const CaptureDocument &document) {
     Writer w;
-    w.data.append(capture_magic.data(), capture_magic.size());
+    w.data.append(document.arrival_rates ? converted_magic : capture_magic);
     w.u8(unsigned(document.kind));
     w.vec(document.facts, [&](const core::RuleCapturedFact &f) { write_fact(w, f); });
     w.vec(document.authors, [&](const std::string &v) { w.str(v); });
     w.vec(document.context_modifiers, [&](const std::string &v) { w.str(v); });
+    if (document.arrival_rates)
+        w.str(core::encode_valuation_snapshot(*document.arrival_rates).document);
     return w.data;
 }
 
 CaptureDocument decode_capture(QByteArrayView bytes) {
     Reader r(bytes);
-    r.magic(capture_magic);
+    const auto magic = r.take(capture_magic.size());
+    const bool converted = magic == converted_magic;
+    require(converted || magic == capture_magic);
     CaptureDocument document;
     document.kind = r.tag(core::RuleTriggerKind::named_event);
     document.facts = r.vec<core::RuleCapturedFact>([&] { return read_fact(r); });
     document.authors = r.vec<std::string>([&] { return r.str(); });
     document.context_modifiers = r.vec<std::string>([&] { return r.str(); });
+    if (converted) {
+        const auto size = qsizetype(r.u32());
+        require(document.kind == core::RuleTriggerKind::payment_received && size <= snapshot_bytes);
+        const auto rates = r.take(size);
+        try {
+            document.arrival_rates = core::decode_valuation_snapshot(
+                core::valuation_snapshot_format_ref, {rates.data(), std::size_t(size)});
+        } catch (const core::ExactValuationFailure &) {
+            fail();
+        }
+    }
     r.end();
     return document;
 }

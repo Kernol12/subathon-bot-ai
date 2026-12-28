@@ -148,6 +148,11 @@ struct Ports {
     std::function<void(const std::optional<Clock> &)> arm{};
 };
 
+// #1577, for the log of the server only: whether the last fetch and the rates in force are old.
+struct Warnings {
+    Warning fetch{}, basis{};
+};
+
 class Service final : public Requests {
   public:
     Service(QByteArray installation, Ports);
@@ -156,6 +161,10 @@ class Service final : public Requests {
     [[nodiscard]] Reply request_day(const Command &, Day) override;
     [[nodiscard]] Reply request_newest(const Command &) override;
     [[nodiscard]] std::variant<View, Cause> view(const Ref &actor) override;
+
+    // Both warnings of the view, for the server itself. Reads only and arms nothing. The basis is
+    // `due` if one source is, `clear` if each one is known to be fresh or there is none.
+    [[nodiscard]] std::variant<Warnings, Cause> warnings();
 
     // First of all, and again after resolve() has found a reservation. Closes an open request as
     // uncertain and never sends it again. One for the newest rates is a failed fetch,

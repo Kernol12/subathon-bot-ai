@@ -12,7 +12,9 @@
 #include <QPointer>
 #include <QThread>
 #include <QTimer>
+#include <subathon/core/exact_valuation.hpp>
 #include <subathon/server/connector_history_profile.hpp>
+#include <subathon/server/sqlite_rate_overrides.hpp>
 #include <subathon/server/streamelements_intake_profile.hpp>
 #include <subathon/server/twitch_authorization_records.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
@@ -29,6 +31,79 @@ QByteArray frame(const QByteArray &s) {
 }
 QByteArray digest(const QByteArray &s) {
     return QCryptographicHash::hash(s, QCryptographicHash::Sha256).toHex();
+}
+// The limits of a stored snapshot (docs/contracts/exact-valuation-storage-v1.md).
+constexpr core::RateSnapshotLimits snapshot_limits{.currency_bytes = 64,
+                                                   .reference_bytes = 256,
+                                                   .raw_time_bytes = 512,
+                                                   .reason_bytes = 4096,
+                                                   .observations = 16,
+                                                   .quotes_per_observation = 4096,
+                                                   .total_quotes = 16384,
+                                                   .overrides = 1024,
+                                                   .constraints = 4096,
+                                                   .currencies = 256,
+                                                   .items = 32768,
+                                                   .owned_bytes = 24576,
+                                                   .potential_component_bits = 4096};
+// The whole snapshot as the input of the valuation factory, with every original spelling.
+core::EffectiveRateSnapshotInput whole(const core::EffectiveRateSnapshotData &s) {
+    core::EffectiveRateSnapshotInput input{
+        s.snapshot_ref, s.parent_snapshot_ref, s.constructed_at_utc_ms, {}, {}, s.constraints, {}};
+    for (const auto &source : s.sources) {
+        auto &copy = input.sources.emplace_back();
+        copy.context = source.data().context;
+        for (const auto &q : source.data().quotes)
+            copy.quotes.push_back({q.from_currency, q.to_currency, q.rate.original()});
+    }
+    for (const auto &o : s.overrides)
+        input.overrides.push_back({o.override_ref, o.kind, o.from_currency, o.to_currency,
+                                   o.rate.original(), o.decision_ref, o.actor_ref, o.reason,
+                                   o.recorded_at_utc_ms});
+    for (const auto &component : s.components) {
+        auto &copy = input.components.emplace_back();
+        for (const auto &member : component.members)
+            copy.members.push_back({member.currency,
+                                    boost::multiprecision::numerator(member.weight).str(),
+                                    boost::multiprecision::denominator(member.weight).str()});
+    }
+    return input;
+}
+// #1577: values a new tip in another currency with the rates in force, read once in the transaction
+// of its receipt. Rates that cannot be used hold the tip as unresolved, a pair that they do not
+// have as a missing rate. An exception of SQL or memory undoes the receipt.
+void convert(const SqliteWorkSession &s, const ci::Item &item, ci::CapturedSupport &support,
+             const std::string &currency) {
+    const auto &money = item.facts.money;
+    auto &conditions = support.conditions.valuation;
+    if (!money || money->currency == currency)
+        return;
+    const auto head = SqliteRateOverrideUnit(s).head();
+    const auto *rates = std::get_if<core::EffectiveRateSnapshot>(&head);
+    try {
+        if (rates) {
+            auto input = whole(rates->data());
+            const auto pair =
+                core::quote_effective_rate(input, money->currency, currency, snapshot_limits);
+            if (pair.data().kind == core::RatePairKind::missing)
+                return;
+            const auto &rate = pair.data().rate.value();
+            const auto ref = input.snapshot_ref;
+            support.valuation = {
+                core::PlanValuationState::resolved,
+                {},
+                core::make_exact_retained_valuation(
+                    {ref, *money, currency, boost::multiprecision::numerator(rate).str(),
+                     boost::multiprecision::denominator(rate).str(),
+                     core::SnapshotValuationInput{std::move(input)}})};
+            conditions.resolution_ref = ref;
+        }
+    } catch (const core::ExactValuationFailure &failure) {
+        if (failure.code() == core::ExactValuationError::allocation_failure)
+            throw;
+    } catch (const core::RateSnapshotFailure &) {
+    }
+    conditions.missing_rate = false; // Resolved, or held as unresolved without a reference.
 }
 // Both the writer and the sessionless reader check the same snapshot in one statement. The settings
 // version of the provisioning is not compared, because a saved section or an edited file changes it
@@ -719,6 +794,17 @@ struct Intake::State : QObject {
             return {};
         };
     }
+    // The same for a tip of the live connection, which also takes the rates in force.
+    rule_intake::Capture tipCut(const ci::Scope &scope) {
+        return [this, cut = ruleCut(scope)](const SqliteWorkSession &s) {
+            auto taken = cut(s);
+            if (taken)
+                taken->valuation = [this](auto &work, auto &item, auto &support) {
+                    convert(work, item, support, file().currency);
+                };
+            return taken;
+        };
+    }
     ci::IntakeOwner owner(const ci::OwnerInputs &in) {
         return {program.writer_,
                 *startup,
@@ -972,7 +1058,7 @@ struct Intake::State : QObject {
                     auto service = owner(in);
                     auto admission =
                         se::deliver_live(service, context, frame, generation, route, journal,
-                                         ruleCut(context.source.scope), [this, done](auto out) {
+                                         tipCut(context.source.scope), [this, done](auto out) {
                                              const bool custody = acknowledged(out.intake) &&
                                                                   out.intake.result->custody;
                                              --deliveries;

@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <subathon/core/rate_snapshot.hpp>
 #include <subathon/core/rule_actions.hpp>
 #include <subathon/core/rule_definition.hpp>
 #include <vector>
@@ -23,12 +24,15 @@ class ChainDocumentFailure final : public std::runtime_error {
 };
 
 // The captured facts of one event (§3.2), its rule authors and its modifier context. The
-// event and configuration refs are the row's own columns.
+// event and configuration refs are the row's own columns. RCC1 holds these fields. RCC2 (#1577)
+// adds the rates of a converted root as one framed RSV1, which also restores their reference. A
+// child has none.
 struct CaptureDocument {
     core::RuleTriggerKind kind{core::RuleTriggerKind::cheer};
     std::vector<core::RuleCapturedFact> facts;
     std::vector<std::string> authors;
     std::vector<std::string> context_modifiers;
+    std::optional<core::EffectiveRateSnapshot> arrival_rates = {};
 };
 
 // A named suppression's stop: the chain's one cutoff, or the retained policy exceeding the

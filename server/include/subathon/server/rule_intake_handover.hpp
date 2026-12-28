@@ -14,6 +14,10 @@ namespace rules = rule_chain_state;
 struct Cut {
     bool paused;
     std::optional<std::string> author;
+    // #1577: values the money of this new receipt in the same transaction. A failure that leaves it
+    // undoes the receipt. Empty keeps the captured valuation.
+    std::function<void(const SqliteWorkSession &, const intake::Item &, intake::CapturedSupport &)>
+        valuation = {};
 };
 using Capture = std::function<std::optional<Cut>(const SqliteWorkSession &)>;
 

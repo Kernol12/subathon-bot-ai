@@ -667,6 +667,11 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             return refused(session, Status::invalid_input);
         if (captured_cut->paused)
             support.conditions.review = core::ContributionReview::pending;
+        if (captured_cut->valuation) {
+            captured_cut->valuation(session, item, support);
+            if (!exact_agrees(support, item.facts.money))
+                return refused(session, Status::invalid_input);
+        }
     }
     const RetainedCapture capture{captured_item(item), std::move(support)};
     const auto document = encode_capture(capture);
