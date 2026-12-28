@@ -1,0 +1,740 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The page Timer (#1665), the list of the milestones (#1667), the share of the maximum (#1666) and the
+// warning before the Start (#1844): rows O, S, Q and H1-H12 are the examples tables of their pull requests.
+// They stood in tst_orbit_main.qml until #1905; both files share OrbitCase.qml.
+import QtQuick
+import QtTest
+import Subathon.Desktop
+import "../desktop_client_qml_main"
+
+OrbitCase {
+    name: "OrbitTimer"
+    // Where the rows before O left the counter in one file, so that every picture keeps its language and theme.
+    turn: 2
+
+    // O. #1665: beside the dial stand the next milestone and the two services, from the same reads as
+    // their pages. A missing value is never an old one.
+    function beside() { return ["nextMilestone", "timerServices"].map(name => texts(shown(name))) }
+
+    function test_O1_next_data() {
+        const unknown = (tag, progress) => ({tag, progress, en: ["Unknown"], de: ["Unbekannt"]})
+        return [
+            {tag: "before-first", progress: 1, place: 0.25, en: ["25%", "250 of 1000 points, 750 to go"], de: ["25%", "250 von 1000 Punkten, noch 750"]},
+            {tag: "between", progress: 2, place: 0.5, en: ["50%", "1500 of 2000 points, 500 to go"], de: ["50%", "1500 von 2000 Punkten, noch 500"]},
+            {tag: "all-completed", progress: 3, en: ["All targets completed"], de: ["Alle Ziele erreicht"]},
+            {tag: "deficit", progress: 4, place: 0, en: ["0%", "800 of 2000 points, 1200 to go"], de: ["0%", "800 von 2000 Punkten, noch 1200"]},
+            {tag: "empty", progress: 5, en: ["No targets"], de: ["Keine Ziele"]},
+            unknown("loading", null), unknown("denied", 403), unknown("invalid", 400), unknown("unavailable", 503)
+        ]
+    }
+
+    function test_O1_next(row) {
+        enter({progress: row.progress})
+        for (const [language, heading] of [["en", "Next milestone"], ["de", "Nächster Meilenstein"]]) {
+            choose(language, false)
+            compare(texts(shown("nextMilestone")), [heading].concat(row[language]))
+            const bar = item("nextBar")
+            compare(bar.visible, row.place !== undefined, "bar")
+            if (bar.visible)
+                fuzzyCompare(bar.position, row.place, 0.000001)
+        }
+        frame("next-" + row.tag, null)
+    }
+
+    function test_O2_services_data() { return serviceRows().filter(row => row.tag !== "absent") }
+
+    function test_O2_services(row) {
+        const german = {"Connected": "Verbunden", "Connecting": "Verbindung wird hergestellt", "Disconnected": "Nicht verbunden",
+                        "Not set up": "Nicht eingerichtet", "Unknown": "Unbekannt"}
+        const health = row.notice ? ["Unknown", "Unknown"] : row.health
+        enter({services: row.services})
+        for (const [language, heading, words] of [["en", "Connections", health], ["de", "Verbindungen", health.map(word => german[word])]]) {
+            choose(language, false)
+            const part = shown("timerServices")
+            compare(texts(part), [heading, "Twitch", words[0], "StreamElements", words[1]])
+            const good = labels(part).filter(label => String(label.color) === light.good).map(label => label.text)
+            compare(good, words.filter((word, i) => health[i] === "Connected"), "good only when connected")
+            compare(orbit.pixels(part, light.good) > 0, good.length > 0)
+        }
+        frame("beside-" + row.tag, null)
+        const lines = beside()[1].slice(1)
+        go("Connections")
+        compare(services().slice(1), row.notice ? [] : lines, "the same words on Connections")
+    }
+
+    // O3. A card that the server has nothing for leaves no gap.
+    function test_O3_offers_data() {
+        const [milestones, providers] = ["api.milestone-progress.v1", "api.provider-status.v1"]
+        return [{tag: "no-milestones", capabilities: without(milestones), gone: ["nextMilestone"], left: "timerServices"},
+                {tag: "no-providers", capabilities: without(providers), gone: ["timerServices"], left: "nextMilestone"},
+                {tag: "neither", capabilities: without(milestones, providers), gone: ["nextMilestone", "timerServices"], left: ""}]
+    }
+
+    function test_O3_offers(row) {
+        enter({capabilities: row.capabilities})
+        const own = at(card(shown("timerPanel"))), dial = at(shown("timerDial"))
+        verify(hidden(...row.gone))
+        if (row.left)
+            compare(at(shown(row.left)).y, own.y, "level with the dial's card")
+        else
+            compare(own.right - own.x, 676, "the whole width")
+        fuzzyCompare(dial.x + dial.right, own.x + own.right, 1, "the dial in the middle")
+    }
+
+    function test_O4_caption_data() { return [{tag: "paused", caption: "Restzeit"}, {tag: "finished", caption: "Nachfrist"}] }
+
+    function test_O4_caption(row) {
+        enter({timer: row.tag, language: "de"})
+        const words = texts(item("timerPanel"))
+        compare(words.filter(text => ["Restzeit", "Hauptzeit", "Nachfrist"].includes(text)), [row.caption])
+    }
+
+    // O5. A refused read takes its own card's value at once, and only that.
+    function test_O5_refused() {
+        enter()
+        const next = ["Next milestone", "50%", "1500 of 2000 points, 500 to go"]
+        const facts = (twitch, elements) => ["Connections", "Twitch", twitch, "StreamElements", elements]
+        compare(beside(), [next, facts("Connected", "Not set up")])
+        tell({progress: 503})
+        compare(beside(), [["Next milestone", "Unknown"], facts("Connected", "Not set up")])
+        tell({progress: 2})
+        tell({services: ["403"]})
+        compare(beside(), [next, facts("Unknown", "Unknown")])
+        tell({progress: 4, services: ["connecting", "disconnected"]})
+        compare(beside(), [["Next milestone", "0%", "800 of 2000 points, 1200 to go"], facts("Connecting", "Disconnected")])
+    }
+
+    // O6. After a loss the last values stay for three seconds, under the word that the connection is gone.
+    function test_O6_loss() {
+        enter({timer: "running"})
+        const page = shown("timerPage"), before = beside()
+        const unknown = [["Next milestone", "Unknown"], ["Connections", "Twitch", "Unknown", "StreamElements", "Unknown"]]
+        orbit.loseServer()
+        settle()
+        compare(beside(), before)
+        verify(!texts(page).includes("Disconnected") && texts().includes("Disconnected"), "said at the top")
+        pill("retry")
+        // One deadline for the three facts, as in I_loss.
+        const end = Date.now() + 5000
+        const rest = () => { const left = end - Date.now(); verify(left > 0, "five seconds are over"); return left }
+        tryVerify(() => JSON.stringify(beside()) === JSON.stringify(unknown), rest(), "both unknown")
+        tryVerify(() => !texts(page).some(text => /[\d%]|^Connected$/.test(text)), rest(), "no old value")
+        frame("beside-lost", null)
+        orbit.timer("hold")
+        now = {setup: null, progress: null, services: null}
+        orbit.serve(everything)
+        orbit.nextAttempt()
+        settle()
+        compare(beside(), unknown, "nothing before the first answers")
+        tell({setup: 1, progress: 4, services: ["disconnected", "connected"]})
+        compare(beside(), [["Next milestone", "0%", "800 of 2000 points, 1200 to go"],
+                           ["Connections", "Twitch", "Disconnected", "StreamElements", "Connected"]])
+    }
+
+    // O7. The page at its smallest and at its full width, first with short and then with the longest texts.
+    function test_O7_fit_data() {
+        const rows = []
+        for (const [width, height, page, dial] of [[940, 600, 676, 300], [1300, 800, 941, 450]])
+            for (const [language, darkTheme] of [["en", false], ["en", true], ["de", false], ["de", true]])
+                rows.push({tag: [width, language, darkTheme ? "dark" : "light"].join("-"), width, height, page, dial, language, darkTheme})
+        return rows
+    }
+
+    function fits(row) {
+        const page = shown("timerPage"), box = at(page), right = at(shown("timerBeside"))
+        const own = at(card(item("timerPanel"))), dial = at(shown("timerDial"))
+        compare([box.right - box.x, right.right - right.x, right.x - own.right, dial.right - dial.x], [row.page, 264, 12, row.dial])
+        fuzzyCompare(box.x + box.right, 224 + win.width, 1, "the page is centred")
+        fuzzyCompare(dial.x + dial.right, own.x + own.right, 1, "the dial in the middle of its card")
+        compare([right.y, at(shown("nextMilestone")).y], [own.y, own.y], "tops level")
+        for (const label of labels(page)) {
+            const text = at(label), edge = at(card(label))
+            verify(text.x > edge.x && text.right < edge.right, "sideways: " + label.text)
+        }
+    }
+
+    function test_O7_fit(row) {
+        const picture = name => frame(name, null, row.language, row.darkTheme)
+        enter({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme, timer: "running", setup: 0})
+        fits(row)
+        compare(view().contentY, 0, "nothing scrolled")
+        for (const name of ["timerDial", "timerStart", "timerPause", "timerResume", "nextMilestone", "timerServices"])
+            inWindow(shown(name), "first view")
+        picture("fit-running")
+        orbit.timer("awaiting")
+        tell({progress: 6, services: ["connecting", "setup_required"]})
+        tryCompare(item("timerCountdown"), "text", "0:00:00")
+        settle()
+        const flick = view(), words = texts(item("timerPage")), whole = new Set()
+        const longest = /^-9223372036854\D775808 (of|von) 9223372036854\D775807 .*\b18446744073709\D551615\b/
+        verify(words.some(text => longest.test(text)), "the longest numbers")
+        for (const [name, place] of [["top", 0], ["bottom", Math.max(0, flick.contentHeight - flick.height)]]) {
+            flick.contentY = place
+            settle()
+            const seen = orbit.survey(win.contentItem), drawn = Array.from(seen.drawn)
+            compare(seen.problems, "", name)
+            labels(item("timerPage")).filter(label => orbit.inView(label) && drawn.includes(label.text)).forEach(label => whole.add(label.text))
+            fits(row)
+            picture("fit-long-" + name)
+        }
+        compare(words.filter(text => !whole.has(text)), [], "every text drawn whole")
+    }
+
+    // S. #1667: beside the milestone card stands every target of the read. The marks come only from the
+    // server's count. The expected words are written by hand from the examples table.
+    function listed() { return texts(shown("milestoneList")) }
+    function noList() { return hidden("milestoneList") && !texts(shown("milestonePage")).some(text => /\d/.test(text)) }
+    // What the list says of the targets 1000 to 64000 when the first `reached` are reached.
+    function sixtyFour(reached) {
+        const all = ["Targets"]
+        for (let i = 0; i < 64; ++i)
+            all.push(i < reached ? "Reached" : i > reached ? "Later" : "Next", (i + 1) + "000")
+        return all
+    }
+    // From the choice of the language, the last stop of the menu, into the list.
+    function tabIn(expected) {
+        shown(expected)
+        item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        settle()
+        compare(win.activeFocusItem.objectName, expected)
+    }
+    function test_S1_states_data() {
+        const next = {en: ["Targets", "Reached", "1000", "Next", "2000"], de: ["Ziele", "Erreicht", "1000", "Als Nächstes", "2000"]}
+        return [
+            {tag: "before-first", progress: 1, en: ["Targets", "Next", "1000", "Later", "2000"], de: ["Ziele", "Als Nächstes", "1000", "Später", "2000"]},
+            {tag: "between", progress: 2, en: next.en, de: next.de},
+            {tag: "all-reached", progress: 3, en: ["Targets", "Reached", "1000", "Reached", "2000"], de: ["Ziele", "Erreicht", "1000", "Erreicht", "2000"]},
+            {tag: "deficit", progress: 4, en: next.en, de: next.de},
+            {tag: "none", progress: 5}, {tag: "open", progress: null}, {tag: "denied", progress: 403},
+            {tag: "invalid", progress: 400}, {tag: "unavailable", progress: 503}
+        ]
+    }
+
+    function test_S1_states(row) {
+        enter({page: "Milestones", progress: row.progress})
+        const page = at(shown("milestonePage")), own = at(card(shown("milestonePanel")))
+        for (const language of ["en", "de"]) {
+            choose(language, false)
+            if (row.en)
+                compare(listed(), row[language])
+            else
+                verify(hidden("milestoneList"), "no list")
+        }
+        if (!row.en)
+            compare([own.x, own.right - own.x], [page.x, 676], "the whole width")
+        frame("list-" + row.tag, null)
+        go("Timer")
+        verify(hidden("milestoneList"), "only on Milestones")
+    }
+
+    function test_S2_all_data() { return [0, 1, 40, 64].map(reached => ({tag: reached + " reached", reached})) }
+
+    function test_S2_all(row) {
+        enter({page: "Milestones", progress: 100 + row.reached})
+        compare(listed(), sixtyFour(row.reached))
+    }
+
+    function test_S3_names_data() {
+        return [{tag: "en", list: "Targets", lines: ["Reached: 1000", "Next: 2000"]},
+                {tag: "de", list: "Ziele", lines: ["Erreicht: 1000", "Als Nächstes: 2000"]}]
+    }
+
+    function test_S3_names(row) {
+        enter({page: "Milestones", language: row.tag})
+        const list = shown("milestoneList"), lines = [0, 1].map(i => shown("milestoneTarget" + i))
+        compare([orbit.roleOf(list), orbit.nameOf(list)], [Accessible.List, row.list])
+        const heading = labels(list)[0]
+        compare([heading.text, heading.Accessible.ignored], [row.list, true], "the heading is not read twice")
+        compare(lines.map(line => orbit.roleOf(line)), [Accessible.ListItem, Accessible.ListItem])
+        compare(lines.map(line => orbit.nameOf(line)), row.lines)
+        for (const line of lines)
+            compare(labels(line).map(label => label.Accessible.ignored), [true, true], "not read twice")
+    }
+
+    function test_S4_keys() {
+        enter({page: "Milestones", progress: 140})
+        tabIn("milestoneTarget40")
+        for (const [key, name] of [[0, "milestoneTarget40"], [Qt.Key_Down, "milestoneTarget41"], [Qt.Key_End, "milestoneTarget63"],
+                [Qt.Key_Down, "milestoneTarget63"], [Qt.Key_Home, "milestoneTarget0"], [Qt.Key_Up, "milestoneTarget0"],
+                [Qt.Key_Tab, "menuTimer"], [Qt.Key_Backtab, "milestoneTarget0"]]) {
+            if (key)
+                keyClick(key, key === Qt.Key_Backtab ? Qt.ShiftModifier : Qt.NoModifier)
+            settle()
+            compare(win.activeFocusItem.objectName, name)
+            inWindow(win.activeFocusItem, "after the key")
+            verify(marked(win.activeFocusItem), "focus mark: " + name)
+            if (key === Qt.Key_Down && name === "milestoneTarget41")
+                frame("list-focus", null)
+        }
+    }
+
+    // S5. A new read of as many targets changes words only: the line, its focus and the place stay.
+    function test_S5_read_data() {
+        return [{tag: "one more", from: 140, to: 141, line: 50, first: 40, before: ["Next", "Later"], after: ["Reached", "Next"]},
+                {tag: "one less", from: 141, to: 140, line: 50, first: 40, before: ["Reached", "Next"], after: ["Next", "Later"]},
+                {tag: "deficit", from: 2, to: 4, line: 0, first: 0, before: ["Reached", "Next"], after: ["Reached", "Next"]}]
+    }
+
+    function test_S5_read(row) {
+        enter({page: "Milestones", progress: row.from})
+        const line = shown("milestoneTarget" + row.line), deficit = () => texts(item("milestonePanel")).includes("Deficit")
+        const marks = () => [0, 1].map(i => texts(item("milestoneTarget" + (row.first + i)))[0])
+        tabIn("milestoneTarget" + (row.from === 2 ? 1 : row.from - 100))
+        keyClick(Qt.Key_Home)
+        for (let i = 0; i < row.line; ++i)
+            keyClick(Qt.Key_Down)
+        settle()
+        const place = view().contentY
+        verify(win.activeFocusItem === line && (place > 0) === (row.line > 0))
+        compare([marks(), deficit()], [row.before, false])
+        tell({progress: row.to})
+        compare([marks(), deficit()], [row.after, row.to === 4])
+        verify(win.activeFocusItem === line, "the same line has the focus")
+        compare(view().contentY, place)
+    }
+
+    // S6. The lines go with the values, at once or after three seconds, and hand on the focus.
+    function test_S6_gone_data() {
+        return [{tag: "denied", progress: 403, to: "menuMilestones"}, {tag: "unavailable", progress: 503, to: "menuMilestones"},
+                {tag: "lost", to: "menuMilestones"}, {tag: "session over", over: true, to: "username"}]
+    }
+
+    function test_S6_gone(row) {
+        enter({page: "Milestones", progress: 140})
+        tabIn("milestoneTarget40")
+        if (row.progress) {
+            tell({progress: row.progress})
+            verify(noList(), "at once")
+        } else if (row.over) {
+            orbit.expireSession()
+            settle()
+            verify(hidden("milestoneList", "milestonePage"))
+        } else {
+            orbit.loseServer()
+            settle()
+            compare(listed(), sixtyFour(40), "the last values")
+            verify(!texts(item("milestonePage")).includes("Disconnected") && texts().includes("Disconnected"), "said at the top")
+            tryVerify(noList, 5000, "no old value")
+            frame("list-lost", null)
+        }
+        tryVerify(() => shown(row.to).activeFocus, 5000, "focus on " + row.to)
+        if (row.tag !== "lost")
+            return
+        now = {setup: null, progress: null, services: null}
+        orbit.serve(everything)
+        orbit.nextAttempt()
+        settle()
+        verify(noList(), "nothing before the first answer")
+        tell({progress: 141})
+        compare(listed(), sixtyFour(41), "only the new values")
+    }
+
+    // S7. The page at its smallest and at its full width, first with two targets and then with the longest list.
+    function test_S7_fit_data() { return test_O7_fit_data() }
+
+    function test_S7_fit(row) {
+        const picture = name => frame(name, null, row.language, row.darkTheme)
+        enter({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme, page: "Milestones"})
+        const fitting = () => {
+            const page = twoCards()
+            compare(page.right - page.x, row.page)
+            fuzzyCompare(page.x + page.right, 224 + win.width, 1, "centred")
+            for (const label of labels(item("milestonePage"))) {
+                const text = at(label), edge = at(card(label))
+                verify(text.x > edge.x && text.right < edge.right, "sideways: " + label.text)
+            }
+        }
+        fitting()
+        compare(view().contentY, 0, "nothing scrolled")
+        for (const name of ["milestoneList", "milestonePanel"])
+            inWindow(card(item(name)), "first view")
+        picture("list-short")
+        tell({progress: 165})
+        fitting()
+        verify(listed().some(text => /^-9223372036854\D775808$/.test(text)), "the longest number")
+        // The survey sees a line that is cut off sideways, but not the second line of a number.
+        let wrapped = 0
+        for (let i = 0; i < 64; ++i) {
+            const line = item("milestoneTarget" + i), number = labels(line)[1], place = number.mapToItem(line, 0, 0).y
+            verify(number.contentHeight <= number.height, "whole number: " + number.text)
+            verify(place >= 0 && place + number.height <= line.height, "inside its line: " + number.text)
+            wrapped += number.lineCount > 1
+        }
+        verify(wrapped > 0, "a number wraps")
+        readAll("Milestones")
+        view().contentY = 0
+        picture("list-long-top")
+        scrollTo(item("milestoneTarget32"), 100)
+        picture("list-long-next")
+    }
+
+    // Q. #1666: the ring's line is the share of the maximum, and a caption names the maximum. Without a
+    // present pair of reads the ring is whole and nothing is said. The expected values are by hand.
+    function tone(degrees) {
+        const seen = ringPixel(item("timerDial"), degrees)
+        return seen.hslSaturation > 0.3 ? "bright" : String(seen) === light.panel ? "none" : "track"
+    }
+    // Answers reads until the ring at 180 and at 360 degrees and the caption, seen and spoken, are these.
+    function share(at180, at360, text) {
+        const line = item("timerMaximum"), wanted = JSON.stringify([at180, at360, text !== "", text, text])
+        tryVerify(() => { feed(); return JSON.stringify([tone(180), tone(360), line.visible, line.text, orbit.nameOf(line)]) === wanted }, 5000, wanted)
+    }
+    function whole() { share("bright", "bright", "") }
+    function half() { share("bright", "track", "of at most 2:00 hours") }
+    function limit(maximum, setup = 1) { orbit.limit(JSON.stringify(maximum) ?? ""); tell({setup}) }
+    function enterHalf() { enter({timer: "scheduled"}); limit("7200000"); half() }
+
+    function test_Q1_share() {
+        const one = "of at most 1:00 hours"
+        enterHalf()
+        limit("3600000")
+        share("bright", "bright", one)
+        for (const [state, word, ring, text] of [["long", "1000:00:00", "bright", one], ["ended", "Finished", "track", one],
+                ["grace", "In grace period", "track", ""], ["finished", "Grace period", "track", ""]]) {
+            orbit.timer(state)
+            tryVerify(() => texts(item("timerPanel")).includes(word), 2000, word)
+            share(ring, ring, text)
+        }
+    }
+
+    // Q2. Seconds and equal reads never draw the ring again, another degree does.
+    function test_Q2_still() {
+        enter({timer: "running"})
+        limit("43200000")
+        const dial = shown("timerDial"), time = shown("timerCountdown")
+        share("track", "track", "of at most 12:00 hours")
+        const print = orbit.ringPrint(dial, face)
+        paints.target = dial
+        paints.clear()
+        for (let i = 0; i < 2; ++i) {
+            const last = time.text
+            tell({setup: 1})
+            tryVerify(() => { feed(); return time.text !== last }, 2000)
+        }
+        compare([paints.count, dial.sweep, orbit.ringPrint(dial, face) === print], [0, 22, true])
+        limit("7200000")
+        half()
+        verify(paints.count > 0 && orbit.ringPrint(dial, face) !== print, "drawn again")
+    }
+
+    // Q3. No maximum, an unusable read, and one read from before the first Start with one from after it.
+    function test_Q3_unknown() {
+        enterHalf()
+        for (const [maximum, setup] of [[null, 1], [undefined, 1], ["7200000", 0]]) {
+            limit(maximum, setup)
+            whole()
+            limit("7200000")
+            half()
+        }
+        orbit.timer("ready")
+        tryCompare(item("timerStatus"), "text", "Ready")
+        whole()
+        orbit.timer("scheduled")
+        half()
+    }
+
+    // Q4. Each of the two reads counts for three seconds, a refused one not at all.
+    function test_Q4_expiry() {
+        enterHalf()
+        now = Object.assign({}, now, {setup: null})
+        whole()
+        verify(shown("timerCountdown"), "only the setup is too old")
+        tell({setup: 1})
+        half()
+        for (const state of ["hold", "403"]) {
+            orbit.timer(state)
+            tryVerify(() => { feed(); return hidden("timerCountdown") }, 5000, state)
+            compare([item("timerDial").sweep, item("timerMaximum").text], [-1, ""], "at once")
+            whole()
+            orbit.timer("scheduled")
+            half()
+        }
+    }
+
+    // Q5. After a loss or a new sign-in only a new read of the setup brings the maximum back.
+    function test_Q5_session_data() { return [{tag: "lost"}, {tag: "signed-out", out: true}] }
+
+    function test_Q5_session(row) {
+        enterHalf()
+        now = Object.assign({}, now, {setup: null})
+        tryVerify(() => orbit.setupPending())
+        if (row.out) {
+            press("signOut")
+            take(orbit.signOutReply(200))
+        } else {
+            orbit.loseServer()
+            settle()
+            verify(shown("timerCountdown"), "recent digits stay")
+        }
+        compare([item("timerDial").sweep, item("timerMaximum").text], [-1, ""], "at once")
+        if (row.out) {
+            item("username").text = item("password").text = "u".repeat(8)
+            press("signIn")
+        } else {
+            orbit.serve(everything)
+            orbit.nextAttempt()
+        }
+        tryVerify(() => !hidden("timerCountdown"))
+        const caption = item("timerMaximum")
+        compare([item("timerDial").sweep, caption.visible, caption.text, orbit.nameOf(caption)], [-1, false, "", ""], "before the setup")
+        whole()
+        limit("7200000")
+        half()
+    }
+
+    // Q6. Hours without days, and the longest number, inside the ring in both languages and themes.
+    function test_Q6_fit_data() { return [{tag: "small", width: 940, height: 600}, {tag: "wide", width: 1300, height: 800}] }
+
+    function test_Q6_fit(row) {
+        enter({width: row.width, height: row.height, timer: "scheduled"})
+        const line = item("timerMaximum"), longest = row.tag === "small" ? [["9223372036854775807", "2562047788015:12:55,807"]] : []
+        for (const [maximum, hours] of [["43200000", "12:00"], ["129600000", "36:00"], ...longest]) {
+            limit(maximum)
+            for (const language of hours.includes(",") ? ["de"] : ["en", "de"]) {
+                const german = language === "de", text = german ? "von höchstens " + hours + " Stunden" : "of at most " + hours + " hours"
+                choose(language, german)
+                compare([line.text, orbit.nameOf(line), String(line.color)], [text, text, german ? "#b7b5bd" : light.soft])
+                onFace(shown("timerDial"), line)
+                compare(orbit.look(line), "", text)
+                frame("maximum-" + maximum, null, language, german)
+            }
+        }
+    }
+
+    // H. #1844: until the event has started, the pages Timer and Connections say what a Start without a
+    // healthy Twitch link means. Texts and rows are the table of the pull request.
+    readonly property var withTwitch: everything.concat("api.twitch-setup.v1")
+    readonly property var missing: ({en: "Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.",
+                                     de: "Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen."})
+    readonly property var renew: ({en: "If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.",
+                                   de: "Nach dem Start läuft der Timer, aber Subs, Bits und Tips zählen erst, wenn der Twitch-Kanal wieder verknüpft ist."})
+    readonly property string again: "ready 7 with link_again application_changed example_login"
+    readonly property string unlinked: "No channel linked."
+    readonly property var hintOn: ({Timer: "timerTwitchHint", Connections: "twitchStartHint"})
+
+    function enterTwitch(options = {}) {
+        enter(Object.assign({capabilities: withTwitch, timer: "ready", setup: 0, twitch: "ready 7"}, options))
+    }
+    // The open page shows this warning once, or none; its line says the same and is no Tab stop.
+    function warned(page, words) {
+        const all = Object.values(missing).concat(Object.values(renew))
+        compare(texts().filter(text => all.includes(text)), words ? [words] : [], "warning on " + page)
+        const line = item(hintOn[page])
+        compare([line.visible, line.text, orbit.nameOf(line), line.activeFocusOnTab], [!!words, words, words, false], page)
+    }
+    // Both pages, the usable timer actions and every timer command so far; then the same page is open.
+    function warns(words, controls = ["timerStart"], commands = []) {
+        const open = pages.find(page => orbit.tabOf(item("menu" + page)) === "chosen")
+        go("Timer")
+        warned("Timer", words)
+        compare([usable(), sent()], [controls, commands])
+        go("Connections")
+        warned("Connections", words)
+        go(open)
+    }
+    // What the card says, also while another page is open: the sign that a Twitch answer has arrived.
+    function cardSays(text) { return Array.from(item("twitchPanel").children).some(line => line.text === text) }
+    function relink(answer, text) {
+        tell({twitch: answer})
+        verify(cardSays(text), text)
+    }
+    function holdTwitch() { now = Object.assign({}, now, {twitch: null}) }
+
+    // The warning as drawn in the smallest window, beside Start and above Copy.
+    function test_H1_missing_data() {
+        return ["en-light", "en-dark", "de-light", "de-dark"].map(tag => ({tag, language: tag.slice(0, 2), darkTheme: tag.endsWith("dark")}))
+    }
+    function pictured(name, words, row) {
+        warns(words)
+        for (const [page, before, button, en, de] of [["Timer", "openSetup", "timerStart", "Start", "Starten"],
+                                                      ["Connections", "languageChoice", "twitchCopy", "Copy", "Kopieren"]]) {
+            go(page)
+            compare([view().contentY, orbit.look(item(hintOn[page]))], [0, ""], "first view of " + page)
+            inWindow(shown(button), "first view")
+            compare(names([button]), [row.language === "de" ? de : en])
+            if (page === "Timer") {
+                inWindow(shown("openSetup"), "first view")
+                compare([shown("timerDial").width, shown("timerBeside").width], [300, 264])
+            }
+            frame("twitch-" + name + "-" + page.toLowerCase(), null, row.language, row.darkTheme)
+            walk([before, button])
+        }
+    }
+    function test_H1_missing(row) {
+        enterTwitch(Object.assign({twitch: "none 7"}, row))
+        pictured("missing", missing[row.language], row)
+        orbit.setClipboard("before")
+        press("twitchCopy")
+        compare(orbit.copiedLine(), "https://timer.example/twitch")
+        go("Timer")
+        press("timerStart")
+        warns("", [], ["start"])
+    }
+
+    function test_H2_renew_data() { return test_H1_missing_data() }
+    function test_H2_renew(row) {
+        enterTwitch(Object.assign({twitch: again}, row))
+        pictured("renew", renew[row.language], row)
+        legible(shown("twitchPanel"), "example_login",
+                row.language === "de" ? "Die Twitch-Anwendung wurde geändert." : "The Twitch application was changed.")
+        go("Timer")
+        click("timerStart")
+        warns("", [], ["start"])
+        orbit.timer("running")
+        take(orbit.command("started"))
+        warns("", ["timerPause"], ["start"])
+    }
+
+    function test_H3_linked() {
+        enterTwitch()
+        warns(missing.en)
+        relink("ready 7 with linked - -", "Broadcaster linked")
+        warns("")
+        verify(cardSays("Broadcaster linked"))
+    }
+
+    function test_H4_unknown_data() {
+        return [{tag: "uncertain", answer: "ready 7 with uncertain refresh_uncertain -", text: "The link status is unknown."},
+                {tag: "unverified", answer: "ready 7 with unverified rejected -", text: "The link is unverified."},
+                {tag: "503", answer: "503", text: "Twitch setup status is unavailable."}]
+    }
+    function test_H4_unknown(row) {
+        enterTwitch({twitch: again})
+        warns(renew.en)
+        relink(row.answer, row.text)
+        warns("")
+        verify(cardSays(row.text))
+    }
+
+    function test_H5_started_data() {
+        return [{tag: "Running", controls: ["timerPause"]}, {tag: "Paused", controls: ["timerResume"]}, {tag: "Finished", controls: []}]
+    }
+    function test_H5_started(row) {
+        enterTwitch()
+        warns(missing.en)
+        orbit.timer(row.tag.toLowerCase())
+        tryCompare(item("timerStatus"), "text", row.tag)
+        relink("ready 7", unlinked)
+        verify(shown("openSetup"), "the setup is still open")
+        warns("", row.controls)
+    }
+
+    // The words change in place: the page stays open and the focus where it is.
+    function test_H6_still_data() {
+        return [{tag: "Timer", button: "timerStart", controls: ["timerStart"]}, {tag: "Connections", button: "twitchCopy", controls: []}]
+    }
+    function test_H6_still(row) {
+        const still = words => {
+            warned(row.tag, words)
+            compare([win.activeFocusItem.objectName, usable(), sent()], [row.button, row.controls, []])
+            verify(orbit.inView(item(row.button)) && marked(item(row.button)), "visible focus")
+        }
+        enterTwitch({page: row.tag})
+        item(row.button).forceActiveFocus(Qt.TabFocusReason)
+        still(missing.en)
+        relink("ready 7", unlinked)
+        still(missing.en)
+        relink(again, "Link the channel again.")
+        still(renew.en)
+        holdTwitch()
+        choose("de", false)
+        still(renew.de)
+        relink("ready 7 with linked - -", "Kanal verknüpft")
+        still("")
+    }
+
+    function test_H7_expired_data() { return [{tag: "twitch", controls: ["timerStart"]}, {tag: "timer", controls: []}] }
+    function test_H7_expired(row) {
+        const twitch = row.tag === "twitch"
+        enterTwitch()
+        warns(missing.en)
+        twitch ? holdTwitch() : orbit.timer("hold")
+        tryVerify(() => { feed(); return twitch ? cardSays("Twitch setup status is unavailable.") : texts().includes("Timer unavailable.") }, 5000)
+        compare([cardSays(unlinked), item("timerStatus").text], twitch ? [false, "Ready"] : [true, ""], "only one is too old")
+        warns("", row.controls)
+        orbit.timer("ready")
+        relink("ready 7", unlinked)
+        compare(item("timerStatus").text, "Ready")
+        warns(missing.en)
+    }
+
+    // An own Twitch command keeps the old link on the card, but no warning rests on it.
+    function test_H8_command() {
+        enterTwitch({page: "Connections"})
+        warns(missing.en)
+        holdTwitch()
+        press("twitchStart")
+        verify(cardSays(unlinked))
+        warns("")
+        take(orbit.twitchAnswer("accepted 8"))
+        verify(cardSays(unlinked))
+        warns("")
+        relink("ready 8 start done", unlinked)
+        warns(missing.en)
+        compare(orbit.twitchLinks(), ["start 7"])
+    }
+
+    // Another read is the first to say that the event has started.
+    function test_H9_first_data() { return [{tag: "setup", more: []}, {tag: "time", more: ["api.setup-time.v1"]}] }
+    function test_H9_first(row) {
+        enterTwitch({capabilities: withTwitch.concat(row.more)})
+        orbit.time("G")
+        warns(missing.en)
+        if (row.tag === "setup") {
+            tell({setup: 1})
+            verify(hidden("openSetup"), "the setup says started")
+        } else {
+            orbit.time("G locked")
+            go("TimeSettings")
+            tryVerify(() => texts().includes("The timer has started. These settings are fixed."))
+            go("Timer")
+        }
+        compare([cardSays(unlinked), item("timerStatus").text], [true, "Ready"])
+        warns("")
+    }
+
+    function test_H10_no_timer() {
+        enterTwitch({capabilities: withTwitch.filter(id => id !== "api.timer-lifecycle.v1"), page: "Connections"})
+        warned("Connections", missing.en)
+        tell({setup: 1})
+        go("Server")
+        verify(texts().includes("Guided setup · The timer has already started"))
+        go("Connections")
+        verify(cardSays(unlinked))
+        warned("Connections", "")
+        compare([hidden("menuTimer", "timerPage"), usable(), sent()], [true, [], []])
+    }
+
+    // H12. #1905: without the reads of the timer and the setup, only the time settings say that the event is ahead.
+    function test_H12_time_only_data() { return [{tag: "editable"}, {tag: "locked"}] }
+    function test_H12_time_only(row) {
+        enterTwitch({capabilities: without("api.timer-lifecycle.v1", "api.setup-status.v1").concat("api.twitch-setup.v1", "api.setup-time.v1"),
+                     page: "Connections"})
+        orbit.time("G")
+        verify(cardSays(unlinked))
+        warned("Connections", missing.en)
+        if (row.tag === "locked") {
+            orbit.time("G locked")
+            go("TimeSettings")
+            tryVerify(() => texts().includes("The timer has started. These settings are fixed."))
+            go("Connections")
+            verify(cardSays(unlinked))
+            warned("Connections", "")
+        }
+        compare([hidden("menuTimer", "timerPage"), usable(), sent()], [true, [], []])
+    }
+
+    function test_H11_retry() {
+        enterTwitch()
+        warns(missing.en)
+        press("timerStart")
+        orbit.timer("hold")
+        take(orbit.command("unknown"))
+        compare(item("timerMessage").text, "Command outcome unconfirmed.")
+        warns("", [], ["start"])
+        orbit.timer("ready")
+        settle()
+        warns(missing.en, ["timerRetry"], ["start"])
+    }
+}
