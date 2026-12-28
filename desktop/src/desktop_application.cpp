@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
+#include "subathon/desktop/milestone_setup_model.hpp"
 
 #include "elements_setup_http.hpp"
 #include "guided_setup_http.hpp"
@@ -68,6 +69,8 @@ struct DesktopApplication::Models {
     std::unique_ptr<RulesSetupTransport> rulesHttp;
     QTimerClock rulesWake;
     RulesSetupModel rules{rulesWake, monotonicNow, [this] { return zone(); }};
+    QTimerClock targetsWake;
+    MilestoneSetupModel targets{targetsWake, monotonicNow};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
@@ -225,6 +228,7 @@ ConnectionModel *DesktopApplication::connection() const { return models_->connec
 TimerViewModel *DesktopApplication::timerView() const { return models_->timerView.get(); }
 GuidedSetupModel *DesktopApplication::guidedSetup() const { return &models_->guided; }
 RulesSetupModel *DesktopApplication::rulesSetup() const { return &models_->rules; }
+MilestoneSetupModel *DesktopApplication::milestoneSetup() const { return &models_->targets; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }

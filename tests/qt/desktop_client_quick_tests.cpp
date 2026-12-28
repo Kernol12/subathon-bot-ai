@@ -181,6 +181,7 @@ class MilestoneScenario : public QObject {
                     test::TwitchPeer,
                     test::TimePeer,
                     test::RulesPeer,
+                    test::TargetsPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -331,6 +332,8 @@ class MilestoneScenario : public QObject {
         }
         if (row >= 100 && row <= 165)
             return shell->server.answer(manyTargets(row));
+        if (row == 209) // #1515
+            return shell->server.answer(test::startedDetails());
         if (row >= 200 && row <= 208)
             return shell->server.answer(namedTargets(row));
         return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
@@ -531,7 +534,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1764/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1515/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -542,7 +545,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1764/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1515/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -652,6 +655,17 @@ class OrbitScenario final : public MilestoneScenario {
             ids << test::timeSaveId(bodies[i], saves[i]);
         return bodies.size() == saves.size() && ids.size() == saves.size() &&
                !ids.contains(QString());
+    }
+    // #1515: the saved milestones, named as targetsReply reads them, in the same way.
+    Q_INVOKABLE void targets(const QString &name) {
+        auto &peer = shell->server;
+        peer.targetsAlways = test::targetsReply(name);
+        if (peer.targetsPending)
+            peer.targetsAnswer(*peer.targetsAlways);
+    }
+    Q_INVOKABLE bool targetsPending() const { return bool(shell->server.targetsPending); }
+    Q_INVOKABLE bool selectedOf(QQuickItem *item) const {
+        return QAccessible::queryAccessibleInterface(item)->state().selected;
     }
     // #1784: the rules, named as rulesReply reads them, in the same way.
     Q_INVOKABLE void rules(const QString &name) {

@@ -1004,4 +1004,97 @@ OrbitCase {
         settle()
         warns(missing.en, ["timerRetry"], ["start"])
     }
+
+    // AU. #1515: before the first Start the page Milestones shows the saved milestones, after it the progress.
+    // The server's answers are targetsReply() and startedDetails().
+    readonly property var saved: ({
+        en: Object.assign({before: "Progress appears after the first Start.", locked: "The timer has started. These settings are fixed.",
+                           server: "On the server", points: "Points"}, words.en),
+        de: Object.assign({before: "Der Fortschritt erscheint nach dem ersten Start.", locked: "Der Timer wurde gestartet. Diese Einstellungen stehen fest.",
+                           server: "Auf dem Server", points: "Punkte"}, words.de)})
+    readonly property string half: "250" + Qt.locale().decimalPoint + "5"
+
+    function enterTargets(more = []) {
+        enter({capabilities: everything.concat("api.setup-milestones.v1", more), timer: "ready", setup: 0, progress: 503, page: "Milestones"})
+        verify(orbit.targetsPending(), "the page reads the saved milestones")
+        orbit.targets("G")
+        settle()
+    }
+    // Everything on the page that takes the focus.
+    function stops(root = view().contentItem) {
+        return !root.visible ? [] : Array.from(root.children).reduce((found, child) => found.concat(stops(child)),
+            root.activeFocusOnTab || root instanceof TextInput ? [root.objectName] : [])
+    }
+    // The page with the saved milestones while this one is chosen, under this word on their state.
+    function savedPage(w, chosen, state = w.before) {
+        const second = w.numbered + 2, lines = [0, 1].map(i => shown("savedTarget" + i))
+        compare(texts(shown("targetsPage")), [state, w.list, "100", "First", half, second, w.server].concat(
+            chosen ? [second, w.points, half] : ["First", w.points, "100"], w.notice))
+        compare(lines.map(line => orbit.nameOf(line)), ["100, First", half + ", " + second])
+        compare(lines.map(line => orbit.selectedOf(line)), [!chosen, !!chosen])
+        compare([orbit.nameOf(shown("savedTargets")), orbit.roleOf(item("savedTargets")), orbit.roleOf(lines[0])], [w.list, Accessible.List, Accessible.ListItem])
+        verify(labels(item("targetsPage")).filter(label => label.text === "First").every(label => label.textFormat === Text.PlainText))
+        compare([hidden("milestonePage"), stops()], [true, ["savedTarget" + chosen]])
+    }
+    // Pictures in both languages and themes, which leave the turn of the others as it was.
+    function pictures(name, check) {
+        for (const [language, darkTheme] of [["en", false], ["en", true], ["de", false], ["de", true]]) {
+            choose(language, darkTheme)
+            check(saved[language])
+            readAll("Milestones")
+            view().contentY = 0
+            frame(name, null, language, darkTheme)
+            --turn
+        }
+        choose("en", false)
+    }
+
+    function test_AU1_before() {
+        enterTargets()
+        pictures("targets-first", w => savedPage(w, 0))
+        tabIn("savedTarget0")
+        for (const [key, chosen] of [[0, 0], [Qt.Key_Down, 1], [Qt.Key_Down, 1], [Qt.Key_Home, 0], [Qt.Key_Up, 0], [Qt.Key_End, 1],
+                [Qt.Key_Space, 1], [Qt.Key_Return, 1], [Qt.Key_Up, 0], [Qt.Key_End, 1], [Qt.Key_Tab, -1], [Qt.Key_Backtab, 1]]) {
+            if (key)
+                keyClick(key, key === Qt.Key_Backtab ? Qt.ShiftModifier : Qt.NoModifier)
+            settle()
+            compare(win.activeFocusItem.objectName, chosen < 0 ? "menuTimer" : "savedTarget" + chosen)
+            inWindow(win.activeFocusItem, "after the key")
+            verify(marked(win.activeFocusItem), "focus mark")
+            savedPage(saved.en, Math.abs(chosen))
+        }
+        pictures("targets-second", w => savedPage(w, 1))
+        click("savedTarget0")
+        compare(win.activeFocusItem.objectName, "savedTarget0")
+        savedPage(saved.en, 0)
+        orbit.targets("none")
+        tryVerify(() => hidden("savedTargets"), 5000, "the next read")
+        settle()
+        pictures("targets-none", w => {
+            compare(texts(shown("targetsPage")), [w.before, w.server, w.none, w.notice])
+            const page = at(item("targetsPage")), own = at(card(labels(item("targetsPage")).find(label => label.text === w.none)))
+            compare([own.x, own.right, stops()], [page.x, page.right, []], "the whole width")
+        })
+    }
+
+    function test_AU2_started() {
+        enterTargets("api.milestone-details.v1")
+        savedPage(saved.en, 0)
+        orbit.timer("running")
+        orbit.targets("G locked")
+        tell({setup: 1, progress: 209})
+        tryVerify(() => !hidden("milestoneList"), 5000, "the progress")
+        settle()
+        pictures("targets-started", w => {
+            compare(listed(), [w.list, w.next, "100", "First", w.later, half, w.numbered + 2])
+            const all = texts(view().contentItem)
+            compare([w.locked, w.notice, w.before].map(text => all.filter(other => other === text).length), [1, 1, 0])
+            compare([shown("milestoneBar").position, hidden("savedTargets"), stops()], [0, true, ["milestoneTarget0"]], "nothing to edit")
+        })
+        // Without a present progress the settings can still be read, but they stay fixed.
+        orbit.targets("G")
+        tell({progress: 503})
+        tryVerify(() => !hidden("savedTargets"), 5000, "the settings")
+        savedPage(saved.en, 0, saved.en.locked)
+    }
 }
