@@ -1581,7 +1581,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, verbindet sich StreamElements einmal neu, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen."
+        "text": "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, kann sich StreamElements einmal neu verbinden, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen."
       }
     },
     "provider.create_failed": {

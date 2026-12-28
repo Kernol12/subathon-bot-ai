@@ -1123,9 +1123,9 @@
       <translation>Linking Twitch is unavailable here. Use the server console.</translation>
     </message>
     <message id="provider.coverage">
-      <source>Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements reconnects once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.</source>
+      <source>Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.</source>
       <extracomment>Desktop provider panel, coverage.</extracomment>
-      <translation>Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements reconnects once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.</translation>
+      <translation>Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.</translation>
     </message>
     <message id="provider.create_failed">
       <source>Subscription creation failed</source>
