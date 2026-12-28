@@ -630,17 +630,20 @@ QByteArray eitherAmount() {
     return edit(QJsonDocument::fromJson(tipFile()).toJson(QJsonDocument::Compact), money,
                 R"({"any":[5,6]},)" + dollars + ',' + money);
 }
-// T40 and T56: the plan of the only tip contradicts its receipt, so the host stops it.
-void conflicted(Providers &p) {
+// The stored values of the first tip contradict its receipt, so the host stops it and no other.
+void stopped(Providers &p) {
     const auto review = p.drive().review;
     require(phase(p.c) == 2 && review && review->held && review->held->size() == 1,
             "one stopped tip");
-    unpaid(p.c, 0);
     const auto &held = review->held->front();
     require(held.receipt == core::ReceiptId{1} &&
                 held.reason == rs::HoldReason::automatic_attempts_stopped &&
                 held.cause == rs::StopCause::conflict,
             "stopped by the conflict");
+}
+void conflicted(Providers &p) {
+    stopped(p);
+    unpaid(p.c, 0);
 }
 
 // #1847: the four routes for the held tips of `p`, as the Host calls them. Every expected body is
@@ -2363,32 +2366,51 @@ class IntakeTests final : public QObject {
         });
     }
     // #1971: one cell of the plan row of the credit disagrees with the documents beside it. The
-    // control changes nothing. The documents of the last case still name the first snapshot.
+    // control changes nothing. The documents of its last case still name the first snapshot. T61
+    // (#1957) does it to a tip in the file currency, whose last case then names no table.
     void T43_changed_column_data() {
+        QTest::addColumn<bool>("identical");
         QTest::addColumn<int>("cell");
         int cell = -1;
         for (const auto *name :
              {"T43-control", "T43-original_decimal", "T43-currency", "T43-resolution_ref",
               "T43-monetary", "T43-missing_rate", "T43-snapshot_key"})
-            QTest::newRow(name) << cell++;
+            QTest::newRow(name) << false << cell++;
+        cell = 0;
+        for (const auto *name : {"T61-original_decimal", "T61-currency", "T61-resolution_ref",
+                                 "T61-monetary", "T61-missing_rate", "T61-snapshot_ref"})
+            QTest::newRow(name) << true << cell++;
     }
     void T43_changed_column() {
+        QFETCH(bool, identical);
         QFETCH(int, cell);
         row([&] {
-            Converting c(fileIn("EUR"));
-            const auto name = QByteArray::fromStdString(c.rates.head().data().snapshot_ref);
-            QVERIFY(c.sends("USD", "5.04"));
+            Converting c(identical ? fileIn("EUR", "4.20", "USD") : fileIn("EUR"));
+            const auto rates = c.rates.head();
+            const auto &money = identical ? eurTip.money : usdTip.money;
+            const auto name =
+                QByteArray::fromStdString(identical ? c.policy : rates.data().snapshot_ref);
+            const auto snapshot =
+                identical ? QByteArray::fromStdString(Converting::key(rates)) : name;
+            QVERIFY(c.sends(money.currency, money.original_decimal));
             earned(c.p.c);
             c.p.detach();
-            const QStringList columns{"original_decimal", "currency",     "resolution_ref",
-                                      "monetary",         "missing_rate", "exact_snapshot_ref"};
+            const QStringList columns{
+                "original_decimal", "currency",
+                "resolution_ref",   "monetary",
+                "missing_rate",     identical ? "snapshot_ref" : "exact_snapshot_ref"};
             const QString plan = " WHERE plan_ref=CAST('rule-chain.plan:" + unitOperation(1, 1) +
                                  "' AS BLOB) AND revision=X'0000000000000001'";
             const auto stored = [&] {
                 return c.p.c.r.inspect("SELECT " + columns.join(',') +
                                        " FROM subathon_plan_revisions" + plan);
             };
-            SqlRow cells{QByteArray("5.04"), QByteArray("USD"), name, 1, 0, name};
+            SqlRow cells{QByteArray::fromStdString(money.original_decimal),
+                         QByteArray::fromStdString(money.currency),
+                         name,
+                         1,
+                         0,
+                         snapshot};
             QCOMPARE(stored(), SqlRows{cells});
             if (cell >= 0) {
                 auto other = name;
@@ -2398,11 +2420,11 @@ class IntakeTests final : public QObject {
                 };
                 account_sessions_fixture::Observer store(c.p.c.r.db);
                 store.rows("PRAGMA foreign_keys=ON");
-                if (cell == 5)
+                if (cell == 5 && !identical)
                     store.rows("INSERT INTO subathon_valuation_snapshots SELECT " + text(other) +
                                ",format_ref,document FROM subathon_valuation_snapshots");
-                cells[cell] =
-                    SqlRow{QByteArray("9.00"), QByteArray("GBP"), other, 0, 1, other}[cell];
+                cells[cell] = SqlRow{QByteArray("9.00"),      QByteArray("GBP"), other, 0, 1,
+                                     identical ? name : other}[cell];
                 const bool flag = cell == 3 || cell == 4;
                 store.rows("UPDATE subathon_plan_revisions SET " + columns[cell] + "=" +
                            (flag ? cells[cell].toString() : text(cells[cell].toByteArray())) +
@@ -2417,8 +2439,9 @@ class IntakeTests final : public QObject {
             QCOMPARE(c.p.c.r.image(), image);
         });
     }
-    // #1957: T45 to T58 of the contract (T55 is a case of T41). A tip in EUR, the currency of the
-    // file, is compared with an amount in another currency through the rates of its receipt.
+    // #1957: T45 to T60 of the contract (T55 is a case of T41, T61 of T43). A tip in EUR, the
+    // currency of the file, is compared with an amount in another currency through the rates of its
+    // receipt.
     void T45_compared_data() {
         for (const auto *column : {"amount", "unit", "setup"})
             QTest::addColumn<QByteArray>(column);
@@ -2582,6 +2605,50 @@ class IntakeTests final : public QObject {
                 "subathon_rule_chain_captures");
             qInfo("F and a pin: table %lld bytes, root capture %lld bytes",
                   sizes.at(0)[1].toLongLong(), sizes[0][0].toLongLong());
+        });
+    }
+    // The table of the first tip breaks before its credit. That stops only this tip: another one is
+    // credited with its own snapshot.
+    void T59_broken_table_data() {
+        QTest::addColumn<bool>("renamed");
+        QTest::newRow("T59-deleted") << false;
+        QTest::newRow("T60-renamed") << true;
+    }
+    void T59_broken_table() {
+        QFETCH(bool, renamed);
+        row([&] {
+            Converting c(fileIn("EUR", "4.20", "USD"));
+            auto &p = c.p;
+            const auto kept = c.rates.head();
+            stopAfter(p, 2, paid());
+            QCOMPARE(phase(p.c), 2);
+            c.keeps(eurTip, kept, {"rule-intake:1/plan"});
+            const auto table = " FROM subathon_retained_contexts WHERE reference=CAST('" +
+                               QString::fromStdString(Converting::key(kept)) + "' AS BLOB)";
+            const auto stored = p.c.r.inspect("SELECT document" + table);
+            QCOMPARE(stored.size(), 1);
+            QString change = "DELETE" + table;
+            if (renamed) {
+                auto document = stored[0][0].toByteArray(); // RSV1, a length, then the name
+                const auto name = kept.data().snapshot_ref;
+                QCOMPARE(document.mid(8, qsizetype(name.size())), QByteArray::fromStdString(name));
+                document[8] = name[0] == 'x' ? 'y' : 'x';
+                const auto decoded = core::decode_valuation_snapshot(
+                    core::valuation_snapshot_format_ref, document.toStdString());
+                QCOMPARE(decoded.data().snapshot_ref, document[8] + name.substr(1));
+                quoted(decoded.data(), eurTip);
+                change = "UPDATE subathon_retained_contexts SET document=X'" +
+                         QString::fromLatin1(document.toHex()) + "'" +
+                         table.sliced(table.indexOf(" WHERE"));
+            }
+            account_sessions_fixture::Observer(p.c.r.db).rows(change);
+            QVERIFY(p.c.r.inspect("SELECT document" + table) != stored);
+            p.relaunch();
+            conflicted(p);
+            QVERIFY(p.ack() && p.tipOpens == 1 && !p.tipCloses);
+            QVERIFY(p.final(paid("two", "success", "USD", "5.04"), 1, Verdict::admitted));
+            earned(p.c, 2);
+            stopped(p);
         });
     }
     // #1847: K01 to K15 of http-api-contribution-review-v1.md section 7.

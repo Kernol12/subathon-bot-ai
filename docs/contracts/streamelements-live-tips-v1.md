@@ -109,7 +109,8 @@ For converted tips, and for tips in the file currency with frozen comparison rat
 statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 
 - A newly converted StreamElements root supplies the effective snapshot frozen at receipt as
-  arrival_rates, including on reopen. Other roots keep their existing behaviour. A child takes none.
+  arrival_rates, including on reopen. A root without frozen rates keeps its existing behaviour. A
+  child takes none.
   On reopening a converted root, require its original money, resolution and complete snapshot to
   agree with the retained plan of its first credit. The plan columns `monetary`, `missing_rate`,
   `original_decimal`, `currency` and `resolution_ref` and the key of the snapshot row agree with
@@ -119,7 +120,8 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 - A converted root and a file-currency root with frozen comparison rates both supply `arrival_rates`
   and keep one framed RSV1 in RCC2. On reopen the latter must agree with the first credit's original
   money, identity resolution, rate 1 and complete snapshot saved under its comparison key. Missing or
-  inconsistent evidence makes that history unavailable.
+  inconsistent evidence makes that history unavailable. Evidence that breaks between the receipt and
+  the credit stops only this tip.
 - `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to
   such a root and restores its snapshot reference from that document. RCC1 is unchanged. Children
   carry no snapshot. Only `payment_received` may write RCC2. RCC1 stays byte-identical and children
@@ -247,6 +249,9 @@ the file currency unless the row says more.
 | T56 | T36 stopped after its plan, whose stored value then names no comparison rates | A conflict after the restart, no effect, and the connection stays |
 | T57 | T36 paused at the receipt, pause ended, G | Held for the pause only. F stays with the tip, and the review list shows it |
 | T58 | T36 at least 6.30 USD, F then P, at the production writer limits | Counts once with the pin: 4.20 × 3/2 = 6.30 |
+| T59 | T36 stopped after its plan, its stored rates deleted, restart, then a tip of USD 5.04 | A conflict of the first tip, no effect of it. The second counts, the connection stays |
+| T60 | As T59, but the stored rates get another name of the snapshot, same rates | As T59 |
+| T61 | T36 after its credit, then one of the five columns of its plan or the name of its rates changed | The history is unavailable. T36 stays credited once and nothing is written |
 
 ## 9. What is not verified
 
