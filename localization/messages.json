@@ -1405,6 +1405,16 @@
       }
     },
     {
+      "id": "milestone.before",
+      "description": "Shown above the saved milestones until the event has started.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Progress appears after the first Start."},
+        "de": {"text": "Der Fortschritt erscheint nach dem ersten Start."}
+      }
+    },
+    {
       "id": "milestone.completed",
       "description": "Count of completed milestones out of the total.",
       "parameters": {},

@@ -203,8 +203,10 @@ class ProviderHttp final : public ProviderTransport {
     QNetworkAccessManager network_;
 };
 
-class MilestoneHttp final : public MilestoneTransport {
+// Each port has one of its own.
+class MilestoneHttp final : public MilestoneTransport, public MilestoneSetupTransport {
   public:
+    using Completion = MilestoneTransport::Completion;
     explicit MilestoneHttp(const QUrl &origin) : origin_(origin) {
         configureNetwork(origin_, network_);
     }
@@ -217,7 +219,12 @@ class MilestoneHttp final : public MilestoneTransport {
         read("/api/v1/milestones/details", authorization, std::move(completion));
     }
 
+    void readTargets(const QByteArray &authorization, Completion completion) override {
+        read("/api/v1/setup/milestones", authorization, std::move(completion));
+    }
+
     void cancelProgress() override { cancelProtected(pending_); }
+    void cancelTargets() override { cancelProtected(pending_); }
 
   private:
     void read(const QString &path, const QByteArray &authorization, Completion completion) {
@@ -459,6 +466,9 @@ std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &origin) 
 }
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
+    return std::make_unique<MilestoneHttp>(origin);
+}
+std::unique_ptr<MilestoneSetupTransport> makeMilestoneSetupHttp(const QUrl &origin) {
     return std::make_unique<MilestoneHttp>(origin);
 }
 
