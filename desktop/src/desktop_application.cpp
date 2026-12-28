@@ -67,7 +67,7 @@ struct DesktopApplication::Models {
     TimeSetupModel time{timeWake, monotonicNow, [this] { return zone(); }};
     std::unique_ptr<RulesSetupTransport> rulesHttp;
     QTimerClock rulesWake;
-    RulesSetupModel rules{rulesWake, monotonicNow};
+    RulesSetupModel rules{rulesWake, monotonicNow, [this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection

@@ -2,6 +2,7 @@
 #include "rules_setup_json.hpp"
 #include "guided_setup_json.hpp"
 #include "http_json.hpp"
+#include "local_moment.hpp"
 #include "milestone_progress_json.hpp"
 
 #include <QDateTime>
@@ -110,7 +111,8 @@ struct Offer {
     QString field;
     QStringList kinds, values = {};
 };
-const QString kName = QStringLiteral("actor_display_name"), kPerson = QStringLiteral("actor");
+const QString kName = QStringLiteral("actor_display_name"), kPerson = QStringLiteral("actor"),
+              kArrival = QStringLiteral("arrival_utc_ms"), kTip = QStringLiteral("source_amount");
 const QStringList kPersonParts{"provider", "source_account", "actor_id"};
 const QList<Offer> kOffers{
     {"bits", {"cheer"}},
@@ -119,7 +121,17 @@ const QList<Offer> kOffers{
     {kName, kReceived},
     {kPerson, kReceived.first(3)},
     {"subscription_tier", {"subscription", "gift_bundle"}, {"1000", "2000", "3000"}},
-    {"subscription_classification", {"subscription"}, {"new", "resub"}}};
+    {"subscription_classification", {"subscription"}, {"new", "resub"}},
+    {kArrival, kReceived},
+    {kTip, {"payment_received"}}};
+// The two inputs of a field that has them.
+const QHash<QString, QStringList> kInputs{{kPerson, kPersonParts.sliced(1)},
+                                          {kArrival, {"date", "clock"}},
+                                          {kTip, {"amount", "currency"}}};
+// Those of its parts that the server has too.
+QStringList membersOf(const QString &field) {
+    return field == kPerson ? kPersonParts : field == kTip ? kInputs[kTip] : QStringList();
+}
 QStringList valuesOf(const QString &field) {
     const auto offer = std::ranges::find(kOffers, field, &Offer::field);
     return offer == kOffers.end() ? QStringList() : offer->values;
@@ -127,7 +139,8 @@ QStringList valuesOf(const QString &field) {
 bool isCount(const QString &field) { return kFields["count"].contains(field); }
 bool isRight(const QString &count) { return QString::number(count.toULongLong()) == count; }
 QStringList ordersOf(const QString &field) {
-    return field.isEmpty() ? QStringList() : kOrder.first(isCount(field) ? 6 : 2);
+    const bool quantity = isCount(field) || field == kArrival || field == kTip;
+    return field.isEmpty() ? QStringList() : kOrder.first(quantity ? 6 : 2);
 }
 
 // Why `value` is none of `words`, or nothing. A word that belongs elsewhere is a wrong form, any
@@ -153,6 +166,10 @@ QString nameOf(const QString &word) {
                                                 {"score_micro_points", "milestone.score"},
                                                 {"paused", "timer.status.paused"},
                                                 {"actor", "rules.person"},
+                                                {"date", "time.day"},
+                                                {"clock", "page.time"},
+                                                {"amount", "rules.tip_amount"},
+                                                {"currency", "rules.currency"},
                                                 {"new", "rules.new_subscription"},
                                                 {"1000", "rules.tier_1"},
                                                 {"2000", "rules.tier_2"},
@@ -646,14 +663,18 @@ void cite(const Rule &rule, const QString &path, Refusal &out) {
         link = link[at.captured(3).toInt()];
     const int to = link.isString() ? link.toString().toInt() : node;
     const auto &lines = linesOf(rule, tree);
-    if (const auto line = std::ranges::find(lines, to, &Line::node); line != lines.end())
+    const auto line = std::ranges::find(lines, to, &Line::node);
+    if (line != lines.end())
         out.path = pathOf(*line);
     const auto last = path.section('.', -1);
-    out.entryId = last == u"field"                        ? "rules.field"
-                  : last == u"op"                         ? "rules.comparison"
-                  : last == u"value" || last == u"amount" ? "rules.value"
-                  : kPersonParts.contains(last)           ? "rules." + last
-                                                          : "";
+    const bool arrival = last == u"value" && line != lines.end() && line->fact == kArrival;
+    const bool part = kPersonParts.contains(last) || kInputs[kTip].contains(last);
+    out.entryId = last == u"field"   ? QString("rules.field")
+                  : last == u"op"    ? QString("rules.comparison")
+                  : arrival          ? nameOf(kArrival)
+                  : last == u"value" ? QString("rules.value")
+                  : part             ? nameOf(last)
+                                     : QString();
 }
 
 // Why the server would not save this change of `rules` (§6.3). The place is in the changed rule or
@@ -846,14 +867,15 @@ QList<Choice> choices(const Trigger &trigger) {
     return all;
 }
 
-std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add) {
+std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add,
+                                     const QTimeZone &zone) {
     const auto fields =
         tree < -1 || tree >= rule.triggers.size() ? QStringList() : fieldsOf(rule, tree);
     if (fields.isEmpty())
         return {};
     const auto nodes = nodesOf(rule, tree);
     if (nodes.isEmpty() && node == -1 && add)
-        return Condition{tree, node, add, "1"};
+        return Condition{.tree = tree, .node = node, .add = add, .path = "1", .zone = zone};
     const auto &lines = linesOf(rule, tree);
     const auto line = std::ranges::find(lines, node, &Line::node);
     if (line == lines.end() || (!add && !fields.contains(line->fact)))
@@ -864,16 +886,25 @@ std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool 
         const auto value = one["value"];
         Condition was{tree, node, add, path, line->fact, op, value.toVariant().toString()};
         was.empty = value == QString("");
-        if (line->person)
-            for (const auto &name : kPersonParts)
-                was.person[name] = one[name].toString();
+        was.zone = zone;
+        for (const auto &name : membersOf(was.field))
+            was.parts[name] = one[name].toString();
+        // The inputs take the years from 1970 to 9999. Any other moment stays a number.
+        const auto utc = was.field == kArrival ? was.value.toLongLong() : -1;
+        if (const auto at = utc < 0 ? std::nullopt : localTime(utc, zone);
+            at && at->date.year() >= 1970 && at->date.year() <= 9999)
+            was.parts = {{"date", at->date.toString(Qt::ISODate)}, {"clock", at->clock}};
         return was;
     }
     // One alone and the new one become the two of a group. The one below a "not" is no list.
     const auto size = nodes.size() == 1 ? 1 : one.toArray().size();
     if (!size || nodes.size() == 4096)
         return {};
-    return Condition{tree, node, add, path + '.' + QString::number(size + 1)};
+    return Condition{.tree = tree,
+                     .node = node,
+                     .add = add,
+                     .path = path + '.' + QString::number(size + 1),
+                     .zone = zone};
 }
 
 std::optional<Condition> removalAt(const Rule &rule, int tree, int node) {
@@ -927,27 +958,79 @@ QString textProblem(const QString &text) {
            : text.toUtf8().size() > 4096 ? "rules.resource_limit"
                                          : "";
 }
-// What is wrong with a part of a person. One that is not entered yet is only missing.
+// What is wrong with an input. One that is not entered yet is only missing.
 static QString partProblem(const Condition &one, const QString &name) {
-    const auto part = one.person.constFind(name);
-    return part != one.person.constEnd() && part->isEmpty() ? "rules.invalid_value"
-                                                            : textProblem(one.person[name]);
+    if (one.field != kPerson)
+        return one.problems[name];
+    const auto part = one.parts.constFind(name);
+    return part != one.parts.constEnd() && part->isEmpty() ? "rules.invalid_value"
+                                                           : textProblem(one.parts[name]);
+}
+// What it shows. Only a right amount gets the decimal sign of `locale`.
+static QString partText(const Condition &one, const QString &name, const QLocale &locale) {
+    auto text = one.parts[name];
+    return name == u"amount" && one.problems[name].isEmpty()
+               ? text.replace('.', locale.decimalPoint())
+               : text;
+}
+
+// Checks the inputs of an arrival, which are one moment.
+static void setMoment(Condition &one) {
+    const auto moment = endEntry(one.parts["date"], one.parts["clock"], one.zone);
+    one.value = moment.utc.toString();
+    one.problems.clear();
+    if (one.value.isEmpty())
+        one.problems[moment.field == QByteArrayView("timeClock") ? "clock" : "date"] =
+            moment.why == QByteArrayView("time.zone_error") ? "time.zone_error"
+                                                            : "rules.bad_arrival";
+}
+// Checks an input of a tip. A right amount is kept as the server spells it.
+static void setTip(Condition &one, const QString &name, const QLocale &locale) {
+    static const QRegularExpression sum(
+        QRegularExpression::anchoredPattern("(0|[1-9][0-9]*)(?:([.,])([0-9]+))?")),
+        code(QRegularExpression::anchoredPattern("[A-Z]{3}"));
+    auto &text = one.parts[name];
+    one.problems.remove(name);
+    if (name == u"currency") {
+        if (!code.match(text).hasMatch())
+            one.problems[name] = "rules.bad_currency";
+        return;
+    }
+    const auto parts = sum.match(text);
+    const auto sign = parts.captured(2);
+    if (!parts.hasMatch() || (!sign.isEmpty() && sign != locale.decimalPoint()))
+        one.problems[name] = "rules.bad_tip_amount";
+    else if (parts.capturedLength(1) + parts.capturedLength(3) > 256)
+        one.problems[name] = "rules.amount_limit";
+    else
+        text.replace(',', '.');
 }
 
 std::optional<Condition> edited(const Rule &rule, Condition one, const QString &entry,
-                                const QString &value) {
+                                const QString &value, const QLocale &locale,
+                                const QString &currency) {
     const auto values = valuesOf(one.field);
     if (entry == u"field") { // the others mean nothing for another field
         if (value == one.field || !fieldsOf(rule, one.tree).contains(value))
             return {};
-        one = {one.tree, one.node, one.add, one.path, value};
+        one = {.tree = one.tree,
+               .node = one.node,
+               .add = one.add,
+               .path = one.path,
+               .field = value,
+               .zone = one.zone};
         if (value == kPerson)
-            one.person["provider"] = "twitch"; // the only service whose events name the person
+            one.parts["provider"] = "twitch"; // the only service whose events name the person
+        if (value == kTip && !currency.isEmpty())
+            one.parts["currency"] = currency;
     } else if (entry == u"comparison" && ordersOf(one.field).contains(value)) {
         one.op = value;
-    } else if (one.field == kPerson && entry != u"provider" && kPersonParts.contains(entry)) {
-        if (value != one.person.value(entry))
-            one.person[entry] = value;
+    } else if (kInputs[one.field].contains(entry) && value != partText(one, entry, locale)) {
+        one.parts[entry] = value;
+        if (one.field == kArrival)
+            setMoment(one);
+        else if (one.field == kTip)
+            setTip(one, entry, locale);
     } else if (one.field == kName && entry == u"empty" && value == u"true") {
         one.value.clear();
         one.empty = true;
@@ -966,22 +1049,26 @@ static QJsonObject leafOf(const Condition &one) {
     const bool count = isCount(one.field), flag = one.field == u"paused";
     if (one.op.isEmpty())
         return {};
-    if (one.field == kPerson) {
+    if (const auto members = membersOf(one.field); !members.isEmpty()) {
         QJsonObject parts{{"op", one.op}};
-        for (const auto &name : kPersonParts) {
-            if (one.person[name].isEmpty() || !partProblem(one, name).isEmpty())
+        for (const auto &name : members) {
+            if (one.parts[name].isEmpty() || !partProblem(one, name).isEmpty())
                 return {};
-            parts[name] = one.person[name];
+            parts[name] = one.parts[name];
         }
-        return {{kPerson, parts}};
+        if (one.field == kPerson)
+            return {{kPerson, parts}};
+        parts["field"] = one.field;
+        return {{"money", parts}};
     }
     if ((one.value.isEmpty() && !one.empty) || (count && !isRight(one.value)) ||
         !textProblem(one.value).isEmpty())
         return {};
     const auto value = flag ? QJsonValue(one.value == u"true") : QJsonValue(one.value);
-    return {{count  ? "count"
-             : flag ? "flag"
-                    : "text",
+    return {{count                   ? "count"
+             : flag                  ? "flag"
+             : one.field == kArrival ? "integer"
+                                     : "text",
              QJsonObject{{"field", one.field}, {"op", one.op}, {"value", value}}}};
 }
 
@@ -1267,7 +1354,8 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
             all << QVariantMap{{"word", word}, {"nameId", nameOf(word)}, {"on", word == chosen}};
         return all;
     };
-    const auto &[tree, node, add, path, field, op, value, gone, isEmpty, person] = *one;
+    const auto &[tree, node, add, path, field, op, value, gone, isEmpty, parts, problems, zone] =
+        *one;
     const bool count = isCount(field), wrong = count && !value.isEmpty() && !isRight(value);
     auto values = listed(valuesOf(field), value);
     if (!values.isEmpty() && !valuesOf(field).contains(value) && (isEmpty || !value.isEmpty()))
@@ -1280,16 +1368,19 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
                              {"problemId", textProblem(value)}};
         empty = {QVariantMap{{"nameId", "rules.no_text"}, {"on", isEmpty}}};
     }
+    for (const auto &name : kInputs[field])
+        texts << QVariantMap{{"word", name},
+                             {"nameId", nameOf(name)},
+                             {"text", partText(*one, name, locale)},
+                             {"problemId", partProblem(*one, name)}};
     QVariantMap provider;
     if (field == kPerson) {
-        for (const auto &name : kPersonParts.sliced(1))
-            texts << QVariantMap{{"word", name},
-                                 {"nameId", nameOf(name)},
-                                 {"text", person[name]},
-                                 {"problemId", partProblem(*one, name)}};
-        const bool twitch = person["provider"] == u"twitch";
-        provider[twitch ? "id" : "text"] = twitch ? "provider.twitch" : person["provider"];
+        const bool twitch = parts["provider"] == u"twitch";
+        provider[twitch ? "id" : "text"] = twitch ? "provider.twitch" : parts["provider"];
     }
+    // The moment of an arrival, or its number if the inputs cannot show it.
+    const bool arrives = field == kArrival && !value.isEmpty(), plain = parts["date"].isEmpty();
+    const auto moment = !arrives ? QString() : plain ? value : inWords(value, zone, locale);
     const auto fields = gone.isEmpty() ? fieldsOf(rule, tree) : QStringList();
     const QVariantMap form{{"changeId", !gone.isEmpty() ? "rules.remove_condition"
                                         : add           ? "rules.add_condition"
@@ -1308,7 +1399,11 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
                            {"provider", provider},
                            {"hintId", field == kName            ? "rules.display_name_hint"
                                       : provider.contains("id") ? "rules.person_hint"
+                                      : field == kArrival       ? "rules.arrival_format"
+                                      : field == kTip           ? "rules.tip_hint"
                                                                 : ""},
+                           {"moment", moment},
+                           {"momentId", arrives && plain ? "rules.arrival_utc_ms_number" : ""},
                            {"done", done}};
     return {{"trees", trees}, {"form", form}};
 }

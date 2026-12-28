@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/time_setup_model.hpp"
 #include "http_json.hpp"
+#include "local_moment.hpp"
 
 #include <QJsonDocument>
 #include <QPointer>
@@ -109,12 +110,8 @@ QString offsetText(int seconds) {
         text.chop(3);
     return (seconds < 0 ? "UTC-" : "UTC+") + text;
 }
+} // namespace
 
-// A moment on the calendar of a zone, or nothing if that is not known.
-struct LocalTime {
-    QDate date;
-    QString clock, offset;
-};
 std::optional<LocalTime> localTime(qint64 utc, const QTimeZone &zone) {
     const auto at = zone.offsetData(QDateTime::fromMSecsSinceEpoch(utc, QTimeZone::UTC));
     if (!at.atUtc.isValid())
@@ -125,7 +122,6 @@ std::optional<LocalTime> localTime(qint64 utc, const QTimeZone &zone) {
                      clockText(ofDay % kDay, 2), offsetText(at.offsetFromUtc)};
 }
 
-// "15 March 2027, 20:00 (UTC+1)", in German with a point after the day. Empty without a moment.
 QString inWords(const QJsonValue &utc, const QTimeZone &zone, const QLocale &locale) {
     const auto ms = number(utc);
     const auto at = ms ? localTime(*ms, zone) : std::nullopt;
@@ -137,11 +133,6 @@ QString inWords(const QJsonValue &utc, const QTimeZone &zone, const QLocale &loc
              at->offset);
 }
 
-// What the two inputs of the hard end stand for, or which of them is wrong and why.
-struct EndEntry {
-    QJsonValue utc;
-    const char *field = nullptr, *why = nullptr;
-};
 EndEntry endEntry(const QString &date, const QString &clock, const QTimeZone &zone) {
     if (date.isEmpty() && clock.isEmpty())
         return {QJsonValue()};
@@ -169,7 +160,6 @@ EndEntry endEntry(const QString &date, const QString &clock, const QTimeZone &zo
         return wrong("timeClock", "time.date");
     return {QString::number(at.toMSecsSinceEpoch())};
 }
-} // namespace
 
 TimeSetupModel::TimeSetupModel(Clock &wake, std::function<Time()> now,
                                std::function<QTimeZone()> zone)

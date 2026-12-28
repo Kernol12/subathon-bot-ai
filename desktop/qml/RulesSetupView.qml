@@ -383,7 +383,7 @@ Row {
                 pick: entry => trial.model.editCondition(modelData[0], entry.word)
             }
         }
-        // A name, or the service of a person and both IDs.
+        // A name, the service of a person and both IDs, a date and a time of day, or an amount and its currency.
         TimeSetupView.Line { text: conditions.form.hintId ? qsTrId(conditions.form.hintId) : ""; font.pixelSize: 14 }
         TimeSetupView.Line {
             readonly property var provider: conditions.form.provider ?? ({})
@@ -404,6 +404,11 @@ Row {
                 problem: part.problemId ? qsTrId(part.problemId) : ""
             }
             onItemRemoved: (index, item) => item.enabled = false
+        }
+        // What the date and the time of day stand for, with the offset from UTC.
+        TimeSetupView.Line {
+            readonly property var form: conditions.form
+            text: (form.momentId ? qsTrId(form.momentId) + ": " : "") + (form.moment ?? "")
         }
         Choices {
             visible: entries.length > 0

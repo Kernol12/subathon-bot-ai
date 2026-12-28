@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLocale>
+#include <QTimeZone>
 #include <QVariantMap>
 
 namespace subathon::desktop::rules_json {
@@ -126,23 +127,29 @@ struct Condition {
     bool add;       // beside or below that one, or else instead of it
     QString path;   // that it has or gets, "1" for one alone
     // As the server spells them, "actor" for a person, a number or a text as typed. None for a
-    // removal.
+    // removal. The value of an arrival is empty while its inputs are wrong.
     QString field = {}, op = {}, value = {};
     // Only for a removal: the condition as it was, below each group that would be empty without it.
     QList<Line> gone = {};
     bool empty = false; // the empty text was chosen, and is not only what is typed so far
-    // The parts of a person, as the server names them. One that was never entered is not there.
-    QMap<QString, QString> person = {};
+    // What two inputs hold: the parts of a person or a tip as the server names them, or the "date"
+    // and the "clock" of an arrival in `zone`. One that was never entered is not there, and what is
+    // wrong with an edited one of an arrival or a tip is in `problems`.
+    QMap<QString, QString> parts = {}, problems = {};
+    QTimeZone zone = QTimeZone::UTC;
     bool operator==(const Condition &) const = default;
 };
 // What can begin at this place of `rule`, with all that a changed condition has.
-std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add);
+std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add,
+                                     const QTimeZone &zone = QTimeZone::UTC);
 // The removal of the condition there, whatever it compares, but not of a group.
 std::optional<Condition> removalAt(const Rule &rule, int tree, int node);
-// It with another "field", which clears the rest, "comparison", "value", "source_account" or
-// "actor_id", or with the "empty" text, "true". Nothing if it cannot have that or has it already.
+// It with another "field", which clears the rest, "comparison", "value", an input of `parts`, or
+// with the "empty" text, "true". Nothing if it cannot have that or has it already. An amount is
+// typed as in `locale`, and a new one starts with this currency.
 std::optional<Condition> edited(const Rule &rule, Condition condition, const QString &entry,
-                                const QString &value);
+                                const QString &value, const QLocale &locale,
+                                const QString &currency);
 // What is wrong with a text that is not empty, a catalog ID.
 QString textProblem(const QString &text);
 // `rule` with it, or without what goes. Nothing while it is not complete or wrong, or leaves the

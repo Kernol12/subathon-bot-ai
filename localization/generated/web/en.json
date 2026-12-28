@@ -2741,6 +2741,13 @@
         "text": "Applied"
       }
     },
+    "rules.arrival_format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm."
+      }
+    },
     "rules.arrival_utc_ms": {
       "parameters": {},
       "plural": null,
@@ -2783,11 +2790,25 @@
         "text": "You do not have the right to this credit."
       }
     },
+    "rules.bad_arrival": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a valid date from 1970 to 9999 and a local time."
+      }
+    },
     "rules.bad_count": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Enter 0 to 18446744073709551615 using digits only, without leading zeros."
+      }
+    },
+    "rules.bad_currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter three capital letters, such as EUR."
       }
     },
     "rules.bad_points_amount": {
@@ -2809,6 +2830,13 @@
       "plural": null,
       "forms": {
         "text": "Enter H:MM:SS or H:MM:SS.mmm."
+      }
+    },
+    "rules.bad_tip_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a number such as 12.50 without thousands separators."
       }
     },
     "rules.change_condition": {
@@ -2956,6 +2984,13 @@
       "plural": null,
       "forms": {
         "text": "Phase"
+      }
+    },
+    "rules.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Currency"
       }
     },
     "rules.description": {
@@ -3735,6 +3770,20 @@
       "plural": null,
       "forms": {
         "text": "Timer change"
+      }
+    },
+    "rules.tip_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Amount"
+      }
+    },
+    "rules.tip_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Use up to 256 digits, a decimal point and no thousands separators. A tip in another currency can meet this condition only if the rates available for that tip cover both currencies."
       }
     },
     "rules.to_points": {
