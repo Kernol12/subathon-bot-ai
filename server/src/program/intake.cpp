@@ -687,6 +687,8 @@ struct Intake::State : QObject {
                                                                        : IntakeState::committed;
             // Recover committed custody before admitting new provider traffic.
             if (!stopping && !threadStarted && !astro) {
+                if (!open && policy.hooks->before_first_idle)
+                    policy.hooks->before_first_idle();
                 if (const auto healthy = open ? std::nullopt : incoming())
                     return join(*healthy, idle);
                 connectDrivers();
@@ -719,8 +721,9 @@ struct Intake::State : QObject {
         auto end = unknown;
         if (out.result && out.result->projection)
             end = out.result->status == ci::IntakeStatus::committed ? joined : known;
-        else if (unwritten && registered_members(program.database_, policy.installation) ==
-                                  std::set<QByteArray>{"streamelements"})
+        else if (unwritten && !policy.hooks->fails() &&
+                 registered_members(program.database_, policy.installation) ==
+                     std::set<QByteArray>{"streamelements"})
             end = refused;
         over = end != refused;
         policy.joining.ended(end);

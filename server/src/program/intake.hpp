@@ -260,11 +260,16 @@ struct IntakeHooks {
     std::function<void()> before_healthy_update{};
     // The rules have started. The recovery of stored work goes on with the call of Resume.
     std::function<void(Resume)> before_recovery{};
+    // The first idle turn is here, and whether Twitch joins is not decided yet.
+    std::function<void()> before_first_idle{};
+    // True: this read of the registered set fails, after a refused join or for the next intake.
+    std::function<bool()> read_fails{};
     connector_intake::StartupFaults join{};
     void at(Step step) const {
         if (reached)
             reached(step);
     }
+    bool fails() const { return read_fails && read_fails(); }
 };
 inline const IntakeHooks no_hooks{};
 

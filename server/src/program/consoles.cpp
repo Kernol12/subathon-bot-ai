@@ -687,7 +687,7 @@ struct ProviderConsoles::State : QObject {
             return publishDrivers();
         }
         if (automatic) {
-            if (!registered)
+            if (!registered && !hooks.fails())
                 registered = registered_members(bound.database, bound.installation);
             policy.automatic = [this] {
                 std::lock_guard lock(identityMutex);

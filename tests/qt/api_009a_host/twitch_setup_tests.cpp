@@ -955,6 +955,18 @@ struct MadeRig : SetupRig {
                      "CAST('twitch.eventsub.join' AS BLOB))")
             .toString();
     }
+    // The next `times` reads of the registered set fail, once `hook` has run. `behind` gets the
+    // state of the intake directly after each of them.
+    std::vector<pg::IntakeState> behind;
+    void failReads(int times) {
+        hooks.read_fails = [this, times]() mutable {
+            if (!times)
+                return false;
+            --times;
+            QTimer::singleShot(0, [this] { behind.push_back(consoles->intake().state); });
+            return true;
+        };
+    }
     // The subscriptions that the server asked Twitch for.
     int creates() { return script.http.count(Endpoint::other); }
     // The number of gaps of Twitch and StreamElements, if each is a restart without a start.
@@ -2968,7 +2980,7 @@ class TwitchSetup final : public QObject {
         const int closes = r.closes, opened = r.se.opens, closed = r.se.closes;
         QVERIFY(live);
         CHECKED(linkLive(r));
-        QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
+        QTRY_COMPARE(services(r), both_services);
         QCOMPARE(MadeRig::said(), 0);
         QCOMPARE(MadeRig::joins(), "1 0");
         const QPointer<QObject> next = r.se.port.load();
@@ -2989,6 +3001,7 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.tip(1, retry));
         QCOMPARE(r.drivers(), "linked twitch token tips");
         CHECKED(connects(r, joined_set));
+        QCOMPARE(r.sources(), "streamelements:room-1:1 (1 of 2)");
         QCOMPARE(r.gaps(), "1 1");
         QVERIFY(r.tw.id);
         QCOMPARE(MadeRig::said(), 0);
@@ -3395,6 +3408,122 @@ class TwitchSetup final : public QObject {
         QCOMPARE(kept, alone_set);
         QCOMPARE(prepared, 2);
         QCOMPARE(MadeRig::joins(), "1 1");
+    }
+    // The join is rolled back, and then the set cannot be read once. The refusal stays certain.
+    void H133() {
+        int asked = 0, drained = 0;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.join.before_commit = [&] {
+            ++asked;
+            return false;
+        };
+        r.failReads(1);
+        r.hook();
+        CHECKED(linkLive(r));
+        QTRY_COMPARE_WITH_TIMEOUT(r.behind.size(), 1U, 10000);
+        QVERIFY(r.behind[0] != pg::IntakeState::unknown);
+        QTRY_COMPARE_WITH_TIMEOUT(MadeRig::joins(), "0 1", 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), tips_on, 10000);
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
+        QCOMPARE(r.history(), alone_set);
+        QCOMPARE(asked, 1);
+        QVERIFY(r.se.opens == opened + 1 && !r.tw.opens);
+        QCOMPARE(MadeRig::joins(), "0 1");
+        // The next lifetime tries again. It stops while the read keeps failing.
+        r.failReads(1000);
+        r.reopen();
+        QVERIFY(r.listen());
+        QTRY_VERIFY_WITH_TIMEOUT(r.behind.size() > 1, 10000);
+        r.consoles->stop([&] { ++drained; });
+        QTRY_COMPARE_WITH_TIMEOUT(drained, 1, 10000);
+        QCOMPARE(asked, 2);
+        QCOMPARE(MadeRig::joins(), "0 1");
+        QCOMPARE(r.history(), alone_set);
+        QVERIFY(r.idle() && r.se.opens == opened + 1 && !r.tw.opens);
+    }
+    // The join is stored, and then the set cannot be read once. No intake starts without it.
+    void H134() {
+        int built = 0;
+        MadeRig r(false, true);
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.before_recovery = [&](auto next) {
+            ++built;
+            next();
+        };
+        r.failReads(1);
+        r.hook();
+        CHECKED(linkLive(r));
+        QTRY_COMPARE_WITH_TIMEOUT(r.behind.size(), 1U, 10000);
+        QCOMPARE(int(r.behind[0]), int(pg::IntakeState::inert)); // there is none
+        CHECKED(connects(r, joined_set));
+        QCOMPARE(MadeRig::joins(), "1 0");
+        QCOMPARE(r.gaps(), "0 1");
+        QCOMPARE(built, 2); // the one that joined and the one with both
+        QVERIFY(r.se.opens == opened + 1 && r.tw.opens == 1);
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
+    }
+    // The sign-in is healthy just before the first idle turn, and Qt does not know it yet. It leads
+    // to one attempt, not to one before and one after the notification.
+    void H135() {
+        QSemaphore stands, leave, published;
+        int asked = 0, built = 0;
+        bool ahead = false; // the sign-in was readable, and its notification waited
+        MadeRig r(false, true);
+        const auto end = qScopeGuard([&] { leave.release(2); });
+        r.hooks.join.before_commit = [&] {
+            ++asked;
+            return false;
+        };
+        r.hooks.before_recovery = [&](auto next) {
+            if (built++)
+                next();
+            else
+                r.paused = next;
+        };
+        r.hooks.before_first_idle = [&] {
+            if (built > 1)
+                return;
+            leave.release();
+            ahead = published.tryAcquire(1, 10000) && !r.healthy;
+        };
+        r.hook();
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.seStored(r.seA));
+        QTRY_VERIFY(r.consoles->providers().token == true);
+        QVERIFY(r.configured(r.first));
+        const auto address = r.started();
+        const auto before = r.revision(), completed = SetupRig::next(before);
+        r.link(r.user, r.loginMarker);
+        // The worker waits before the link, and again between the link and its notification.
+        const auto wait = [&](auto &) {
+            stands.release();
+            leave.acquire();
+        };
+        pg::SwitchFixture::authorization(*r.consoles, wait);
+        QVERIFY(QTest::qWaitFor([&] { return stands.tryAcquire(); }, 10000));
+        QVERIFY(r.complete(before, SetupRig::pasted(address)) == SetupRig::accepted(completed));
+        pg::SwitchFixture::authorization(*r.consoles, wait);
+        QVERIFY(r.startTimer());
+        QTRY_VERIFY_WITH_TIMEOUT(r.paused, 10000);
+        QCOMPARE(r.history(), alone_set);
+        leave.release();
+        QVERIFY(QTest::qWaitFor([&] { return stands.tryAcquire(); }, 10000));
+        pg::SwitchFixture::authorization(*r.consoles, [&](auto &) { published.release(); });
+        QCOMPARE(r.healthy, 0);
+        r.go();
+        QTRY_VERIFY_WITH_TIMEOUT(r.healthy, 10000);
+        QVERIFY(ahead);
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), tips_on, 10000);
+        QCOMPARE(asked, 1);
+        QCOMPARE(MadeRig::joins(), "0 1");
+        QCOMPARE(r.history(), alone_set);
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
+        QVERIFY(asked == 1 && !r.tw.opens);
+        QCOMPARE(MadeRig::joins(), "0 1");
     }
     // --- #1817, a token is checked and nothing is saved
     // ------------------------------------------------------------------
