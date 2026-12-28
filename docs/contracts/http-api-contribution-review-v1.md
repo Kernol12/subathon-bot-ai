@@ -237,3 +237,7 @@ micro-points, m1 and m2, and then an empty list. Every request that decides noth
 | B33 | B02, then another actor in the stored choice | The repeat gives 503 `unavailable` |
 | B34, B35 | T07 as in K14: the review of its support observation becomes open, or its entry names an activity | 503 `unavailable` for list, preview and Reject |
 | B36 | K15, then another account of the stored tip of 600 digits | 503 `unavailable` for list, preview and Reject |
+| B37 | B03, then the stored pause of its receipt is removed | [P,S] and [S] with the same revision give 503 `unavailable`. The credit stands once |
+| B38 (x2) | B02, then its stored settlement is changed: automatic acceptance without a choice, or another policy reference | The repeat with [S] and the one without `settle` give 503 `unavailable`. The credit stands once |
+| B39 | B02 with a rule description of 4,096 characters | Counts once, also after a restart |
+| B40 (x2) | The rule description of B39, without a review: a Cheer of 250 Bits for 5,000 ms and no cap, and T01 | Credited at once and once, also after a restart: 85,000 ms, and the totals of T01 |

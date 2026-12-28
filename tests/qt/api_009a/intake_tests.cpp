@@ -761,6 +761,16 @@ struct Tip {
     }
     void conflicts(const Consent &c) { review->refuses(c.decision(), 409, "conflict"); }
     void repeats(const Consent &c) { review->reads(c.decision(), c.applied()); }
+    // `damage` contradicts the stored credit: every repeat is refused and nothing else changes.
+    void contradicts(const QString &damage, const std::vector<Consent> &repeats) {
+        restart({damage});
+        require(p.intake->idle_rules(), "the rule host runs");
+        review->lists({});
+        earned(p.c);
+        for (const auto &c : repeats)
+            review->refuses(c.decision(), 503, "unavailable");
+        earned(p.c);
+    }
     // Closes U1 by operation "r", now or before. The repeat writes nothing.
     void resumes() {
         auto body = about(firstTip);
@@ -853,6 +863,26 @@ const SqlRow openUnit{-1, QByteArray()}, rolledBack{0, QByteArray()},
     resumedUnit{1, QByteArray("72")};
 const char *const reviewed = "settlement_review_required";
 QByteArray reviewFile() { return tipFile(false, "require_settlement_review"); }
+// The one rule of `file` with the longest description.
+QByteArray longRules(const QByteArray &file) {
+    auto root = QJsonDocument::fromJson(file).object();
+    auto rules = root["rules"].toObject();
+    auto rule = rules["definitions"].toArray().first().toObject();
+    rule["description"] = QString(4096, 'd');
+    rules["definitions"] = QJsonArray{rule};
+    root["rules"] = rules;
+    return QJsonDocument(root).toJson();
+}
+// The stored rules in force are above the 4,100 bytes of an arrival and within their own limit.
+void storedLong(Credit &c) {
+    c.work([&](auto &s) {
+        const auto rules = SqliteRetainedContextStore(s).find(
+            {RetainedKind::configuration, c.file.configuration_ref});
+        require(rules && rules->document.startsWith("RCF1") && rules->document.size() > 4100 &&
+                    rules->document.size() <= 32768,
+                "long rules");
+    });
+}
 QJsonObject bothRow() { return tipRow(firstTip, "settlement_review_required paused"); }
 // F with 29 currencies.
 tip_rates::Reply everyCurrency() {
@@ -2880,7 +2910,7 @@ class IntakeTests final : public QObject {
             unpaid(p.c, 0);
         });
     }
-    // #1847: B01 to B36 of the same section. The owner accepts a held tip.
+    // #1847: B01 to B40 of the same section. The owner accepts a held tip.
     void B01_accepts_data() {
         QTest::addColumn<bool>("open"); // the settlement needs the owner
         QTest::addColumn<int>("pause");
@@ -3385,6 +3415,103 @@ class IntakeTests final : public QObject {
                      rv::ListRequest{}, rv::PreviewRequest{firstTip, reject}, rejecting(firstTip)})
                 held.review->refuses(request, 503, "unavailable");
             unpaid(p.c, 0);
+        });
+    }
+    void B37_changed_pause() {
+        row([] {
+            Providers p(reviewFile());
+            Tip tip(p, Pause::ended, bothRow());
+            const auto consent = tip.offers({bothChoices});
+            tip.applies(consent);
+            counted(p.c);
+            const QString table = "subathon_retained_contexts",
+                          arrival = " WHERE reference=CAST('rule-intake:1/arrival' AS BLOB)";
+            const auto read = [&] {
+                return p.c.r.inspect("SELECT document FROM " + table + arrival)[0][0].toByteArray();
+            };
+            auto bytes = read();
+            QVERIFY(bytes.startsWith(QByteArray("RI1\1", 4)));
+            bytes[3] = 0;
+            auto other = consent;
+            other.settle = onlyLabel;
+            tip.contradicts("UPDATE " + table + " SET document=X'" + bytes.toHex() + "'" + arrival,
+                            {consent, other});
+            QCOMPARE(read(), bytes);
+        });
+    }
+    void B38_changed_settlement_data() {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("B38-other-form")
+            << "policy=1,decision_choice=NULL,decision_ref=NULL,decision_actor_ref=NULL";
+        QTest::newRow("B38-reference") << "policy_ref=CAST('other' AS BLOB)";
+    }
+    void B38_changed_settlement() {
+        QFETCH(QString, change);
+        row([&] {
+            Providers p(reviewFile());
+            Tip tip(p, Pause::no, tipRow(firstTip, reviewed));
+            const auto consent = tip.offers({onlyLabel});
+            tip.applies(consent);
+            counted(p.c);
+            auto other = consent;
+            other.settle.clear();
+            const QString table = "subathon_contribution_settlements";
+            tip.contradicts("UPDATE " + table + " SET " + change, {consent, other});
+            QCOMPARE(p.c.r.count(table + " WHERE " +
+                                 (change.startsWith("policy=")
+                                      ? QString("policy=1 AND decision_choice IS NULL")
+                                      : change)),
+                     1);
+        });
+    }
+    void B39_long_rules() {
+        row([] {
+            Providers p(longRules(reviewFile()));
+            storedLong(p.c);
+            Tip tip(p, Pause::no, tipRow(firstTip, reviewed));
+            const auto consent = tip.offers({onlyLabel});
+            tip.applies(consent);
+            counted(p.c);
+            tip.restart();
+            tip.repeats(consent);
+            counted(p.c);
+        });
+    }
+    // The same rules without a review.
+    void B40_credits_with_long_rules_data() {
+        QTest::addColumn<bool>("twitch");
+        QTest::newRow("B40-cheer") << true;
+        QTest::newRow("B40-tip") << false;
+    }
+    void B40_credits_with_long_rules() {
+        QFETCH(bool, twitch);
+        row([&] {
+            Providers p(longRules(twitch ? providerFile(true, false) : tipFile()));
+            storedLong(p.c);
+            if (twitch) {
+                QVERIFY(p.welcome());
+                p.event(ws::Text{
+                    1, notification("channel.cheer", R"("is_anonymous":false,"bits":250)")});
+                p.drive();
+            } else {
+                QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            }
+            for (int launch = 0; launch < 2; ++launch) {
+                if (launch) {
+                    p.relaunch();
+                    QVERIFY(p.activate());
+                }
+                // The phase of the receipt, the credits and whether the rule host runs.
+                QCOMPARE((SqlRow{phase(p.c), int(p.c.r.count("subathon_app_operations")),
+                                 p.intake->idle_rules() != nullptr}),
+                         (SqlRow{4, 1, true}));
+                if (!twitch) {
+                    earned(p.c);
+                    continue;
+                }
+                awards(p.c, 1, 1);
+                QVERIFY(p.c.follows(85000));
+            }
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
