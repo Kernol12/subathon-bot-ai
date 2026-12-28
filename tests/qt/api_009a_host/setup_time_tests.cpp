@@ -126,7 +126,7 @@ struct TimeRig : AssemblyRig {
 struct BackupRig : TimeRig {
     std::optional<pg::BackupStatus> state = pg::BackupStatus{};
     std::atomic<int> keys = 0, states = 0;
-    std::atomic<bool> threads = true; // the key off Qt, the state on Qt
+    std::atomic<bool> threads = true; // both are read on Qt
     void open(std::function<pg::BackupPublicKeyStatus()> key = [] {
         return pg::BackupPublicKeyStatus::usable;
     }) {
@@ -134,7 +134,7 @@ struct BackupRig : TimeRig {
         const auto *qt = QThread::currentThread();
         d.backups.key = [this, key, qt] {
             ++keys;
-            threads = threads && QThread::currentThread() != qt;
+            threads = threads && QThread::currentThread() == qt;
             return key();
         };
         d.backups.status = [this, qt] {
