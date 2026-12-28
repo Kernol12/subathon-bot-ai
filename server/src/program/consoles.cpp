@@ -395,7 +395,9 @@ struct ProviderConsoles::State : QObject {
                                 published = version;
                                 snapshot.grant = grant;
                                 // A link counts only with its own report, not with an older one.
-                                const bool linked = version == generation.load() && healthy();
+                                // The worker raises `generation` before it publishes a link, so
+                                // read the link first.
+                                const bool linked = healthy() && version == generation.load();
                                 if (rebuild && hooks.before_healthy_update && linked)
                                     hooks.before_healthy_update();
                                 // An event without Twitch changes only for a healthy link,
