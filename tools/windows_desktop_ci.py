@@ -29,7 +29,8 @@ TESTS = tuple(f"{name}.suite" for name in (
     "desktop-client.models", "desktop-client.login", "desktop-client.overlay_links",
     "desktop-client.elements", "desktop-client.twitch_setup", "desktop-client.transport",
     "desktop-client.owner-setup", "desktop-client.quick", "desktop-client.quick-pages",
-    "desktop-client.quick-main", "desktop-client.quick-connections", "desktop-client.quick-password",
+    "desktop-client.quick-main", "desktop-client.quick-connections", "desktop-client.quick-elements",
+    "desktop-client.quick-password",
     "desktop-timer.models", "desktop-milestone.models", "desktop-milestone.r1179-3",
     "desktop-contribution.models", "desktop-modifier.models", "desktop-rule.models",
     "desktop-integration.models", "desktop-rate.models"))
