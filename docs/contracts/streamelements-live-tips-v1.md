@@ -1,5 +1,7 @@
 # StreamElements live tips v1 (#1587, #1577)
 
+Revision 5: #1971 also compares the columns of the plan of a reopened converted chain, and refuses
+a payment with rates from a source without pages.
 Revision 4: #1962 compares a reopened converted chain with its plan, and #1847 lets the owner list
 and reject held tips. It says how a tip from the live StreamElements connection reaches the ledger and is
 credited by the rules of the server file. The wire of `streamelements_astro.hpp`, the storage
@@ -101,8 +103,11 @@ For converted tips the next two statements replace line 39 and section 3.2 of `r
 - A newly converted StreamElements root supplies the effective snapshot frozen at receipt as
   arrival_rates, including on reopen. Other roots keep their existing behaviour. A child takes none.
   On reopening a converted root, require its original money, resolution and complete snapshot to
-  agree with the retained plan of its first credit. Missing or inconsistent evidence makes that
-  history unavailable.
+  agree with the retained plan of its first credit. The plan columns `monetary`, `missing_rate`,
+  `original_decimal`, `currency` and `resolution_ref` and the key of the snapshot row agree with
+  that evidence as well. Missing or inconsistent evidence makes that history unavailable. A first
+  payment with rates from a source without pages is a conflict of that receipt, and nothing is
+  written for it.
 - `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to a
   converted root and restores its snapshot reference from that document. RCC1 is unchanged. Children
   carry no snapshot. Only `payment_received` may write RCC2. RCC1 stays byte-identical and children
@@ -212,6 +217,8 @@ the file currency unless the row says more.
 | T40 | T21 stopped after its plan, whose stored value is then 2/3 in GBP | A conflict after the restart, no effect |
 | T41 | T21 after its credit, then another name of the snapshot in the stored root, same rates | The history is unavailable. T21 stays credited once and nothing is written |
 | T42 | A cheer without facts, written without rates, then with F | 17 bytes: `RCC1`, the tag 2 and three empty lists. With F it is refused |
+| T43 | T21 after its credit, then one of the five columns of its plan or the key of its snapshot row changed, the documents stay | The history is unavailable. T21 stays credited once and nothing is written. Without a change it opens |
+| T44 | A source without pages supplies a payment with F, then an arrival without rates | A conflict of the first receipt without any row, the second is served |
 
 ## 9. What is not verified
 
