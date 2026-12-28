@@ -2514,8 +2514,8 @@ class IntakeTests final : public QObject {
             unpaid(p.c, 0);
         });
     }
-    // One value of a held tip disagrees with its receipt. In the last case the earlier tip is
-    // registered with the transaction of a later one.
+    // One value of a held tip disagrees with its receipt. In the last case an earlier, credited
+    // tip is registered with the transaction of a later one.
     void K14_damaged_history_data() {
         QTest::addColumn<QString>("table");
         QTest::addColumn<QString>("change");
@@ -2532,9 +2532,10 @@ class IntakeTests final : public QObject {
         QFETCH(QString, change);
         QFETCH(bool, later);
         row([&] {
-            Providers p(tipFile(false, "require_settlement_review"));
+            Providers p(later ? tipFile() : tipFile(false, "require_settlement_review"));
             QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
-            Reviewing(p).lists({tipRow(firstTip, "settlement_review_required")});
+            Reviewing(p).lists(later ? QJsonArray{}
+                                     : QJsonArray{tipRow(firstTip, "settlement_review_required")});
             const auto damaged = "subathon_" + table + " WHERE " + change;
             QCOMPARE(p.c.r.count(damaged), 0);
             p.relaunch(
@@ -2550,7 +2551,10 @@ class IntakeTests final : public QObject {
             review.refuses(rv::ListRequest{}, 503, "unavailable");
             review.refuses(rv::PreviewRequest{pair, reject}, 503, "unavailable");
             review.refuses(rejecting(pair), 503, "unavailable");
-            unpaid(p.c, 0);
+            if (later)
+                earned(p.c);
+            else
+                unpaid(p.c, 0);
         });
     }
     void K15_repeats_an_overflow() {
