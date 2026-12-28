@@ -3530,6 +3530,60 @@ class TwitchSetup final : public QObject {
         QVERIFY(asked == 1 && !r.tw.opens);
         QCOMPARE(MadeRig::joins(), "0 1");
     }
+    // The server renews the sign-in. The worker reports the new pair at once and again later, and
+    // both reports together lead to one attempt.
+    void H136() {
+        QSemaphore stands, leave;
+        int asked = 0;
+        bool handled = false;
+        MadeRig r(false, true);
+        const auto end = qScopeGuard([&] { leave.release(); });
+        CHECKED(startAlone(r));
+        const int opened = r.se.opens;
+        r.hooks.join.before_commit = [&] {
+            ++asked;
+            return false;
+        };
+        r.hook();
+        CHECKED(linkLive(r, "400"));
+        QTRY_COMPARE_WITH_TIMEOUT(MadeRig::joins(), "0 1", 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), tips_on, 10000);
+        QVERIFY(asked == 1 && r.se.opens == opened + 1);
+        QCOMPARE(r.history(), alone_set);
+        // As in H132, but Twitch's answer waits. The call then stands behind the first report, and
+        // before the later one, which the end of the old sign-in posts.
+        const int before = r.healthy, tokens = r.script.http.count(SetupRig::Endpoint::token);
+        r.script.http.reply(SetupRig::Endpoint::token, 200,
+                            R"({"access_token":"at-2","refresh_token":"rt-2"})");
+        r.validates(r.user);
+        r.gate->armed = true;
+        r.tick = 200000;
+        QVERIFY(r.held());
+        pg::SwitchFixture::authorization(*r.consoles, [&](auto &) {
+            stands.release();
+            leave.acquire();
+        });
+        r.open();
+        // Qt handles no event until the call runs. The new pair is then published before Qt handles
+        // the end of the old sign-in.
+        QVERIFY(stands.tryAcquire(1, 10000));
+        QCOMPARE(r.script.http.count(SetupRig::Endpoint::token), tokens + 1);
+        QTRY_COMPARE_WITH_TIMEOUT(MadeRig::joins(), "0 2", 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), tips_on, 10000);
+        QCOMPARE(asked, 2);
+        leave.release();
+        pg::SwitchFixture::authorization(*r.consoles, [&](auto &) {
+            QMetaObject::invokeMethod(qApp, [&] { handled = true; }, Qt::QueuedConnection);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(handled, 10000);
+        QCOMPARE(r.healthy, before + 1);
+        QCOMPARE(r.drivers(), tips_on);
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
+        QCOMPARE(asked, 2);
+        QCOMPARE(MadeRig::joins(), "0 2");
+        QCOMPARE(r.history(), alone_set);
+        QVERIFY(r.se.opens == opened + 2 && !r.tw.opens);
+    }
     // --- #1817, a token is checked and nothing is saved
     // ------------------------------------------------------------------
     // Without an Account ID in the server file, as soon as the provider setup is ready.
