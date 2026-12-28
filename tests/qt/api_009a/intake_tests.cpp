@@ -1774,6 +1774,16 @@ class IntakeTests final : public QObject {
             QVERIFY(j.p.final(paid(), 1, Verdict::retry));
             j.credited();
             QVERIFY(j.p.c.r.inspect(capture) == first && j.p.c.r.inspect(plans) == planned);
+            // A new tip still counts on the moved source, with the totals of T11.
+            auto &c = j.p.c;
+            QVERIFY(j.p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(phase(c) == 4 && phase(c, 2) == 4 && c.follows(82000, 5000000));
+            awards(c, 2, 4);
+            QCOMPARE(components(c, 1), (SqlRows{{0, 2000}, {1, 0}, {2, 2500000}, {5, 3000}}));
+            QCOMPARE(components(c, 2), (SqlRows{{0, 0}, {1, 0}, {2, 2500000}, {5, 5000}}));
+            reached(c, tipTargets, {{1, 2500000, 2}, {2, 5000000, 1}});
+            QVERIFY(c.r.count("subathon_receipts") == 2 &&
+                    c.r.count("subathon_contributions") == 2);
         });
     }
     void J09_busy_after_the_receipt() {
