@@ -3357,7 +3357,7 @@ class IntakeTests final : public QObject {
             unpaid(p.c, 0);
         });
     }
-    // #1847: B01 to B40 of the same section. The owner accepts a held tip.
+    // #1847: B01 to B41 of the same section. The owner accepts a held tip.
     void B01_accepts_data() {
         QTest::addColumn<bool>("open"); // the settlement needs the owner
         QTest::addColumn<int>("pause");
@@ -3958,6 +3958,35 @@ class IntakeTests final : public QObject {
                 }
                 awards(p.c, 1, 1);
                 QVERIFY(p.c.follows(85000));
+            }
+        });
+    }
+    // T57 accepted. The later rates give 3.78 USD, so with them the rule would not match.
+    void B41_compared_with_the_receipt() {
+        row([] {
+            const auto utc = tip_rates::on(1, 13);
+            Converting c(fileIn("EUR", "4.20", "USD"), "F", utc);
+            const auto kept = c.rates.head();
+            Tip tip(c.p, Pause::ended, tipRow(firstTip, "paused", "4.20", "EUR", utc));
+            const tip_rates::Reply later{tip_rates::on(2, 8), "2026-12-02", {{"USD", "0.90"}}};
+            c.rates.publish(later);
+            const auto now = c.rates.head();
+            quoted(now.data(), {eurTip.money, "EUR", "1", "1", {later, tip_rates::F}});
+            const auto units = [&now](const std::string &currency) {
+                const auto &all = now.data().components.at(0).members;
+                const auto at = std::ranges::find(all, currency, &core::RatePotential::currency);
+                require(at != all.end(), "a rate in force");
+                return at->weight;
+            };
+            QVERIFY(units("USD") * 10 == units("EUR") * 9);
+            const auto consent = tip.offers({onlyPause});
+            tip.applies(consent);
+            for (int launch = 0; launch < 2; ++launch) {
+                if (launch)
+                    tip.restart();
+                tip.repeats(consent);
+                counted(c.p.c, 1, 1, false);
+                c.compared(eurTip, kept, RuleAnswer::selected);
             }
         });
     }

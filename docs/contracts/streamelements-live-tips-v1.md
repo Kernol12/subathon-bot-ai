@@ -211,7 +211,7 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T17 | The commit of the credit is not acknowledged | The host stops, the next start finds T01, no second pass |
 | T18 | A repeated payment stopped after its receipt loses its stored hold, then a tip with its own payment | The first tip is credited once, the damaged one held with `no_root_capture`, the new one credited: 82,000 ms, 5 points |
 | T19 | A tip paused at its receipt, its stored review changed to not required, pause ended | Held with `no_root_capture`, no credit |
-| K01 | A held Cheer and a held tip | The review list shows both, both stay held. K02 to K15 and B01 to B40 are in the contribution review contract |
+| K01 | A held Cheer and a held tip | The review list shows both, both stay held. K02 to K15 and B01 to B41 are in the contribution review contract |
 
 Rates F: 1 EUR = 1.20 USD = 0.80 GBP, for 1 December 2026, fetched at 08:00 UTC. G is a later sync with
 1.40 USD. P pins 1 EUR = 1.50 USD. "Counts" means the totals of T01. The rule asks for at least 4.20 in

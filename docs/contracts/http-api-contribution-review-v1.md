@@ -241,3 +241,4 @@ micro-points, m1 and m2, and then an empty list. Every request that decides noth
 | B38 (x2) | B02, then its stored settlement is changed: automatic acceptance without a choice, or another policy reference | The repeat with [S] and the one without `settle` give 503 `unavailable`. The credit stands once |
 | B39 | B02 with a rule description of 4,096 characters | Counts once, also after a restart |
 | B40 (x2) | The rule description of B39, without a review: a Cheer of 250 Bits for 5,000 ms and no cap, and T01 | Credited at once and once, also after a restart: 85,000 ms, and the totals of T01 |
+| B41 | T57 with a later sync of 0.90 USD instead of G, then a preview and [P] | Counts, compared at F: 5.04 USD. The later rate would give 3.78 and no match. The root keeps exactly F, also after a restart and the repeat |
