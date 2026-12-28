@@ -78,19 +78,23 @@ Row {
     }
 
     component Figure: TimeSetupView.Fact { width: (parent.width - parent.spacing) / 2 }
-    // The name or the description of a rule, of as many lines as it has: up to six stand in the
-    // field, which is one Tab stop. The model has the text, which only an edit here changes.
+    // The name or the description of a rule, or a text of a condition, of as many lines as it has: up
+    // to six stand in the field, which is one Tab stop. The model has the text, which only an edit
+    // here changes.
     component Words: Column {
         id: words
         required property int index
         required property Trial trial
-        readonly property var entry: trial.texts[index] ?? null
+        property bool conditional: false // of a condition
+        property string place // before the accessible name
+        readonly property var entry: (conditional ? trial.draft.conditions?.form.texts : trial.texts)?.[index] ?? null
+        readonly property bool breaks: conditional ? entry?.word === "value" : index > 0 // takes line breaks
         readonly property string label: entry ? qsTrId(entry.nameId) : ""
         readonly property string problem: entry?.problemId ? qsTrId(entry.problemId) : ""
         property string held // as the model last had it, with line ends that the input changes
         property bool filling: false
         function show() {
-            const now = trial.model.draft.texts?.[index]?.text ?? ""
+            const draft = trial.model.draft, now = (conditional ? draft.conditions?.form.texts : draft.texts)?.[index]?.text ?? ""
             if (now === held)
                 return
             filling = true
@@ -129,7 +133,7 @@ Row {
             }
             TextArea {
                 id: area
-                objectName: words.index ? "rulesDescription" : "rulesName"
+                objectName: words.conditional ? "rulesConditionText" + words.index : words.index ? "rulesDescription" : "rulesName"
                 focus: true
                 activeFocusOnTab: false
                 readOnly: words.trial.busy || !words.trial.draft.ready
@@ -139,23 +143,26 @@ Row {
                 leftPadding: 15
                 rightPadding: 15
                 font.pixelSize: 16
-                Accessible.name: words.label
+                Accessible.name: words.place + words.label
                 Accessible.description: words.problem
                 // Not textEdited, which leaves out what an assistive tool sets.
                 onTextChanged: {
                     if (words.filling)
                         return
                     words.held = text
-                    words.trial.model.editText(words.index, text)
+                    if (words.conditional)
+                        words.trial.model.editCondition(words.entry.word, text)
+                    else
+                        words.trial.model.editText(words.index, text)
                     words.show()
                 }
                 // Reached by keyboard. What is pressed stays under the pointer.
                 onActiveFocusChanged: if ([Qt.TabFocusReason, Qt.BacktabFocusReason].includes(focusReason)) words.follow()
                 Keys.onTabPressed: words.step(true)
                 Keys.onBacktabPressed: words.step(false)
-                // A line break only goes into the description.
-                Keys.onReturnPressed: event => words.index ? event.accepted = false : words.step(true)
-                Keys.onEnterPressed: event => words.index ? event.accepted = false : words.step(true)
+                // A line break only goes into the description and a name of a condition.
+                Keys.onReturnPressed: event => words.breaks ? event.accepted = false : words.step(true)
+                Keys.onEnterPressed: event => words.breaks ? event.accepted = false : words.step(true)
             }
         }
         TimeSetupView.Line { text: words.problem; font.pixelSize: 14; color: palette.linkVisited }
@@ -185,7 +192,7 @@ Row {
                 id: pick
                 required property int index
                 readonly property var entry: choices.entries[index] ?? ({})
-                readonly property string title: entry.nameId ? qsTrId(entry.nameId)
+                readonly property string title: entry.nameId ? qsTrId(entry.nameId) : entry.text !== undefined ? choices.trial.panel.quoted(entry.text)
                     : (entry.group ? qsTrId("rules.group") + " " + entry.group + " · " : "") + (entry.index + 1) + ". " + entry.name
                 objectName: choices.name + (choices.single ? index : entry.index + 1)
                 width: parent.width
@@ -283,14 +290,19 @@ Row {
         width: parent.width
         spacing: 14
         function titleOf(tree, path) { return (tree ? trial.triggerOf(tree, trees[tree]?.nameId) : qsTrId("rules.common")) + (path ? " · " + path : "") }
-        // Goes on with the number that there is, or else with the field, and after a removal with the
-        // Bits. A press that comes too late does nothing.
+        // Goes on with the text or the number that there is, or else with the field, and after a
+        // removal with the Bits. A press that comes too late does nothing.
         function start(tree, node, operation) {
             trial.model.startCondition(tree, node, operation)
             if (!form.changeId)
                 return
             if (removed.length)
                 return trial.changeList(() => {})
+            const words = typed.itemAt(0)
+            if (words) {
+                words.focusInput()
+                return trial.panel.announced(words)
+            }
             const next = form.text ? number.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
             next.forceActiveFocus(Qt.TabFocusReason)
             trial.panel.announced(next)
@@ -366,6 +378,30 @@ Row {
                 place: conditions.place + label + " · "
                 pick: entry => trial.model.editCondition(modelData[0], entry.word)
             }
+        }
+        // A name, or the service of a person and both IDs.
+        TimeSetupView.Line { text: conditions.form.hintId ? qsTrId(conditions.form.hintId) : ""; font.pixelSize: 14 }
+        TimeSetupView.Line {
+            readonly property var provider: conditions.form.provider ?? ({})
+            text: provider.id ? qsTrId("rules.provider") + ": " + qsTrId(provider.id)
+                : provider.text ? qsTrId("rules.provider") + ": " + conditions.trial.panel.quoted(provider.text) : ""
+        }
+        Repeater {
+            id: typed
+            model: conditions.form.texts?.length ?? 0
+            Words { trial: conditions.trial; conditional: true; place: conditions.place }
+            onItemRemoved: (index, item) => item.enabled = false
+        }
+        Choices {
+            visible: entries.length > 0
+            trial: conditions.trial
+            entries: conditions.form.empty ?? []
+            label: ""
+            hint: ""
+            single: true
+            name: "rulesConditionEmpty"
+            place: conditions.place + qsTrId("rules.value") + " · "
+            pick: () => trial.model.editCondition("empty", "true")
         }
         OrbitField {
             id: number

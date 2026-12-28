@@ -101,12 +101,13 @@ end, give one another kind, remove one with its conditions, but never the last, 
 place. The page offers the four kinds that this server receives, and where a condition stands in the
 way of one it names the field. A trigger of another kind says that it has no effect yet and can only
 be moved or removed.
-The owner can also add or change one condition of a rule (#1911): a number of Bits or gifts, or
-whether the event was paused. A trigger offers the fields that its events have. The condition for all
-events offers only whether the event was paused, because the server takes no number of Bits or gifts
-there, whatever triggers the rule has. An event that can differ in the field must also arrive, so
-that a payment offers none. A second condition beside a single one puts both under "All". Every
-other condition is shown and stays as it is. The owner can also remove any one condition (#1912),
+The owner can add or change one condition using Bits, gifts, pause, display name, person,
+subscription tier or subscription type. Only fields that can vary on received events are offered. A
+payment offers only Display name. For all events together, Display name is available if the rule has
+a trigger this server can receive. With at least one Twitch trigger the owner can also compare the
+person or check whether the event was paused. A second condition beside a single one puts both under
+"All". Every other condition is shown and stays as it is.
+The owner can also remove any one condition (#1912),
 even one that cannot be edited here. Only the groups that would be empty without it go with it. All
 other groups stay, also one with a single condition. The page shows what goes and what is left
 before the trial. Without any condition a trigger takes every event of its kind.

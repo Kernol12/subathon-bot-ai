@@ -34,10 +34,7 @@ bool isChoice(const rules_json::Trigger &trigger, const QString &kind) {
 }
 // What is wrong with the name or the description of a rule, a catalog ID.
 QString textProblem(const QString &text, bool name) {
-    return !text.isValidUtf16()          ? "rules.invalid_value"
-           : name && text.isEmpty()      ? "rules.name_required"
-           : text.toUtf8().size() > 4096 ? "rules.resource_limit"
-                                         : "";
+    return name && text.isEmpty() ? "rules.name_required" : rules_json::textProblem(text);
 }
 } // namespace
 
@@ -761,18 +758,12 @@ void RulesSetupModel::startCondition(int tree, int node, const QString &operatio
 void RulesSetupModel::editCondition(const QString &entry, const QString &value) {
     if (!amending() || !draft_->condition || !draft_->condition->gone.isEmpty())
         return;
-    auto one = *draft_->condition;
-    if (entry == u"field" && value != one.field) // the others mean nothing for another field
-        one = {one.tree, one.node, one.add, one.path, value};
-    else if (entry == u"comparison")
-        one.op = value;
-    else if (entry == u"value")
-        one.value = value;
     const auto &base = draft_->base.definitions[draft_->edit.index];
-    if (one == *draft_->condition || !rules_json::isPossible(base, one))
+    const auto one = rules_json::edited(base, *draft_->condition, entry, value);
+    if (!one || one == draft_->condition)
         return;
     draft_->condition = one;
-    draft_->edit.rule = rules_json::withCondition(base, one).value_or(base);
+    draft_->edit.rule = rules_json::withCondition(base, *one).value_or(base);
     forget();
 }
 

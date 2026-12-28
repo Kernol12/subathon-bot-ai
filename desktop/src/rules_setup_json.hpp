@@ -26,7 +26,7 @@ struct Line {     // of a condition, read from its root
     QString path; // the place among groups, "1.2.1", or empty for a comparison alone
     QList<Part> parts;
     bool person = false; // a comparison, then three names each with its text
-    QString fact = {}; // the field or the state compared, as the server spells it, if not a person
+    QString fact = {};   // the field or the state compared, as the server spells it, or "actor"
     // "all", "any" or "not" if it is no comparison, and its index in the condition as sent.
     QString group = {};
     int node = 0;
@@ -125,18 +125,26 @@ struct Condition {
     int tree, node; // the trigger or -1 for all events, and the index there or -1 if it is empty
     bool add;       // beside or below that one, or else instead of it
     QString path;   // that it has or gets, "1" for one alone
-    // As the server spells them, a number as typed. None for a removal.
+    // As the server spells them, "actor" for a person, a number or a text as typed. None for a
+    // removal.
     QString field = {}, op = {}, value = {};
     // Only for a removal: the condition as it was, below each group that would be empty without it.
     QList<Line> gone = {};
+    bool empty = false; // the empty text was chosen, and is not only what is typed so far
+    // The parts of a person, as the server names them. One that was never entered is not there.
+    QMap<QString, QString> person = {};
     bool operator==(const Condition &) const = default;
 };
 // What can begin at this place of `rule`, with all that a changed condition has.
 std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add);
 // The removal of the condition there, whatever it compares, but not of a group.
 std::optional<Condition> removalAt(const Rule &rule, int tree, int node);
-// Whether it can have this field, and that this comparison and value, or none yet.
-bool isPossible(const Rule &rule, const Condition &condition);
+// It with another "field", which clears the rest, "comparison", "value", "source_account" or
+// "actor_id", or with the "empty" text, "true". Nothing if it cannot have that or has it already.
+std::optional<Condition> edited(const Rule &rule, Condition condition, const QString &entry,
+                                const QString &value);
+// What is wrong with a text that is not empty, a catalog ID.
+QString textProblem(const QString &text);
 // `rule` with it, or without what goes. Nothing while it is not complete or wrong, or leaves the
 // rule as it is.
 std::optional<Rule> withCondition(Rule rule, const Condition &condition);

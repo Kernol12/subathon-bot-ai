@@ -103,8 +103,27 @@ const QHash<QString, QStringList> kOnly{
     {"event_name", {"named_event"}}};
 // The kinds that a new or changed trigger can have, since this server receives them.
 const QStringList kReceived{"subscription", "gift_bundle", "cheer", "payment_received"};
-// The fields that a new or changed condition can have, a number or whether something is so.
-const QStringList kOffered{"bits", "gift_count", "paused"};
+// The fields that a new or changed condition can have, the kinds of triggers whose events arrive
+// and can differ in them, and the values to choose from, if there are any. A payment only reaches a
+// rule when it is confirmed and came without a pause.
+struct Offer {
+    QString field;
+    QStringList kinds, values = {};
+};
+const QString kName = QStringLiteral("actor_display_name"), kPerson = QStringLiteral("actor");
+const QStringList kPersonParts{"provider", "source_account", "actor_id"};
+const QList<Offer> kOffers{
+    {"bits", {"cheer"}},
+    {"gift_count", {"gift_bundle"}},
+    {"paused", kReceived.first(3), {"true", "false"}},
+    {kName, kReceived},
+    {kPerson, kReceived.first(3)},
+    {"subscription_tier", {"subscription", "gift_bundle"}, {"1000", "2000", "3000"}},
+    {"subscription_classification", {"subscription"}, {"new", "resub"}}};
+QStringList valuesOf(const QString &field) {
+    const auto offer = std::ranges::find(kOffers, field, &Offer::field);
+    return offer == kOffers.end() ? QStringList() : offer->values;
+}
 bool isCount(const QString &field) { return kFields["count"].contains(field); }
 bool isRight(const QString &count) { return QString::number(count.toULongLong()) == count; }
 QStringList ordersOf(const QString &field) {
@@ -133,6 +152,11 @@ QString nameOf(const QString &word) {
                                                 {"bits", "guided.bits"},
                                                 {"score_micro_points", "milestone.score"},
                                                 {"paused", "timer.status.paused"},
+                                                {"actor", "rules.person"},
+                                                {"new", "rules.new_subscription"},
+                                                {"1000", "rules.tier_1"},
+                                                {"2000", "rules.tier_2"},
+                                                {"3000", "rules.tier_3"},
                                                 {"true", "provider.yes"},
                                                 {"false", "provider.no"},
                                                 {"ready", "scene.timer.lifecycle.ready"},
@@ -180,8 +204,9 @@ QString read(const QString &tag, const QJsonObject &from, Line &out) {
     const auto op = from["op"].toString();
     if (person) {
         out.person = true;
+        out.fact = tag;
         out.parts = {word("actor_" + op)};
-        for (const char *name : {"provider", "source_account", "actor_id"}) {
+        for (const auto &name : kPersonParts) {
             if (from[name].toString().isEmpty())
                 return kMalformed;
             out.parts << word(name) << Part{Part::Text, from[name].toString()};
@@ -336,18 +361,16 @@ QJsonArray nodesOf(const Rule &rule, int tree) {
 }
 QString pathOf(const Line &line) { return line.path.isEmpty() ? QString("1") : line.path; }
 
-// The fields offered there: those that the events of the trigger have, and for all events those
-// that every kind of trigger has, since the server takes no other one there, whatever triggers the
-// rule has. One of the events must arrive and be able to differ in them. A payment cannot, since it
-// only reaches a rule when it is confirmed and came without a pause.
+// The fields offered there, in which one of the events that arrive can differ. For all events these
+// are only fields that every kind of trigger has, since the server takes no other one there,
+// whatever triggers the rule has.
 QStringList fieldsOf(const Rule &rule, int tree) {
-    QStringList kinds, fields;
-    for (const auto &trigger : tree < 0 ? rule.triggers : rule.triggers.mid(tree, 1))
-        kinds << trigger.kind;
-    if (std::ranges::any_of(kReceived.first(3), [&](auto &kind) { return kinds.contains(kind); }))
-        for (const auto &field : kOffered)
-            if (tree < 0 ? !kOnly.contains(field)
-                         : kOnly.value(field, kKinds).contains(kinds.first()))
+    QStringList fields;
+    const auto triggers = tree < 0 ? rule.triggers : rule.triggers.mid(tree, 1);
+    for (const auto &[field, kinds, values] : kOffers)
+        for (const auto &trigger : triggers)
+            if (kinds.contains(trigger.kind) && !(tree < 0 && kOnly.contains(field)) &&
+                !fields.contains(field))
                 fields << field;
     return fields;
 }
@@ -629,6 +652,7 @@ void cite(const Rule &rule, const QString &path, Refusal &out) {
     out.entryId = last == u"field"                        ? "rules.field"
                   : last == u"op"                         ? "rules.comparison"
                   : last == u"value" || last == u"amount" ? "rules.value"
+                  : kPersonParts.contains(last)           ? "rules." + last
                                                           : "";
 }
 
@@ -836,9 +860,15 @@ std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool 
         return {};
     const QJsonValue one = nodes[node].toObject().constBegin().value();
     const auto path = pathOf(*line), op = one["op"].toString();
-    if (!add)
-        return Condition{
-            tree, node, add, path, line->fact, op, one["value"].toVariant().toString()};
+    if (!add) {
+        const auto value = one["value"];
+        Condition was{tree, node, add, path, line->fact, op, value.toVariant().toString()};
+        was.empty = value == QString("");
+        if (line->person)
+            for (const auto &name : kPersonParts)
+                was.person[name] = one[name].toString();
+        return was;
+    }
     // One alone and the new one become the two of a group. The one below a "not" is no list.
     const auto size = nodes.size() == 1 ? 1 : one.toArray().size();
     if (!size || nodes.size() == 4096)
@@ -892,19 +922,74 @@ static QJsonArray without(const QJsonArray &nodes, const QList<Line> &gone) {
     return left;
 }
 
-bool isPossible(const Rule &rule, const Condition &one) {
-    const bool right = isCount(one.field) || QStringList{"", "true", "false"}.contains(one.value);
-    return fieldsOf(rule, one.tree).contains(one.field) && right &&
-           (one.op.isEmpty() || ordersOf(one.field).contains(one.op));
+QString textProblem(const QString &text) {
+    return !text.isValidUtf16()          ? "rules.invalid_value"
+           : text.toUtf8().size() > 4096 ? "rules.resource_limit"
+                                         : "";
+}
+// What is wrong with a part of a person. One that is not entered yet is only missing.
+static QString partProblem(const Condition &one, const QString &name) {
+    const auto part = one.person.constFind(name);
+    return part != one.person.constEnd() && part->isEmpty() ? "rules.invalid_value"
+                                                            : textProblem(one.person[name]);
+}
+
+std::optional<Condition> edited(const Rule &rule, Condition one, const QString &entry,
+                                const QString &value) {
+    const auto values = valuesOf(one.field);
+    if (entry == u"field") { // the others mean nothing for another field
+        if (value == one.field || !fieldsOf(rule, one.tree).contains(value))
+            return {};
+        one = {one.tree, one.node, one.add, one.path, value};
+        if (value == kPerson)
+            one.person["provider"] = "twitch"; // the only service whose events name the person
+    } else if (entry == u"comparison" && ordersOf(one.field).contains(value)) {
+        one.op = value;
+    } else if (one.field == kPerson && entry != u"provider" && kPersonParts.contains(entry)) {
+        if (value != one.person.value(entry))
+            one.person[entry] = value;
+    } else if (one.field == kName && entry == u"empty" && value == u"true") {
+        one.value.clear();
+        one.empty = true;
+    } else if (entry == u"value" && value != one.value &&
+               (isCount(one.field) || one.field == kName || values.contains(value))) {
+        one.value = value;
+        one.empty = false;
+    } else {
+        return {};
+    }
+    return one;
+}
+
+// The comparison as the server spells it, or nothing while an entry is missing or wrong.
+static QJsonObject leafOf(const Condition &one) {
+    const bool count = isCount(one.field), flag = one.field == u"paused";
+    if (one.op.isEmpty())
+        return {};
+    if (one.field == kPerson) {
+        QJsonObject parts{{"op", one.op}};
+        for (const auto &name : kPersonParts) {
+            if (one.person[name].isEmpty() || !partProblem(one, name).isEmpty())
+                return {};
+            parts[name] = one.person[name];
+        }
+        return {{kPerson, parts}};
+    }
+    if ((one.value.isEmpty() && !one.empty) || (count && !isRight(one.value)) ||
+        !textProblem(one.value).isEmpty())
+        return {};
+    const auto value = flag ? QJsonValue(one.value == u"true") : QJsonValue(one.value);
+    return {{count  ? "count"
+             : flag ? "flag"
+                    : "text",
+             QJsonObject{{"field", one.field}, {"op", one.op}, {"value", value}}}};
 }
 
 std::optional<Rule> withCondition(Rule rule, const Condition &one) {
-    const bool count = isCount(one.field), removes = !one.gone.isEmpty();
-    if (!removes && (one.op.isEmpty() || one.value.isEmpty() || (count && !isRight(one.value))))
+    const bool removes = !one.gone.isEmpty();
+    const auto leaf = removes ? QJsonObject() : leafOf(one);
+    if (!removes && leaf.isEmpty())
         return {};
-    const auto value = count ? QJsonValue(one.value) : QJsonValue(one.value == u"true");
-    const QJsonObject parts{{"field", one.field}, {"op", one.op}, {"value", value}};
-    const QJsonObject leaf{{count ? "count" : "flag", parts}};
     auto nodes = nodesOf(rule, one.tree);
     if (removes) {
         nodes = without(nodes, one.gone);
@@ -1182,9 +1267,29 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
             all << QVariantMap{{"word", word}, {"nameId", nameOf(word)}, {"on", word == chosen}};
         return all;
     };
-    const auto &[tree, node, add, path, field, op, value, gone] = *one;
+    const auto &[tree, node, add, path, field, op, value, gone, isEmpty, person] = *one;
     const bool count = isCount(field), wrong = count && !value.isEmpty() && !isRight(value);
-    const QStringList flags{"true", "false"};
+    auto values = listed(valuesOf(field), value);
+    if (!values.isEmpty() && !valuesOf(field).contains(value) && (isEmpty || !value.isEmpty()))
+        values << QVariantMap{{"word", value}, {"text", value}, {"on", true}}; // only as saved
+    QVariantList texts, empty;
+    if (field == kName) {
+        texts << QVariantMap{{"word", "value"},
+                             {"nameId", "rules.value"},
+                             {"text", value},
+                             {"problemId", textProblem(value)}};
+        empty = {QVariantMap{{"nameId", "rules.no_text"}, {"on", isEmpty}}};
+    }
+    QVariantMap provider;
+    if (field == kPerson) {
+        for (const auto &name : kPersonParts.sliced(1))
+            texts << QVariantMap{{"word", name},
+                                 {"nameId", nameOf(name)},
+                                 {"text", person[name]},
+                                 {"problemId", partProblem(*one, name)}};
+        const bool twitch = person["provider"] == u"twitch";
+        provider[twitch ? "id" : "text"] = twitch ? "provider.twitch" : person["provider"];
+    }
     const auto fields = gone.isEmpty() ? fieldsOf(rule, tree) : QStringList();
     const QVariantMap form{{"changeId", !gone.isEmpty() ? "rules.remove_condition"
                                         : add           ? "rules.add_condition"
@@ -1194,10 +1299,16 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
                            {"removed", display(gone, locale)},
                            {"fields", listed(fields, field)},
                            {"comparisons", listed(ordersOf(field), op)},
-                           {"values", listed(flags.first(count || field.isEmpty() ? 0 : 2), value)},
+                           {"values", values},
                            {"count", count},
                            {"text", count ? value : QString()},
                            {"problemId", wrong ? "rules.bad_count" : ""},
+                           {"texts", texts},
+                           {"empty", empty},
+                           {"provider", provider},
+                           {"hintId", field == kName            ? "rules.display_name_hint"
+                                      : provider.contains("id") ? "rules.person_hint"
+                                                                : ""},
                            {"done", done}};
     return {{"trees", trees}, {"form", form}};
 }
