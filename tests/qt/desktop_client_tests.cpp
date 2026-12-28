@@ -8167,8 +8167,9 @@ class DesktopClientTests : public QObject {
         auto alpha = listOf(rules)[0].toObject();
         auto triggers = alpha["triggers"].toArray();
         const auto kind = triggers[0].toObject()["kind"].toString();
+        const auto nameId = kind == u"subscription" ? kS : "rules." + kind;
         QCOMPARE(conditionsAt(r), row.triggers.isEmpty() ? row.shown
-                                                         : "rules.common | rules." + kind + " (1 " +
+                                                         : "rules.common | " + nameId + " (1 " +
                                                                row.shown + ") / closed");
         if (tree < 0)
             alpha["common_condition"] = QJsonArray{row.leaf};
@@ -8179,7 +8180,8 @@ class DesktopClientTests : public QObject {
                            : row.said == kMiss ? soloMiss("a1")
                                                : soloUnknown("a1");
         QCOMPARE(answered(r, rules, 0, alpha, acceptedBody(trial)), "");
-        const auto said = orderAt(r).section(" / ", 2) + " / " + kept(r, rules, 0, alpha, "a1");
+        auto said = orderAt(r).section(" / ", 2); // before it is saved
+        said += " / " + kept(r, rules, 0, alpha, "a1");
         QCOMPARE(said + " / " + whenOf(r.model), row.said + kSoloKept + row.when);
         QCOMPARE(sentBy(r), "0 1 1");
     }
