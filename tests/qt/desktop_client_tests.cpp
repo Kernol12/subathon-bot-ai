@@ -9270,7 +9270,8 @@ class DesktopClientTests : public QObject {
                  "rules.common" + lined("1 L|1.1 U|1.2 P") + " | rules.cheer / closed");
         QCOMPARE(answered(shared, common, 0, alpha, acceptedBody(soloUnknown("f9"))), "");
         QCOMPARE(orderAt(shared).section(" / ", 2), kUnknownFact);
-        QCOMPARE(" / " + kept(shared, common, 0, alpha, "f9") + " / " + whenOf(shared.model),
+        const auto saved = kept(shared, common, 0, alpha, "f9");
+        QCOMPARE(" / " + saved + " / " + whenOf(shared.model),
                  kSoloKept + lined("1 L|1.1 U|1.2 P", true) + " | * Cheer");
         QCOMPARE(sentBy(shared), "0 1 1");
     }
