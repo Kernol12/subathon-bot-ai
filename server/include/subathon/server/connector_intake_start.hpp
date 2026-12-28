@@ -230,7 +230,7 @@ struct StartupProjection {
 };
 // #1924. Adds one live source to an event whose only source was registered and activated above. The
 // configuration names both lanes. Permits are for policy 3: enroll_source to write, inspect to
-// read.
+// read. The register_first permit of the existing source must repeat its stored decision.
 struct JoinRequest {
     QByteArray configuration_revision;
     Scope existing, incoming;

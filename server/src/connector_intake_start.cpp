@@ -1623,7 +1623,9 @@ bool attested(const Owner &owner, const StartupLane &lane, const Fence &before,
            profile->attest_cut(before, request, observed);
 }
 
-// The exact policies 1 and 2 of `lane` alone, as they were directly after its activation.
+// The exact policies 1 and 2 of `lane` alone, as they were directly after its activation. No
+// operation keeps the evidence of the registration, so the authority, which reads the unchanged
+// facts of the program in this transaction, repeats that decision.
 std::variant<Status, StartupProjection> read_activation(const EvaluationContext &context,
                                                         const JoinRequest &request,
                                                         const StartupLane &lane) {
@@ -1631,6 +1633,10 @@ std::variant<Status, StartupProjection> read_activation(const EvaluationContext 
     const auto &config = context.owner.configuration;
     const QList<PolicyMember> alone{lane.member};
     StartupProjection projection{2, {}, alone, {}, {}};
+    const auto registration =
+        authorize(session, context.owner, StartupAction::register_first, {request.existing});
+    if (const auto *failure = std::get_if<Status>(&registration))
+        return *failure;
     QByteArray decision;
     for (const qint64 revision : {1, 2}) {
         projection.policy = read_policy(session, config.installation, revision);
@@ -1641,6 +1647,8 @@ std::variant<Status, StartupProjection> read_activation(const EvaluationContext 
         if (policy->configuration != config.revision || policy->mode != mode_token(config.mode) ||
             !same_members(alone, *members))
             return Status::conflict;
+        if (revision == 1 && policy->decision != std::get<Permits>(registration).front().decision)
+            return Status::unavailable;
         decision = policy->decision;
     }
     const auto record = read_operation(session, request.existing, request.activation_ref);
