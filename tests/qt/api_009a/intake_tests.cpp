@@ -700,6 +700,17 @@ struct Joining {
         p.creates = 0;
         p.relaunch();
     }
+    // The next process on a store whose policy 1 carries the document of policy 2, so the decision
+    // of the activation stands in place of that of the registration. Nothing else is damaged.
+    Stored loseRegistration(int providers) {
+        auto expected = stored();
+        expected.policies[0][2] = expected.policies[1][2];
+        p.selected = providers;
+        p.relaunch({"UPDATE subathon_intake_policies SET document=(SELECT document FROM "
+                    "subathon_intake_policies WHERE revision=2) WHERE revision=1"});
+        require(stored() == expected, "only the document of policy 1 is damaged");
+        return expected;
+    }
     void connects() { require(p.welcome() && p.ack() && p.opens == 2, "both connect once"); }
     // The plan of the tip, as in T13. The credit stores further plans.
     SqlRows plan() {
@@ -1923,6 +1934,30 @@ class IntakeTests final : public QObject {
             p.detach();
             j.refuses(ci::IntakeStatus::unavailable);
             QVERIFY(j.stored() == damaged);
+        });
+    }
+    void J19_refuses_a_damaged_registration() {
+        row([] {
+            Joining j;
+            const auto damaged = j.loseRegistration(1);
+            QVERIFY(damaged.policies.size() == 2 && j.p.activate());
+            j.p.detach();
+            j.refuses(ci::IntakeStatus::unavailable);
+            QVERIFY(j.p.opens == 1 && j.stored() == damaged);
+        });
+    }
+    void J20_refuses_a_joined_store_without_its_registration() {
+        row([] {
+            Joining j;
+            j.p.detach();
+            j.commits();
+            const auto damaged = j.loseRegistration(2);
+            const auto refused = j.p.drive();
+            QVERIFY(refused.state == IntakeState::refused && !refused.lanes && !refused.astro &&
+                    !j.p.opens);
+            j.p.detach();
+            j.refuses(ci::IntakeStatus::unavailable);
+            QVERIFY(j.stored() == damaged && damaged.policies.size() == 3);
         });
     }
 };
