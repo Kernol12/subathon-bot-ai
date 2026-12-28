@@ -410,6 +410,8 @@ template <class W, class T> void options(W &w, T &i) {
         i.verb == V::continue_timer || i.verb == V::reject_held || i.verb == V::retain_held;
     require(held == i.timer.has_value());
     require(i.verb == V::continue_timer || !i.deficits);
+    // A continuation settles the request that its hold keeps, never another calculation.
+    require(i.verb != V::continue_timer || !i.revision);
     require(i.verb != V::apply_accepted || i.pending_decision_ref);
     require(i.verb == V::apply_accepted || i.verb == V::continue_timer || !i.pending_decision_ref);
     if (i.verb == V::reject || i.verb == V::reject_held || i.verb == V::retain_held) {
