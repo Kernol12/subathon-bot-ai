@@ -2746,6 +2746,66 @@ class IntakeTests final : public QObject {
             unpaid(p.c, 0);
         });
     }
+    // T64: the receipt names another evidence policy than its own identity value, and the plan
+    // repeats that value. T64a never had a table. In T64b receipt and plan no longer name theirs.
+    void T64_changed_policy_data() {
+        QTest::addColumn<bool>("lost");
+        QTest::newRow("T64a-no-rates") << false;
+        QTest::newRow("T64b-lost-rates") << true;
+    }
+    void T64_changed_policy() {
+        QFETCH(bool, lost);
+        row([&] {
+            using account_sessions_fixture::Observer;
+            Converting c(lost ? fileIn("EUR", "4.20", "USD") : eitherAmount());
+            auto &p = c.p;
+            const auto rates = c.rates.head();
+            const auto was = p.c.r.inspect("SELECT decision_format FROM subathon_rate_decisions");
+            QCOMPARE(was.size(), 1);
+            const auto hex = [](const QByteArray &v) { return "X'" + QString(v.toHex()) + "'"; };
+            if (!lost)
+                c.damage();
+            stopAfter(p, 2, paid());
+            QCOMPARE(phase(p.c), 2);
+            c.keeps(eurTip, lost ? Table{rates} : Table{}, {"rule-intake:1/plan"});
+            Observer(p.c.r.db).rows(lost ? "UPDATE subathon_plan_revisions SET snapshot_ref=" +
+                                               hex(QByteArray::fromStdString(c.policy))
+                                         : "UPDATE subathon_rate_decisions SET decision_format=" +
+                                               hex(was[0][0].toByteArray()));
+            QVERIFY(c.key(c.rates.head()) == c.key(rates));
+            const auto receipt = [&] {
+                return p.c.r.inspect("SELECT provenance FROM subathon_intake_entries")[0][0]
+                    .toByteArray();
+            };
+            const auto before = receipt();
+            auto kept = ci::owner::decode_capture(before).value();
+            auto &policy = kept.support.conditions.evidence_admission.policy_ref;
+            QVERIFY(!policy.empty() && policy == c.policy);
+            policy[0] = policy[0] == 'x' ? 'y' : 'x';
+            kept.support.valuation.historical->snapshot_ref = c.policy;
+            const auto after = ci::owner::encode_capture(kept);
+            Observer(p.c.r.db).rows("UPDATE subathon_intake_entries SET provenance=" + hex(after));
+            QVERIFY(ci::owner::decode_capture(receipt()).value().support.conditions ==
+                    kept.support.conditions);
+            QVERIFY(c.received() == c.identity(eurTip, {}) && c.planned() == c.received());
+            int bytes = 0;
+            for (qsizetype i = 0; !lost && i < before.size(); ++i)
+                bytes += before[i] != after[i];
+            QVERIFY(lost || (after.size() == before.size() && bytes == 1));
+            p.opening = [&] {
+                qInfo() << "first Open: phase" << phase(p.c) << "passes"
+                        << p.c.r.count("subathon_app_operations") << "components"
+                        << components(p.c, 1);
+            };
+            p.relaunch();
+            conflicted(p);
+            QVERIFY(p.ack() && p.tipOpens == 1 && !p.tipCloses);
+            QVERIFY(p.final(paid("two", "success", "USD", "5.04"), 1, Verdict::admitted));
+            earned(p.c, 2);
+            stopped(p);
+            QVERIFY(p.tipOpens == 1 && !p.tipCloses);
+        });
+    }
     // #1847: K01 to K15 of http-api-contribution-review-v1.md section 7.
     void K01_review_list() {
         row([] {
