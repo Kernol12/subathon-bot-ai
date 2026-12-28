@@ -1952,6 +1952,11 @@
       <extracomment>What a change of a rule did in a trial, before the amount.</extracomment>
       <translation>Applied</translation>
     </message>
+    <message id="rules.arrival_format">
+      <source>Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm.</source>
+      <extracomment>Hint above the date and the time of day of an arrival in a condition of a rule.</extracomment>
+      <translation>Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm.</translation>
+    </message>
     <message id="rules.arrival_utc_ms">
       <source>Arrival time</source>
       <extracomment>Name of what a rule compares: when an event arrived, followed by date and time.</extracomment>
@@ -1982,10 +1987,20 @@
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>You do not have the right to this credit.</translation>
     </message>
+    <message id="rules.bad_arrival">
+      <source>Enter a valid date from 1970 to 9999 and a local time.</source>
+      <extracomment>What is wrong with the date or the time of day of an arrival in a condition of a rule.</extracomment>
+      <translation>Enter a valid date from 1970 to 9999 and a local time.</translation>
+    </message>
     <message id="rules.bad_count">
       <source>Enter 0 to 18446744073709551615 using digits only, without leading zeros.</source>
       <extracomment>What is wrong with the number typed for a condition of a rule.</extracomment>
       <translation>Enter 0 to 18446744073709551615 using digits only, without leading zeros.</translation>
+    </message>
+    <message id="rules.bad_currency">
+      <source>Enter three capital letters, such as EUR.</source>
+      <extracomment>What is wrong with the currency of a tip in a condition of a rule.</extracomment>
+      <translation>Enter three capital letters, such as EUR.</translation>
     </message>
     <message id="rules.bad_points_amount">
       <source>Enter a number such as 1.5.</source>
@@ -2001,6 +2016,11 @@
       <source>Enter H:MM:SS or H:MM:SS.mmm.</source>
       <extracomment>Below the time of an action of a rule: what was typed is no such time.</extracomment>
       <translation>Enter H:MM:SS or H:MM:SS.mmm.</translation>
+    </message>
+    <message id="rules.bad_tip_amount">
+      <source>Enter a number such as 12.50 without thousands separators.</source>
+      <extracomment>What is wrong with the amount of a tip in a condition of a rule.</extracomment>
+      <translation>Enter a number such as 12.50 without thousands separators.</translation>
     </message>
     <message id="rules.change_condition">
       <source>Change condition</source>
@@ -2106,6 +2126,11 @@
       <source>Phase</source>
       <extracomment>Name of what a rule compares: main time or grace period.</extracomment>
       <translation>Phase</translation>
+    </message>
+    <message id="rules.currency">
+      <source>Currency</source>
+      <extracomment>Label of the currency of a tip in a condition of a rule.</extracomment>
+      <translation>Currency</translation>
     </message>
     <message id="rules.description">
       <source>Description</source>
@@ -2661,6 +2686,16 @@
       <source>Timer change</source>
       <extracomment>Name of what a rule compares: what just happened to the timer.</extracomment>
       <translation>Timer change</translation>
+    </message>
+    <message id="rules.tip_amount">
+      <source>Amount</source>
+      <extracomment>Label of the amount of a tip in a condition of a rule.</extracomment>
+      <translation>Amount</translation>
+    </message>
+    <message id="rules.tip_hint">
+      <source>Use up to 256 digits, a decimal point and no thousands separators. A tip in another currency can meet this condition only if the rates available for that tip cover both currencies.</source>
+      <extracomment>Hint above the amount and the currency of a tip in a condition of a rule.</extracomment>
+      <translation>Use up to 256 digits, a decimal point and no thousands separators. A tip in another currency can meet this condition only if the rates available for that tip cover both currencies.</translation>
     </message>
     <message id="rules.to_points">
       <source>Change to points</source>

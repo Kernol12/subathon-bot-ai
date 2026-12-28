@@ -2741,6 +2741,13 @@
         "text": "Angewendet"
       }
     },
+    "rules.arrival_format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm."
+      }
+    },
     "rules.arrival_utc_ms": {
       "parameters": {},
       "plural": null,
@@ -2783,11 +2790,25 @@
         "text": "Ihnen fehlt das Recht für diese Gutschrift."
       }
     },
+    "rules.bad_arrival": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie ein gültiges Datum von 1970 bis 9999 und die Ortszeit ein."
+      }
+    },
     "rules.bad_count": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Geben Sie 0 bis 18446744073709551615 ein. Verwenden Sie nur Ziffern ohne führende Nullen."
+      }
+    },
+    "rules.bad_currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie drei Großbuchstaben ein, zum Beispiel EUR."
       }
     },
     "rules.bad_points_amount": {
@@ -2809,6 +2830,13 @@
       "plural": null,
       "forms": {
         "text": "H:MM:SS oder H:MM:SS.mmm eingeben."
+      }
+    },
+    "rules.bad_tip_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie eine Zahl wie 12,50 ohne Tausendertrennzeichen ein."
       }
     },
     "rules.change_condition": {
@@ -2956,6 +2984,13 @@
       "plural": null,
       "forms": {
         "text": "Phase"
+      }
+    },
+    "rules.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Währung"
       }
     },
     "rules.description": {
@@ -3735,6 +3770,20 @@
       "plural": null,
       "forms": {
         "text": "Timerwechsel"
+      }
+    },
+    "rules.tip_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Betrag"
+      }
+    },
+    "rules.tip_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verwenden Sie bis zu 256 Ziffern, ein Dezimalkomma und keine Tausendertrennzeichen. Ein Tip in einer anderen Währung kann diese Bedingung nur erfüllen, wenn die für diesen Tip verfügbaren Kurse beide Währungen abdecken."
       }
     },
     "rules.to_points": {

@@ -102,10 +102,11 @@ place. The page offers the four kinds that this server receives, and where a con
 way of one it names the field. A trigger of another kind says that it has no effect yet and can only
 be moved or removed.
 The owner can add or change one condition using Bits, gifts, pause, display name, person,
-subscription tier or subscription type. Only fields that can vary on received events are offered. A
-payment offers only Display name. For all events together, Display name is available if the rule has
-a trigger this server can receive. With at least one Twitch trigger the owner can also compare the
-person or check whether the event was paused. A second condition beside a single one puts both under
+subscription tier, subscription type, arrival time or the original amount of a tip. The owner can
+check arrival time and display name on each trigger this server receives or for all events together.
+Enter the arrival in local time and check the offset beside it. The list shows UTC. Only a payment
+trigger offers the tip amount, with an explicit currency. With at least one Twitch trigger the owner
+can also compare the person or check whether the event was paused. A second condition beside a single one puts both under
 "All". Every other condition is shown and stays as it is. A name and an ID of a condition keep every
 character through an edit.
 The owner can also remove any one condition (#1912),

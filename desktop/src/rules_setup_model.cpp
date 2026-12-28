@@ -126,8 +126,9 @@ struct RulesSetupModel::Draft {
     }
 };
 
-RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now)
-    : wake_(wake), now_(std::move(now)) {}
+RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now,
+                                 std::function<QTimeZone()> zone)
+    : wake_(wake), now_(std::move(now)), askZone_(std::move(zone)) {}
 
 RulesSetupModel::~RulesSetupModel() { clear(); }
 
@@ -747,7 +748,7 @@ void RulesSetupModel::startCondition(int tree, int node, const QString &operatio
         return;
     auto &rule = *draft_->edit.rule; // still as it was
     draft_->condition = remove ? rules_json::removalAt(rule, tree, node)
-                               : rules_json::conditionAt(rule, tree, node, add);
+                               : rules_json::conditionAt(rule, tree, node, add, askZone_());
     if (!draft_->condition)
         return;
     if (remove) // which is complete at once
@@ -759,7 +760,8 @@ void RulesSetupModel::editCondition(const QString &entry, const QString &value) 
     if (!amending() || !draft_->condition || !draft_->condition->gone.isEmpty())
         return;
     const auto &base = draft_->base.definitions[draft_->edit.index];
-    const auto one = rules_json::edited(base, *draft_->condition, entry, value);
+    const auto currency = guided_ ? guided_->status().value("currency").toString() : QString();
+    const auto one = rules_json::edited(base, *draft_->condition, entry, value, locale_, currency);
     if (!one || one == draft_->condition)
         return;
     draft_->condition = one;

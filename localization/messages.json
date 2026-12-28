@@ -3905,6 +3905,16 @@
       }
     },
     {
+      "id": "rules.arrival_format",
+      "description": "Hint above the date and the time of day of an arrival in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm."},
+        "de": {"text": "JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm."}
+      }
+    },
+    {
       "id": "rules.arrival_utc_ms",
       "description": "Name of what a rule compares: when an event arrived, followed by date and time.",
       "parameters": {},
@@ -3965,6 +3975,16 @@
       }
     },
     {
+      "id": "rules.bad_arrival",
+      "description": "What is wrong with the date or the time of day of an arrival in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a valid date from 1970 to 9999 and a local time."},
+        "de": {"text": "Geben Sie ein gültiges Datum von 1970 bis 9999 und die Ortszeit ein."}
+      }
+    },
+    {
       "id": "rules.bad_count",
       "description": "What is wrong with the number typed for a condition of a rule.",
       "parameters": {},
@@ -3972,6 +3992,16 @@
       "translations": {
         "en": {"text": "Enter 0 to 18446744073709551615 using digits only, without leading zeros."},
         "de": {"text": "Geben Sie 0 bis 18446744073709551615 ein. Verwenden Sie nur Ziffern ohne führende Nullen."}
+      }
+    },
+    {
+      "id": "rules.bad_currency",
+      "description": "What is wrong with the currency of a tip in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter three capital letters, such as EUR."},
+        "de": {"text": "Geben Sie drei Großbuchstaben ein, zum Beispiel EUR."}
       }
     },
     {
@@ -4002,6 +4032,16 @@
       "translations": {
         "en": {"text": "Enter H:MM:SS or H:MM:SS.mmm."},
         "de": {"text": "H:MM:SS oder H:MM:SS.mmm eingeben."}
+      }
+    },
+    {
+      "id": "rules.bad_tip_amount",
+      "description": "What is wrong with the amount of a tip in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a number such as 12.50 without thousands separators."},
+        "de": {"text": "Geben Sie eine Zahl wie 12,50 ohne Tausendertrennzeichen ein."}
       }
     },
     {
@@ -4212,6 +4252,16 @@
       "translations": {
         "en": {"text": "Phase"},
         "de": {"text": "Phase"}
+      }
+    },
+    {
+      "id": "rules.currency",
+      "description": "Label of the currency of a tip in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Currency"},
+        "de": {"text": "Währung"}
       }
     },
     {
@@ -5322,6 +5372,26 @@
       "translations": {
         "en": {"text": "Timer change"},
         "de": {"text": "Timerwechsel"}
+      }
+    },
+    {
+      "id": "rules.tip_amount",
+      "description": "Label of the amount of a tip in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Amount"},
+        "de": {"text": "Betrag"}
+      }
+    },
+    {
+      "id": "rules.tip_hint",
+      "description": "Hint above the amount and the currency of a tip in a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use up to 256 digits, a decimal point and no thousands separators. A tip in another currency can meet this condition only if the rates available for that tip cover both currencies."},
+        "de": {"text": "Verwenden Sie bis zu 256 Ziffern, ein Dezimalkomma und keine Tausendertrennzeichen. Ein Tip in einer anderen Währung kann diese Bedingung nur erfüllen, wenn die für diesen Tip verfügbaren Kurse beide Währungen abdecken."}
       }
     },
     {

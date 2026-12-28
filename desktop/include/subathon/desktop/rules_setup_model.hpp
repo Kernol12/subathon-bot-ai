@@ -6,6 +6,7 @@
 
 #include <QLocale>
 #include <QPointer>
+#include <QTimeZone>
 #include <QVariantMap>
 #include <memory>
 
@@ -111,10 +112,12 @@ class RulesSetupModel final : public QObject {
     // with node, what can begin there, add, change and remove, and readonly), and form, empty until
     // one begins: changeId, tree (from 1, or 0 for all events), path, fields, comparisons and
     // values, the choices (word, on, and nameId or for a saved value that is none the text), count
-    // (it is a number, the text as typed with problemId), texts, the inputs of a name or a person
-    // (word, nameId, text, problemId), empty, the choice of the empty text (nameId, on), provider,
-    // that of a person (id or text), hintId, removed (the lines that go, at their old places; then
-    // there are no choices), and done (it can be tried). The trees are the saved ones until then.
+    // (it is a number, the text as typed with problemId), texts, the inputs of a name, a person, an
+    // arrival or a tip (word, nameId, text, problemId), empty, the choice of the empty text
+    // (nameId, on), provider, that of a person (id or text), hintId, moment, the arrival in words
+    // or, with momentId, as a number that the inputs cannot show, removed (the lines that go, at
+    // their old places; then there are no choices), and done (it can be tried). The trees are the
+    // saved ones until then.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
@@ -123,7 +126,8 @@ class RulesSetupModel final : public QObject {
 
   public:
     using Time = std::chrono::milliseconds;
-    RulesSetupModel(Clock &wake, std::function<Time()> now);
+    RulesSetupModel(Clock &wake, std::function<Time()> now,
+                    std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~RulesSetupModel() override;
     void setLanguageModel(LanguageModel &language);
     // `time` and `guided` say whether the event has started. Without them no rule can be switched.
@@ -182,7 +186,9 @@ class RulesSetupModel final : public QObject {
     // for all events and an empty one. A removal is complete with that.
     Q_INVOKABLE void startCondition(int tree, int node, const QString &operation);
     // Gives it another "field", "comparison", "value", the word of a choice or a number or name as
-    // typed, "source_account" or "actor_id" of a person, or with "true" the "empty" text as value.
+    // typed, "source_account" or "actor_id" of a person, "date" or "clock" of an arrival, in the
+    // zone that the computer had at the start of the change, "amount" or "currency" of a tip, or
+    // with "true" the "empty" text as value.
     Q_INVOKABLE void editCondition(const QString &entry, const QString &value);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
@@ -245,6 +251,7 @@ class RulesSetupModel final : public QObject {
 
     Clock &wake_;
     std::function<Time()> now_;
+    std::function<QTimeZone()> askZone_;
     QLocale locale_{QLocale::English};
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;

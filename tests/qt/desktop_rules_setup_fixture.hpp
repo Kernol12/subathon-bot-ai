@@ -851,7 +851,8 @@ struct RulesPeer : RulesSetupTransport {
 
 struct RulesRig : TimerRig, RulesPeer {
     FakeClock poll;
-    RulesSetupModel model{poll, [this] { return poll.now(); }};
+    QTimeZone zone = QTimeZone::UTC; // of the computer
+    RulesSetupModel model{poll, [this] { return poll.now(); }, [this] { return zone; }};
 
     explicit RulesRig(const QString &capability = kRules)
         : TimerRig(negotiatedWith({"api.login.v1", capability})) {
@@ -895,8 +896,9 @@ struct DraftRig : RulesRig, TimePeer, SetupPeer {
                         [] { return QTimeZone(QTimeZone::UTC); }};
 
     explicit DraftRig(bool timed = true)
-        : RulesRig(
-              negotiatedWith({"api.login.v1", timed ? kTime : "api.setup-status.v1", kRules})) {
+        : DraftRig(QStringList{timed ? kTime : "api.setup-status.v1"}) {}
+    explicit DraftRig(const QStringList &sources)
+        : RulesRig(negotiatedWith(QStringList{"api.login.v1", kRules} + sources)) {
         time.bind(connection, login, *this);
         guide.bind(connection, login, *this);
         model.bind(connection, login, *this, &time, &guide);
