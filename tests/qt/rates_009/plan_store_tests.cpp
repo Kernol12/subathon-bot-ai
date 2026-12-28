@@ -341,16 +341,116 @@ struct ServicePorts final : qt_test_support::ApplicationPortFake {
         return unexpected();
     }
 };
+// Answers every port so that receipt 7 can be applied on state A with the document `state_a`.
+struct AnsweringPorts final : qt_test_support::ApplicationPortFake {
+    using View = const ApplicationReferenceReadView &;
+    using Command = const OriginalApplicationCommand &;
+    using Inputs = const ApplicationBundleInputs &;
+    using Policy = const BoundApplicationPolicy &;
+    AccessDecision check(View, Command) override { return ApplicationAccessAllowed{"grant"}; }
+    bool disclose_application(View, Command, const RecordedApplicationBundle &) override {
+        return true;
+    }
+    bool disclose_holds(View, Command, const ApplicationHoldActiveSet &) override { return true; }
+    PolicyResolution resolve(View, Command c, Inputs, const AccessDecision &) override {
+        BoundApplicationPolicy p;
+        p.operation = c.operation;
+        p.source = {c.subject_kind, c.receipt_id, c.contribution_id};
+        p.plan = c.plan;
+        p.checked_state_token = "A";
+        p.configuration_ref = "W";
+        p.permission_revision_ref = "grant";
+        p.policy_revision_ref = "p";
+        p.pause_recovery_revision = "running";
+        p.admission.disposition = ApplicationPolicyAdmission::allow_active;
+        return p;
+    }
+    ClockResolution observe(View, Command, Inputs, Policy) override {
+        return ApplicationClockObservation{"L", "o", "W", "p", "A", 1000, {}};
+    }
+    ActionResolution prepare(View, Command, Inputs, Policy,
+                             const ApplicationCalculatedProposal &) override {
+        return PreparedApplicationActions{};
+    }
+    ReferenceResolution issue(ApplicationReferencePurpose purpose,
+                              const ApplicationReferenceBinding &binding) override {
+        const bool after = purpose == ApplicationReferencePurpose::after_state;
+        return IssuedApplicationReference{binding, after ? "B" : "C"};
+    }
+};
+// State A of W1 as the service's own document, written by hand: configuration W, no basis, clock
+// lineage L, observation o at 1000 without segments, policy p, Active, Main 10000, no debt.
+const QByteArray state_a = QByteArray::fromHex("53415331"
+                                               "0000000157"
+                                               "00"
+                                               "000000014c"
+                                               "000000016f"
+                                               "00000000000003e8"
+                                               "00000000"
+                                               "0000000170"
+                                               "01"
+                                               "00"
+                                               "0000000000002710"
+                                               "0000000000000000"
+                                               "00"
+                                               "0000000000000000"
+                                               "00000000");
+// Every field of two stored originals without jobs, transitions, contribution and reversals.
+bool same_record(const RecordedApplicationBundle &a, const RecordedApplicationBundle &b) {
+    const auto envelope = [](const ApplicationEnvelope &x, const ApplicationEnvelope &y) {
+        return x.format_ref == y.format_ref && x.document == y.document;
+    };
+    const auto state = [&](const ApplicationStateSnapshot &x, const ApplicationStateSnapshot &y) {
+        return x.token == y.token && envelope(x.envelope, y.envelope) &&
+               x.configuration_ref == y.configuration_ref &&
+               x.timer.lifecycle == y.timer.lifecycle && x.timer.phase == y.timer.phase &&
+               x.timer.main_remaining_ms == y.timer.main_remaining_ms &&
+               x.timer.grace_remaining_ms == y.timer.grace_remaining_ms &&
+               x.timer.awaiting_confirmation == y.timer.awaiting_confirmation &&
+               x.time_debt_ms == y.time_debt_ms && x.balances.empty() && y.balances.empty();
+    };
+    const auto component = [](const ApplicationComponent &x, const ApplicationComponent &y) {
+        return x.kind == y.kind && x.units == y.units && x.target_ref == y.target_ref;
+    };
+    const auto effect = [&](const ApplicationEffect &x, const ApplicationEffect &y) {
+        return x.request_ordinal == y.request_ordinal && x.arithmetic_role == y.arithmetic_role &&
+               x.unit == y.unit && x.exact_requested_units == y.exact_requested_units &&
+               x.requested_units == y.requested_units &&
+               x.rounding_residual == y.rounding_residual &&
+               x.maximum_main_ms == y.maximum_main_ms && x.deficit_policy == y.deficit_policy &&
+               x.deficit_disposition == y.deficit_disposition &&
+               x.application_explanation == y.application_explanation &&
+               std::ranges::equal(x.components, y.components, component);
+    };
+    const auto none = [](const RecordedApplicationBundle &v) {
+        return v.jobs.empty() && v.transitions.empty() && !v.contribution && v.reversals.empty();
+    };
+    const auto &i = a.intent, &j = b.intent;
+    return i.operation.operation_scope == j.operation.operation_scope &&
+           i.operation.operation_ref == j.operation.operation_ref && i.kind == j.kind &&
+           i.subject_kind == j.subject_kind && i.receipt_id == j.receipt_id &&
+           i.contribution_id == j.contribution_id && i.plan.plan_ref == j.plan.plan_ref &&
+           i.plan.revision == j.plan.revision && i.expected_state_token == j.expected_state_token &&
+           i.expected_contribution_state == j.expected_contribution_state &&
+           envelope(i.choices, j.choices) && i.reversal_ref == j.reversal_ref &&
+           state(a.persisted_head, b.persisted_head) &&
+           state(a.advanced_before, b.advanced_before) && state(a.after, b.after) &&
+           a.advance_explanation == b.advance_explanation &&
+           std::ranges::equal(a.effects, b.effects, effect) && none(a) && none(b) &&
+           envelope(a.result, b.result) && a.audit.actor_ref == b.audit.actor_ref &&
+           a.audit.decision_ref == b.audit.decision_ref && a.audit.reason == b.audit.reason &&
+           envelope(a.audit.envelope, b.audit.envelope);
+}
 // The work and the service completion of `command` on the real writer.
 struct Submitted {
     std::optional<SqliteWorkResult> work;
     ApplicationServiceCompletion service;
 };
-Submitted submit(SqliteWriter &w, const OriginalApplicationCommand &command) {
-    ServicePorts fake;
+Submitted submit(SqliteWriter &w, const OriginalApplicationCommand &command,
+                 qt_test_support::ApplicationPortFake &fake, ApplicationServiceLimits limits = {}) {
     auto ports = fake.ports();
     const auto result = std::make_shared<Submitted>();
-    const OriginalApplicationService service(w, ports);
+    const OriginalApplicationService service(w, ports, limits);
     auto pair = service.make_work(command, [result](auto c) { result->service = std::move(c); });
     require(w.enqueue_work(std::move(pair.body),
                            [result, done = std::move(pair.completion)](auto raw) {
@@ -359,8 +459,13 @@ Submitted submit(SqliteWriter &w, const OriginalApplicationCommand &command) {
                            }) == StorageError::none &&
                 QTest::qWaitFor([result] { return result->work.has_value(); }, 10000),
             "The real writer completes the service work");
-    require(!fake.later, "No port call follows the failed read");
     return *result;
+}
+Submitted submit(SqliteWriter &w, const OriginalApplicationCommand &command) {
+    ServicePorts fake;
+    const auto result = submit(w, command, fake);
+    require(!fake.later, "No port call follows the failed read");
+    return result;
 }
 
 void restart_check(const QString &path) {
@@ -1242,6 +1347,77 @@ class ExactPlanStore final : public QObject {
                                 .arg(int(raw.error)));
                 },
                 change);
+        });
+    }
+    // S6: the plan that the service reads again and the stored record are two intermediate values
+    // with a limit of their own each. By SC section 4 the exact P1 of quote() has 7 items (effect,
+    // observation, quote, constraint, component, two members), the record 4 (effect, three parts).
+    void S6_rereadPlanLimit() {
+        head::row([&] {
+            DisposableFile db;
+            receipt_store(db);
+            OriginalApplicationCommand command;
+            command.operation = {"test", "original"};
+            command.subject_kind = Subject::receipt;
+            command.receipt_id = {7};
+            command.plan = {"P", 1};
+            command.principal = {ApplicationPrincipalKind::account, "I", "u"};
+            AnsweringPorts fake;
+            sql::ReceiptFixture raw(db.path());
+            SqliteWriter writer;
+            open_writer(writer, db.path());
+            require(raw.open() &&
+                        raw.exec("UPDATE subathon_app_states SET format_ref=?,document=? "
+                                 "WHERE token=X'41'",
+                                 {QByteArray("subathon.internal.application-state.v1"), state_a}) &&
+                        raw.scalar("SELECT changes()").toInt() == 1,
+                    "State A gets the service's own document");
+            const auto answer = [](const Submitted &v) {
+                const auto &s = v.service;
+                return QString("transaction %1, work %2, source %3, reason %4, disposition %5")
+                    .arg(int(s.transaction))
+                    .arg(int(s.work_error))
+                    .arg(s.failure ? int(s.failure->source) : -1)
+                    .arg(s.failure ? std::visit([](auto r) { return int(r); }, s.failure->reason)
+                                   : -1)
+                    .arg(s.response ? int(s.response->disposition) : -1);
+            };
+            const auto committed = [&](const Submitted &v, ApplicationServiceDisposition expected) {
+                const auto &s = v.service;
+                require(
+                    s.transaction == TransactionOutcome::committed &&
+                        s.work_error == WorkError::none && !s.failure && s.response &&
+                        s.response->disposition == expected,
+                    QString("Expected disposition %1, got %2").arg(int(expected)).arg(answer(v)));
+                return std::get<RecordedApplicationBundle>(s.response->payload);
+            };
+            const auto record =
+                committed(submit(writer, command, fake), ApplicationServiceDisposition::applied);
+            require(record.effects.size() == 1 && record.effects.front().components.size() == 3 &&
+                        record.after.token == "B" && record.after.timer.main_remaining_ms == 10001,
+                    "The original of receipt 7 on the exact P1");
+            shutdown_writer(writer);
+
+            ApplicationServiceLimits limits;
+            limits.intermediate_items = 6;
+            unchanged(db, [&](auto &w) {
+                const auto v = submit(w, command, fake, limits);
+                const auto &s = v.service;
+                require(s.transaction == TransactionOutcome::rolled_back &&
+                            s.work_error == WorkError::work_exception && !v.work->value &&
+                            !s.response && s.failure &&
+                            s.failure->source == ApplicationServiceFailureSource::port_contract &&
+                            s.failure->reason ==
+                                ApplicationServiceFailureReason{
+                                    ApplicationServiceLocalReason::result_limit},
+                        "With 6 items the reread plan is refused: " + answer(v));
+            });
+            limits.intermediate_items = 7;
+            unchanged(db, [&](auto &w) {
+                const auto existing = committed(submit(w, command, fake, limits),
+                                                ApplicationServiceDisposition::existing_operation);
+                require(same_record(existing, record), "The existing record, field by field");
+            });
         });
     }
     void E_refundExample_data() {
