@@ -338,6 +338,7 @@ struct RestoredRig : TimeRig {
     }
     void restore() {
         closeReader();
+        QSqlDatabase::removeDatabase("api009ahost");
         std::optional<pg::RestoreFacts> facts;
         api009a_seed::commit(db, [&](const auto &s) { facts = pg::restore_facts(s, "I"); });
         {
