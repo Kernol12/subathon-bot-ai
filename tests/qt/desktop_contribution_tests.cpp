@@ -2269,37 +2269,43 @@ class DesktopContributionTests : public QObject {
         QCOMPARE(r.tally(), (Tally{2, 0, 1}));
     }
 
-    // E1: each once, with all that holds an Accept or what is not credited.
+    // E1: each once, with all that holds an Accept and what is not credited, if that is known.
     void ReviewRejectE1_rejected_data() {
         QTest::addColumn<QString>("held");
         QTest::addColumn<QString>("blockers");
         QTest::addColumn<QString>("said");
         QTest::addColumn<QString>("reason");
+        QTest::addColumn<bool>("known");
         const auto tip = [](const QString &amount) { return test::held("0 1", "tip", amount); };
         const auto cheer = test::held("0 1", "cheer", "250");
-        QTest::newRow("K02") << tip(kOwed) << "settlement" << kSettlement << "checked";
+        QTest::newRow("K02") << tip(kOwed) << "settlement" << kSettlement << "checked" << false;
         QTest::newRow("K03") << tip("4.20 USD unclassified evidence_review_required,"
                                     "settlement_review_required,settlement_record_only,"
                                     "missing_rate,paused")
                              << "evidence,valuation,settlement"
                              << "review.blocked / review.evidence / review.valuation"
                                 " / review.settlement"
-                             << "checked";
+                             << "checked" << false;
         QTest::newRow("K04") << tip("5.04 USD refund_coverage_unverified valuation_unresolved")
                              << "valuation" << "review.blocked / review.valuation"
-                             << QString(128, QChar(0xE9));
+                             << QString(128, QChar(0xE9)) << false;
         QTest::newRow("H") << cheer << "finished" << "review.blocked / timer.command.finished"
-                           << "checked";
-        QTest::newRow("A") << cheer << "" << kReady << " ";
+                           << "checked" << false;
+        QTest::newRow("A") << cheer << "" << kReady << " " << true;
+        QTest::newRow("neither") << cheer << "" << "review.estimate provider.unknown" << "checked"
+                                 << false;
+        QTest::newRow("both") << cheer << "settlement" << kSettlement + " / " + kReady << "checked"
+                              << true;
     }
     void ReviewRejectE1_rejected() {
         QFETCH(QString, held);
         QFETCH(QString, blockers);
         QFETCH(QString, said);
         QFETCH(QString, reason);
+        QFETCH(bool, known);
         ReviewRig r;
         QCOMPARE(r.openReject(test::heldPage({held})), "reject 0" + kAsking);
-        QCOMPARE(r.answerReject(test::rejectReady(blockers, blockers.isEmpty()), reason),
+        QCOMPARE(r.answerReject(test::rejectReady(blockers, known), reason),
                  "reject 0 | " + said + " | reason " + reason + " reject");
         QCOMPARE(r.reject(test::rejectOf("0 1", reason)), kDeciding);
         QCOMPARE(r.card() + r.gate(), "locked");
