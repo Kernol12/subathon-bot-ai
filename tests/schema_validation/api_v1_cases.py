@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 37,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 38,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -10,7 +10,7 @@ http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
-http-api-contribution-review-v1 revision 1 to 6 (#1847, #1576, #1967),
+http-api-contribution-review-v1 revision 1 to 7 (#1847, #1576, #1967, #1986),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960),
 http-api-restore-v1 revision 1 (#1877)).
@@ -173,6 +173,7 @@ _ROW = {**_PAIR, "kind": "cheer", "amount": "500", "arrival_utc_ms": "1234", "su
         "needs_resume": False, "resume_unit": None}
 _TIP = {"amount": "4.20", "currency": "EUR", "settlement_reason": "refund_coverage_unverified",
         "reasons": ["settlement_review_required"]}
+_STOP = {**_PAIR, "provider": "twitch", "reason": "paused"}
 _TIP_ROW = {**_ROW, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "tip": _TIP}
 _AUTOMATIC = {**_ROW, "automatic": True, "needs_resume": True, "resume_unit": "U1"}
 _AUTOMATIC_TIP = {**_AUTOMATIC, **_TIP_ROW, "needs_resume": True, "resume_unit": "U1", "tip": {**_TIP, "reasons": []}}
@@ -533,6 +534,10 @@ API_V1_CASES = (
     ("review.list_request", "ReviewListRequest", {"after_receipt_id": "16"}, True),
     ("review.list_request_missing", "ReviewListRequest", {}, False),
     ("review.list_request_extra", "ReviewListRequest", {"after_receipt_id": None, "limit": "1"}, False),
+    ("review.list_request_stopped", "ReviewListRequest", {"stopped_after_receipt_id": None}, True),
+    ("review.list_request_stopped_next", "ReviewListRequest", {"stopped_after_receipt_id": "16"}, True),
+    ("review.list_request_stopped_zero", "ReviewListRequest", {"stopped_after_receipt_id": "0"}, False),
+    ("review.list_request_both", "ReviewListRequest", {"after_receipt_id": None, "stopped_after_receipt_id": None}, False),
     ("review.row", "ReviewRow", _ROW, True),
     ("review.row_subscription", "ReviewRow", {**_ROW, "kind": "new_subscription", "amount": None}, True),
     ("review.row_subscription_amount", "ReviewRow", {**_ROW, "kind": "reported_resub"}, False),
@@ -563,6 +568,18 @@ API_V1_CASES = (
     ("review.row_tip_reasons_missing", "ReviewRow", {**_TIP_ROW, "tip": {k: v for k, v in _TIP.items() if k != "reasons"}}, False),
     ("review.list_16", "ReviewList", {"items": [_ROW] * 16, "next_after_receipt_id": "16"}, True),
     ("review.list_17", "ReviewList", {"items": [_ROW] * 17, "next_after_receipt_id": "17"}, False),
+    ("review.stopped_advancing", "ReviewList", {"stopped": [], "next_after_receipt_id": "16"}, True),
+    ("review.stopped_final", "ReviewList", {"stopped": [], "next_after_receipt_id": None}, True),
+    ("review.stopped_16", "ReviewList", {"stopped": [_STOP] * 16, "next_after_receipt_id": "16"}, True),
+    ("review.stopped_17", "ReviewList", {"stopped": [_STOP] * 17, "next_after_receipt_id": "17"}, False),
+    ("review.stopped_mixed", "ReviewList", {"items": [], "stopped": [], "next_after_receipt_id": None}, False),
+    *((f"review.stopped_{name}", "ReviewList", {"stopped": [{**_STOP, **change}], "next_after_receipt_id": None}, valid)
+      for name, change, valid in (
+          ("tip", {"provider": "streamelements"}, True),
+          *((reason, {"reason": reason}, True) for reason in (
+              "no_root_capture", "capacity", "conflict", "begin_unavailable", "writer_rollback")),
+          ("reason_other", {"reason": "overflow"}, False), ("provider_other", {"provider": "kofi"}, False),
+          ("name", {"supporter_name": "Viewer"}, False), ("action", {"resume_unit": "U1"}, False))),
     ("review.preview_request", "ReviewPreviewRequest", _CHOICE, True),
     ("review.preview_request_missing", "ReviewPreviewRequest", _PAIR, False),
     ("review.preview_request_extra", "ReviewPreviewRequest", {**_CHOICE, "operation_id": "01"}, False),
