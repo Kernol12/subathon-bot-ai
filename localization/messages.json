@@ -3845,6 +3845,166 @@
       }
     },
     {
+      "id": "review.empty",
+      "description": "On the page of held support when there is none.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Nothing is waiting."},
+        "de": {"text": "Nichts wartet."}
+      }
+    },
+    {
+      "id": "review.evidence_review_required",
+      "description": "Why a tip is held: nothing confirms the payment.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment was not confirmed."},
+        "de": {"text": "Die Zahlung wurde nicht bestätigt."}
+      }
+    },
+    {
+      "id": "review.interrupted",
+      "description": "On held support whose acceptance began and has no known end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Acceptance was interrupted."},
+        "de": {"text": "Die Annahme wurde unterbrochen."}
+      }
+    },
+    {
+      "id": "review.missing_rate",
+      "description": "Why a tip is held: no exchange rate.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No exchange rate was available on arrival."},
+        "de": {"text": "Beim Eingang fehlte der Wechselkurs."}
+      }
+    },
+    {
+      "id": "review.next",
+      "description": "Button that shows the next page of held support.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Next page"},
+        "de": {"text": "Nächste Seite"}
+      }
+    },
+    {
+      "id": "review.paused",
+      "description": "Why a tip is held: the timer was paused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer was paused on arrival."},
+        "de": {"text": "Beim Eingang war der Timer pausiert."}
+      }
+    },
+    {
+      "id": "review.refresh",
+      "description": "Button that reads the held support again from its first page.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Refresh from start"},
+        "de": {"text": "Von vorn aktualisieren"}
+      }
+    },
+    {
+      "id": "review.repeated_payment_reference",
+      "description": "Why a tip is held: its payment reference is not new.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "An earlier tip has the same payment reference."},
+        "de": {"text": "Ein früherer Tip hat dieselbe Zahlungsreferenz."}
+      }
+    },
+    {
+      "id": "review.reported",
+      "description": "Payment status of a held tip that the provider reports as complete.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Provider reports payment complete. Refund coverage is unverified."},
+        "de": {"text": "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt."}
+      }
+    },
+    {
+      "id": "review.settlement_record_only",
+      "description": "Why a tip is held: the server is set to record only.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This server only records tips."},
+        "de": {"text": "Dieser Server zeichnet Tips nur auf."}
+      }
+    },
+    {
+      "id": "review.settlement_review_required",
+      "description": "Why a tip is held: the server is set to have payments reviewed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment needs review."},
+        "de": {"text": "Die Zahlung muss geprüft werden."}
+      }
+    },
+    {
+      "id": "review.tip",
+      "description": "Kind of a held tip. The name in it is not verified.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements tip · Anyone can enter a name."},
+        "de": {"text": "StreamElements-Tip · Jeder kann einen Namen angeben."}
+      }
+    },
+    {
+      "id": "review.title",
+      "description": "Title and menu entry of the page of support that waits for a decision.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Held support"},
+        "de": {"text": "Zur Prüfung"}
+      }
+    },
+    {
+      "id": "review.unavailable",
+      "description": "On the page of held support when it cannot be read; the cause is not known.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The list is not available right now. It needs Twitch or StreamElements to be set up."},
+        "de": {"text": "Die Liste ist gerade nicht verfügbar. Dafür muss Twitch oder StreamElements eingerichtet sein."}
+      }
+    },
+    {
+      "id": "review.unknown",
+      "description": "Held support whose reason is not known.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reason unknown"},
+        "de": {"text": "Grund unbekannt"}
+      }
+    },
+    {
+      "id": "review.valuation_unresolved",
+      "description": "Why a tip is held: no usable exchange rate.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The exchange rates could not be used."},
+        "de": {"text": "Die Wechselkurse waren nicht nutzbar."}
+      }
+    },
+    {
       "id": "rules.action_hint",
       "description": "Above the actions of a rule that are being edited.",
       "parameters": {},

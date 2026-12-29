@@ -72,6 +72,7 @@ struct DesktopApplication::Models {
     std::unique_ptr<MilestoneSetupTransport> targetsHttp;
     QTimerClock targetsWake;
     MilestoneSetupModel targets{targetsWake, monotonicNow};
+    std::unique_ptr<ReviewTransport> reviewHttp;
     ReviewModel review{[this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
@@ -117,6 +118,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
                                  {"elementsSetup", QVariant::fromValue(&models_->elements)},
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
                                  {"milestoneSetup", QVariant::fromValue(milestoneSetup())},
+                                 {"review", QVariant::fromValue(review())},
                                  {"timeSetup", QVariant::fromValue(&models_->time)},
                                  {"rulesSetup", QVariant::fromValue(rulesSetup())},
                                  {"language", QVariant::fromValue(models_->language.get())},
@@ -151,6 +153,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->progressHttp.reset();
         models_->targets.detach();
         models_->targetsHttp.reset();
+        models_->review.detach();
+        models_->reviewHttp.reset();
         models_->time.detach();
         models_->timeHttp.reset();
         models_->rules.detach();
@@ -166,6 +170,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *guided = dynamic_cast<GuidedSetupTransport *>(transport);
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     auto *targets = dynamic_cast<MilestoneSetupTransport *>(transport);
+    auto *review = dynamic_cast<ReviewTransport *>(transport);
     auto *time = dynamic_cast<TimeSetupTransport *>(transport);
     auto *rules = dynamic_cast<RulesSetupTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
@@ -183,6 +188,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         progress = models_->progressHttp.get();
         models_->targetsHttp = makeMilestoneSetupHttp(origin);
         targets = models_->targetsHttp.get();
+        models_->reviewHttp = makeReviewHttp(origin);
+        review = models_->reviewHttp.get();
         models_->timeHttp = makeTimeSetupHttp(origin);
         time = models_->timeHttp.get();
         models_->rulesHttp = makeRulesSetupHttp(origin);
@@ -223,6 +230,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->elements.bind(*connection(), *login(), *elements);
     if (progress)
         models_->milestones.bind(*connection(), *login(), *progress);
+    if (review)
+        models_->review.bind(*connection(), *login(), *review);
     if (time)
         models_->time.bind(*connection(), *login(), *time);
     if (rules)
