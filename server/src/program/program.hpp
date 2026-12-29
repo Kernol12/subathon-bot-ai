@@ -2,6 +2,7 @@
 #pragma once
 
 #include "live_clock.hpp"
+#include "setup_sections.hpp"
 #include "store_lock.hpp"
 #include <QStringList>
 #include <subathon/server/server_file_configuration.hpp>
@@ -90,6 +91,11 @@ class Program final {
     // changes nothing.
     void publish(const SqliteWorkResult &work,
                  std::unique_ptr<const ServerFileConfiguration> next) noexcept;
+    // #1959: the same for the settings of the automatic backups, from ready on. The reference stays
+    // valid and shows every later save, so BackupSchedule keeps it.
+    const BackupSettings &backup_settings() const { return backups_; }
+    void publish_backups(const SqliteWorkResult &work,
+                         const std::optional<BackupSettings> &next) noexcept;
     std::optional<detail::LiveUnavailable> unavailable() const;
     // Setup status only, on Qt. A fresh sample without a live clock journal entry.
     std::optional<std::int64_t> sample_utc_ms() const;
@@ -132,6 +138,7 @@ class Program final {
     // In force instead of file_ after a save of this run (#1678). file_ stays, because the
     // activation lent it (Bound).
     std::unique_ptr<const ServerFileConfiguration> saved_;
+    BackupSettings backups_; // #1959
     std::unique_ptr<detail::LiveClock> clock_;
     std::function<void(Startup)> completion_;
     Startup startup_;

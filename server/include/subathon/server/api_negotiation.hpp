@@ -19,7 +19,7 @@ namespace subathon::server::api_negotiation {
 
 // The api.v1 capability registry (http-api-v1 §6), in registry order. #1280 (1280.7 Q6):
 // api.owner-setup.v1 and api.login.v1.
-inline constexpr std::array<std::string_view, 17> registry{"api.timer-editorial.v1",
+inline constexpr std::array<std::string_view, 18> registry{"api.timer-editorial.v1",
                                                            "api.milestone-progress.v1",
                                                            "api.timer-lifecycle.v1",
                                                            "api.owner-setup.v1",
@@ -35,7 +35,8 @@ inline constexpr std::array<std::string_view, 17> registry{"api.timer-editorial.
                                                            "api.setup-rules.v1",
                                                            "api.milestone-details.v1",
                                                            "api.setup-milestones.v1",
-                                                           "api.backup-status.v1"};
+                                                           "api.backup-status.v1",
+                                                           "api.backup-settings.v1"};
 
 // unregistered: a valid identifier outside `registry`; invalid_identifier: not the
 // identifier grammar; invalid_origin: not an HTTPS origin of at most 1024 bytes.

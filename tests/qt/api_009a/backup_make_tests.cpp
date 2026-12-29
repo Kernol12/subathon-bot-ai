@@ -38,10 +38,6 @@ using credential_detail::blob, credential_detail::byte_view;
 // From restore_tests.cpp.
 void restored_in_place(const QString &db);
 
-namespace subathon::server::program {
-struct BackupSettings;
-}
-
 namespace {
 constexpr auto credentials_sql =
     "SELECT scope,record FROM subathon_provider_credentials ORDER BY scope";
@@ -588,22 +584,6 @@ struct Log {
         return text == lines && types == QList<QtMsgType>(lines.count('\n'), type);
     }
 };
-// #1959, the settings that the server lends to its schedule. Without them E09 runs the same steps.
-template <class T> struct Lent {
-    int interval_hours = 24, keep = 14;
-};
-template <class T>
-    requires(sizeof(T) > 0)
-struct Lent<T> : T {};
-template <class Schedule, class Settings>
-std::unique_ptr<Schedule> lending(sd::LiveScheduler &wake, const QString &program,
-                                  const QStringList &launch, const Settings &lent) {
-    if constexpr (std::is_constructible_v<Schedule, sd::LiveScheduler &, const QString &,
-                                          const QStringList &, const Settings &>)
-        return std::make_unique<Schedule>(wake, program, launch, lent);
-    else
-        return std::make_unique<Schedule>(wake, program, launch);
-}
 // The schedule of a server. The helper notes its arguments, its environment, its standard input
 // and descriptor 200. Then it gives the chosen output and ends with a code, a crash or not at all.
 struct Served {
@@ -614,7 +594,7 @@ struct Served {
     int started = 0, finished = 0, failed = 0;
 
     explicit Served(const QStringList &launch = {"--configuration", "C", "--database", "D"},
-                    const QString &program = {}, const Lent<BackupSettings> *lent = nullptr) {
+                    const QString &program = {}, const BackupSettings *lent = nullptr) {
         const auto path = wake.dir.filePath("helper");
         keys::KeyFixture::write(QFile::encodeName(path), R"(#!/usr/bin/python3 -I
 import os, pathlib, signal, sys
@@ -639,7 +619,7 @@ sys.exit(int(end))
 )",
                                 0700);
         const auto &chosen = program.isEmpty() ? path : program;
-        schedule = lent ? lending<BackupSchedule>(wake, chosen, launch, *lent)
+        schedule = lent ? std::make_unique<BackupSchedule>(wake, chosen, launch, *lent)
                         : std::make_unique<BackupSchedule>(wake, chosen, launch);
         require(wake.delay == 300000 && wake.wake, "The first wake comes after five minutes");
         child = schedule->findChild<QProcess *>();
@@ -1847,7 +1827,7 @@ class BackupMakeTests final : public QObject {
         row([] {
             const QByteArray evening = "20270101T180000Z";
             QByteArray during; // The due time while the second child runs.
-            Lent<BackupSettings> lent;
+            BackupSettings lent;
             Checked s({"--configuration", "C", "--database", "D"}, {}, &lent);
             QObject::connect(s.child, &QProcess::started, s.child, [&] {
                 lent.interval_hours = 6;

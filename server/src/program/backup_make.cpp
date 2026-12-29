@@ -417,6 +417,13 @@ Answer make(const Call &call, QByteArray &facts) {
     const auto backups = database.path() + "/backups/";
     BackupRecord record;
     const int every = call.request ? call.request->every : 0;
+    const auto identity = [&](const QByteArray &kind, const QByteArray &keep) {
+        return hash_values({kind, keep, QFile::encodeName(database.fileName()),
+                            QFile::encodeName(configuration), QFile::encodeName(credential_file)});
+    };
+    QSet<QByteArray> automatic; // One history, whatever the keep count was (#1959).
+    for (int keep = 1; every != 0 && keep <= 365; ++keep)
+        automatic.insert(identity("automatic", QByteArray::number(keep)));
     bool fresh = false;
     // Still under the lock, on every way out.
     const auto report = qScopeGuard([&] {
@@ -428,20 +435,18 @@ Answer make(const Call &call, QByteArray &facts) {
             std::erase_if(records, [&](const BackupRecord &one) {
                 return fresh && one.id == record.id && one.result == "pending";
             });
-            facts = backup_due(records, record.request, every, now).lines;
+            facts = backup_due(records, automatic, every, now).lines;
         } catch (...) { // They stay unknown. The backup is what it is.
         }
     });
     if (const auto &request = call.request) {
         record.id = request->id;
         record.kind = request->kind;
-        record.request =
-            hash_values({request->kind, request->keep, QFile::encodeName(database.fileName()),
-                         QFile::encodeName(configuration), QFile::encodeName(credential_file)});
+        record.request = identity(request->kind, request->keep);
         if (auto answer = stored_answer(folder.value, record))
             return *std::move(answer);
         if (every != 0 &&
-            !backup_due(existing_records(folder.value, backups), record.request, every, now).due)
+            !backup_due(existing_records(folder.value, backups), automatic, every, now).due)
             return {EXIT_SUCCESS, {}};
         fresh = true;
     }
@@ -570,10 +575,14 @@ Answer publish(const Job &job, Entry *entry) {
 
 BackupDue backup_due(const std::vector<BackupRecord> &newest_first, const QByteArray &request,
                      int hours, const QDateTime &now) {
+    return backup_due(newest_first, QSet<QByteArray>{request}, hours, now);
+}
+BackupDue backup_due(const std::vector<BackupRecord> &newest_first,
+                     const QSet<QByteArray> &requests, int hours, const QDateTime &now) {
     QByteArray complete, failed;
     QDateTime last;
     for (const auto &record : newest_first) {
-        if (record.kind != "automatic" || record.request != request)
+        if (record.kind != "automatic" || !requests.contains(record.request))
             continue;
         const bool whole = record.result == "complete";
         if (whole && complete.isEmpty())

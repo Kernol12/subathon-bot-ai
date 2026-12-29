@@ -75,9 +75,10 @@ constexpr std::string_view twitch_complete_target = "/api/v1/providers/twitch/li
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
                         setup_time_index = 7, setup_rules_index = 8, details_index = 9,
-                        setup_milestones_index = 10, backup_index = 11, start_index = 12,
-                        pause_index = 13, trial_index = 14, twitch_enter_index = 15,
-                        twitch_complete_index = 17, token_enter_index = 18, token_check_index = 19;
+                        setup_milestones_index = 10, backup_index = 11, backup_settings_index = 12,
+                        start_index = 13, pause_index = 14, trial_index = 15,
+                        twitch_enter_index = 16, twitch_complete_index = 18, token_enter_index = 19,
+                        token_check_index = 20;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -186,6 +187,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     std::optional<setup_time::Dispatcher> time_route;
     std::optional<setup_rules::Dispatcher> rules_route;
     std::optional<setup_milestones::Dispatcher> milestones_route;
+    std::optional<backup_routes::Dispatcher> backups_route;
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
@@ -629,6 +631,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return rules_route->execute(std::move(handle), view);
     if (milestones_route && milestones_route->handles(view))
         return milestones_route->execute(std::move(handle), view);
+    if (backups_route && backups_route->handles(view))
+        return backups_route->execute(std::move(handle), view);
     if (input && review_index && input->command.route >= review_index) {
         review::Request request;
         if (review::decode(review::Route(input->command.route - review_index), input->body,
@@ -962,7 +966,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    setup_rules::capability,
                    details_capability,
                    setup_milestones::capability,
-                   backup_routes::capability};
+                   backup_routes::capability,
+                   backup_routes::settings_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -995,7 +1000,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(setup_rules::target), false},
                                      {std::string(details_target), false},
                                      {std::string(setup_milestones::target), false},
-                                     {std::string(backup_routes::status_target), false}};
+                                     {std::string(backup_routes::status_target), false},
+                                     {std::string(backup_routes::settings_target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
@@ -1029,13 +1035,18 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                                          rules_routes.save + 1};
         composition.posts.push_back(
             {std::string(setup_milestones::save_target), false, setup_milestones::check_body});
+        const backup_routes::Routes backups_routes{backup_settings_index,
+                                                   milestones_routes.save + 1};
+        composition.posts.push_back(
+            {std::string(backup_routes::save_target), false, backup_routes::check_body});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
         access.publish = [&i, logout_index, link_routes, time_routes, rules_routes,
-                          milestones_routes](session_ingress::Binding &b, const sp::Facts &f) {
+                          milestones_routes,
+                          backups_routes](session_ingress::Binding &b, const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
             const auto pin =
                 sh::publish(*i.policy, &b, f, ids, {{ids.foundation}, {ids.abi}, {ids.grammar}},
@@ -1045,7 +1056,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = milestones_routes.save + 1;
+                i.timer->review_index = backups_routes.save + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -1085,6 +1096,15 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                 i.timer->milestones_route.emplace(
                     milestones_routes, setup_time::Ports{i.installation, configuration, publish,
                                                          utc_clock(i.grant_clock), current, owner});
+                i.timer->backups_route.emplace(
+                    backups_routes,
+                    backup_routes::SettingsPorts{
+                        i.installation,
+                        [program = i.timer->program] { return program->backup_settings(); },
+                        [program = i.timer->program](const auto &work, const auto &next) {
+                            program->publish_backups(work, next);
+                        },
+                        utc_clock(i.grant_clock), current, owner});
             }
             return pin;
         };

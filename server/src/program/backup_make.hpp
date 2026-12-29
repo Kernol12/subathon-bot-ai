@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QSet>
 #include <vector>
 
 class QDateTime;
@@ -96,14 +97,18 @@ namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
 
 // The decision of --every on the records of backups/requests, the largest number first. Only
-// automatic ones with the same request hash count. The newest complete or incomplete one is due
-// again after `hours`, and five minutes early is due too. Without one, or if it lies after `now`,
-// a backup is due now.
+// automatic ones with one of the request hashes count, in make-backup those of every keep count.
+// The newest complete or incomplete one is due again after `hours`, and five minutes early is due
+// too. Without one, or if it lies after `now`, a backup is due now.
 struct BackupRecord;
 struct BackupDue {
     bool due = false;
     QByteArray lines; // The three facts.
 };
+[[nodiscard]] BackupDue backup_due(const std::vector<BackupRecord> &newest_first,
+                                   const QSet<QByteArray> &requests, int hours,
+                                   const QDateTime &now);
+// The same with one request hash.
 [[nodiscard]] BackupDue backup_due(const std::vector<BackupRecord> &newest_first,
                                    const QByteArray &request, int hours, const QDateTime &now);
 } // namespace subathon::server::program
