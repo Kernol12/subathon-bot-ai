@@ -967,7 +967,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    details_capability,
                    setup_milestones::capability,
                    backup_routes::capability,
-                   backup_routes::settings_capability};
+                   backup_routes::settings_capability,
+                   backup_routes::now_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1035,10 +1036,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                                          rules_routes.save + 1};
         composition.posts.push_back(
             {std::string(setup_milestones::save_target), false, setup_milestones::check_body});
-        const backup_routes::Routes backups_routes{backup_settings_index,
-                                                   milestones_routes.save + 1};
+        const backup_routes::Routes backups_routes{
+            backup_settings_index, milestones_routes.save + 1, milestones_routes.save + 2};
         composition.posts.push_back(
             {std::string(backup_routes::save_target), false, backup_routes::check_body});
+        composition.posts.push_back(
+            {std::string(backup_routes::now_target), false, backup_routes::check_now});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
@@ -1056,7 +1059,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = backups_routes.save + 1;
+                i.timer->review_index = backups_routes.now + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -1104,7 +1107,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                         [program = i.timer->program](const auto &work, const auto &next) {
                             program->publish_backups(work, next);
                         },
-                        utc_clock(i.grant_clock), current, owner});
+                        utc_clock(i.grant_clock), current, owner, i.deployment.backups.back_up,
+                        i.deployment.backups.manual_state});
             }
             return pin;
         };

@@ -675,6 +675,36 @@ struct Checked : Served {
     }
 };
 
+// #1960, the manual backup of the owner (http-api-backups-v1.md §5).
+QByteArray word(const std::optional<ManualBackup> &answer) {
+    constexpr std::array words{"running", "complete", "incomplete", "failed", "unknown", "busy"};
+    return answer ? words.at(std::size_t(*answer)) : "refused";
+}
+struct Manual : Served {
+    using Served::Served;
+    QByteArray start(int n) { return word(schedule->back_up(id(n).toLatin1())); }
+    QByteArray state(int n) { return word(schedule->manual_state(id(n).toLatin1())); }
+    void waits(int ends, int timeout = 10000) {
+        require(QTest::qWaitFor([&] { return finished + failed >= ends; }, timeout), "An end");
+    }
+    // One whole manual backup. The status of the automatic ones stays, and only `lines` are new.
+    void ends(int n, const QByteArray &end, const QByteArray &out, const QByteArray &err,
+              const QByteArray &expected, const QByteArray &lines) {
+        const auto before = schedule->status();
+        const int ended = finished + failed;
+        helper(end, out, err);
+        log.clear();
+        const auto first = start(n);
+        require(first == "running" && state(n) == first, QString("Manual backup starts: ") + first);
+        require(wake.wake && wake.delay == 3600000, "It has one hour");
+        waits(ended + 1);
+        require(state(n) == expected, QString("Manual backup ends: ") + state(n));
+        require(wake.wake && wake.delay == 300000, "The next check comes after five minutes");
+        require(log.text == lines, QString("The log holds: ") + log.text);
+        require(schedule->status() == before, "The status stays");
+    }
+};
+
 class BackupMakeTests final : public QObject {
     Q_OBJECT
     std::unique_ptr<QTemporaryDir> outer_;
@@ -1879,6 +1909,120 @@ class BackupMakeTests final : public QObject {
             QCOMPARE(QDir(s.requests).entryList(QDir::Files).size(), 6);
             s.answered(s.ask("automatic", 6), 1,
                        "This ID belongs to another request. Nothing was changed. Use a new ID.\n");
+        });
+    }
+    void N07_a_manual_child() {
+        row([] {
+            Manual s;
+            const auto saved = first_line("b.sbke", 0),
+                       partial = first_line("b-incomplete.sbke", 2),
+                       skip = facts(jan(1), "none", jan(2));
+            s.ends(1, "0", saved, {}, "complete", saved);
+            s.helper("0", skip);
+            s.log.clear();
+            s.settles();
+            QCOMPARE(s.log.text, skip); // Still the first check of this run.
+            QCOMPARE(s.state(1), "complete");
+            const auto seen = QString::fromUtf8(content(s.wake.dir.filePath("seen"))).split('\n');
+            const QString environment = "LC_ALL=C.UTF-8";
+            const QStringList paths{"make-backup", "--configuration", "C", "--database", "D"};
+            const auto manual = paths + QStringList{"--kind", "manual", "--request", id(1)};
+            QCOMPARE(seen.first(seen.indexOf(environment)), manual);
+            const auto second = seen.sliced(seen.lastIndexOf("make-backup"));
+            const auto check =
+                paths + QStringList{"--kind", "automatic", "--request", second.value(8),
+                                    "--keep", "14",        "--every",   "24"};
+            QCOMPARE(second.first(second.indexOf(environment)), check);
+            QVERIFY(second.value(8) != id(1));
+            s.ends(2, "2", partial, {}, "incomplete", partial);
+            s.ends(3, "1", {}, no_space, "failed", no_space);
+            s.ends(4, "crash", {}, {}, "failed", "Backup crashed.\n");
+            s.child->setProgram("/nonexistent/program");
+            s.ends(5, "0", {}, {}, "failed", "Backup could not be started.\n");
+            QCOMPARE(s.state(4), "unknown"); // Only the last ID.
+        });
+    }
+    void N08_a_manual_child_that_does_not_end() {
+        row([] {
+            Manual s;
+            QObject::connect(s.child, &QProcess::started, s.child, [&s] {
+                if (s.wake.wake) // None once the row has failed and its schedule goes.
+                    s.fire();
+            });
+            s.ends(1, "pause", {}, {}, "failed", "Backup stopped after one hour.\n");
+        });
+        row([] {
+            Manual s;
+            s.helper("pause");
+            int drained = 0;
+            const auto drain = BackupSchedule::drain(
+                s.schedule, [](const std::function<void()> &next) { next(); });
+            QObject::connect(s.child, &QProcess::started, s.child, [&] {
+                for (int i = 0; i < 2; ++i)
+                    s.schedule->stop();
+                drain([&] { ++drained; });
+            });
+            (void)s.start(1);
+            require(QTest::qWaitFor([&] { return drained > 0; }, 10000), "The drain ends");
+            QCOMPARE(s.log.text, "Backup ended with the server.\n");
+            QCOMPARE(s.state(1), "refused");
+            QVERIFY(!s.wake.wake);
+            QCOMPARE(s.start(2), "refused");
+            QVERIFY(drained == 1 && s.started == 1 && !s.wake.wake &&
+                    s.child->state() == QProcess::NotRunning);
+        });
+        // The schedule goes with its child, whose end must not arm the wake again.
+        row([] {
+            Manual s;
+            s.helper("pause");
+            QCOMPARE(s.start(1), "running");
+            require(QTest::qWaitFor([&] { return s.started == 1; }, 10000), "The child runs");
+            s.schedule.reset();
+            QVERIFY(!s.wake.wake);
+        });
+    }
+    void N09_beside_an_automatic_check() {
+        row([] {
+            Manual s;
+            const auto saved = first_line("b.sbke", 0);
+            s.ends(1, "0", saved, {}, "complete", saved);
+            s.helper("pause");
+            s.fire();
+            require(QTest::qWaitFor([&] { return s.started == 2; }, 10000), "The check runs");
+            QCOMPARE(s.start(2), "busy");
+            QCOMPARE(s.state(2), "unknown");
+            QVERIFY(s.child->state() == QProcess::Running && s.schedule->status().running &&
+                    s.wake.delay == 3600000);
+            s.fire(); // Ends the check.
+            s.waits(2);
+            QCOMPARE(s.start(1), "complete");
+            QVERIFY(s.child->state() == QProcess::NotRunning && s.started == 2 &&
+                    s.wake.delay == 3600000);
+        });
+    }
+    void N10_the_same_request_after_a_restart() {
+        requested([](Requests &s) {
+            const QStringList launch{"--configuration", s.r.file, "--database", s.r.db};
+            s.earlier = s.entries();
+            s.begun = utc();
+            {
+                Manual first(launch, SUBATHON_SERVER_PROGRAM);
+                const auto began = first.start(1);
+                first.waits(1, 60000);
+                const auto records = QDir(s.requests).entryList(QDir::Files);
+                QCOMPARE(records.size(), 1);
+                QCOMPARE(content(s.requests + '/' + records[0]).split('\n').value(3), "manual");
+                QCOMPARE(began, "running");
+                QCOMPARE(first.state(1), "complete");
+                (void)s.made({first.child->exitCode(), first.log.text, {}}, 1, 1, "manual");
+            }
+            const auto kept = s.entries();
+            Manual second(launch, SUBATHON_SERVER_PROGRAM);
+            QCOMPARE(second.state(1), "unknown");
+            QCOMPARE(second.start(1), "running");
+            second.waits(1, 60000);
+            QCOMPARE(second.state(1), "complete");
+            QVERIFY(s.entries() == kept);
         });
     }
     // #1842: the copy of the credential key, the message of `ended` and old unfinished files.

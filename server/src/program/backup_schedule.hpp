@@ -36,11 +36,15 @@ struct BackupStatus {
     bool operator==(const BackupStatus &) const = default;
 };
 
+// The state of a manual backup (#1960, http-api-backups-v1.md §5). `busy`: another child runs.
+enum class ManualBackup { running, complete, incomplete, failed, unknown, busy };
+
 // The daily automatic backup (#1873, OPS-01). The server starts itself as `make-backup --every N`,
 // five minutes after it is ready and then every hour. The command decides whether a backup is due
 // (backup_make.hpp). Never two at a time: the next wake ends a child that still runs. All of it
 // happens on the Qt thread, without a wait, a file or SQL. The log gets the first result, every
-// backup and every failure.
+// backup and every failure. The owner's manual backup (#1960) uses the same child and the same
+// wake: one hour for the backup, and five minutes after its end the next check.
 class BackupSchedule final : public QObject {
   public:
     using Drain = std::function<void(std::function<void()>)>;
@@ -53,8 +57,13 @@ class BackupSchedule final : public QObject {
     void stop();
     // `next`, but only after the end of the child. Without a schedule or a child at once.
     static Drain drain(const std::unique_ptr<BackupSchedule> &schedule, Drain next);
-    // Kept in memory only, so a restart begins without facts.
+    // Kept in memory only, so a restart begins without facts. Only the automatic checks count.
     [[nodiscard]] const BackupStatus &status() const { return status_; }
+    // Starts the manual backup `id`, unless it is the last one, and gives its state. Nothing after
+    // `stop`. Only this ID reaches the child: the command makes no second copy for it.
+    std::optional<ManualBackup> back_up(const QByteArray &id);
+    // The state of the last manual backup, `unknown` for any other ID. Nothing after `stop`.
+    [[nodiscard]] std::optional<ManualBackup> manual_state(const QByteArray &id) const;
 
   private:
     // An end that the exit code does not tell: its line for the log and its result.
@@ -70,9 +79,11 @@ class BackupSchedule final : public QObject {
     QStringList paths_;
     const BackupSettings &settings_;
     BackupStatus status_;
+    QByteArray manual_id_; // The last one.
+    ManualBackup manual_ = ManualBackup::unknown;
     QByteArray out_, err_;
     std::optional<End> ended_; // For a child that this class killed.
-    bool first_ = true, draining_ = false;
+    bool first_ = true, stopped_ = false, draining_ = false;
     std::function<void()> drained_; // Waits for the end of the child.
     QProcess process_{this};        // The last member, because its end still uses the others.
 };
