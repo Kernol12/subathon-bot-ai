@@ -72,6 +72,7 @@ class Access008Tests final : public QObject {
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
     // L01 (LA01, LA:368-369): the empty password for h0 is accepted and handed off; no reply.
+    // LA shutdown() (#1877): every live Q ends, also this one after its handoff.
     void L01_accept_empty() {
         scenario([] {
             LoginRig r;
@@ -90,6 +91,11 @@ class Access008Tests final : public QObject {
             require(r.store.sessions() == sessions, "L01: no session written");
             require(r.keep->taken[0].request().status().state == auth::RequestState::live,
                     "L01: Q stays live for its continuation");
+            r.owner->shutdown();
+            require(r.replies().empty() && r.store.sessions() == sessions,
+                    "L01: shutdown gives no reply and no session");
+            require(r.keep->taken[0].request().status().state != auth::RequestState::live,
+                    "L01: shutdown ends Q after its handoff");
         });
     }
     // L02 (LA01, LA §4): "hashcat" against hashcat_record is accepted as in L01; no leak.

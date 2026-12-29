@@ -1502,6 +1502,21 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.said("server.ready"), 1);
         QCOMPARE(r.said(waiting_line), 1);
     }
+    // SIGINT is ignored in this process, and has its former handler again afterwards.
+    struct Ignored {
+        struct sigaction former{};
+        Ignored() {
+            struct sigaction ignore{};
+            ignore.sa_handler = SIG_IGN;
+            require(::sigaction(SIGINT, &ignore, &former) == 0, "SIGINT is ignored");
+        }
+        ~Ignored() { ::sigaction(SIGINT, &former, nullptr); }
+        static auto handler() {
+            struct sigaction now{};
+            require(::sigaction(SIGINT, nullptr, &now) == 0, "the handler of SIGINT");
+            return now.sa_handler;
+        }
+    };
     // The next start of the shipped server on the path of `r` is ordinary, after one decision.
     void serves(RestoredRig &r, const std::string &revision) {
         r.closeReader();
@@ -1516,11 +1531,15 @@ class SetupTimeTests final : public QObject {
         QVERIFY(next.decided(revision));
         QVERIFY(next.shutdown());
     }
+    // A program in the background of a shell can start with SIGINT ignored, as this process here.
+    // Until main.cpp replaces the program, a stop is noted or ends it, and never ignored again.
     void B03() {
+        const Ignored ignored;
         RestoredRig r;
         r.enrolled();
         r.restore();
-        QCOMPARE(r.restricted(false), waiting_line);
+        QCOMPARE(r.restricted(true), waiting_line);
+        QVERIFY(Ignored::handler() != SIG_IGN && Ignored::handler() != SIG_DFL);
         QVERIFY(r.signIn());
         const auto revision = r.seen(r.review(), "null");
         using subathon::server::testing::SqliteWriterWorkAccess;
@@ -1533,6 +1552,8 @@ class SetupTimeTests final : public QObject {
             closed_at_once);
         QCOMPARE(r.drained(), 1);
         serves(r, revision);
+        r.serving.reset(); // as main.cpp before it replaces the program
+        QVERIFY(Ignored::handler() != SIG_IGN);
     }
     void B04() {
         RestoredRig r;
