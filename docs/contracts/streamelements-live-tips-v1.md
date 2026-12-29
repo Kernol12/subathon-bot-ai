@@ -1,5 +1,6 @@
 # StreamElements live tips v1 (#1587, #1577)
 
+Revision 8: #1977 compares the value of a receipt with its own evidence policy at the first credit.
 Revision 7: #1847 lets the owner accept a held tip.
 Revision 6: #1957 compares a tip in the server file currency with a rule amount in another currency
 through the rates saved at its receipt.
@@ -263,6 +264,8 @@ the file currency unless the row says more.
 | T61 | T36 after its credit, then one of the five columns of its plan or the name of its rates changed | The history is unavailable. T36 stays credited once and nothing is written |
 | T62 | T36 stopped after its receipt, waiting or paused, the first byte of the name of its rates changed there, restart | The plan gets the same name. Waiting: as T59. Paused: the review list, a preview and a Reject answer 503, and nothing is written |
 | T63 | T36 stopped after its plan, which then names no rates, its stored rates deleted, restart | Only the receipt still names the rates. As T59 |
+| T64a | T50 stopped after its plan, F readable again, one byte of the evidence policy changed in the receipt alone, restart | As T59 |
+| T64b | T36 stopped after its plan. Plan and receipt then name no rates, and one byte of the evidence policy changed in the receipt, restart | As T59 |
 
 ## 9. What is not verified
 

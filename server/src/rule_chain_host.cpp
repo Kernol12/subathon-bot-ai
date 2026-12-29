@@ -663,6 +663,7 @@ bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &pla
 
 // #1577: whether the plan has the whole value that the receipt froze: the pair, the rate, the
 // money, the resolution and the rates or their key. It does not read the rates in force.
+// #1977: an identity value must also follow from the conditions of that receipt.
 bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
                 const core::PlanCapture &plan) {
     const auto rows =
@@ -675,7 +676,9 @@ bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
         return false;
     const auto kept = connector_intake::owner::load_capture(s, rows.front()[0].toByteArray(),
                                                             &plan.event.facts, &plan.event.arrival);
-    return kept && kept->support.valuation == plan.valuation;
+    return kept && kept->support.valuation == plan.valuation &&
+           (!kept->support.valuation.historical ||
+            sd::comparison_identity(kept->support.valuation, kept->support.conditions));
 }
 
 // Only the first pass from the durable intake owns a contribution. Read the
