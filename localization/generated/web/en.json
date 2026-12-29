@@ -2699,11 +2699,74 @@
         "text": "Yes"
       }
     },
+    "review.author_grant": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The rule author cannot grant this right."
+      }
+    },
+    "review.author_use": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The rule author cannot use this action."
+      }
+    },
+    "review.authority_unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Permissions could not be checked."
+      }
+    },
+    "review.blocked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This support cannot be accepted now."
+      }
+    },
+    "review.calculate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Calculate"
+      }
+    },
+    "review.capacity": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A server limit was reached."
+      }
+    },
+    "review.count_paused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Count this tip despite the pause."
+      }
+    },
+    "review.count_reported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Accept the reported payment even though refund coverage is unverified."
+      }
+    },
     "review.credit_interrupted": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "The credit was interrupted."
+      }
+    },
+    "review.crossings": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Milestones reached (points)"
       }
     },
     "review.empty": {
@@ -2713,11 +2776,32 @@
         "text": "Nothing is waiting."
       }
     },
+    "review.estimate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "If accepted now"
+      }
+    },
+    "review.evidence": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Insufficient payment evidence."
+      }
+    },
     "review.evidence_review_required": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Payment was not confirmed."
+      }
+    },
+    "review.financial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A refund is under review."
       }
     },
     "review.interrupted": {
@@ -2741,11 +2825,46 @@
         "text": "Next page"
       }
     },
+    "review.no_preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview unavailable. Refresh the list or try again later."
+      }
+    },
+    "review.numeric": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The result is too large."
+      }
+    },
+    "review.ordinary": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The credit is on hold."
+      }
+    },
+    "review.pause_first": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "First choose whether this tip counts despite the pause."
+      }
+    },
     "review.paused": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "The timer was paused on arrival."
+      }
+    },
+    "review.preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview credit"
       }
     },
     "review.refresh": {
@@ -2760,6 +2879,13 @@
       "plural": null,
       "forms": {
         "text": "The server released this credit for another attempt. It has not confirmed the credit itself."
+      }
+    },
+    "review.repaid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time debt repaid"
       }
     },
     "review.repeated_payment_reference": {
@@ -2795,6 +2921,13 @@
       "plural": null,
       "forms": {
         "text": "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again."
+      }
+    },
+    "review.settlement": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Payment has not been cleared."
       }
     },
     "review.settlement_record_only": {
@@ -2837,6 +2970,20 @@
       "plural": null,
       "forms": {
         "text": "Reason unknown"
+      }
+    },
+    "review.unsupported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot calculate this credit."
+      }
+    },
+    "review.valuation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The value is unknown."
       }
     },
     "review.valuation_unresolved": {

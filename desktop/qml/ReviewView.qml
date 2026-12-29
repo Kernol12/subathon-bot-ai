@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // One page of the held support, a card for each contribution. Names are plain text of their own,
-// apart from the words of this program. An automatic credit that was cut off can be resumed.
+// apart from the words of this program. An automatic credit that was cut off can be resumed, and for
+// the rest a card can be opened that calculates what an acceptance would credit now.
 Column {
     id: panel
     objectName: "reviewPanel"
@@ -40,6 +41,43 @@ Column {
         compact: true
         primary: false
     }
+    // What the owner can allow for the tip of the open card.
+    component Check: OrbitButton {
+        id: check
+        required property string word
+        required property Item host
+        readonly property var choice: host.previewing ? panel.model.choices.find(each => each.word === word) : undefined
+        visible: !!choice
+        width: parent.width
+        compact: true
+        checkable: true
+        checked: !!choice?.on
+        enabled: !!panel.model?.canCalculate
+        text: qsTrId(word)
+        Accessible.role: Accessible.CheckBox
+        contentItem: Row {
+            spacing: 10
+            Rectangle {
+                id: box
+                width: 18
+                height: 18
+                radius: 3
+                color: "transparent"
+                border.width: 2
+                border.color: name.color
+                Rectangle { visible: check.checked; anchors.fill: parent; anchors.margins: 4; color: name.color }
+            }
+            Line {
+                id: name
+                width: parent.width - box.width - parent.spacing
+                text: check.text
+                font.pixelSize: 14
+                font.bold: true
+                color: check.enabled && check.checked ? palette.buttonText : palette.placeholderText
+            }
+        }
+        onClicked: panel.model.choose(word)
+    }
 
     Row {
         spacing: 10
@@ -53,7 +91,7 @@ Column {
             objectName: "reviewNext"
             text: qsTrId("review.next")
             visible: !!panel.model?.canNext
-            enabled: visible
+            enabled: visible && !!panel.model?.canRefresh
             onClicked: panel.model.next()
         }
     }
@@ -79,10 +117,12 @@ Column {
             required property int index
             readonly property bool resumable: !!panel.model?.resumable.includes(index)
             readonly property bool asking: panel.model?.asked === index
-            readonly property bool focused: confirm.focus || cancel.focus || resume.focus
+            readonly property bool previewing: panel.model?.previewed === index
+            readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, calculate, close].some(part => part.focus)
             width: panel.width
             slim: true
             Repeater {
+                id: lines
                 model: card.modelData
                 Row {
                     id: line
@@ -141,6 +181,70 @@ Column {
                     onClicked: {
                         panel.model.ask(card.index)
                         cancel.forceActiveFocus(Qt.TabFocusReason)
+                    }
+                }
+            }
+            Column {
+                id: sheet
+                width: parent.width
+                visible: !!panel.model?.previewable.includes(card.index)
+                spacing: 14
+                Keys.onEscapePressed: event => card.previewing ? close.clicked() : event.accepted = false
+                Check {
+                    id: paused
+                    objectName: visible ? "reviewPaused" : ""
+                    host: card
+                    word: "review.count_paused"
+                }
+                Check {
+                    id: reported
+                    objectName: visible ? "reviewReported" : ""
+                    host: card
+                    word: "review.count_reported"
+                }
+                Repeater {
+                    model: card.previewing ? panel.model.detail : []
+                    delegate: lines.delegate
+                }
+                Flow {
+                    id: buttons
+                    width: parent.width
+                    spacing: 10
+                    Answer {
+                        id: preview
+                        objectName: "reviewPreview" + card.index
+                        visible: !card.previewing
+                        text: qsTrId("review.preview")
+                        onClicked: {
+                            panel.model.openPreview(card.index)
+                            for (const part of [buttons, sheet, card])
+                                part.forceLayout()
+                            // First the end of the card, so that all of it comes into view.
+                            for (const part of [close, [paused, reported, calculate, close].find(part => part.visible && part.enabled)])
+                                part.forceActiveFocus(Qt.TabFocusReason)
+                        }
+                    }
+                    Answer {
+                        id: calculate
+                        objectName: visible ? "reviewCalculate" : ""
+                        visible: card.previewing
+                        primary: true
+                        enabled: !!panel.model?.canCalculate
+                        text: qsTrId("review.calculate")
+                        onClicked: {
+                            close.forceActiveFocus(Qt.TabFocusReason) // It is locked until the answer.
+                            panel.model.calculate()
+                        }
+                    }
+                    Answer {
+                        id: close
+                        objectName: visible ? "reviewClose" : ""
+                        visible: card.previewing
+                        text: qsTrId("common.action.close")
+                        onClicked: {
+                            panel.model.closePreview()
+                            preview.forceActiveFocus(Qt.TabFocusReason)
+                        }
                     }
                 }
             }

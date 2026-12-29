@@ -3845,6 +3845,86 @@
       }
     },
     {
+      "id": "review.author_grant",
+      "description": "On a preview of held support: the author of a rule may not give a right that the rule gives.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The rule author cannot grant this right."},
+        "de": {"text": "Der Regelautor darf dieses Recht nicht vergeben."}
+      }
+    },
+    {
+      "id": "review.author_use",
+      "description": "On a preview of held support: the author of a rule may not use an action of the rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The rule author cannot use this action."},
+        "de": {"text": "Der Regelautor darf diese Aktion nicht nutzen."}
+      }
+    },
+    {
+      "id": "review.authority_unavailable",
+      "description": "On a preview of held support: the rights of a rule author are not known.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Permissions could not be checked."},
+        "de": {"text": "Die Berechtigungen konnten nicht geprüft werden."}
+      }
+    },
+    {
+      "id": "review.blocked",
+      "description": "Heading of the reasons why held support cannot be accepted.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This support cannot be accepted now."},
+        "de": {"text": "Diese Unterstützung kann derzeit nicht angenommen werden."}
+      }
+    },
+    {
+      "id": "review.calculate",
+      "description": "Button on the open preview of held support: asks the server for the credit, which stores nothing.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Calculate"},
+        "de": {"text": "Berechnen"}
+      }
+    },
+    {
+      "id": "review.capacity",
+      "description": "On a preview of held support: a limit of the server.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A server limit was reached."},
+        "de": {"text": "Eine Servergrenze wurde erreicht."}
+      }
+    },
+    {
+      "id": "review.count_paused",
+      "description": "Checkbox on the preview of a tip that arrived while the timer was paused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Count this tip despite the pause."},
+        "de": {"text": "Diesen Tip trotz der Pause zählen."}
+      }
+    },
+    {
+      "id": "review.count_reported",
+      "description": "Checkbox on the preview of a tip whose payment only the provider reports as complete.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Accept the reported payment even though refund coverage is unverified."},
+        "de": {"text": "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."}
+      }
+    },
+    {
       "id": "review.credit_interrupted",
       "description": "On held support whose first automatic credit began and has no known end.",
       "parameters": {},
@@ -3852,6 +3932,16 @@
       "translations": {
         "en": {"text": "The credit was interrupted."},
         "de": {"text": "Die Gutschrift wurde unterbrochen."}
+      }
+    },
+    {
+      "id": "review.crossings",
+      "description": "Before the targets of the milestones that an acceptance would reach, one below the other.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Milestones reached (points)"},
+        "de": {"text": "Erreichte Meilensteine (Punkte)"}
       }
     },
     {
@@ -3865,6 +3955,26 @@
       }
     },
     {
+      "id": "review.estimate",
+      "description": "Heading of what an acceptance of held support would credit at this moment. Nothing is credited yet.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If accepted now"},
+        "de": {"text": "Bei jetziger Annahme"}
+      }
+    },
+    {
+      "id": "review.evidence",
+      "description": "On a preview of held support: nothing confirms the payment.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Insufficient payment evidence."},
+        "de": {"text": "Der Zahlungsnachweis reicht nicht aus."}
+      }
+    },
+    {
       "id": "review.evidence_review_required",
       "description": "Why a tip is held: nothing confirms the payment.",
       "parameters": {},
@@ -3872,6 +3982,16 @@
       "translations": {
         "en": {"text": "Payment was not confirmed."},
         "de": {"text": "Die Zahlung wurde nicht bestätigt."}
+      }
+    },
+    {
+      "id": "review.financial",
+      "description": "On a preview of held support: a refund is open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A refund is under review."},
+        "de": {"text": "Eine Erstattung wird geprüft."}
       }
     },
     {
@@ -3905,6 +4025,46 @@
       }
     },
     {
+      "id": "review.no_preview",
+      "description": "On the open preview of held support without a usable answer; the cause is not known.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview unavailable. Refresh the list or try again later."},
+        "de": {"text": "Vorschau nicht verfügbar. Aktualisieren Sie die Liste oder versuchen Sie es später erneut."}
+      }
+    },
+    {
+      "id": "review.numeric",
+      "description": "On a preview of held support: a number above the limits.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The result is too large."},
+        "de": {"text": "Das Ergebnis ist zu groß."}
+      }
+    },
+    {
+      "id": "review.ordinary",
+      "description": "On a preview of held support: the credit itself is held.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The credit is on hold."},
+        "de": {"text": "Die Gutschrift ist gesperrt."}
+      }
+    },
+    {
+      "id": "review.pause_first",
+      "description": "On the preview of a tip of the pause while its checkbox is not checked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "First choose whether this tip counts despite the pause."},
+        "de": {"text": "Wählen Sie zuerst, ob dieser Tip trotz der Pause zählt."}
+      }
+    },
+    {
       "id": "review.paused",
       "description": "Why a tip is held: the timer was paused.",
       "parameters": {},
@@ -3912,6 +4072,16 @@
       "translations": {
         "en": {"text": "The timer was paused on arrival."},
         "de": {"text": "Beim Eingang war der Timer pausiert."}
+      }
+    },
+    {
+      "id": "review.preview",
+      "description": "Button on held support: opens what an acceptance would credit.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview credit"},
+        "de": {"text": "Vorschau der Gutschrift"}
       }
     },
     {
@@ -3932,6 +4102,16 @@
       "translations": {
         "en": {"text": "The server released this credit for another attempt. It has not confirmed the credit itself."},
         "de": {"text": "Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt."}
+      }
+    },
+    {
+      "id": "review.repaid",
+      "description": "Before the part of an award that pays back time debt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time debt repaid"},
+        "de": {"text": "Getilgte Zeitschuld"}
       }
     },
     {
@@ -3982,6 +4162,16 @@
       "translations": {
         "en": {"text": "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again."},
         "de": {"text": "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen."}
+      }
+    },
+    {
+      "id": "review.settlement",
+      "description": "On a preview of held support: the payment is not accepted as settled.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment has not been cleared."},
+        "de": {"text": "Die Zahlung ist nicht freigegeben."}
       }
     },
     {
@@ -4042,6 +4232,26 @@
       "translations": {
         "en": {"text": "Reason unknown"},
         "de": {"text": "Grund unbekannt"}
+      }
+    },
+    {
+      "id": "review.unsupported",
+      "description": "On a preview of held support that the server cannot calculate.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server cannot calculate this credit."},
+        "de": {"text": "Der Server kann diese Gutschrift nicht berechnen."}
+      }
+    },
+    {
+      "id": "review.valuation",
+      "description": "On a preview of held support: a tip without a value in the currency of the server.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The value is unknown."},
+        "de": {"text": "Der Wert ist unbekannt."}
       }
     },
     {

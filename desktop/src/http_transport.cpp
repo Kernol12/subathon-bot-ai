@@ -270,7 +270,10 @@ class ReviewHttp final : public ReviewTransport {
                       Completion completion) override {
         post("/api/v1/review/resume", authorization, body, std::move(completion));
     }
-    void previewReview(const QByteArray &, const QByteArray &, Completion) override {}
+    void previewReview(const QByteArray &authorization, const QByteArray &body,
+                       Completion completion) override {
+        post("/api/v1/review/preview", authorization, body, std::move(completion));
+    }
     void cancelReview() override { cancelProtected(pending_); }
 
   private:

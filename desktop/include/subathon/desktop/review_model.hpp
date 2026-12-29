@@ -28,6 +28,7 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 // One page of the held support (http-api-contribution-review-v1 §3). It is read on entry, by
 // refresh() and by next(), and forgotten when its page is left or the session ends or is renewed.
 // An automatic credit that was cut off can be resumed (§5), once for each confirmation.
+// For the rest a card can be opened that calculates what an acceptance would credit now.
 // Detach before replacing a borrowed session or port.
 class ReviewModel final : public QObject {
     Q_OBJECT
@@ -36,15 +37,21 @@ class ReviewModel final : public QObject {
     // The lines of each contribution. A line has a "caption" and a "word", which are catalog IDs,
     // and a "text" to be shown as it is; each can be empty.
     Q_PROPERTY(QVariantList rows READ rows NOTIFY changed)
-    Q_PROPERTY(bool canRefresh READ canRefresh NOTIFY changed)
+    Q_PROPERTY(bool canRefresh READ canRefresh NOTIFY cardChanged)
     Q_PROPERTY(bool canNext READ canNext NOTIFY changed)
     Q_PROPERTY(QString noticeId READ noticeId NOTIFY changed)
     Q_PROPERTY(QList<int> resumable READ resumable NOTIFY changed)
-    Q_PROPERTY(int asked READ asked NOTIFY questionChanged)
+    Q_PROPERTY(int asked READ asked NOTIFY cardChanged)
+    Q_PROPERTY(QList<int> previewable READ previewable NOTIFY changed)
+    Q_PROPERTY(int previewed READ previewed NOTIFY cardChanged)
+    // What the owner can allow for this one tip, each as {"word", "on"}.
+    Q_PROPERTY(QVariantList choices READ choices NOTIFY cardChanged)
+    Q_PROPERTY(QVariantList detail READ detail NOTIFY cardChanged) // lines as those of a row
+    Q_PROPERTY(bool canCalculate READ canCalculate NOTIFY cardChanged)
 
   public:
     explicit ReviewModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {
-        connect(this, &ReviewModel::changed, this, &ReviewModel::questionChanged);
+        connect(this, &ReviewModel::changed, this, &ReviewModel::cardChanged);
     }
     ~ReviewModel() override { clear(); }
     void bind(ConnectionModel &connection, LoginModel &login, ReviewTransport &transport);
@@ -57,16 +64,14 @@ class ReviewModel final : public QObject {
     QString noticeId() const;                              // what became of the last Resume
     QList<int> resumable() const { return units_.keys(); } // the rows of an automatic credit
     int asked() const { return asked_; }                   // the row with the question, or -1
-    // The preview of one contribution (§3), which is not built yet.
-    QList<int> previewable() const { return {}; }
-    int previewed() const { return -1; }
-    QVariantList choices() const { return {}; }
-    QVariantList detail() const { return {}; }
-    bool canCalculate() const { return false; }
-    Q_INVOKABLE void openPreview(int) {}
-    Q_INVOKABLE void closePreview() {}
-    Q_INVOKABLE void choose(const QString &) {}
-    Q_INVOKABLE void calculate() {}
+    // The rows without an open attempt, and the one of them whose card is open, or -1.
+    QList<int> previewable() const { return offers_.keys(); }
+    int previewed() const { return previewed_; }
+    QVariantList choices() const;
+    QVariantList detail() const { return detail_; }
+    bool canCalculate() const {
+        return canRefresh() && previewed_ != -1 && !offers_[previewed_].interrupted;
+    }
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();
@@ -75,16 +80,22 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void ask(int row); // whether to resume it, which sends nothing
     Q_INVOKABLE void dismiss();
     Q_INVOKABLE void confirm(); // resumes it, then reads from the first page
+    // Opens a card with no choice made, and ends another card or a question.
+    Q_INVOKABLE void openPreview(int row);
+    Q_INVOKABLE void closePreview();
+    Q_INVOKABLE void choose(const QString &word); // or takes it back
+    Q_INVOKABLE void calculate();                 // the only one that asks for a preview
 
   signals:
     void changed();
-    void questionChanged(); // alone while the page stays
+    void cardChanged(); // alone while the page stays: a question or a preview
     void offeredChanged();
 
   private:
     bool signedIn() const { return login_ && login_->state() == LoginModel::State::SignedIn; }
     void sessionChanged();
     void clear();
+    void endPreview();
     void request(const QString &after = {});
     void send(const QJsonObject &body);
     void complete(const TransportResult &result);
@@ -104,7 +115,15 @@ class ReviewModel final : public QObject {
     QJsonObject sent_;      // the request that waits for its answer, or empty
     QVariantList rows_;
     QMap<int, QJsonObject> units_; // the attempt of each row that can be resumed
-    int asked_ = -1;
+    struct Offer {
+        QJsonObject pair;
+        QStringList choices;      // as the page names them, in the order of the contract
+        bool interrupted = false; // the server has an open attempt, which the list did not show
+    };
+    QMap<int, Offer> offers_; // each row that can be previewed
+    int asked_ = -1, previewed_ = -1;
+    QStringList chosen_;
+    QVariantList detail_;
 };
 
 } // namespace subathon::desktop
