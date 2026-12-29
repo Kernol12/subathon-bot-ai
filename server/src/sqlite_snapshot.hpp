@@ -28,13 +28,17 @@ enum class Error {
     disk_full,
     io_failure,
     invalid,
-    feature_not_implemented
+    feature_not_implemented // Never returned. Only the stub of the tests stage gave it.
+};
+
+struct FileClose {
+    void operator()(std::FILE *file) const noexcept { std::fclose(file); }
 };
 
 // Only the consumer owns this anonymous read-only file. No key or external configuration
 // is part of the image. An absent reference means both head and states were empty.
 struct Image {
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> file;
+    std::unique_ptr<std::FILE, FileClose> file;
     qint64 bytes;
     qint32 catalog;
     QByteArray installation;

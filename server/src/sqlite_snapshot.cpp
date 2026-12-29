@@ -203,7 +203,15 @@ void visit_credentials(Connection &db, const CredentialVisitor &visit) {
 
 void inspect(const QString &path, Image &image, const CredentialVisitor &visit) {
     Connection db;
-    if (!db.open_immutable(path))
+    // Read-write, because SQLite checks the CHECK rules only on a writable connection (1871.4).
+    // No SQL can write, as in CatalogWriterAccess::check_image.
+    if (!db.open(path, false))
+        throw Error::io_failure;
+    for (const auto *setting : {"query_only=ON", "trusted_schema=OFF", "temp_store=MEMORY"})
+        execute(db, QString("PRAGMA ") + setting);
+    if (scalar(db, "PRAGMA query_only").toInt() != 1 ||
+        scalar(db, "PRAGMA trusted_schema").toInt() != 0 ||
+        scalar(db, "PRAGMA temp_store").toInt() != 2)
         throw Error::io_failure;
     const auto *catalog = std::get_if<CompiledSuccessorCatalog>(&compiled_successor_catalog());
     if (!catalog)
@@ -391,7 +399,8 @@ Image produce(const QString &database, const QString &path, int dir, qint64 maxi
         if (lookup(dir, members[i]))
             throw Error::invalid;
 
-    Image image{{fdopen(fd.value, "rb"), &std::fclose}, bytes, 0, {}, {}, {}};
+    Image image{{}, bytes, 0, {}, {}, {}};
+    image.file.reset(fdopen(fd.value, "rb"));
     if (!image.file)
         system_failure();
     fd.value = -1;

@@ -134,11 +134,12 @@ class CatalogWriterAccess final {
 
     // #1871, only for snapshot::check: a private copy of the image of a stopped store, with exactly
     // `bytes` bytes. It is opened read-write, because SQLite checks the CHECK rules only on a
-    // writable connection (1871.4). `query_only` stops every write before anything is read. Calls
-    // `opened` once before the first SQL. If it returns false, nothing is checked. Then this
-    // verifies the catalog as SqliteWriter::open does and lends `body` one session in a deferred
-    // transaction that always rolls back. `none`: the head is the newest of this program and `body`
-    // returned true. `unsupported_version`: another version.
+    // writable connection (1871.4). After a separate in-memory probe and a successful open, we call
+    // `opened` once before image SQL. SQLite may read the header at open. The caller isolates the
+    // folder. A false return stops inspection. Otherwise we verify `query_only` to block SQL writes
+    // before inspection. Then this verifies the catalog as SqliteWriter::open does and lends `body`
+    // one session in a deferred transaction that always rolls back. `none`: the head is the newest
+    // of this program and `body` returned true. `unsupported_version`: another version.
     [[nodiscard]] static MigrationReason
     check_image(const QString &path, qint64 bytes, StorageLimits limits,
                 const std::function<bool()> &opened,

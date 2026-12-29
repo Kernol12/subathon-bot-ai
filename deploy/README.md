@@ -294,8 +294,9 @@ check, and the check cannot rule out every change made at the same moment.
   folder's path, which must be absolute and without links.
 - **The copy is gone before the database is checked,** also after Ctrl+C. If the command says
   `A temporary database may remain`, or if it was killed hard while it made the copy, look for a
-  `subathon-check-…` folder there. Delete it when no check runs any more. It holds readable data of
-  your server.
+  `subathon-check-…` folder there. Wait until no check is running. Check the owner and contents
+  first. The folder may contain readable server data or only someone else’s file. Remove only your
+  own known temporary copy and its empty folder. Keep anything you do not recognise.
 - **`Could not use the encryption library or protected memory`** usually means that your account may
   lock too little memory. 256 KiB are enough (`ulimit -l`).
 - **Keep the recovery key offline** and never give it to the server. The command does not store it.

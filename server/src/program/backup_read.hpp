@@ -15,9 +15,9 @@
 //   subathon-server check-backup ARCHIVE --recovery-key FILE
 //
 // main.cpp calls it before Qt sees the arguments. It needs no server, installation, network or
-// standard input. It never changes the two files. Its only file is the temporary copy below, and
-// TMPDIR is the only environment value it reads. backup_envelope.hpp and backup_make.hpp define the
-// archive, backup_key.hpp defines the key file.
+// standard input. It never changes the two files. The command creates the temporary copy below. Its
+// only explicit environment input is TMPDIR. Qt may consult other variables. backup_envelope.hpp
+// and backup_make.hpp define the archive, backup_key.hpp defines the key file.
 //
 // Each path may be relative or lead through a link. Only the opened file counts: it must be a
 // regular file. The key file must also belong to the caller and give the group and others no
@@ -29,7 +29,7 @@
 // and gives neither the group nor others the right to write, unless it is a sticky folder of root.
 // The configuration stays in memory and the credential key in protected memory. If the archive
 // names a missing part, the inside is not checked. Otherwise the command opens the copy, removes it
-// with its folder at once, blocks every write, and only then checks through the open file: the
+// with its folder at once, disables SQL writes, and only then checks through the open file: the
 // exact catalog of this program, integrity and foreign keys, the installation, the configuration in
 // effect with its saved sections, the state and the clock, and that the key in the backup opens
 // every saved credential. It replays nothing.
@@ -45,8 +45,9 @@
 // whatever else happened. A failed output can leave a part of the result.
 // Text goes into a regular file only if that file is known to be neither the archive nor the key
 // file, so it does not after wrong arguments or a failed look at one of them. A path that does not
-// exist names no file. Directly before a result both open files are looked at again: a changed size
-// or time refuses the archive or the key file. No code tells anything about who made the archive.
+// exist names no file. Before read_backup returns opened, it rechecks the archive then the key for
+// size, modification time and status change time. A change refuses that file. The command may still
+// have to check the database before printing. No code tells anything about who made the archive.
 namespace subathon::server::program {
 [[nodiscard]] int run_check_backup(int argc, char **argv);
 
@@ -86,13 +87,13 @@ struct BackupRead {
 // The recovery key is erased and both files are closed before this returns.
 [[nodiscard]] BackupRead read_backup(const char *archive, const char *key, const BackupTake &take);
 
-// For tests only: shows when the command reaches a step. No product code uses it, and no argument
-// or environment value reaches it.
+// Tests can observe the steps. Production calls this overload with an empty observer. Arguments and
+// environment cannot install one.
 namespace testing {
 enum class BackupCheckStep {
     wrote,   // The first successful write into the copy of the database.
     open,    // Directly before the copy is opened for the check.
-    inspect, // Directly before the first SQL statement.
+    inspect, // Directly before the first SQL statement on the image.
 };
 struct BackupCheckSetup {
     int out, err; // Used in place of standard output and standard error. They stay open.

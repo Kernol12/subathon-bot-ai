@@ -14,8 +14,8 @@ struct BackupInside {
     qint64 bytes;
     QByteArray configuration;           // The included file, or empty.
     std::span<const unsigned char> key; // The SKP1 file in protected memory, or empty.
-    // Runs once when the image is open and before anything in it is read. It may remove the file.
-    // False ends the check.
+    // Runs once after a successful open and before image SQL. SQLite may already have read the
+    // header. It may remove the file. False ends the check.
     std::function<bool()> opened;
 };
 // Needs a QCoreApplication. `none`: every check passed. `unsupported_version`: the database is of
