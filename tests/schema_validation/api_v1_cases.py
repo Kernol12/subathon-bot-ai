@@ -10,7 +10,7 @@ http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
-http-api-contribution-review-v1 revision 1 to 5 (#1847, #1576),
+http-api-contribution-review-v1 revision 1 to 6 (#1847, #1576, #1967),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 revision 1 to 2 (#1874, #1959)).
 
@@ -205,6 +205,26 @@ _NOT_CONVERSIONS = {
         ("kind", {**_FETCHED, "kind": "manual"}), ("no_reference", {**_FETCHED, "provider_ref": None}),
         ("date", {**_FETCHED, "day": "2026-12-1"}), ("pin_reference", {**_PINNED, "provider_ref": "41"}),
         ("pin_day", {**_PINNED, "day": "2026-12-01"}))}}
+# #1967: a rate entered by hand, in one of two members beside `settle`. Rows M01 and M02 show the conversions.
+_DIRECT, _INVERSE = {"manual_rate": "0.75"}, {"manual_inverse_rate": "1.2000"}
+_NO_SOURCES = {k: v for k, v in _CONVERSION.items() if k != "sources"}
+_BY_INVERSE = {**_NO_SOURCES, **_INVERSE}
+_BY_HAND = {**_NO_SOURCES, "rate": {"numerator": "3", "denominator": "4"},
+            "value": {"numerator": "189", "denominator": "50"}, **_DIRECT}
+_ENTRIES = [("direct", _DIRECT, True), ("inverse", _INVERSE, True),
+            ("direct_others", {**_DIRECT, "settle": [_PAUSED_CHOICE, _LABEL_CHOICE]}, True),
+            ("inverse_others", {**_INVERSE, "settle": [_PAUSED_CHOICE, _LABEL_CHOICE]}, True),
+            ("both", {**_DIRECT, **_INVERSE}, False),
+            *((f"{member}_{case}", {member: value, **more}, False)
+              for member in ("manual_rate", "manual_inverse_rate") for case, value, more in (
+                  ("recorded", "1.2000", {"settle": [_RATE_CHOICE]}),
+                  ("all", "1.2000", {"settle": [_PAUSED_CHOICE, _LABEL_CHOICE, _RATE_CHOICE]}),
+                  ("reject", "1.2000", {"intent": "reject"}), ("number", 1.2, {}), ("null", None, {}),
+                  ("zero", "0", {}), ("zeros", "0.00e1", {}), ("negative", "-1", {}), ("line_end", "1.2\n", {}),
+                  ("513", "1." + "0" * 511, {})))]
+_NOT_BY_HAND = {"none": _NO_SOURCES, "both": {**_BY_HAND, **_INVERSE}, "mixed": {**_BY_HAND, "sources": [_FETCHED]},
+                "extra": {**_BY_INVERSE, "actor": "41"}, "zero": {**_BY_HAND, "manual_rate": "0"},
+                "number": {**_BY_HAND, "manual_rate": 0.75}}
 _APPLIED = {**_CHOICE, "operation_id": "01", "status": "applied", "actual": _TOTALS}
 _REJECTED = {**_APPLIED, "intent": "reject", "status": "rejected", "actual": None}
 _NOT_DECIDED = {**_CHOICE, "status": "held", "blockers": ["settlement"]}
@@ -539,6 +559,10 @@ API_V1_CASES = (
       for name, component, request in (("preview_settle", "ReviewPreviewRequest", _CHOICE),
                                        ("decision_settle", "ReviewDecisionRequest", _DECIDE))
       for case, settle, valid in _SETTLES),
+    *((f"review.{name}_{case}", component, {**request, **entry}, valid)
+      for name, component, request in (("preview_manual", "ReviewPreviewRequest", _CHOICE),
+                                       ("decision_manual", "ReviewDecisionRequest", _DECIDE))
+      for case, entry, valid in _ENTRIES),
     ("review.preview_settle_reject", "ReviewPreviewRequest", {**_CHOICE, "intent": "reject", "settle": ["paused"]}, False),
     ("review.preview_settle_reject_rate", "ReviewPreviewRequest", {**_CHOICE, "intent": "reject", "settle": [_RATE_CHOICE]}, False),
     ("review.decision_settle_reject", "ReviewDecisionRequest", {**_DECIDE, "intent": "reject", "settle": ["paused"]}, False),
@@ -554,6 +578,11 @@ API_V1_CASES = (
     ("review.preview_conversion_reject", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "conversion": _CONVERSION}, False),
     *((f"review.preview_conversion_{name}", "ReviewPreview", {**_REVIEW_READY, "conversion": value}, False)
       for name, value in _NOT_CONVERSIONS.items()),
+    ("review.preview_manual_conversion", "ReviewPreview", {**_REVIEW_READY, "conversion": _BY_HAND}, True),
+    ("review.preview_manual_inverse_conversion", "ReviewPreview", {**_REVIEW_READY, "conversion": _BY_INVERSE}, True),
+    ("review.preview_manual_conversion_held", "ReviewPreview", {**_HELD, "conversion": _BY_HAND}, False),
+    *((f"review.preview_manual_conversion_{name}", "ReviewPreview", {**_REVIEW_READY, "conversion": value}, False)
+      for name, value in _NOT_BY_HAND.items()),
     ("review.preview_ready_no_award", "ReviewPreview", {**_REVIEW_READY, "award": None}, False),
     ("review.preview_ready_blocked", "ReviewPreview", {**_REVIEW_READY, "blockers": ["settlement"]}, False),
     ("review.preview_reject", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "blockers": ["settlement"], "award": None}, True),

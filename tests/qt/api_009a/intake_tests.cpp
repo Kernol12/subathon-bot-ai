@@ -809,7 +809,8 @@ QJsonObject rejected() {
 }
 
 // #1847: a request about one tip as the client sends it, decoded as the Host does it. `settle` is
-// JSON text, or empty without the member. The operation is in hex.
+// JSON text, or empty without the member, and `manual` has the whole members of a rate entered by
+// hand (#1967). The operation is in hex.
 const char *const onlyPause = R"(["paused"])",
                   *const onlyLabel = R"(["accept_labelled_completion"])",
                   *const bothChoices = R"(["paused","accept_labelled_completion"])";
@@ -818,6 +819,7 @@ struct Consent {
     Pair pair = firstTip;
     std::string intent = "accept", operation = "61", reason = "checked";
     QByteArray revision = QByteArray(64, '0');
+    std::string manual{};
     std::optional<auth_body::BodyCause> refused(rv::Route route, rv::Request &out) const {
         auto text = R"({"contribution_id":")" + std::to_string(pair.cid.value) +
                     R"(","receipt_id":")" + std::to_string(pair.receipt.value) + R"(","intent":")" +
@@ -825,7 +827,8 @@ struct Consent {
         if (route == rv::Route::decision)
             text += R"(,"operation_id":")" + operation + R"(","expected_revision":")" +
                     revision.toStdString() + R"(","reason":")" + reason + "\"";
-        text += (settle.empty() ? "" : R"(,"settle":)" + settle) + '}';
+        text += (settle.empty() ? "" : R"(,"settle":)" + settle) +
+                (manual.empty() ? "" : "," + manual) + '}';
         const auto body = std::as_bytes(std::span(text));
         const auto cause = rv::decode(route, body, out);
         require(rv::routes()[std::size_t(route)].check(body) == cause, "both checks agree");
@@ -833,7 +836,7 @@ struct Consent {
     }
     rv::Request request(rv::Route route) const {
         rv::Request out;
-        require(!refused(route, out), "a valid request with settle " + settle);
+        require(!refused(route, out), "a valid request with settle " + settle + " and " + manual);
         return out;
     }
     rv::Request preview() const { return request(rv::Route::preview); }
@@ -919,7 +922,7 @@ struct Tip {
         review->reads(c.decision(), body);
     }
     void unsupported(const Consent &c) { answers(c, "unsupported", QJsonValue::Null); }
-    // Only an Accept at the recorded rate has the member `conversion`.
+    // Only an Accept at a recorded or an entered rate has the member `conversion`.
     Consent offers(const Consent &c, const QJsonValue &award = suppressed(),
                    const QJsonObject &conversion = {}) {
         auto body = Reviewing::undecided(c.pair, accept, "ready", QJsonArray{});
@@ -1248,6 +1251,163 @@ struct Unvalued : Converting {
         valued(c, kept, unit);
     }
 };
+// #1967: M01 to M18. The same tips, and the owner's Accept at a rate entered by hand for one tip:
+// EUR for one unit of the tip or, `inverse`, units of the tip for one EUR. `rate` and `value` are
+// the conversion that the preview shows, written by hand.
+struct Entered {
+    std::string decimal;
+    const char *rate = "1/1", *value = "126/25";
+    bool inverse = false;
+    const char *member() const { return inverse ? "manual_inverse_rate" : "manual_rate"; }
+    std::string json() const { return "\"" + std::string(member()) + "\":\"" + decimal + "\""; }
+    Consent with(const char *settle = "") const {
+        Consent out{settle};
+        out.manual = json();
+        return out;
+    }
+    QJsonObject shown() const {
+        return {{"currency", "EUR"},
+                {"rate", ratio(rate)},
+                {"value", ratio(value)},
+                {member(), QString::fromStdString(decimal)}};
+    }
+};
+const Entered byHand{"1.2000", "5/6", "21/5", true};
+struct ByHand : Unvalued {
+    using Unvalued::offers;
+    using Unvalued::Unvalued;
+    Consent offers(const Entered &e, const char *settle = "",
+                   const QJsonValue &award = suppressed()) {
+        return tip->offers(e.with(settle), award, e.shown());
+    }
+    // Every row of every table of rates.
+    std::vector<SqlRows> saved() {
+        std::vector<SqlRows> out;
+        for (const auto &table : p.c.r.inspect("SELECT name FROM sqlite_master WHERE type='table' "
+                                               "AND substr(name,1,14)='subathon_rate_'"))
+            out.push_back(p.c.r.inspect("SELECT * FROM " + table[0].toString()));
+        require(!out.empty(), "the tables of rates");
+        return out;
+    }
+    // The credit neither reads nor changes a rate that is in force.
+    void applies(const Consent &c, const char *actual = "2000 0 3000 2500000") {
+        const auto rows = saved();
+        tip->applies(c, actual);
+        require(saved() == rows, "the same rates");
+    }
+    // The value of the tip that only this decision states.
+    core::PlanValuation value(const Consent &c, const Entered &e) const {
+        const auto parts = QByteArray(e.rate).split('/');
+        const std::string own = setup.currency, file = "EUR";
+        return {
+            core::PlanValuationState::resolved,
+            {},
+            core::make_exact_retained_valuation({"rule-intake:1/manual",
+                                                 {setup.amount, own},
+                                                 file,
+                                                 parts[0].toStdString(),
+                                                 parts[1].toStdString(),
+                                                 core::ManualValuationBasis{e.inverse ? file : own,
+                                                                            e.inverse ? own : file,
+                                                                            e.decimal,
+                                                                            c.operation,
+                                                                            "A",
+                                                                            c.reason,
+                                                                            {}}})};
+    }
+    core::CapturedPlanRevision plan(const QByteArray &ref, std::uint64_t revision) {
+        std::optional<core::CapturedPlanRevision> found;
+        p.c.work([&](auto &s) {
+            found = SqliteApplicationPlanStore(s)
+                        .find_revision(ref.toStdString(), revision)
+                        .value()
+                        .revision;
+        });
+        return *found;
+    }
+    // The second plan has the entered value and its audit, and nothing else is new in it. The plan
+    // of the pass has the same value, the root says only that there is one, and the tip and its
+    // first plan are stored as they came.
+    void valued(const Consent &c, const Entered &e, int unit = 1) {
+        const auto image = p.c.r.image();
+        const auto chain = "rule-chain.plan:" + unitOperation(1, unit);
+        auto expected = plan("rule-intake:1/plan", 1);
+        expected.revision = 2;
+        expected.parent_revision = 1;
+        expected.captured.valuation = value(c, e);
+        auto &state = expected.captured.contribution_state.conditions.valuation;
+        state.missing_rate = false;
+        state.resolution_ref = "rule-intake:1/manual";
+        expected.override_decision = core::PlanOverrideDecision{core::OverrideAuthority::authorized,
+                                                                "A", c.reason, c.operation};
+        require(plan("rule-intake:1/plan", 2) == expected, "only the value and its audit are new");
+        require(plan(chain, 1).captured.valuation == expected.captured.valuation,
+                "the same value in the plan of the pass");
+        const auto inspect = [this](const QString &sql) { return p.c.r.inspect(sql); };
+        require(inspect("SELECT plan_ref,revision,substr(exact_document,1,4),exact_snapshot_ref IS "
+                        "NULL FROM subathon_plan_revisions WHERE exact_document IS NOT NULL ORDER "
+                        "BY plan_ref DESC") ==
+                        SqlRows{{QByteArray("rule-intake:1/plan"), encode_receipt_uint64(2),
+                                 QByteArray("EVK1"), 1},
+                                {chain, encode_receipt_uint64(1), QByteArray("EVK1"), 1}} &&
+                    p.c.r.count("subathon_plan_revisions") == 3 &&
+                    !p.c.r.count("subathon_valuation_snapshots") &&
+                    inspect("SELECT original_decimal,currency,missing_rate,resolution_ref FROM "
+                            "subathon_contributions") ==
+                        SqlRows{{QByteArray(setup.amount), QByteArray(setup.currency), 0,
+                                 QByteArray("rule-intake:1/manual")}},
+                "two plans of the tip, no table of rates and the value in force");
+        auto root =
+            inspect("SELECT document FROM subathon_rule_chain_captures").at(0)[0].toByteArray();
+        require(p.c.r.count("subathon_rule_chain_captures") == 1 && root.startsWith("RCC3"),
+                "one root of a value by hand");
+        require(!rs::codec::decode_capture(root.replace(0, 4, "RCC1")).arrival_rates,
+                "the root has the members of RCC1");
+        const auto outcome = inspect("SELECT outcome FROM subathon_review_entries");
+        using decision::field, decision::num;
+        require(outcome.size() == 1 && outcome[0][0].toByteArray().startsWith("SRO1") &&
+                    outcome[0][0].toByteArray().count(field("rule-intake:1/plan") + num(1) +
+                                                      num(2)) == 1,
+                "the decision names the first and the second plan");
+        require(stored(p.c) == before && p.c.r.image() == image, "the tip as it came");
+    }
+    // The tip counts once, by this decision, as in file M.
+    void counted(const Consent &c, const Entered &e = byHand, int unit = 1, bool review = false) {
+        ::counted(p.c, unit, review ? 0 : 1, review, 2);
+        valued(c, e, unit);
+    }
+    // The tip is decided and closed, and no rule matches its value.
+    void matchless(const Consent &c, const Entered &e) {
+        require(phase(p.c) == 4 &&
+                    p.c.r.inspect("SELECT decision_kind,application_ref FROM "
+                                  "subathon_review_entries") == SqlRows{{1, unitOperation(1, 1)}},
+                "one linked decision");
+        unpaid(p.c, 1);
+        valued(c, e);
+    }
+    // Changes only the spelling 1.2000 in this stored plan, which stays valid and as large.
+    QString respelling(const QByteArray &ref, int revision) {
+        const QString at = " WHERE plan_ref=CAST('" + QString::fromLatin1(ref) +
+                           "' AS BLOB) AND revision=" + blob(revision);
+        auto document = p.c.r.inspect("SELECT exact_document FROM subathon_plan_revisions" + at)
+                            .at(0)[0]
+                            .toByteArray();
+        const auto spelled = [](const char *text) { return decision::field(text); };
+        require(document.count(spelled("1.2000")) == 1, "one entered rate");
+        document.replace(spelled("1.2000"), spelled("1.20e0"));
+        return "UPDATE subathon_plan_revisions SET exact_document=X'" +
+               QString::fromLatin1(document.toHex()) + "'" + at;
+    }
+    void respelled(const Consent &c, const QByteArray &ref, int revision) {
+        auto other = byHand;
+        other.decimal = "1.20e0";
+        require(plan(ref, revision).captured.valuation == value(c, other),
+                "a valid value with another spelling");
+    }
+};
+const Setup damagedRates{.blockers = {Blocker::valuation_unresolved},
+                         .reasons = "valuation_unresolved",
+                         .damaged = true};
 // The synthetic full refund of the credited tip. No route offers it: this tests the storage.
 struct TipRefund final : LiveFinancialRefundInputs, FinancialRefundAuthority {
     Providers &p;
@@ -4916,6 +5076,382 @@ class IntakeTests final : public QObject {
             QCOMPARE(c.p.c.r.count("subathon_plan_revisions" + plan + " AND missing_rate=0"),
                      int(parent));
             QCOMPARE(c.p.c.r.count("subathon_contributions WHERE monetary=0"), int(!parent));
+        });
+    }
+    // #1967: the owner accepts a tip at a rate entered by hand for this tip alone.
+    void M01_restarts() {
+        row([] {
+            ByHand c;
+            c.tip->restart();
+            c.waiting();
+            const auto consent = c.offers(byHand);
+            c.tip->restart();
+            c.waiting();
+            QCOMPARE(c.offers(byHand).revision, consent.revision);
+            c.applies(consent);
+            for (int launch = 0; launch < 2; ++launch) {
+                if (launch)
+                    c.tip->restart();
+                c.tip->repeats(consent);
+                c.counted(consent);
+            }
+            // The rate was for the first tip alone.
+            QVERIFY(c.p.final(paid("two", "success", "USD", "5.04"), 1, Verdict::admitted));
+            waits(c.p.c, {Blocker::missing_rate}, 2);
+            QCOMPARE(phase(c.p.c, 2), 3);
+            c.tip->repeats(consent);
+            c.tip->review.reset();
+            c.p.detach();
+            Host host(c.p.c);
+            QCOMPARE(host.host.load({"I", "rule-intake:1"}), rs::ChainRefusal::none);
+        });
+    }
+    void M02_instead_of_the_recorded_rate() {
+        row([] {
+            ByHand c;
+            c.publish(tip_rates::F);
+            const Entered direct{"0.75", "3/4", "189/50"};
+            const auto consent = c.offers(direct, "", nothingEarned());
+            c.publish(tip_rates::G);
+            QCOMPARE(c.offers(direct, "", nothingEarned()).revision, consent.revision);
+            c.applies(consent, "0 0 0 0");
+            c.matchless(consent, direct);
+            quoted(c.rates.head().data(),
+                   {usdTip.money, "EUR", "5", "7", {tip_rates::G, tip_rates::F}});
+        });
+    }
+    void M03_damaged_rates() {
+        row([] {
+            ByHand c(damagedRates);
+            for (const auto route : {rv::Route::preview, rv::Route::decision})
+                c.tip->review->refuses(Consent{onlyRate}.request(route), 503, "unavailable");
+            c.waiting();
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            QVERIFY(std::holds_alternative<RateStoreRefusal>(c.rates.read()));
+        });
+    }
+    void M04_readable_again() {
+        row([] {
+            ByHand c(damagedRates);
+            account_sessions_fixture::Observer(c.p.c.r.db)
+                .rows("UPDATE subathon_rate_decisions SET decision_format=X'" +
+                      QString::fromLatin1(c.format.toHex()) + "'");
+            quoted(c.rates.head().data(), usdTip);
+            c.waiting();
+            const auto recorded = c.offers({onlyRate}, conversion("5/6", "21/5"));
+            const Entered one{"1"};
+            const auto consent = c.offers(one);
+            QVERIFY(consent.revision != recorded.revision);
+            c.applies(consent);
+            c.counted(consent, one);
+        });
+    }
+    void M05_with_the_other_choices() {
+        row([] {
+            ByHand c({.file = edit(fileIn("EUR"), "accept_provider_settlement",
+                                   "require_settlement_review"),
+                      .pause = Pause::ended,
+                      .blockers = {Blocker::settlement_review_required, Blocker::missing_rate,
+                                   Blocker::review_pending},
+                      .reasons = "settlement_review_required missing_rate paused"});
+            c.tip->answers(byHand.with(onlyPause), "held", names("settlement"));
+            c.tip->unsupported(byHand.with(onlyLabel));
+            c.waiting();
+            const auto consent = c.offers(byHand, bothChoices);
+            c.applies(consent);
+            c.counted(consent, byHand, 1, true);
+        });
+    }
+    // The tip is in the file currency already.
+    void M06_surplus_rate() {
+        row([] {
+            const auto utc = tip_rates::on(1, 13);
+            Converting c(fileIn("EUR", "4.20", "USD"), "F", utc);
+            const auto kept = c.rates.head();
+            const auto row = tipRow(firstTip, "paused", "4.20", "EUR", utc);
+            Tip tip(c.p, Pause::ended, row);
+            const auto before = stored(c.p.c);
+            tip.unsupported(Entered{"1"}.with(onlyPause));
+            waits(c.p.c, {Blocker::review_pending});
+            attempted(c.p.c, {});
+            c.keeps(eurTip, kept, {"rule-intake:1/plan"});
+            QVERIFY(stored(c.p.c) == before);
+            tip.review->lists({row});
+        });
+    }
+    // The rule asks for GBP 3.36, which the recorded rates would give.
+    void M07_no_third_currency() {
+        row([] {
+            ByHand c({.file = fileIn("EUR", "3.36", "GBP")});
+            c.publish(tip_rates::F);
+            const auto consent = c.offers(byHand, "", nothingEarned());
+            c.applies(consent, "0 0 0 0");
+            for (int launch = 0; launch < 2; ++launch) {
+                if (launch)
+                    c.tip->restart();
+                c.tip->review->reads(consent.decision(), consent.applied("0 0 0 0"));
+                c.matchless(consent, byHand);
+            }
+        });
+    }
+    void M08_another_entry() {
+        row([] {
+            ByHand c;
+            const Entered one{"1.00"};
+            const auto consent = c.offers(one);
+            for (const auto &other :
+                 {Entered{"1"}, Entered{.decimal = "1.00", .inverse = true}, Entered{"1.01"}})
+                c.tip->conflicts(other.with().with(consent.revision));
+            c.waiting();
+            c.applies(consent);
+            c.counted(consent, one);
+        });
+    }
+    void M09_another_account() {
+        row([] {
+            ByHand c;
+            const auto denied = [&](Consent asked) {
+                c.tip->review->account = 'B';
+                for (const auto &pair : {firstTip, Pair{{9}, {9}}}) {
+                    asked.pair = pair;
+                    for (const auto &request : {asked.preview(), asked.decision()})
+                        c.tip->review->refuses(request, 403, "not_authorized");
+                }
+                c.tip->review->account = 'A';
+            };
+            const auto consent = c.offers(byHand);
+            denied(consent);
+            c.waiting();
+            c.applies(consent);
+            denied(consent);
+            c.counted(consent);
+        });
+    }
+    void M10_reply_lost() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            std::vector<Consent> others(5, consent);
+            others[0].operation = "62";
+            others[1].reason = "late";
+            others[2].manual = Entered{.decimal = "1.20", .inverse = true}.json();
+            others[3].manual = Entered{"1"}.json();
+            others[4].manual.clear();
+            others[4].settle = onlyRate;
+            c.tip->cut(consent, dies({Step::published}));
+            c.tip->restart();
+            c.publish(tip_rates::F);
+            c.tip->repeats(consent);
+            for (const auto &other : others)
+                c.tip->conflicts(other);
+            c.tip->review->refuses(consent.preview(), 503, "unavailable");
+            QVERIFY(c.p.final(paid("one", "success", "USD", "5.04"), 1, Verdict::retry));
+            c.tip->repeats(consent);
+            c.counted(consent);
+        });
+    }
+    void M11_rolled_back() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.tip->cut(consent, dies({Step::credited, Step::closed}));
+            c.tip->restart();
+            c.waiting({rolledBack});
+            c.applies(consent);
+            c.counted(consent, byHand, 2);
+        });
+    }
+    void M12_closes_an_attempt() {
+        row([] {
+            ByHand c;
+            const auto old = c.offers(byHand);
+            c.tip->cut(old, dies({Step::attempted}));
+            c.tip->restart();
+            auto open = c.row;
+            open["needs_resume"] = true;
+            open["resume_unit"] = "U1";
+            c.tip->review->lists({open});
+            c.tip->answers(old, "needs_resume", QJsonValue::Null);
+            c.tip->review->refuses(rv::ResumeRequest{firstTip, "U2", "r"}, 409, "conflict");
+            c.tip->resumes();
+            c.tip->restart();
+            c.tip->resumes();
+            c.waiting({resumedUnit});
+            c.tip->conflicts(old);
+            const auto fresh = c.offers(byHand);
+            QVERIFY(fresh.revision != old.revision);
+            c.applies(fresh);
+            c.counted(fresh, byHand, 2);
+        });
+    }
+    void M13_other_spelling_of_the_tip() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            auto rival = consent;
+            rival.operation = "62";
+            c.tip->contradicts(c.respelling("rule-intake:1/plan", 2), {consent, rival});
+            c.respelled(consent, "rule-intake:1/plan", 2);
+        });
+    }
+    void M14_other_spelling_of_the_credit() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            c.tip->review.reset();
+            c.p.detach();
+            const auto chain = "rule-chain.plan:" + unitOperation(1, 1);
+            account_sessions_fixture::Observer(c.p.c.r.db).rows(c.respelling(chain, 1));
+            c.respelled(consent, chain, 1);
+            const auto image = c.p.c.r.image();
+            Host host(c.p.c);
+            QCOMPARE(host.host.load({"I", "rule-intake:1"}), rs::ChainRefusal::history_unavailable);
+            earned(c.p.c);
+            QCOMPARE(c.p.c.r.image(), image);
+        });
+    }
+    void M15_refund() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            c.publish(tip_rates::F);
+            c.rates.pin();
+            c.tip->restart();
+            auto &credit = c.p.c;
+            QCOMPARE(credit.r.inspect("SELECT component_kind,request_ordinal FROM "
+                                      "subathon_app_components WHERE component_kind IN (0,2) "
+                                      "ORDER BY component_kind"),
+                     (SqlRows{{0, 2}, {2, 1}}));
+            TipRefund refund(c.p);
+            credit.work([&](auto &s) {
+                for (const auto &[kind, ordinal] :
+                     {std::pair{fin::CK::main_delta, 2}, std::pair{fin::CK::score, 1}}) {
+                    const auto read = SqliteApplicationBundleStore(s).read_reversal_basis(
+                        {refund.credit, ordinal, kind});
+                    require(read.disposition == SqliteBundleBasisDisposition::ready && read.basis,
+                            "the basis of the credit");
+                    const auto &selected = read.basis->selected_plan;
+                    require(selected.revision == 1 &&
+                                selected.captured.valuation == c.value(consent, byHand),
+                            "the value by hand in the plan of the pass");
+                }
+            });
+            std::string token;
+            for (const auto expected :
+                 {FinancialDisposition::applied, FinancialDisposition::existing}) {
+                const auto record = refund.run(expected);
+                const auto &all = record.entitlement;
+                QVERIFY(record.payment_position == 1 && !record.hold && all.full &&
+                        all.fraction == 1 && all.time && all.time->residual == 0 && record.timer &&
+                        record.timer->actual == (RefundTimerActual{2000, 0, 0, 0, 0}) &&
+                        all.components.size() == 1 &&
+                        all.components[0].requested_increment == -2500000 &&
+                        all.components[0].rounding_residual == 0);
+                QVERIFY(credit.follows(80000, 0) && !credit.head().time_debt_ms);
+                reached(credit, tipTargets, {{1, 2500000, 2, 1}});
+                QCOMPARE(credit.r.count("subathon_financial_refunds"), 1);
+                token = credit.head().token;
+                QCOMPARE(record.application.after.token, token);
+            }
+            c.tip->repeats(consent);
+            QCOMPARE(credit.head().token, token);
+        });
+    }
+    void M16_invalid_entries() {
+        row([] {
+            const auto refused = [](rv::Route route, const Consent &consent) {
+                rv::Request none;
+                require(consent.refused(route, none) == auth_body::BodyCause::invalid_primitive &&
+                            !std::get<rv::ListRequest>(none).after,
+                        "refused without a request: " + consent.manual);
+            };
+            for (const auto route : {rv::Route::preview, rv::Route::decision}) {
+                (void)Consent{}.request(route); // the same request without a rate
+                auto both = byHand.with();
+                both.manual += "," + Entered{"1"}.json();
+                refused(route, both);
+                for (const bool inverse : {false, true}) {
+                    const Entered valid{.decimal = "1.2000", .inverse = inverse};
+                    refused(route, valid.with(onlyRate));
+                    auto rejects = valid.with();
+                    rejects.intent = "reject";
+                    refused(route, rejects);
+                    auto number = valid.with();
+                    number.manual = "\"" + std::string(valid.member()) + "\":1.2000";
+                    refused(route, number);
+                    for (const auto &decimal :
+                         std::vector<std::string>{"0", "-1", "01", std::string(257, '1'), "1e257"})
+                        refused(route, Entered{.decimal = decimal, .inverse = inverse}.with());
+                }
+            }
+        });
+    }
+    // The longest rate, the longest decision and the most actions and targets.
+    void M17_largest() {
+        row([] {
+            ByHand c({.file = largestFile(),
+                      .pause = Pause::stays,
+                      .blockers = {Blocker::settlement_review_required, Blocker::missing_rate,
+                                   Blocker::review_pending},
+                      .reasons = "settlement_review_required missing_rate paused"});
+            auto &p = c.p;
+            c.tip->reopen(production_profile.writer);
+            QVERIFY(production_chain_limits(*p.c.r.writer));
+            c.waiting();
+            auto award = suppressed();
+            award["main_added_ms"] = "31";
+            award["cap_loss_ms"] = "0";
+            award["micro_points"] = "64000000";
+            QJsonArray crossings;
+            Targets targets;
+            for (int i = 1; i <= 64; ++i) {
+                targets.push_back(i * point);
+                crossings.append(
+                    QJsonObject{{"milestone_ref", QString(("m" + QByteArray::number(i)).toHex())},
+                                {"target_micro_points", QString::number(targets.back())}});
+            }
+            award["crossings"] = crossings;
+            const Entered one{"1e" + std::string(510, '0')};
+            auto largest = one.with(bothChoices);
+            largest.operation = QByteArray(113, 'a').toHex().toStdString();
+            largest.reason = std::string(256, 'r');
+            auto longer = largest;
+            longer.manual = Entered{one.decimal + '0'}.json();
+            for (const auto route : {rv::Route::preview, rv::Route::decision}) {
+                rv::Request none;
+                QVERIFY((longer.refused(route, none) == auth_body::BodyCause::resource_limit));
+            }
+            const auto consent = c.tip->offers(largest, award, one.shown());
+            c.applies(consent, "31 0 0 64000000");
+            for (int launch = 0; launch < 2; ++launch) {
+                if (launch)
+                    c.tip->reopen(production_profile.writer);
+                c.tip->review->reads(consent.decision(), consent.applied("31 0 0 64000000"));
+                QVERIFY(p.c.follows(80031, 64 * point) && !p.c.head().time_debt_ms);
+                QCOMPARE(phase(p.c), 4);
+                awards(p.c, 1, 32);
+                reached(p.c, targets, {{1, 64 * point, 64, 1}});
+                c.valued(consent, one);
+            }
+        });
+    }
+    // One part in 10^18 is missing.
+    void M18_shortfall() {
+        row([] {
+            ByHand c({.amount = "5.039999999999999999"});
+            auto less = byHand;
+            less.value = "5039999999999999999/1200000000000000000";
+            const auto consent = c.offers(less, "", nothingEarned());
+            c.applies(consent, "0 0 0 0");
+            c.matchless(consent, less);
         });
     }
     // #1847, part C: C01 to C19. The owner resumes an interrupted automatic credit.
