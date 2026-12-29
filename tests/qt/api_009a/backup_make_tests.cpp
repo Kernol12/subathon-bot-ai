@@ -676,29 +676,14 @@ struct Checked : Served {
 };
 
 // #1960, the manual backup of the owner (http-api-backups-v1.md §5).
-template <class Answer> QByteArray word(const std::optional<Answer> &answer) {
+QByteArray word(const std::optional<ManualBackup> &answer) {
     constexpr std::array words{"running", "complete", "incomplete", "failed", "unknown", "busy"};
     return answer ? words.at(std::size_t(*answer)) : "refused";
 }
-// Without the two methods of the schedule its next wake runs, and every state is "none".
 struct Manual : Served {
     using Served::Served;
-    template <class Schedule> QByteArray start_on(Schedule &now, const QByteArray &id) {
-        if constexpr (requires { now.back_up(id); }) {
-            return word(now.back_up(id));
-        } else {
-            fire();
-            return "none";
-        }
-    }
-    template <class Schedule> static QByteArray state_on(Schedule &now, const QByteArray &id) {
-        if constexpr (requires { now.manual_state(id); })
-            return word(now.manual_state(id));
-        else
-            return "none";
-    }
-    QByteArray start(int n) { return start_on(*schedule, id(n).toLatin1()); }
-    QByteArray state(int n) { return state_on(*schedule, id(n).toLatin1()); }
+    QByteArray start(int n) { return word(schedule->back_up(id(n).toLatin1())); }
+    QByteArray state(int n) { return word(schedule->manual_state(id(n).toLatin1())); }
     void waits(int ends, int timeout = 10000) {
         require(QTest::qWaitFor([&] { return finished + failed >= ends; }, timeout), "An end");
     }

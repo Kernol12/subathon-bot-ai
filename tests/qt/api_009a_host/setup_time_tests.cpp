@@ -125,8 +125,7 @@ struct TimeRig : AssemblyRig {
     }
 };
 
-// #1960: what the two scripted ports of a manual backup answer, in the order of the program.
-enum class Manual { running, complete, incomplete, failed, unknown, busy };
+using Manual = pg::ManualBackup; // #1960: what the two scripted ports answer
 
 // The server with the ports of the backup status (#1874) and of a manual backup (#1960), and the
 // calls that they got.
@@ -136,22 +135,6 @@ struct BackupRig : TimeRig {
     std::atomic<bool> threads = true;               // all are called on Qt
     std::optional<Manual> answer = Manual::unknown; // nothing: no schedule, or it has stopped
     std::vector<std::string> calls;                 // the form and the ID of each request
-    // Without the two methods there is nothing to lend yet.
-    template <class Ports> void lend(Ports &ports) {
-        if constexpr (requires { ports.back_up, ports.manual_state; }) {
-            const auto scripted = [this, qt = QThread::currentThread()](const char *form) {
-                return [this, qt, form](const QByteArray &id) {
-                    using Answer = typename decltype(ports.back_up)::result_type;
-                    calls.push_back(form + id.toStdString());
-                    threads = threads && QThread::currentThread() == qt;
-                    return answer ? Answer(static_cast<typename Answer::value_type>(*answer))
-                                  : Answer();
-                };
-            };
-            ports.back_up = scripted("start ");
-            ports.manual_state = scripted("check ");
-        }
-    }
     void open(std::function<pg::BackupPublicKeyStatus()> key = [] {
         return pg::BackupPublicKeyStatus::usable;
     }) {
@@ -167,7 +150,15 @@ struct BackupRig : TimeRig {
             threads = threads && QThread::currentThread() == qt;
             return state;
         };
-        lend(d.backups);
+        const auto scripted = [this, qt](const char *form) {
+            return [this, qt, form](const QByteArray &id) {
+                calls.push_back(form + id.toStdString());
+                threads = threads && QThread::currentThread() == qt;
+                return answer;
+            };
+        };
+        d.backups.back_up = scripted("start ");
+        d.backups.manual_state = scripted("check ");
         launch_scripted(std::move(d));
         require(ready() && owner(), "signed-in owner");
     }
