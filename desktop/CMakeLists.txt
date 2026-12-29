@@ -23,6 +23,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/milestone_view_model.hpp
     include/subathon/desktop/milestone_setup_model.hpp
     include/subathon/desktop/review_model.hpp
+    include/subathon/desktop/restore_model.hpp
     include/subathon/desktop/time_setup_model.hpp
     include/subathon/desktop/rules_setup_model.hpp
     include/subathon/desktop/milestone_track_model.hpp
@@ -70,6 +71,7 @@ add_library(subathon_desktop_client STATIC
     src/milestone_view_model.cpp
     src/milestone_setup_model.cpp
     src/review_model.cpp
+    src/restore_model.cpp
     src/time_setup_model.cpp
     src/rules_setup_model.cpp
     src/rules_setup_json.hpp

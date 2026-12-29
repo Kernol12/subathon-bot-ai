@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
+#include "subathon/desktop/restore_model.hpp"
 #include "subathon/desktop/review_model.hpp"
 
 #include "elements_setup_http.hpp"
@@ -74,6 +75,7 @@ struct DesktopApplication::Models {
     MilestoneSetupModel targets{targetsWake, monotonicNow};
     std::unique_ptr<ReviewTransport> reviewHttp;
     ReviewModel review{[this] { return zone(); }};
+    RestoreModel restore{[this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
@@ -252,6 +254,7 @@ GuidedSetupModel *DesktopApplication::guidedSetup() const { return &models_->gui
 RulesSetupModel *DesktopApplication::rulesSetup() const { return &models_->rules; }
 MilestoneSetupModel *DesktopApplication::milestoneSetup() const { return &models_->targets; }
 ReviewModel *DesktopApplication::review() const { return &models_->review; }
+RestoreModel *DesktopApplication::restore() const { return &models_->restore; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }
