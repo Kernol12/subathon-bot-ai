@@ -4352,6 +4352,8 @@ class IntakeTests final : public QObject {
             std::ranges::replace(stored, was, damaged);
             QVERIFY(p.c.r.image() == stored);
             tip.restart();
+            if (column == "unit_ref") // C05 checks this directly after the restart as well.
+                QVERIFY(p.intake->idle_rules());
             p.drive();
             QVERIFY(p.intake->idle_rules());
             QCOMPARE(p.c.r
