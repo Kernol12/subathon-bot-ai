@@ -592,6 +592,49 @@ class StartTests final : public QObject {
             QVERIFY(read.cut && !read.cut->pending);
         });
     }
+    // F1 to F3 (#2012): the last saved clock time lies ahead of the start, which goes on from the
+    // saved clock. F1: 95000 less a heartbeat of 5000, then less one of 1000 after the start.
+    void F1_heartbeat_ahead_of_the_start() {
+        row([] {
+            Restored c(f(), "95000");
+            c.checkpoint(5000, 6000, sd::LiveWrite::heartbeat);
+            c.at(3000);
+            QCOMPARE(c.r.launch(production_profile.writer).status, Status::ready);
+            QCOMPARE(c.r.connects, 1);
+            QCOMPARE(c.r.call(Route::state), state("active", "main", 90000, 120000, "[]", 3000));
+            QVERIFY(c.r.wake);
+            c.r.now = {1000, 4000};
+            std::exchange(c.r.wake, {})(); // the read below waits behind its write
+            QCOMPARE(c.r.call(Route::state), state("active", "main", 89000, 120000, "[]", 4000));
+            c.ordinary(3500);
+            QCOMPARE(c.r.call(Route::state), state("active", "main", 89000, 120000, "[]", 3500));
+            QVERIFY(c.r.wake);
+            c.r.stop();
+            QVERIFY(!c.r.cut().cut.value().pending);
+        });
+    }
+    // The fixed end 4000 has finished the timer at 6000. A start before the end does not reopen it.
+    void F2_finished_ahead_of_the_start() {
+        row([] {
+            Restored c(edit(f(), R"("hard_end_utc_ms": null)", R"("hard_end_utc_ms": 4000)"),
+                       "95000");
+            c.checkpoint(1000, 2000, sd::LiveWrite::heartbeat);
+            c.checkpoint(5000, 6000, sd::LiveWrite::semantic);
+            const auto timer = c.r.cut().cut.value().head.timer;
+            QVERIFY(timer.lifecycle == core::TimerLifecycle::Finished);
+            QCOMPARE(timer.main_remaining_ms, std::int64_t(94000));
+            c.at(5000);
+            QCOMPARE(c.r.launch(production_profile.writer).status, Status::ready);
+            QCOMPARE(c.r.connects, 1);
+            QCOMPARE(c.r.call(Route::state), state("finished", "main", 94000, 120000, "[]", 5000));
+            QVERIFY(!c.r.wake);
+            c.ordinary(3000);
+            QCOMPARE(c.r.call(Route::state), state("finished", "main", 94000, 120000, "[]", 3000));
+            QVERIFY(!c.r.wake);
+            c.r.stop();
+            QVERIFY(!c.r.cut().cut.value().pending);
+        });
+    }
     // B08 (1468.2 Q4: TL l.34-35, P08 l.251, L06 l.229): a pending keyed pair at opening: the
     // program serves, the clock is review_pending, all three routes answer 503 unavailable,
     // nothing is written, no Review is created and the gate stays closed.
@@ -1711,6 +1754,26 @@ class StartTests final : public QObject {
             c.goes_on(c.review(52000), 52000,
                       "waiting 7000 | active main 90000 120000 | | saved 6000",
                       state("active", "main", 90000, 120000, "[]", 52000));
+        });
+    }
+    // The heartbeat of F1 (above) is still ahead at the restore, at Continue and at the start.
+    void F3_continued_copy_ahead_of_the_start() {
+        row([] {
+            Restored c(f(), "95000");
+            c.checkpoint(5000, 6000, sd::LiveWrite::heartbeat);
+            c.restore('r', 2000);
+            const auto seen = c.review(3000);
+            QCOMPARE(seen.text, QString("waiting 2000 | active main 90000 120000 | | saved 6000"));
+            c.at(4000);
+            QCOMPARE(c.proceed(seen.revision), QString("continued"));
+            c.r.stop();
+            c.at(4001);
+            QCOMPARE(c.r.launch(production_profile.writer).status, Status::ready);
+            QCOMPARE(c.r.connects, 1);
+            QCOMPARE(c.r.call(Route::state), state("active", "main", 90000, 120000, "[]", 4001));
+            QVERIFY(c.r.wake);
+            c.r.stop();
+            QVERIFY(!c.r.cut().cut.value().pending);
         });
     }
     // 3000 after the Start: Main 1000 is used up, and Grace has 7000 - 2000.

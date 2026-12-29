@@ -602,6 +602,13 @@ StorageError LiveClockStore::anchor(SqliteWriter &writer, AnchorRequest request,
             coverage.facts_ref = op_ref;
             coverage.delivery_revision = request.config.configuration_ref;
             input.schedule = coverage;
+            // Core takes a coverage only over ordered times. A slot saved ahead of this start (the
+            // system time went back) claims none, unless it has schedule evidence (#2012).
+            const auto &slot = cut.slot;
+            if (slot.utc_ms && *slot.utc_ms > o.utc_ms && cut.ledger == 0 &&
+                !slot.pause.reasons.contains(core::PauseReason::Schedule) &&
+                !slot.frontier_utc_ms && !slot.coverage)
+                input.schedule = core::RecoveryScheduleUnavailable::Coverage;
             const auto preview = core::preview_downtime_recovery(input);
             const auto *ready = std::get_if<core::DowntimeRecoveryPreview>(&preview);
             if (!ready)

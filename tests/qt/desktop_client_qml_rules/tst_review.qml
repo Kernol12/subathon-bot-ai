@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The page of held support (#416): rows AU1-AU4, U1, U2, PU1, PU2 and DU1-DU3 are the tables of its briefs.
+// The page of held support (#416): rows AU1-AU4, U1, U2, PU1, PU2, DU1-DU3, RU1 and RU2 are the tables of its briefs.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -25,7 +25,10 @@ PageCase {
              count: ["Count this tip despite the pause.", "Accept the reported payment even though refund coverage is unverified."],
              why: "Reason for accepting", wrong: "Check the reason or shorten it.", accept: "Accept", accepted: "Support accepted", again: "Retry acceptance",
              conflict: "The server declined this acceptance. Preview the support again if it is still listed.",
-             unclear: "Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt."},
+             unclear: "Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt.", locked: "Close the open card first.",
+             ways: ["Use the recorded rate in effect now.", "Enter a rate by hand: what 1 USD is worth in the reporting currency.", "Enter a rate by hand: what 1 unit of the reporting currency is worth in USD."],
+             rateInput: "Exchange rate for this tip only", rateWrong: "Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators.",
+             entered: "Entered rate", rate: "Exchange rate", converted: "Converted amount", fetched: "Rate provider", pinned: "Fixed rate", temporary: "Temporary rate", day: "Rate date"},
         de: {title: "Zur Prüfung", refresh: "Von vorn aktualisieren", next: "Nächste Seite", unknown: "Unbekannt", reason: "Grund unbekannt", empty: "Nichts wartet.", wait: "Bitte warten…",
              tip: "StreamElements-Tip · Jeder kann einen Namen angeben.", bundle: "Geschenkpaket", sub: "Neues Abonnement", resub: "Im Chat geteilte Verlängerung", gifts: "Geschenke", amount: "Betrag",
              arrival: "Eingangszeit", payment: "Zahlungsstatus", interrupted: "Die Annahme wurde unterbrochen.", reported: "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt.",
@@ -40,7 +43,10 @@ PageCase {
              count: ["Diesen Tip trotz der Pause zählen.", "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."],
              why: "Grund für die Annahme", wrong: "Prüfen oder kürzen Sie die Begründung.", accept: "Annehmen", accepted: "Unterstützung angenommen", again: "Annahme erneut versuchen",
              conflict: "Der Server hat diese Annahme abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist.",
-             unclear: "Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden."}})
+             unclear: "Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden.", locked: "Schließen Sie zuerst die geöffnete Karte.",
+             ways: ["Den aktuell gespeicherten Wechselkurs verwenden.", "Kurs von Hand eingeben: Wert von 1 USD in der Berichtswährung.", "Kurs von Hand eingeben: Wert von 1 Einheit der Berichtswährung in USD."],
+             rateInput: "Wechselkurs nur für diesen Tip", rateWrong: "Geben Sie eine positive Zahl mit höchstens 256 Ziffern ein, bei Bedarf mit Dezimalkomma und ohne Tausendertrennzeichen.",
+             entered: "Eingegebener Kurs", rate: "Wechselkurs", converted: "Umgerechneter Betrag", fetched: "Kursanbieter", pinned: "Festgelegter Kurs", temporary: "Vorübergehender Kurs", day: "Kursdatum"}})
     // Numbers and dates follow the machine, not the language of the program (#1991).
     property string machine
     function initTestCase() { machine = orbit.fixLocale(true) }
@@ -167,7 +173,7 @@ PageCase {
         for (const [language, dark, ink] of [["de", true, "#52bfe0"], ["en", false, "#0b6685"]]) {
             choose(language, dark)
             const w = words[language], panel = shown("reviewPanel"), button = shown(stop)
-            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, stop === "reviewReason" ? w.why : button.text])
+            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, stop === "reviewReason" ? w.why : stop === "reviewRate" ? w.rateInput : button.text])
             verify(orbit.inView(button) && orbit.framePixels(button, ink) > 2 * button.width, "focus mark")
             const spots = labels(panel).map(part => part.mapToItem(panel, 0, 0, part.width, part.height))
             verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
@@ -538,7 +544,16 @@ PageCase {
         settle()
         compare(orbit.decisions(), sent, "a second click sends nothing")
         verify(!shown("reviewRetry").enabled && !shown("reviewPaused").checked && orbit.capture("review-retry-locked"), "an open card locks Retry")
+        for (const language of ["de", "en"]) {
+            choose(language)
+            const {locked} = words[language], why = labels(shown("reviewPanel")).find(part => part.text === locked), button = where("reviewRetry")
+            verify(!!why, "it says why it is locked")
+            const beside = why.mapToItem(win.contentItem, 0, 0, why.width, why.height)
+            verify(beside.x >= button.right && beside.y >= button.y && beside.bottom <= button.bottom, "beside the button")
+            compare([orbit.describe(item("reviewRetry")), orbit.survey(win.contentItem).problems, orbit.capture("review-retry-why-" + language)], [locked, "", true])
+        }
         clickTwice("reviewClose", "reviewRetry")
+        verify(!texts(shown("reviewPanel")).includes(words.en.locked) && !orbit.describe(item("reviewRetry")), "no card locks it now")
         compare([orbit.decisions(), shown("reviewRetry").enabled], [sent, true], "Close sends nothing and frees Retry")
         click("reviewRetry")
         verify(orbit.decisionAnswer(200), "the same decision waits")
@@ -546,5 +561,133 @@ PageCase {
         check("retried-cheer", "en", false, [words.en.refresh, ...won(words.en), words.en.empty])
         reads(null, null, null, null, null, null)
         compare([orbit.previews(), orbit.decisions()], [[asked, asked, "0 1 accept", "1 2 accept paused"], sent.concat("again")])
+    }
+
+    // The three ways to a rate are checkboxes with these states and the names of their texts.
+    function ways(...on) {
+        const found = ["reviewRecorded", "reviewDirect", "reviewInverse"].map(shown)
+        compare(found.map(box => [orbit.roleOf(box), orbit.nameOf(box), orbit.checkedOf(box)]), on.map((state, i) => [Accessible.CheckBox, words.en.ways[i], state]))
+    }
+    // Opens the tip that waits only for a rate, and its card, on which nothing is chosen.
+    function enterR(by) {
+        enter({capabilities: withRules.concat("api.contribution-review.v1")})
+        orbit.timeZone(false)
+        by("menuReview")
+        answer([tip(0, "5.04", "USD", "Ada", reported, "missing_rate")])
+        by("reviewPreview0")
+        ways(false, false, false)
+        compare([win.activeFocusItem.objectName, hidden("reviewRate"), orbit.previews()], ["reviewRecorded", true, []])
+    }
+    // That page while `stop` has the focus, with what the input and the answer say, and what is `near` it. The rest is read by the page keys.
+    function checkR(picture, stop, input, answered, near) {
+        const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "Ada", w.arrival, at, w.reported, w.five[3], ...w.ways, ...input(w), ...answered(w), w.calculate, w.close]
+        checkStop(picture, stop, said, near)
+        const before = view().contentY
+        for (const language of ["de", "en"]) {
+            choose(language, language === "de")
+            view().contentY = 0
+            check(picture, language, language === "de", said(words[language]), stop)
+        }
+        view().contentY = before
+    }
+    function valued(w) { return [w.rate, "1 USD = 0.833333… EUR", w.converted, "4.2 EUR"] }
+    // Accept has no place above or below a choice, an input, the button that opened the card or one at the right, whatever is scrolled.
+    function apart(...inputs) {
+        for (const language of ["de", "en"]) {
+            choose(language)
+            const strip = name => item(name).mapToItem(win.contentItem, 0, 0, item(name).width, 1), accept = strip("reviewAccept")
+            const others = ["reviewRecorded", "reviewDirect", "reviewInverse", "reviewPreview0", "reviewReason", "reviewCalculate", "reviewClose", ...inputs].map(strip)
+            compare(others.map(part => part.right <= accept.x || part.x >= accept.right), others.map(() => true))
+        }
+    }
+
+    function test_ReviewRU1_keyboard() {
+        const asked = "0 1 accept use_recorded_rate", none = w => [], near = w => [w.why, w.accept, w.calculate, w.close]
+        enterR(press)
+        checkR("rate-open", "reviewRecorded", none, none, w => w.ways)
+        for (const [code, stop] of [[Qt.Key_Tab, "reviewDirect"], [Qt.Key_Tab, "reviewInverse"], [Qt.Key_Tab, "reviewCalculate"], [Qt.Key_Tab, "reviewClose"], [Qt.Key_Backtab, "reviewCalculate"],
+                                    [Qt.Key_Backtab, "reviewInverse"], [Qt.Key_Backtab, "reviewDirect"], [Qt.Key_Backtab, "reviewRecorded"], [Qt.Key_Space, "reviewRecorded"]])
+            key(code, stop)
+        ways(true, false, false)
+        tabTo("reviewCalculate")
+        key(Qt.Key_Space, "reviewClose")
+        checkR("rate-asking", "reviewClose", none, w => [w.wait], w => [w.wait, w.calculate, w.close])
+        verify(["reviewRecorded", "reviewDirect", "reviewInverse", "reviewCalculate"].every(name => !shown(name).enabled), "one request at a time")
+        // The same rate and value from the provider, then from a temporary rate and a provider that is not known, then from a fixed one.
+        const steps = [["rate-fetched", [["Frankfurter/ECB", "2026-12-01"]], w => [w.fetched, "Frankfurter/ECB", w.day, "1 December 2026"]],
+                       ["rate-temporary", [["temporary"], ["a"]], w => [w.temporary, w.day, w.unknown, w.fetched, w.unknown, w.day, w.unknown]],
+                       ["rate-pinned", [["pinned"]], w => [w.pinned, w.day, w.unknown]]]
+        steps.forEach(([picture, sources, lines], i) => {
+            if (i) {
+                tabTo("reviewCalculate")
+                key(Qt.Key_Space, "reviewClose")
+                typed("checked", false)
+            }
+            verify(orbit.rateAnswer("5/6 21/5", sources.map(source => orbit.rateSource(...source)).join(",")), "one preview waits")
+            settle()
+            checkR(picture, "reviewClose", none, w => [...valued(w), ...lines(w), ...ready(w)], near)
+            if (!i)
+                type("reviewReason", "checked")
+            typed("checked", true)
+        })
+        apart()
+        compare(orbit.rateDecisions(), [])
+        tabTo("reviewAccept")
+        key(Qt.Key_Space, "menuReview")
+        verify(orbit.decisionAnswer(200), "one decision waits")
+        answer([])
+        checkBoth("rate-credited", w => [w.refresh, ...won(w), w.empty])
+        reads(null, null)
+        compare([orbit.ratePreviews(), orbit.rateDecisions()], [[asked, asked, asked], [asked + ": checked"]])
+    }
+
+    function test_ReviewRU2_mouse() {
+        const {en} = words, asked = "0 1 accept manual_inverse_rate 1.2000", none = w => [], label = w => [w.rateInput]
+        const calculated = () => {
+            click("reviewCalculate")
+            verify(orbit.rateAnswer("5/6 21/5", "manual_inverse_rate 1.2000"), "one preview waits")
+            settle()
+        }
+        enterR(click)
+        click("reviewDirect")
+        ways(false, true, false)
+        compare([shown("reviewRate").text, shown("reviewCalculate").enabled, orbit.describe(item("reviewRate"))], ["", false, ""])
+        type("reviewRate", "1,2")
+        key(Qt.Key_Return, "reviewRate")
+        compare([shown("reviewCalculate").enabled, orbit.describe(item("reviewRate")), orbit.previews()], [false, en.rateWrong, []])
+        checkR("rate-invalid", "reviewRate", w => [w.rateInput, w.rateWrong], none, w => [w.rateInput, w.rateWrong])
+        compare(item("reviewRate").text, "1,2")
+        click("reviewInverse")
+        ways(false, false, true)
+        compare(shown("reviewRate").text, "")
+        item("reviewRate").forceActiveFocus(Qt.TabFocusReason)
+        for (const sign of "1.2000")
+            keyClick(sign)
+        compare(item("reviewRate").text, "1.2000")
+        calculated()
+        checkR("rate-by-hand", "reviewClose", label, w => [w.entered, "1 EUR = 1.2000 USD", ...valued(w), ...ready(w)], w => [w.why, w.accept, w.calculate, w.close])
+        type("reviewReason", "checked")
+        typed("checked", true)
+        orbit.setByTool(item("reviewRate"), "1.200")
+        settle()
+        typed("checked", false)
+        checkR("rate-edited", "reviewReason", label, w => [w.why, w.accept], w => [w.why, w.accept])
+        type("reviewRate", "1.2000")
+        typed("checked", false)
+        calculated()
+        typed("checked", true)
+        apart("reviewRate")
+        clickTwice("reviewAccept", "reviewRefresh")
+        check("rate-sending", "en", false, [en.refresh, en.wait])
+        compare(orbit.rateDecisions(), [asked + ": checked"])
+        verify(orbit.decisionAnswer(503), "one decision waits")
+        settle()
+        checkBoth("rate-unclear", w => [w.refresh, w.unclear, w.tip, w.amount, "5.04 USD", "Name", "Ada", w.arrival, at, w.again])
+        click("reviewRetry")
+        verify(orbit.decisionAnswer(200), "the same decision waits")
+        answer([])
+        checkBoth("rate-retried", w => [w.refresh, ...won(w), w.empty])
+        reads(null, null)
+        compare([orbit.ratePreviews(), orbit.rateDecisions()], [[asked, asked], [asked + ": checked", "again"]])
     }
 }

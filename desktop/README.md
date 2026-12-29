@@ -64,6 +64,9 @@ acceptance would credit now, or why it cannot be accepted, and stores nothing. A
 that, with a reason of 1 to 256 bytes, and the page shows the actual credit. If no clear answer arrives, the
 program keeps the request in memory until the session ends. Only Retry acceptance sends it again. It is
 locked while a card is open. Until it has a clear answer no other support can be accepted, resumed or ended.
+A tip without a value can take the recorded rate or one typed by hand in either direction, with the decimal
+sign of the program's language. The estimate then shows the rate, the value and the sources of a recorded rate.
+What follows after six decimals, or below 1 after six digits, is cut off and marked.
 The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
