@@ -506,5 +506,45 @@ PageCase {
         reads(null, null, null)
         const asked = "1 2 accept " + both
         compare([orbit.previews(), orbit.decisions()], [[asked, asked], ["1 2 " + both + ": checked", "again"]])
+
+        // R416D2-1: without its estimate the page gets shorter, and Retry can come to rest where a choice of another card was
+        // clicked. A second click there sends nothing, because an open card locks Retry.
+        const sent = orbit.decisions().concat("0 1 : checked"), where = name => shown(name).mapToItem(win.contentItem, 0, 0, shown(name).width, shown(name).height)
+        const calculated = (...buttons) => {
+            buttons.concat("reviewCalculate").forEach(click)
+            verify(orbit.previewAnswer(), "one preview waits")
+            settle()
+        }
+        choose("en")
+        click("reviewRefresh")
+        answer([row(0, "cheer", "250", "Ada")])
+        calculated("reviewPreview0")
+        type("reviewReason", "checked")
+        click("reviewAccept")
+        verify(orbit.decisionAnswer(503), "one decision waits")
+        settle()
+        click("reviewRefresh")
+        answer([tip(1, "4.20", "EUR", "Ada", reported, "paused")])
+        calculated("reviewPreview0", "reviewPaused")
+        view().contentY = view().contentHeight - view().height
+        settle()
+        const choice = where("reviewPaused"), spot = Qt.point(choice.x + 24, choice.y + 12)
+        mouseClick(win.contentItem, spot.x, spot.y)
+        settle()
+        const retry = where("reviewRetry")
+        console.info("clicked", spot, "in the choice", choice, "which leaves its place to Retry", retry)
+        verify(spot.x > retry.x && spot.x < retry.right && spot.y > retry.y && spot.y < retry.bottom, "Retry is under the pointer")
+        mouseClick(win.contentItem, spot.x, spot.y)
+        settle()
+        compare(orbit.decisions(), sent, "a second click sends nothing")
+        verify(!shown("reviewRetry").enabled && !shown("reviewPaused").checked && orbit.capture("review-retry-locked"), "an open card locks Retry")
+        clickTwice("reviewClose", "reviewRetry")
+        compare([orbit.decisions(), shown("reviewRetry").enabled], [sent, true], "Close sends nothing and frees Retry")
+        click("reviewRetry")
+        verify(orbit.decisionAnswer(200), "the same decision waits")
+        answer([])
+        check("retried-cheer", "en", false, [words.en.refresh, ...won(words.en), words.en.empty])
+        reads(null, null, null, null, null, null)
+        compare([orbit.previews(), orbit.decisions()], [[asked, asked, "0 1 accept", "1 2 accept paused"], sent.concat("again")])
     }
 }
