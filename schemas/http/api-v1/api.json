@@ -3072,9 +3072,12 @@
           "contribution_id": {"$ref": "#/components/schemas/MilestoneDistance"},
           "receipt_id": {"$ref": "#/components/schemas/ReviewReceipt"},
           "intent": {"$ref": "#/components/schemas/ReviewIntent"},
-          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"], ["use_recorded_rate"], ["paused", "use_recorded_rate"], ["accept_labelled_completion", "use_recorded_rate"], ["paused", "accept_labelled_completion", "use_recorded_rate"]]}
+          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"], ["use_recorded_rate"], ["paused", "use_recorded_rate"], ["accept_labelled_completion", "use_recorded_rate"], ["paused", "accept_labelled_completion", "use_recorded_rate"]]},
+          "manual_rate": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Server file currency units for one unit of the listed currency. A positive JSON number as text; the server also checks its digits and exponent."},
+          "manual_inverse_rate": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Listed currency units for one unit of the server file currency. A positive JSON number as text; the server also checks its digits and exponent."}
         },
-        "if": {"required": ["settle"]}, "then": {"properties": {"intent": {"const": "accept"}}}
+        "if": {"anyOf": [{"required": ["settle"]}, {"required": ["manual_rate"]}, {"required": ["manual_inverse_rate"]}]}, "then": {"properties": {"intent": {"const": "accept"}}},
+        "not": {"anyOf": [{"required": ["manual_rate", "manual_inverse_rate"]}, {"required": ["settle"], "properties": {"settle": {"contains": {"const": "use_recorded_rate"}}}, "anyOf": [{"required": ["manual_rate"]}, {"required": ["manual_inverse_rate"]}]}]}
       },
       "ReviewTotals": {
         "type": "object", "additionalProperties": false, "required": ["main_added_ms", "debt_repaid_ms", "cap_loss_ms", "micro_points"],
@@ -3108,8 +3111,9 @@
           "award": {"anyOf": [{"$ref": "#/components/schemas/ReviewAward"}, {"type": "null"}]},
           "expected_revision": {"anyOf": [{"$ref": "#/components/schemas/ReviewRevision"}, {"type": "null"}]},
           "conversion": {
-            "type": "object", "additionalProperties": false, "required": ["currency", "rate", "value", "sources"],
-            "description": "The value of a tip at the recorded rate (#1576). Both fractions are reduced; the product tests check that and the calendar date.",
+            "type": "object", "additionalProperties": false, "required": ["currency", "rate", "value"],
+            "oneOf": [{"required": ["sources"]}, {"required": ["manual_rate"]}, {"required": ["manual_inverse_rate"]}],
+            "description": "The value of a tip at the recorded rate (#1576), with its sources, or at a rate entered by hand (#1967), with that entry. Both fractions are reduced; the product tests check that and the calendar date.",
             "properties": {
               "currency": {"type": "string", "pattern": "^[A-Z]{3}(?![\\s\\S])"},
               "rate": {
@@ -3120,6 +3124,8 @@
                 "type": "object", "additionalProperties": false, "required": ["numerator", "denominator"],
                 "patternProperties": {"^(?:numerator|denominator)(?![\\s\\S])": {"type": "string", "maxLength": 2979, "pattern": "^[1-9][0-9]*(?![\\s\\S])"}}
               },
+              "manual_rate": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])"},
+              "manual_inverse_rate": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])"},
               "sources": {"type": "array", "minItems": 1, "maxItems": 18, "uniqueItems": true, "items": {
                 "type": "object", "additionalProperties": false, "required": ["kind", "provider_ref", "day"],
                 "properties": {
@@ -3152,9 +3158,12 @@
           "operation_id": {"$ref": "#/components/schemas/ReviewOperation"},
           "expected_revision": {"$ref": "#/components/schemas/ReviewRevision"},
           "reason": {"type": "string", "minLength": 1, "maxLength": 256, "description": "1..256 bytes of UTF-8. The schema counts characters, the server bytes."},
-          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"], ["use_recorded_rate"], ["paused", "use_recorded_rate"], ["accept_labelled_completion", "use_recorded_rate"], ["paused", "accept_labelled_completion", "use_recorded_rate"]]}
+          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"], ["use_recorded_rate"], ["paused", "use_recorded_rate"], ["accept_labelled_completion", "use_recorded_rate"], ["paused", "accept_labelled_completion", "use_recorded_rate"]]},
+          "manual_rate": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Server file currency units for one unit of the listed currency. A positive JSON number as text; the server also checks its digits and exponent."},
+          "manual_inverse_rate": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Listed currency units for one unit of the server file currency. A positive JSON number as text; the server also checks its digits and exponent."}
         },
-        "if": {"required": ["settle"]}, "then": {"properties": {"intent": {"const": "accept"}}}
+        "if": {"anyOf": [{"required": ["settle"]}, {"required": ["manual_rate"]}, {"required": ["manual_inverse_rate"]}]}, "then": {"properties": {"intent": {"const": "accept"}}},
+        "not": {"anyOf": [{"required": ["manual_rate", "manual_inverse_rate"]}, {"required": ["settle"], "properties": {"settle": {"contains": {"const": "use_recorded_rate"}}}, "anyOf": [{"required": ["manual_rate"]}, {"required": ["manual_inverse_rate"]}]}]}
       },
       "ReviewDecided": {
         "type": "object", "additionalProperties": false, "required": ["contribution_id", "receipt_id", "intent", "operation_id", "status", "actual"],
