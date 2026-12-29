@@ -1186,10 +1186,10 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 653 rows in seven Qt suites.
+        # 672 rows in eight Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
-          test "$count" = 7 || { echo "Expected exactly 7 API-009a-4 suites, found $count"; exit 1; }
+          test "$count" = 8 || { echo "Expected exactly 8 API-009a-4 suites, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-4$' --output-on-failure --no-tests=error
       - name: Run and verify overlay link grants and upgrade (#484)
         run: |
@@ -1220,13 +1220,13 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-007$' | sed -n 's/^Total Tests: //p')"
-          test "$count" = 4
+          test "$count" = 5
           ctest --preset sqlite-reference-capture-debug -L '^twitch-007$' --no-tests=error --output-on-failure
       - name: Check StreamElements observer and default archive (#1525)
         if: github.event_name != 'pull_request'
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^streamelements-005$' | sed -n 's/^Total Tests: //p')"
-          test "$count" = 3
+          test "$count" = 4
           ctest --preset sqlite-reference-capture-debug -L '^streamelements-005$' --no-tests=error --output-on-failure
       - name: Run and verify SQLite scene drafts (#1262)
         run: |
