@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 33 (#1849, #1874, #1847, #1959); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 34 (#1849, #1874, #1847, #1959, #1576); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -3072,7 +3072,7 @@
           "contribution_id": {"$ref": "#/components/schemas/MilestoneDistance"},
           "receipt_id": {"$ref": "#/components/schemas/ReviewReceipt"},
           "intent": {"$ref": "#/components/schemas/ReviewIntent"},
-          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"]]}
+          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"], ["use_recorded_rate"], ["paused", "use_recorded_rate"], ["accept_labelled_completion", "use_recorded_rate"], ["paused", "accept_labelled_completion", "use_recorded_rate"]]}
         },
         "if": {"required": ["settle"]}, "then": {"properties": {"intent": {"const": "accept"}}}
       },
@@ -3106,8 +3106,35 @@
           "status": {"type": "string"},
           "blockers": {"anyOf": [{"$ref": "#/components/schemas/ReviewBlockers"}, {"type": "null"}]},
           "award": {"anyOf": [{"$ref": "#/components/schemas/ReviewAward"}, {"type": "null"}]},
-          "expected_revision": {"anyOf": [{"$ref": "#/components/schemas/ReviewRevision"}, {"type": "null"}]}
+          "expected_revision": {"anyOf": [{"$ref": "#/components/schemas/ReviewRevision"}, {"type": "null"}]},
+          "conversion": {
+            "type": "object", "additionalProperties": false, "required": ["currency", "rate", "value", "sources"],
+            "description": "The value of a tip at the recorded rate (#1576). Both fractions are reduced; the product tests check that and the calendar date.",
+            "properties": {
+              "currency": {"type": "string", "pattern": "^[A-Z]{3}(?![\\s\\S])"},
+              "rate": {
+                "type": "object", "additionalProperties": false, "required": ["numerator", "denominator"],
+                "patternProperties": {"^(?:numerator|denominator)(?![\\s\\S])": {"type": "string", "maxLength": 2467, "pattern": "^[1-9][0-9]*(?![\\s\\S])"}}
+              },
+              "value": {
+                "type": "object", "additionalProperties": false, "required": ["numerator", "denominator"],
+                "patternProperties": {"^(?:numerator|denominator)(?![\\s\\S])": {"type": "string", "maxLength": 2979, "pattern": "^[1-9][0-9]*(?![\\s\\S])"}}
+              },
+              "sources": {"type": "array", "minItems": 1, "maxItems": 18, "uniqueItems": true, "items": {
+                "type": "object", "additionalProperties": false, "required": ["kind", "provider_ref", "day"],
+                "properties": {
+                  "kind": {"enum": ["fetched", "pinned", "temporary"]},
+                  "provider_ref": {"anyOf": [{"$ref": "#/components/schemas/MilestoneReference"}, {"type": "null"}]},
+                  "day": {"type": ["string", "null"], "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?![\\s\\S])"}
+                },
+                "if": {"properties": {"kind": {"const": "fetched"}}},
+                "then": {"properties": {"provider_ref": {"type": "string"}}},
+                "else": {"properties": {"provider_ref": {"type": "null"}, "day": {"type": "null"}}}
+              }}
+            }
+          }
         },
+        "if": {"required": ["conversion"]}, "then": {"properties": {"intent": {"const": "accept"}, "status": {"const": "ready"}}},
         "oneOf": [
           {"properties": {"intent": {"const": "accept"}, "status": {"const": "ready"}, "blockers": {"type": "array", "maxItems": 0}, "award": {"type": "object"}, "expected_revision": {"type": "string"}}},
           {"properties": {"intent": {"const": "reject"}, "status": {"const": "ready"}, "blockers": {"type": "array"}, "expected_revision": {"type": "string"}}},
@@ -3125,7 +3152,7 @@
           "operation_id": {"$ref": "#/components/schemas/ReviewOperation"},
           "expected_revision": {"$ref": "#/components/schemas/ReviewRevision"},
           "reason": {"type": "string", "minLength": 1, "maxLength": 256, "description": "1..256 bytes of UTF-8. The schema counts characters, the server bytes."},
-          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"]]}
+          "settle": {"description": "The choices of the owner for the Accept of a tip.", "enum": [["paused"], ["accept_labelled_completion"], ["paused", "accept_labelled_completion"], ["use_recorded_rate"], ["paused", "use_recorded_rate"], ["accept_labelled_completion", "use_recorded_rate"], ["paused", "accept_labelled_completion", "use_recorded_rate"]]}
         },
         "if": {"required": ["settle"]}, "then": {"properties": {"intent": {"const": "accept"}}}
       },

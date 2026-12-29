@@ -65,14 +65,16 @@ inline rd::StoredOutcome outcome(const DecisionRequest &q, ReviewStatus status,
     out.live = live;
     return out;
 }
-// SRO1 of an Accept that was credited as `unit`. The link names the same operation.
+// SRO1 of an Accept that was credited as `unit`. The link names the same operation. `rate`: at the
+// recorded rate, so the plan that it selected is revision 2 (#1576).
 inline ApplicationOperationKey credit_key(const DecisionRequest &q, const std::string &unit) {
     return {q.account.installation_ref,
             rule_chain_state::keys::operation(rule_intake::root(q.subject.receipt), unit)};
 }
 inline QByteArray applied_document(const DecisionRequest &q, const std::string &live,
-                                   const std::string &unit) {
+                                   const std::string &unit, bool rate) {
     auto out = outcome(q, ReviewStatus::applied, live);
+    out.selected_revision = rate ? 2 : 1;
     out.outcome.facts->bundle = credit_key(q, unit);
     auto document = rd::outcome_doc(out);
     rd::require(document.size() <= rd::entry_limit);
@@ -137,10 +139,11 @@ inline bool matches(const rule_chain_state::codec::PassDocument &document,
 // The stored credit of an Applied, after its whole history: contribution, custody, original plan,
 // root, capture, event, attempts, unit, claim, operation, chain plan, audit and pass. The bundle
 // store may end the transaction on a contradiction. The query also bounds every document of the
-// chain, because the caller then lets the rule host replay it (stored_answer).
+// chain, because the caller then lets the rule host replay it (stored_answer). `rate` gets whether
+// the record names revision 2 of the original plan.
 inline RecordedApplicationBundle credited(const SqliteWorkSession &s, const DecisionRequest &q,
                                           const ApplicationOperationKey &link,
-                                          const QByteArray &stored) {
+                                          const QByteArray &stored, bool &rate) {
     const auto id = q.subject.receipt;
     const auto &installation = q.account.installation_ref;
     const auto root = rule_intake::root(id);
@@ -218,19 +221,61 @@ inline RecordedApplicationBundle credited(const SqliteWorkSession &s, const Deci
         connector_intake::owner::credit_for(s, id, rd::bytes(installation)) == Credit::committed);
     const auto &record = claim->existing;
     const auto &audit = record.audit;
+    const auto &live = record.intent.expected_state_token;
+    rate = applied_document(q, live, unit, true) == stored;
     rd::require(!audit.actor_ref && !audit.decision_ref && !audit.reason &&
                 audit.envelope.format_ref == "rule-chain.unit-audit.v1" &&
                 audit.envelope.document.isEmpty() &&
-                applied_document(q, record.intent.expected_state_token, unit) == stored &&
+                (rate || applied_document(q, live, unit, false) == stored) &&
                 matches(rule_chain_state::codec::decode_pass(rows[0][3].toByteArray()), record));
     return record;
 }
 
+// #1576: gives `state` the value of an Accept at the recorded rate. Damaged unless plan 2 is plan 1
+// with the value of the credit and the audit of this decision, unless plan 1 waited for a rate as
+// the receipt observed it, and unless the contribution and the credited capture have the same value
+// and rates.
+inline void revalued(const SqliteWorkSession &s, const DecisionRequest &q,
+                     const RecordedApplicationBundle &credit,
+                     const core::CapturedPlanRevision &first,
+                     const std::optional<core::EffectiveRateSnapshot> &rates,
+                     core::ContributionState &state) {
+    const SqliteApplicationPlanStore plans(s);
+    const auto ref = rule_intake::plan(q.subject.receipt);
+    const auto second = plans.find_revision(ref, 2),
+               chain = plans.find_revision(credit.intent.plan.plan_ref, 1);
+    rd::require(second && chain);
+    const auto &value = chain->revision.captured.valuation;
+    const auto expected = rule_intake::valued(
+        first, value,
+        {core::OverrideAuthority::authorized, q.account.principal_ref, q.reason, q.decision_ref});
+    rd::require(expected && second->revision == *expected && rule_intake::resolve(state, value));
+    const auto &exact = value.exact->data();
+    const auto *basis = std::get_if<core::SnapshotValuationBasis>(&exact.basis);
+    rd::require(
+        basis && rates &&
+        core::encode_valuation_snapshot(basis->snapshot).document ==
+            core::encode_valuation_snapshot(*rates).document &&
+        s.execute(
+            {"SELECT c.monetary=1 AND c.missing_rate=0 AND c.original_decimal=? AND c.currency=? "
+             "AND c.resolution_ref=? AND h.head_revision=X'0000000000000002' AND "
+             "o.support_monetary=1 AND o.support_missing_rate=? AND "
+             "o.support_original_decimal=c.original_decimal AND o.support_currency=c.currency AND "
+             "o.support_resolution_ref IS NULL FROM main.subathon_contributions c "
+             "JOIN main.subathon_contribution_observations o ON o.receipt_id=c.original_receipt_id "
+             "AND o.contribution_id=c.contribution_id "
+             "JOIN main.subathon_plan_headers h ON h.plan_ref=? WHERE c.contribution_id=?",
+             {rd::bytes(exact.original_money.original_decimal),
+              rd::bytes(exact.original_money.currency), rd::bytes(exact.resolution_ref),
+              int(first.captured.contribution_state.conditions.valuation.missing_rate),
+              rd::bytes(ref), rd::id(q.subject.cid.value)}}) == SqlRows{{1}});
+}
+
 // The choices that the Accept of a credited original had, from plan 1 of its receipt. Damaged
 // unless the credit, the current settlement, the retained arrival and the credited capture agree
-// with them.
+// with them. `rate` is from its record.
 inline Settle chosen(const SqliteWorkSession &s, const DecisionRequest &q,
-                     const RecordedApplicationBundle &credit) {
+                     const RecordedApplicationBundle &credit, bool rate) {
     const auto id = q.subject.receipt;
     const auto original = SqliteApplicationPlanStore(s).find_revision(rule_intake::plan(id), 1);
     rd::require(original && credit.contribution);
@@ -256,9 +301,12 @@ inline Settle chosen(const SqliteWorkSession &s, const DecisionRequest &q,
           rd::id(q.subject.cid.value)}});
     rd::require(rows.size() == 1 && rows[0][0] == int(tip));
     if (!tip) {
-        rd::require(rows[0][4] == 0);
+        rd::require(rows[0][4] == 0 && !rate);
         return {};
     }
+    const auto root = rule_chain_state::codec::decode_capture(rows[0][6].toByteArray());
+    if (rate)
+        revalued(s, q, credit, original->revision, root.arrival_rates, state);
     const bool paused = review == core::ContributionReview::pending,
                completion = gate.policy == core::SettlementPolicy::require_settlement_review;
     rd::require((paused || review == core::ContributionReview::not_required) &&
@@ -276,12 +324,11 @@ inline Settle chosen(const SqliteWorkSession &s, const DecisionRequest &q,
                           .find({RetainedKind::arrival_context, rule_intake::context(id)});
     rd::require(kept && kept->document.size() >= 4 && kept->document.size() <= 4100 &&
                 kept->document.startsWith("RI1") && kept->document[3] == char(paused));
-    const auto facts = rule_chain_state::codec::decode_capture(rows[0][6].toByteArray()).facts;
-    rd::require(std::ranges::any_of(facts, [&](const auto &fact) {
+    rd::require(std::ranges::any_of(root.facts, [&](const auto &fact) {
         const auto *flag = std::get_if<core::RuleFlag>(&fact);
         return flag && flag->field == core::RuleFlagField::paused && flag->value == paused;
     }));
-    return {paused, completion};
+    return {paused, completion, rate};
 }
 
 // The record of the asked key. Empty only when the key is free. SQLite copies no cell above
@@ -332,11 +379,12 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
     if (applied) {
         rd::require(complete(q.account) && complete(q.decision_ref) &&
                     complete(q.reason, rd::entry_limit));
+        bool rate = false;
         auto credit = credited(
             s, q,
             {rows[0][10].toByteArray().toStdString(), rows[0][11].toByteArray().toStdString()},
-            stored);
-        record.settle = chosen(s, q, credit);
+            stored, rate);
+        record.settle = chosen(s, q, credit, rate);
         record.decision.effects = std::move(credit.effects);
         return record;
     }

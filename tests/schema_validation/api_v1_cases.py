@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 33,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 34,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -10,7 +10,7 @@ http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
-http-api-contribution-review-v1 revision 1 to 4 (#1847),
+http-api-contribution-review-v1 revision 1 to 5 (#1847, #1576),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 revision 1 to 2 (#1874, #1959)).
 
@@ -174,12 +174,37 @@ _AWARD = {**_TOTALS, "track_ref": "676f616c73", "crossings": [_CROSSING]}
 _REVIEW_READY = {**_CHOICE, "status": "ready", "blockers": [], "award": _AWARD, "expected_revision": "0" * 64}
 _HELD = {**_REVIEW_READY, "status": "held", "blockers": ["settlement"], "award": None, "expected_revision": None}
 _DECIDE = {**_CHOICE, "operation_id": "01", "expected_revision": "0" * 64, "reason": "checked"}
-_PAUSED_CHOICE, _LABEL_CHOICE = "paused", "accept_labelled_completion"
+_PAUSED_CHOICE, _LABEL_CHOICE, _RATE_CHOICE = "paused", "accept_labelled_completion", "use_recorded_rate"
 _SETTLES = [("pause", [_PAUSED_CHOICE], True), ("completion", [_LABEL_CHOICE], True),
             ("both", [_PAUSED_CHOICE, _LABEL_CHOICE], True), ("unknown", ["pause"], False),
             ("twice", [_PAUSED_CHOICE] * 2, False), ("reversed", [_LABEL_CHOICE, _PAUSED_CHOICE], False),
             ("empty", [], False), ("scalar", _PAUSED_CHOICE, False),
-            ("third", [_PAUSED_CHOICE, _LABEL_CHOICE, _PAUSED_CHOICE], False)]
+            ("third", [_PAUSED_CHOICE, _LABEL_CHOICE, _PAUSED_CHOICE], False),
+            ("rate", [_RATE_CHOICE], True), ("pause_rate", [_PAUSED_CHOICE, _RATE_CHOICE], True),
+            ("completion_rate", [_LABEL_CHOICE, _RATE_CHOICE], True),
+            ("all", [_PAUSED_CHOICE, _LABEL_CHOICE, _RATE_CHOICE], True),
+            ("rate_twice", [_RATE_CHOICE] * 2, False), ("rate_first", [_RATE_CHOICE, _PAUSED_CHOICE], False)]
+# #1576: rows R01 and R11, a direct rate and one over a pin without a source day.
+_FETCHED = {"kind": "fetched", "provider_ref": "4672616e6b6675727465722f454342", "day": "2026-12-01"}
+_PINNED = {"kind": "pinned", "provider_ref": None, "day": None}
+_CONVERSION = {"currency": "EUR", "rate": {"numerator": "5", "denominator": "6"},
+               "value": {"numerator": "21", "denominator": "5"}, "sources": [_FETCHED]}
+_CONVERSION_PIN = {**_CONVERSION, "currency": "GBP", "rate": {"numerator": "8", "denominator": "15"},
+                   "sources": [_PINNED, _FETCHED]}
+_NOT_CONVERSIONS = {
+    "extra": {**_CONVERSION, "note": ""}, "currency": {**_CONVERSION, "currency": "eur"},
+    **{f"no_{name}": {k: v for k, v in _CONVERSION.items() if k != name} for name in _CONVERSION},
+    "rate_extra": {**_CONVERSION, "rate": {**_CONVERSION["rate"], "decimal": "0.83"}},
+    "rate_line_end": {**_CONVERSION, "rate": {**_CONVERSION["rate"], "numerator\n": "1"}},
+    "rate_half": {**_CONVERSION, "rate": {"numerator": "5"}},
+    "rate_zero": {**_CONVERSION, "rate": {"numerator": "5", "denominator": "0"}},
+    "value_number": {**_CONVERSION, "value": {"numerator": "21", "denominator": 5}},
+    "no_source": {**_CONVERSION, "sources": []},
+    **{f"source_{name}": {**_CONVERSION, "sources": [source]} for name, source in (
+        ("extra", {**_FETCHED, "actor": "41"}), ("no_day", {k: v for k, v in _FETCHED.items() if k != "day"}),
+        ("kind", {**_FETCHED, "kind": "manual"}), ("no_reference", {**_FETCHED, "provider_ref": None}),
+        ("date", {**_FETCHED, "day": "2026-12-1"}), ("pin_reference", {**_PINNED, "provider_ref": "41"}),
+        ("pin_day", {**_PINNED, "day": "2026-12-01"}))}}
 _APPLIED = {**_CHOICE, "operation_id": "01", "status": "applied", "actual": _TOTALS}
 _REJECTED = {**_APPLIED, "intent": "reject", "status": "rejected", "actual": None}
 _NOT_DECIDED = {**_CHOICE, "status": "held", "blockers": ["settlement"]}
@@ -515,12 +540,20 @@ API_V1_CASES = (
                                        ("decision_settle", "ReviewDecisionRequest", _DECIDE))
       for case, settle, valid in _SETTLES),
     ("review.preview_settle_reject", "ReviewPreviewRequest", {**_CHOICE, "intent": "reject", "settle": ["paused"]}, False),
+    ("review.preview_settle_reject_rate", "ReviewPreviewRequest", {**_CHOICE, "intent": "reject", "settle": [_RATE_CHOICE]}, False),
     ("review.decision_settle_reject", "ReviewDecisionRequest", {**_DECIDE, "intent": "reject", "settle": ["paused"]}, False),
+    ("review.decision_settle_reject_rate", "ReviewDecisionRequest", {**_DECIDE, "intent": "reject", "settle": [_RATE_CHOICE]}, False),
     ("review.totals", "ReviewTotals", {**_TOTALS, "cap_loss_ms": "-1"}, True),
     ("review.totals_missing", "ReviewTotals", {"main_added_ms": "0"}, False),
     ("review.award_64", "ReviewAward", {**_AWARD, "crossings": [_CROSSING] * 64}, True),
     ("review.award_65", "ReviewAward", {**_AWARD, "crossings": [_CROSSING] * 65}, False),
     ("review.preview_ready", "ReviewPreview", _REVIEW_READY, True),
+    ("review.preview_conversion", "ReviewPreview", {**_REVIEW_READY, "conversion": _CONVERSION}, True),
+    ("review.preview_conversion_pin", "ReviewPreview", {**_REVIEW_READY, "conversion": _CONVERSION_PIN}, True),
+    ("review.preview_conversion_held", "ReviewPreview", {**_HELD, "conversion": _CONVERSION}, False),
+    ("review.preview_conversion_reject", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "conversion": _CONVERSION}, False),
+    *((f"review.preview_conversion_{name}", "ReviewPreview", {**_REVIEW_READY, "conversion": value}, False)
+      for name, value in _NOT_CONVERSIONS.items()),
     ("review.preview_ready_no_award", "ReviewPreview", {**_REVIEW_READY, "award": None}, False),
     ("review.preview_ready_blocked", "ReviewPreview", {**_REVIEW_READY, "blockers": ["settlement"]}, False),
     ("review.preview_reject", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "blockers": ["settlement"], "award": None}, True),

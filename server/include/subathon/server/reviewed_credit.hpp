@@ -9,7 +9,8 @@
 namespace subathon::server::reviewed_credit {
 // #1589 revision 1, #1610 revision 2, #1611 revision 3, #1614 revision 5 (texts of a Reject),
 // #1619 revision 4 (the credit of an
-// Accept), #1847 revisions 6 (the Reject of a tip) and 7 (its Accept). One original phase-3 Twitch
+// Accept), #1847 revisions 6 (the Reject of a tip) and 7 (its Accept), #1576 revision 8 (its Accept
+// at the recorded rate). One original phase-3 Twitch
 // contribution or StreamElements tip, normal mode only. Synchronous between turns
 // on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
 // attempt, claim, award, job, dispatch or decision.
@@ -72,13 +73,26 @@ namespace subathon::server::reviewed_credit {
 //
 // The choices of an Accept (Settle, #1847). Only a tip needs any: `paused` after a pause at its
 // receipt, `completion` for a confirmed payment under require_settlement_review whose refund
-// coverage is unverified. A given `completion` lifts that settlement blocker, and no other choice
-// lifts any blocker. After held, a missing `paused` or a choice that does not apply is unsupported.
+// coverage is unverified, `rate` for a tip held for missing_rate or valuation_unresolved. A given
+// `completion` lifts that settlement blocker. A given `rate` lifts valuation if the verified rates
+// in force, read once per check, give an exact value. Without such a pair or above the bounds of an
+// exact value it stays. Damaged or unreadable rates are unavailable. `paused` lifts no blocker.
+// After held, a missing `paused` or a choice that does not apply is unsupported.
 // A Reject has none, else unavailable before any read.
 // The accepted completion is choice 1 of the contribution's settlement row, with decision_ref and
 // the actor. The captured settlement of the receipt and the provider's report never change.
 // SRW1 and SRP1 do not hold the choices, because stored and bound facts fix them. A repeat derives
-// them: the pause is byte 3 of the retained RI1 context, the completion is that settlement row.
+// them: the pause is byte 3 of the retained RI1 context, the completion is that settlement row, the
+// rate is the selected intake revision 2 in SRO1.
+//
+// The recorded-rate choice binds the complete exact valuation and displayed conversion in addition
+// to the existing consent facts. Only this applied decision has original and selected intake
+// revisions 1 and 2 in SRO1. Its child changes only the valuation of revision 1 and adds the
+// authorized audit. The linked chain plan remains revision 1 and includes the accepted review, any
+// chosen completion and the actual requests. On repeat verify both intake revisions, audit,
+// settlement, credit and root before deriving the choices and comparing the request.
+// In the basis these are "SRV1", the framed ERV1 of the value, then currency, rate, value and
+// sources of the Conversion, after everything that another Accept has. Its bytes stay as they were.
 //
 // Scoped exception to rule-chain-state-v1 §6 for phase-3 reviewed first attempts only.
 // Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award. Require a new
@@ -113,13 +127,14 @@ namespace subathon::server::reviewed_credit {
 // another turn or an automatic retry between them.
 // 1. Check as in steps 1 to 4 of the decision, but every blocker holds an Accept. The order is
 //    needs_resume, unsupported, finished, held, the choices (unsupported), stale. A refusal stores
-//    nothing.
+//    nothing. No rate is read for a contribution that needs a Resume.
 // 2. In the same transaction store one attempt of the chain "rule-intake:<receipt>": purpose 0,
 //    anchor and occurrence equal the root, the receipt, unit "U" + the next number without
 //    padding. COMMIT it before any work.
 // 3. Work: repeat every check on the current state. Only this acknowledged attempt may be open,
 //    as the last of a contiguous history. A match publishes exactly what this check computed, in
-//    one COMMIT and this order: review pending, or not_required for a tip, to accepted. The
+//    one COMMIT and this order: with `rate`, revision 2 of the intake plan. Review pending, or
+//    not_required for a tip, to accepted, with `rate` in the same change also the resolution. The
 //    accepted completion of a tip, if it needed one. Root capture, root and event. Chain
 //    plan, operation, claim of the CID, effects, application 1, head and checkpoint. Custody
 //    phase 3 to 4 and the unit with its pass. The milestones it reached, if any: a released group
@@ -168,7 +183,8 @@ namespace subathon::server::reviewed_credit {
 //   u64 receipt, u8 verb, "SRP1" + basis as one field, the empty normal options (10 zero
 //   bytes), decision_ref, reason. Up to the count at most 4096 bytes, the entry at most 61440.
 //   Never the proof.
-// SRO1: u8 status, decision_ref, original plan ref, u64 1, u64 1, current head token, u64 cid,
+// SRO1: u8 status, decision_ref, original plan ref, u64 1, u64 1 (2 for an Accept at the recorded
+//   rate), current head token, u64 cid,
 //   u64 receipt, u8 0 (bundle), u32 n and u8 core blockers without the review ones, u8 0
 //   (timer), u32 n and active ordinary holds (hold, version), u32 0 (closed), u8 0 (created).
 // Rejected is status/kind 2/2 without an application link. Applied is 1/1 with a unique link to
@@ -182,7 +198,9 @@ namespace subathon::server::reviewed_credit {
 // exist, with a pass that decodes to the stored effects, and the unit has no closure. For a tip
 // also unless its settlement was accepted by the file or by exactly this decision and actor, and
 // unless the credited state is that of the original plan revision 1 with only this review and
-// choice added: a repeated Accept compares both. SQLite copies no cell above its limit. The effects
+// choice added: a repeated Accept compares both. With `rate` that state also has the value of the
+// audited revision 2, which agrees with the chain plan, the contribution and the rates of the root.
+// SQLite copies no cell above its limit. The effects
 // come from this history, never from a new check or today's totals. No product data uses this
 // format until R2 opens a route. Until then it may still change.
 enum class Intent { accept, reject };
@@ -218,12 +236,13 @@ struct Selector {
 };
 // Opaque equality only, never authority. Recompute the versioned projection on the writer.
 // Bind principal, intent, selector, capture, plan, current state and holds, Resume, pause
-// reasons, lifecycle branch, configurations, rights, rule outcomes, deltas and crossings.
+// reasons, lifecycle branch, configurations, rights, rule outcomes, deltas and crossings. With
+// Settle::rate also the exact value and what the owner sees of it.
 // Exclude clock-only movement, absolute Main after, tokens, observations and timestamps.
 using Basis = std::array<std::uint8_t, 32>;
 // The choices of the owner for the Accept of a tip.
 struct Settle {
-    bool paused{}, completion{};
+    bool paused{}, completion{}, rate{}; // rate: at the recorded rate in force now (#1576)
     bool operator==(const Settle &) const = default;
 };
 struct Request {
@@ -259,10 +278,25 @@ struct Details {
     std::vector<Stop> stops;
     std::optional<Award> award; // Suppressed on Reject. Absent when unknown.
 };
+// #1576: what the owner sees of a value at the recorded rate. Whole decimal digits, no rounding.
+struct Fraction {
+    std::string numerator, denominator;
+};
+struct RateSource {
+    enum class Kind { fetched, pinned, temporary } kind;
+    std::string provider_ref, day; // Empty if unknown, as always for the owner's own rate.
+    bool operator==(const RateSource &) const = default;
+};
+struct Conversion {
+    std::string currency; // of the server file
+    Fraction rate, value;
+    std::vector<RateSource> sources; // From the tip to the file currency, each once.
+};
 struct Preview {
     Status status{Status::inert};
     std::optional<Details> details{};
-    std::optional<Basis> basis{}; // Ready only. Refusals precede stale comparison.
+    std::optional<Basis> basis{};           // Ready only. Refusals precede stale comparison.
+    std::optional<Conversion> conversion{}; // Only a ready Accept at the recorded rate.
 };
 
 // The actor is account.principal_ref. No caller supplies another one, a grant or a stored proof.

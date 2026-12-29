@@ -70,6 +70,33 @@ core::EffectiveRateSnapshotInput whole(const core::EffectiveRateSnapshotData &s)
     }
     return input;
 }
+} // namespace
+RecordedValue value_at(const core::EffectiveRateSnapshot &rates, const core::ReceiptMoney &money,
+                       const std::string &currency) {
+    using enum RecordedValue::State;
+    try {
+        auto input = whole(rates.data());
+        const auto pair =
+            core::quote_effective_rate(input, money.currency, currency, snapshot_limits);
+        if (pair.data().kind == core::RatePairKind::missing)
+            return {missing};
+        const auto &rate = pair.data().rate.value();
+        const auto ref = input.snapshot_ref;
+        return {valued,
+                {core::PlanValuationState::resolved,
+                 {},
+                 core::make_exact_retained_valuation(
+                     {ref, money, currency, boost::multiprecision::numerator(rate).str(),
+                      boost::multiprecision::denominator(rate).str(),
+                      core::SnapshotValuationInput{std::move(input)}})}};
+    } catch (const core::ExactValuationFailure &failure) {
+        if (failure.code() == core::ExactValuationError::allocation_failure)
+            throw;
+    } catch (const core::RateSnapshotFailure &) {
+    }
+    return {refused};
+}
+namespace {
 // #1577: values a new tip in another currency with the rates in force, read once in the transaction
 // of its receipt. Rates that cannot be used hold the tip as unresolved, a pair that they do not
 // have as a missing rate. An exception of SQL or memory undoes the receipt.
@@ -80,29 +107,14 @@ void convert(const SqliteWorkSession &s, const ci::Item &item, ci::CapturedSuppo
     if (!money || money->currency == currency)
         return;
     const auto head = SqliteRateOverrideUnit(s).head();
-    const auto *rates = std::get_if<core::EffectiveRateSnapshot>(&head);
-    try {
-        if (rates) {
-            auto input = whole(rates->data());
-            const auto pair =
-                core::quote_effective_rate(input, money->currency, currency, snapshot_limits);
-            if (pair.data().kind == core::RatePairKind::missing)
-                return;
-            const auto &rate = pair.data().rate.value();
-            const auto ref = input.snapshot_ref;
-            support.valuation = {
-                core::PlanValuationState::resolved,
-                {},
-                core::make_exact_retained_valuation(
-                    {ref, *money, currency, boost::multiprecision::numerator(rate).str(),
-                     boost::multiprecision::denominator(rate).str(),
-                     core::SnapshotValuationInput{std::move(input)}})};
-            conditions.resolution_ref = ref;
+    if (const auto *rates = std::get_if<core::EffectiveRateSnapshot>(&head)) {
+        auto value = value_at(*rates, *money, currency);
+        if (value.state == RecordedValue::State::missing)
+            return;
+        if (value.state == RecordedValue::State::valued) {
+            support.valuation = std::move(value.valuation);
+            conditions.resolution_ref = rates->data().snapshot_ref;
         }
-    } catch (const core::ExactValuationFailure &failure) {
-        if (failure.code() == core::ExactValuationError::allocation_failure)
-            throw;
-    } catch (const core::RateSnapshotFailure &) {
     }
     conditions.missing_rate = false; // Resolved, or held as unresolved without a reference.
 }

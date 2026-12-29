@@ -1,5 +1,6 @@
 # StreamElements live tips v1 (#1587, #1577)
 
+Revision 10: #1576 lets the owner accept a tip that waits for a rate, at the recorded rate in force.
 Revision 9: #1847 lets the owner resume an interrupted first credit.
 Revision 8: #1977 compares the value of a receipt with its own evidence policy at the first credit.
 Revision 7: #1847 lets the owner accept a held tip.
@@ -78,8 +79,11 @@ or times never join two tips.
 The valuation reads the verified rates in force once, inside that transaction. It is final: a later
 sync, a manual rate, a restart or a repeat never changes it. A refused rate lookup holds a tip that
 needs conversion to the file currency. For a tip already in that currency, only the foreign
-comparison becomes unknown. A failure that leaves as an exception undoes the whole receipt. Tips that
-are held or recorded already are not converted later.
+comparison becomes unknown. A failure that leaves as an exception undoes the whole receipt.
+
+Only explicit acceptance can add a valuation to a held tip later. It freezes the confirmed table in
+a new audited intake plan revision and the first credit together. The receipt, its observation and
+revision 1 never change. Rate sync, reporting changes and restart alone never release it.
 
 ## 5. What the rules see
 
@@ -113,7 +117,7 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 
 - A newly converted StreamElements root supplies the effective snapshot frozen at receipt as
   arrival_rates, including on reopen. A root without frozen rates keeps its existing behaviour. A
-  child takes none.
+  child takes none. Use the confirmed snapshot for root comparisons on credit and reopen.
   On reopening a converted root, require its original money, resolution and complete snapshot to
   agree with the retained plan of its first credit. The plan columns `monetary`, `missing_rate`,
   `original_decimal`, `currency` and `resolution_ref` and the key of the snapshot row agree with
@@ -126,7 +130,7 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
   inconsistent evidence makes that history unavailable. Evidence that breaks between the receipt and
   the credit stops only this tip. A receipt is without rates only if its snapshot reference is its
   evidence policy. Any other reference needs its valid table. The first credit of every tip compares
-  its plan with its receipt.
+  its plan with its receipt, after an explicit acceptance at the recorded rate with revision 1.
 - `_captures` keeps the original facts, authors and modifier context. RCC2 adds one framed RSV1 to
   such a root and restores its snapshot reference from that document. RCC1 is unchanged. Children
   carry no snapshot. Only `payment_received` may write RCC2. RCC1 stays byte-identical and children
@@ -137,8 +141,8 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 Every reason that applies is stored. The review list shows a held tip with all of them, and the
 owner can accept or reject it. The owner may accept a held tip with each choice in the
 [contribution review contract](http-api-contribution-review-v1.md). The payment remains
-provider-reported completion, refund coverage unverified. Unknown status, record-only, missing or
-unresolved valuation and repeated payment stay blocked.
+provider-reported completion, refund coverage unverified. Unknown status, record-only and repeated
+payment stay blocked. No other hold is lifted without its own consent.
 
 | Stored reason | Cause |
 |---|---|
@@ -180,7 +184,8 @@ reached, and again only after that warning has ended or the server has started a
 - Do not send test tips on the live channel during a subathon. They can count.
 - After a gap, compare the tips in StreamElements with the program. Missed tips are not fetched.
 - A tip in another currency counts with the rates in force at its receipt. Choose the source of the
-  rates before the first such tip: one without a rate waits, also after the rate arrives.
+  rates before the first such tip: one without a rate waits, also after the rate arrives. Then the
+  owner can accept it in the review at the recorded rate that the preview shows.
 - A foreign threshold for a file-currency tip uses the rates saved at receipt. A later update cannot
   make it match.
 - A tip with an unknown status or received during a manual pause waits. The review list names every
