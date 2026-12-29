@@ -45,6 +45,59 @@ inline const QString kHeldP = heldPage(
      held("2 3", "tip", "5.04 USD refund_coverage_unverified", "Ada", "U1", true)},
     R"("3")");
 
+// The page for a preview: a Cheer, and after it the tip of this amount if there is one.
+inline QString previewPage(const QString &tip = {}) {
+    const auto cheer = held("0 1", "cheer", "250");
+    return tip.isEmpty() ? heldPage({cheer}, R"("1")")
+                         : heldPage({cheer, held("1 2", "tip", tip)}, R"("2")");
+}
+// The tip that waits for both choices.
+inline const QString kBoth =
+    "4.20 EUR refund_coverage_unverified settlement_review_required,paused";
+
+// What a preview asks, as "1 2 accept paused,accept_labelled_completion", if the request is exactly
+// that. As in resumeId, a repeated member is counted.
+inline QString previewAsked(const QByteArray &body) {
+    auto rest = QJsonDocument::fromJson(body).object();
+    const bool once = body.count(':') == rest.size();
+    QStringList asked, choices;
+    for (const char *name : {"contribution_id", "receipt_id", "intent"})
+        asked << rest.take(name).toString();
+    if (rest.contains("settle")) {
+        for (const auto choice : rest.take("settle").toArray())
+            choices << choice.toString();
+        asked << choices.join(',');
+    }
+    return once && rest.isEmpty() ? asked.join(' ') : QString("not a preview");
+}
+// The answer that this pair, "0 1", can be accepted: the time added, repaid and lost and the
+// points, and each milestone as "6d31 1000000". Without other values it is the example.
+inline QString previewReady(const QString &pair = "0 1",
+                            const QString &totals = "2000 0 3000 2500000",
+                            const QStringList &crossed = {"6d31 1000000", "6d32 2000000"}) {
+    const auto total = [&totals](int at) { return totals.section(' ', at, at); };
+    QStringList crossings;
+    for (const auto &each : crossed)
+        crossings << QString(R"({"milestone_ref":"%1","target_micro_points":"%2"})")
+                         .arg(each.section(' ', 0, 0), each.section(' ', 1));
+    return QString(
+               R"({"contribution_id":"%1","receipt_id":"%2","intent":"accept","status":"ready",)"
+               R"("blockers":[],"award":{"main_added_ms":"%3","debt_repaid_ms":"%4",)"
+               R"("cap_loss_ms":"%5","micro_points":"%6","track_ref":"676f616c73",)"
+               R"("crossings":[%7]},"expected_revision":"%8"})")
+        .arg(pair.section(' ', 0, 0), pair.section(' ', 1), total(0), total(1), total(2), total(3),
+             crossings.join(','), QString(64, '0'));
+}
+// The answer that it cannot, with its blockers as "evidence,valuation" or none for null.
+inline QString previewRefused(const QString &pair, const QString &status,
+                              const QString &blockers = {}) {
+    return QString(R"({"contribution_id":"%1","receipt_id":"%2","intent":"accept","status":"%3",)"
+                   R"("blockers":%4,"award":null,"expected_revision":null})")
+        .arg(pair.section(' ', 0, 0), pair.section(' ', 1), status,
+             blockers.isEmpty() ? QString("null")
+                                : "[\"" + QString(blockers).replace(",", R"(",")") + "\"]");
+}
+
 // The members of a Resume of this attempt, as "2 3 U1".
 inline QJsonObject resumeOf(const QString &attempt, const QString &id) {
     const auto parts = attempt.split(' ');
@@ -72,11 +125,11 @@ inline QByteArray released(const QString &attempt, const QString &id) {
 
 // Holds each request until the test answers it, and a cancelled one for a late answer.
 struct ReviewPeer : ReviewTransport {
-    QByteArrayList reviewReads, reviewWrites; // the bodies
+    QByteArrayList reviewReads, reviewWrites, previews; // the bodies
     QByteArray reviewBearer = timerAuthorization();
     bool reviewValid = true;    // every request came alone and from the session
     bool reviewWriting = false; // the last one was a Resume
-    Completion reviewPending, reviewLate;
+    Completion reviewPending, reviewLate, previewPending, previewLate;
 
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
@@ -86,14 +139,29 @@ struct ReviewPeer : ReviewTransport {
                       Completion completion) override {
         holdReview(true, authorization, body, std::move(completion));
     }
+    void previewReview(const QByteArray &authorization, const QByteArray &body,
+                       Completion completion) override {
+        previews << QByteArray(body.constData(), body.size());
+        reviewValid &= !reviewPending && !previewPending && authorization == reviewBearer;
+        previewPending = std::move(completion);
+    }
     void holdReview(bool write, const QByteArray &authorization, const QByteArray &body,
                     Completion completion) {
         (write ? reviewWrites : reviewReads) << QByteArray(body.constData(), body.size());
-        reviewValid &= !reviewPending && authorization == reviewBearer;
+        reviewValid &= !reviewPending && !previewPending && authorization == reviewBearer;
         reviewWriting = write;
         reviewPending = std::move(completion);
     }
-    void cancelReview() override { reviewLate = std::exchange(reviewPending, {}); }
+    void cancelReview() override {
+        reviewLate = std::exchange(reviewPending, {});
+        previewLate = std::exchange(previewPending, {});
+    }
+    bool previewAnswer(TransportResult result) {
+        const auto pending = std::exchange(previewPending, {});
+        if (pending && reviewValid)
+            pending(std::move(result));
+        return pending && reviewValid;
+    }
     bool reviewAnswer(TransportResult result, bool write = false) {
         if (reviewWriting != write)
             return false;

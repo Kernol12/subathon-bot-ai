@@ -19,6 +19,8 @@ class ReviewTransport {
                             Completion completion) = 0;
     virtual void resumeReview(const QByteArray &authorization, const QByteArray &body,
                               Completion completion) = 0;
+    virtual void previewReview(const QByteArray &authorization, const QByteArray &body,
+                               Completion completion) = 0;
     virtual void cancelReview() = 0;
 };
 std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // the real port
@@ -55,6 +57,16 @@ class ReviewModel final : public QObject {
     QString noticeId() const;                              // what became of the last Resume
     QList<int> resumable() const { return units_.keys(); } // the rows of an automatic credit
     int asked() const { return asked_; }                   // the row with the question, or -1
+    // The preview of one contribution (§3), which is not built yet.
+    QList<int> previewable() const { return {}; }
+    int previewed() const { return -1; }
+    QVariantList choices() const { return {}; }
+    QVariantList detail() const { return {}; }
+    bool canCalculate() const { return false; }
+    Q_INVOKABLE void openPreview(int) {}
+    Q_INVOKABLE void closePreview() {}
+    Q_INVOKABLE void choose(const QString &) {}
+    Q_INVOKABLE void calculate() {}
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();

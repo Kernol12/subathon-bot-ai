@@ -530,7 +530,44 @@ class DesktopTransportTests : public QObject {
             for (auto key : {"idempotency-key", "x-subathon-operation-id"})
                 QVERIFY(!r.fields.contains(key));
         }
+        QCOMPARE(peer.requests.at(2).body, R"({"after_receipt_id":null})");
         QVERIFY(peer.requests.at(2).body == peer.requests.at(4).body);
+    }
+
+    // #416 PX: the preview of a tip with both choices, after the list.
+    void ReviewPX_preview() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kReview}), loginSuccess(),
+                        reply(200, previewPage(kBoth).toUtf8()),
+                        reply(200, previewReady("1 2").toUtf8())};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *review = desktop.review();
+        const auto word = [review] { return review->detail().value(0).toMap()["word"].toString(); };
+        review->enter();
+        QVERIFY(QTest::qWaitFor([&] { return review->rows().size() == 2; }, 2000));
+        review->openPreview(1);
+        review->choose("review.count_reported");
+        review->choose("review.count_paused");
+        review->calculate();
+        QCOMPARE(word(), "overlay.running");
+        QVERIFY(QTest::qWaitFor([&] { return word() != u"overlay.running"; }, 2000));
+        QCOMPARE(word(), "review.estimate");
+        QCOMPARE(peer.requests.size(), 4);
+        QCOMPARE(peer.requests.at(2).body, R"({"after_receipt_id":null})");
+        QCOMPARE(previewAsked(peer.requests.at(3).body),
+                 "1 2 accept paused,accept_labelled_completion");
+        for (const int at : {2, 3}) {
+            const auto &r = peer.requests.at(at);
+            const auto route = QByteArray(at == 2 ? "list" : "preview");
+            QVERIFY(protectedEnvelope(r, "POST /api/v1/review/" + route + " HTTP/1.1",
+                                      peer.serverPort()));
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+        }
     }
 
     // #1515 BX: the save after that read, and the next read after its answer.

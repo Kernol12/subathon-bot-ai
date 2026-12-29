@@ -354,6 +354,12 @@ const QString kShownP = "provider.twitch rules.gift_bundle / rules.gift_count 3 
 const QString kPressP = "refresh, next, resume 1, resume 2", kWaiting = "overlay.running | ";
 const QString kUnsure = "review.empty | review.resume_unsure, refresh";
 
+// What a card says while its preview is on its way, if that is no use, and for the example.
+const QString kAsking = " | overlay.running", kUseless = ", calculate | review.no_preview",
+              kReady = "review.estimate / guided.change +0:00:02 / review.repaid 0:00:00"
+                       " / guided.limited 0:00:03 / guided.score +2.5 / review.crossings 1\n2",
+              kPaused = "review.count_paused", kReported = "review.count_reported";
+
 // Each read of the list as it is sent: from the start, and after a receipt.
 const QByteArray kN = R"({"after_receipt_id":null})";
 QByteArray after(const QByteArray &receipt) { return "{\"after_receipt_id\":\"" + receipt + "\"}"; }
@@ -392,7 +398,8 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     }
     // Opens the page with P. Then everything on it.
     QString openP() {
-        begin();
+        if (const auto opened = begin(); opened != u"overlay.running")
+            return opened;
         page(test::kHeldP);
         return all();
     }
@@ -410,6 +417,8 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     // Resumes the tip of P. Nothing is sent before its confirmation, and nothing else after it.
     QString resumeTip() {
         const auto opened = openP();
+        if (opened != kShownP + kPressP) // or with a question
+            return "not the page P: " + opened;
         model.confirm();
         for (const int row : {0, 2}) { // the first is not automatic
             model.ask(row);
@@ -426,6 +435,54 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     QString answerResume(TransportResult result) {
         return reviewAnswer(std::move(result), true) ? all() : "no valid Resume";
     }
+    // Opens the page with this body, then this card. Then what the card says, or what is wrong.
+    QString openCard(const QString &body, int row) {
+        if (const auto opened = begin(); opened != u"overlay.running")
+            return opened;
+        page(body);
+        if (!model.previewable().contains(row))
+            return QString("no preview is offered on %1").arg(row);
+        model.openPreview(row);
+        return reviewReads == QByteArrayList{kN} && previews.isEmpty() ? card() : "a request";
+    }
+    // Presses these choices, as "SP", and calculates the open card. That sends exactly `asked`,
+    // once, and until its answer nothing else. Then what the card says.
+    QString calculate(const QString &presses, const QString &asked) {
+        const auto list = shown();
+        const auto sent = previews.size(), reads = reviewReads.size();
+        for (const QChar press : presses)
+            model.choose(press == u'P' ? kPaused : kReported);
+        model.calculate();
+        const auto waiting = card();
+        model.calculate();
+        model.refresh();
+        model.next();
+        model.choose(kPaused);
+        model.choose(kReported);
+        const bool once = previews.size() == sent + 1 && previewPending && reviewValid &&
+                          test::previewAsked(previews.last()) == asked;
+        const bool alone = reviewReads.size() == reads && reviewWrites.isEmpty() &&
+                           shown() == list && card() == waiting && !model.canRefresh();
+        return once && alone ? waiting : "not this preview alone";
+    }
+    QString answerCard(TransportResult result) {
+        return previewAnswer(std::move(result)) ? card() : "no valid preview";
+    }
+    QString answerCard(const QString &body) { return answerCard(test::reply(200, body.toUtf8())); }
+    // The open card: its choices, as "P+" if it is on, whether it can be calculated, and what it
+    // says of its preview.
+    QString card() const {
+        if (model.previewed() == -1)
+            return {};
+        QString text = QString("card %1").arg(model.previewed());
+        for (const auto &choice : model.choices()) {
+            const auto word = choice.toMap()["word"].toString();
+            text += word == kPaused ? " P" : word == kReported ? " S" : " ?";
+            text += choice.toMap()["on"].toBool() ? '+' : '-';
+        }
+        return text + (model.canCalculate() ? ", calculate | " : " | ") +
+               linesOf({}, {QVariant(model.detail())});
+    }
     // What is shown, then the notice and what can be pressed.
     QString all() const {
         QStringList rest{model.noticeId(), model.canRefresh() ? "refresh" : "",
@@ -439,9 +496,10 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     }
     QStringList ids; // of every Resume
     // The state or each contribution with its lines.
-    QString shown() const {
-        QStringList rows{model.statusId()};
-        for (const auto &row : model.rows()) {
+    QString shown() const { return linesOf(model.statusId(), model.rows()); }
+    static QString linesOf(const QString &status, const QVariantList &list) {
+        QStringList rows{status};
+        for (const auto &row : list) {
             QStringList lines;
             for (const auto &line : row.toList()) {
                 const auto at = [map = line.toMap()](const char *key) {
@@ -865,6 +923,275 @@ class DesktopContributionTests : public QObject {
             QCOMPARE(r.all(), kShownP + kPressP);
         }
         QCOMPARE(r.reviewWrites.size(), 2);
+    }
+
+    // The preview: rows P0-P5 are the table of its brief. P0: an open attempt has none.
+    void ReviewP0_interrupted() {
+        ReviewRig r;
+        QCOMPARE(r.openP(), kShownP + kPressP);
+        for (const int row : {-1, 0, 1, 2, 3}) {
+            r.model.openPreview(row);
+            r.model.calculate();
+        }
+        QCOMPARE(r.all(), kShownP + kPressP);
+        QVERIFY(r.model.previewable().isEmpty() && r.card().isEmpty() && r.previews.isEmpty());
+        QVERIFY(r.reviewWrites.isEmpty() && r.reviewReads == QByteArrayList{kN});
+    }
+
+    // P1: what an acceptance would add, P2: why there is none. Each is a page with this tip or only
+    // the Cheer, the choices that are offered and pressed, the answer, and what the card then says.
+    // No server gives the last answer of either; they only check the decoder.
+    void ReviewP1P2_answer_data() {
+        QTest::addColumn<QString>("tip");
+        QTest::addColumn<QString>("offered");
+        QTest::addColumn<QString>("presses");
+        QTest::addColumn<QString>("answer");
+        QTest::addColumn<QString>("last");
+        const QString paused = "4.20 EUR refund_coverage_unverified paused",
+                      review = "4.20 EUR refund_coverage_unverified settlement_review_required",
+                      settlement = "review.blocked / review.settlement";
+        const QString ready = "review.estimate / guided.change %1 / review.repaid 0:00:00"
+                              " / guided.limited %2 / guided.score %3",
+                      crossings = " / review.crossings ";
+        const auto row = [](const char *tag, const QString &tip, const QString &offered,
+                            const QString &presses, const QString &answer, const QString &last) {
+            QTest::newRow(tag) << tip << offered << presses << answer << last;
+        };
+        const auto counts = test::previewReady("1 2");
+        row("P1 Cheer", "", "", "", test::example("review-preview.json"), kReady);
+        row("P1 B01", paused, " P-", "P", counts, kReady);
+        row("P1 B02", review, " S-", "S", counts, kReady);
+        row("P1 B03", test::kBoth, " P- S-", "SP", counts, kReady);
+        row("P1 B30", "", "", "", test::previewReady("0 1", "0 0 0 0", {}),
+            ready.arg("0:00:00", "0:00:00", "0"));
+        QStringList crossed, targets;
+        for (int points = 1; points <= 64; ++points) {
+            crossed << QString("%1 %2").arg(points, 2, 16, QChar('0')).arg(points * 1000000);
+            targets << QString::number(points);
+        }
+        row("P1 B32", QString(test::kBoth).replace("4.20 EUR", "5.04 USD"), " P- S-", "SP",
+            test::previewReady("1 2", "31 0 0 64000000", crossed),
+            ready.arg("+0:00:00.031", "0:00:00", "+64") + crossings + targets.join('\n'));
+        row("P1 both ends", "", "", "",
+            test::previewReady("0 1", "-9223372036854775808 0 3000 9223372036854775807"),
+            ready.arg("-2562047788015:12:55.808", "0:00:03", "+9223372036854.775807") + crossings +
+                "1\n2");
+
+        const auto held = [](const QString &blockers) {
+            return test::previewRefused("1 2", "held", blockers);
+        };
+        const auto unsupported = test::previewRefused("1 2", "unsupported");
+        row("P2 B03 P", test::kBoth, " P- S-", "P", held("settlement"), settlement);
+        row("P2 B03 S", test::kBoth, " P- S-", "S", unsupported, "review.pause_first");
+        row("P2 B01 none", paused, " P-", "", unsupported, "review.pause_first");
+        row("P2 Cheer", "", "", "", test::previewRefused("0 1", "unsupported"),
+            "review.unsupported");
+        row("P2 B02 none", review, " S-", "", held("settlement"), settlement);
+        row("P2 G", "G", " P-", "P", held("evidence,valuation,settlement"),
+            "review.blocked / review.evidence / review.valuation / review.settlement");
+        const QString other = "5.04 USD refund_coverage_unverified ";
+        row("P2 valuation", other + "valuation_unresolved", "", "", held("valuation"),
+            "review.blocked / review.valuation");
+        row("P2 repeated", other + "repeated_payment_reference", "", "", held("repeated_payment"),
+            "review.blocked / review.repeated_payment_reference");
+        row("P2 needs_resume", "", "", "", test::previewRefused("0 1", "needs_resume"),
+            "review.interrupted");
+        row("P2 all", "", "", "",
+            test::previewRefused("0 1", "finished",
+                                 "evidence,valuation,settlement,recovery,ordinary,financial,"
+                                 "repeated_payment,author_use,author_grant,authority_unavailable,"
+                                 "capacity,numeric,finished"),
+            "review.blocked / review.evidence / review.valuation / review.settlement"
+            " / timer.reason.recovery_review / review.ordinary / review.financial"
+            " / review.repeated_payment_reference / review.author_use / review.author_grant"
+            " / review.authority_unavailable / review.capacity / review.numeric"
+            " / timer.command.finished");
+    }
+    void ReviewP1P2_answer() {
+        QFETCH(QString, tip);
+        QFETCH(QString, offered);
+        QFETCH(QString, presses);
+        QFETCH(QString, answer);
+        QFETCH(QString, last);
+        const int row = tip.isEmpty() ? 0 : 1;
+        const auto card = "card " + QString::number(row) + offered;
+        auto pressed = card;
+        for (const QChar choice : presses)
+            pressed.replace(QString(choice) + "-", QString(choice) + "+");
+        const QHash<QString, QString> settle{{"P", " paused"},
+                                             {"S", " accept_labelled_completion"},
+                                             {"SP", " paused,accept_labelled_completion"}};
+        const auto asked = QString(row ? "1 2 accept" : "0 1 accept") + settle.value(presses);
+        ReviewRig r;
+        QCOMPARE(r.openCard(tip == u"G" ? test::kHeldG : test::previewPage(tip), row),
+                 card + ", calculate | ");
+        const auto list = r.shown();
+        QVERIFY(list.startsWith(kCheer));
+        QCOMPARE(r.calculate(presses, asked), pressed + kAsking);
+        const bool stuck = last == u"review.interrupted";
+        QCOMPARE(r.answerCard(answer), pressed + (stuck ? " | " : ", calculate | ") + last);
+        if (stuck) { // until the list is read again
+            r.model.closePreview();
+            QCOMPARE(r.card(), "");
+            r.model.openPreview(row);
+            r.model.calculate();
+        }
+        QCOMPARE(r.shown(), list);
+        QVERIFY(r.reviewReads == QByteArrayList{kN} && r.previews.size() == 1);
+        QVERIFY(r.reviewWrites.isEmpty() && r.model.canRefresh());
+    }
+
+    void ReviewP3_failed_data() {
+        QTest::addColumn<QString>("failure");
+        for (const char *failure : {"401", "403", "503", "offered again", "withdrawn"})
+            QTest::newRow(failure) << QString(failure);
+    }
+    void ReviewP3_failed() {
+        QFETCH(QString, failure);
+        const int status = failure.toInt();
+        ReviewRig r;
+        QCOMPARE(r.openCard(test::previewPage(), 0), "card 0, calculate | ");
+        QCOMPARE(r.calculate("", "0 1 accept"), "card 0" + kAsking);
+        TransportResult result = TransportFailure{};
+        if (status == 0)
+            r.server.replies.clear();
+        else
+            result = status == 503 ? test::unavailable() : test::reply(status, {}, {});
+        QCOMPARE(r.answerCard(result), status == 503 ? "card 0" + kUseless : QString());
+        QCOMPARE(r.login.state() == LoginModel::State::SignedIn, status != 401);
+        QCOMPARE(r.reviewReads, QByteArrayList{kN});
+        if (status == 503) {
+            QCOMPARE(r.shown(), kCheer);
+            QCOMPARE(r.calculate("", "0 1 accept"), "card 0" + kAsking);
+            QCOMPARE(r.answerCard(test::previewReady()), "card 0, calculate | " + kReady);
+            return;
+        }
+        QCOMPARE(r.all(), status == 403 ? "elements.denied | refresh" : " | ");
+        if (status != 0)
+            return;
+        const bool again = failure == u"offered again";
+        r.server.replies = {
+            test::negotiatedWith({"api.login.v1", again ? test::kReview : QString("x")})};
+        r.reconnect.advance(std::chrono::milliseconds(2000));
+        QCOMPARE(r.connection.state(), ConnectionState::Connected);
+        QCOMPARE(r.model.offered(), again);
+        QCOMPARE(r.reviewReads, QByteArrayList(again ? 2 : 1, kN));
+        if (again) {
+            r.page(test::heldPage({test::held("0 1", "cheer", "250"),
+                                   test::held("1 2", "cheer", "250", "Ada", "U1", true)}));
+            QCOMPARE(r.shown(), kCheer + "\n" + kAutoCheer);
+            QCOMPARE(r.card(), "");
+            // A preview and the question of a Resume end each other.
+            r.model.openPreview(0);
+            r.model.ask(1);
+            QVERIFY(r.card().isEmpty() && r.model.asked() == 1);
+            r.model.openPreview(0);
+            QVERIFY(r.card() == u"card 0, calculate | " && r.model.asked() == -1);
+        }
+        QVERIFY(r.previews.size() == 1 && r.reviewWrites.isEmpty());
+    }
+
+    // P4: one change of the ready answer, after a good one on the same card.
+    void ReviewP4_unreadable_data() {
+        QTest::addColumn<HttpReply>("answer");
+        const auto good = test::previewReady();
+        const auto changed = [&](const char *tag, const QString &piece, const QString &other) {
+            QTest::newRow(tag) << test::reply(200, with(good, piece, other).toUtf8());
+        };
+        const QString revision = "\"expected_revision\":\""; // moc cannot read it raw
+        changed("contribution", R"("contribution_id":"0")", R"("contribution_id":"1")");
+        changed("receipt", R"("receipt_id":"1")", R"("receipt_id":"2")");
+        changed("intent", "accept", "reject");
+        changed("another key", R"("award":)", R"("actual":null,"award":)");
+        QTest::newRow("cut off") << test::reply(200, good.toUtf8().chopped(1));
+        QTest::newRow("text/plain") << test::reply(200, good.toUtf8(), "text/plain");
+        QTest::newRow("status 0") << HttpReply{};
+        changed("revision of 63", revision + "0", revision);
+        changed("revision with A", revision + "0", revision + "A");
+        changed("a blocker", R"("blockers":[])", R"("blockers":["evidence"])");
+        const auto from = good.indexOf(R"({"main_added_ms")"), to = good.indexOf(",\"expected_");
+        changed("no award", good.sliced(from, to - from), "null");
+        changed("time as a number", R"("2000")", "2000");
+        changed("debt above 64 bits", R"("0","cap_)", R"("9223372036854775808","cap_)");
+        changed("loss 01", R"("3000")", R"("01")");
+        changed("no points", R"("micro_points":"2500000",)", "");
+        changed("odd track", "676f616c73", "676f616c7");
+        changed("no target", R"(,"target_micro_points":"2000000")", "");
+        QStringList many;
+        for (int points = 1; points <= 65; ++points)
+            many << QString("%1 %2").arg(points, 2, 16, QChar('0')).arg(points * 1000000);
+        QTest::newRow("65 crossings")
+            << test::reply(200, test::previewReady("0 1", "2000 0 3000 2500000", many).toUtf8());
+    }
+    void ReviewP4_unreadable() {
+        QFETCH(HttpReply, answer);
+        ReviewRig r;
+        QCOMPARE(r.openCard(test::previewPage(), 0), "card 0, calculate | ");
+        QCOMPARE(r.calculate("", "0 1 accept"), "card 0" + kAsking);
+        QCOMPARE(r.answerCard(test::previewReady()), "card 0, calculate | " + kReady);
+        QCOMPARE(r.calculate("", "0 1 accept"), "card 0" + kAsking);
+        QCOMPARE(r.answerCard(answer), "card 0" + kUseless);
+        QCOMPARE(r.shown(), kCheer);
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QVERIFY(r.reviewReads == QByteArrayList{kN} && r.previews.size() == 2);
+    }
+
+    // P5: what ends a preview, a ready one or one that waits. The answer to that one comes late.
+    void ReviewP5_ended_data() {
+        QTest::addColumn<Way>("way");
+        QTest::addColumn<int>("late"); // the status of that answer, or 0: the preview was ready
+        QTest::addColumn<QByteArray>("read"); // that follows, or empty
+        const auto row = [](const char *tag, int late, const QByteArray &read, const Way &way) {
+            QTest::newRow(tag) << way << late << read;
+        };
+        const auto leave = [](ReviewRig &r) {
+            r.model.leave();
+            r.model.enter();
+        };
+        const auto renew = [](ReviewRig &r) {
+            r.server.loginReplies = {test::loginAgain()};
+            r.reviewBearer = test::bearerAgain();
+            r.login.renew(QString(8, 'p'));
+        };
+        row("unchecked", 0, {}, [](ReviewRig &r) { r.model.choose(kPaused); });
+        row("refresh", 0, kN, [](ReviewRig &r) { r.model.refresh(); });
+        row("next", 0, after("2"), [](ReviewRig &r) { r.model.next(); });
+        row("left", 200, kN, leave);
+        row("renewed", 401, kN, renew);
+        row("signed out", 401, {}, [](ReviewRig &r) { r.login.invalidateSession(); });
+        row("detached", 401, {}, [](ReviewRig &r) { r.model.detach(); });
+    }
+    void ReviewP5_ended() {
+        QFETCH(Way, way);
+        QFETCH(int, late);
+        QFETCH(QByteArray, read);
+        const QString tag = QTest::currentDataTag();
+        const auto reads = read.isEmpty() ? QByteArrayList{kN} : QByteArrayList{kN, read};
+        const auto counts = test::reply(200, test::previewReady("1 2").toUtf8());
+        ReviewRig r;
+        QCOMPARE(r.openCard(test::previewPage(test::kBoth), 1), "card 1 P- S-, calculate | ");
+        QCOMPARE(r.calculate("SP", "1 2 accept paused,accept_labelled_completion"),
+                 "card 1 P+ S+" + kAsking);
+        if (late == 0)
+            QCOMPARE(r.answerCard(counts), "card 1 P+ S+, calculate | " + kReady);
+        way(r);
+        QCOMPARE(r.reviewReads, reads);
+        QCOMPARE(r.card(), tag == u"unchecked" ? "card 1 P- S+, calculate | " : "");
+        if (late != 0) {
+            const auto cancelled = r.previewLate;
+            QVERIFY(cancelled && !r.previewPending);
+            cancelled(late == 200 ? counts : test::reply(late, {}, {}));
+            QCOMPARE(r.login.state() == LoginModel::State::SignedIn, tag != u"signed out");
+            QCOMPARE(r.all(), read.isEmpty() ? QString(" | ") : kWaiting);
+        }
+        if (!read.isEmpty()) {
+            r.page(test::heldPage(late ? QStringList{}
+                                       : QStringList{test::held("2 3", "cheer", "250")}));
+            QCOMPARE(r.all(), (late ? QString("review.empty") : kCheer) + " | refresh");
+            QCOMPARE(r.card(), "");
+        }
+        QVERIFY(r.reviewReads == reads && r.reviewWrites.isEmpty());
+        QVERIFY(r.previews.size() == 1 && r.reviewValid);
     }
 
     void listProjection() {
