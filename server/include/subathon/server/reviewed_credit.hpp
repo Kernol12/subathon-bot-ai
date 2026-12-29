@@ -10,7 +10,8 @@ namespace subathon::server::reviewed_credit {
 // #1589 revision 1, #1610 revision 2, #1611 revision 3, #1614 revision 5 (texts of a Reject),
 // #1619 revision 4 (the credit of an
 // Accept), #1847 revisions 6 (the Reject of a tip) and 7 (its Accept), #1576 revision 8 (its Accept
-// at the recorded rate). One original phase-3 Twitch
+// at the recorded rate), #1967 revision 9 (its Accept at a rate entered by hand).
+// One original phase-3 Twitch
 // contribution or StreamElements tip, normal mode only. Synchronous between turns
 // on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
 // attempt, claim, award, job, dispatch or decision.
@@ -78,12 +79,19 @@ namespace subathon::server::reviewed_credit {
 // in force, read once per check, give an exact value. Without such a pair or above the bounds of an
 // exact value it stays. Damaged or unreadable rates are unavailable. `paused` lifts no blocker.
 // After held, a missing `paused` or a choice that does not apply is unsupported.
+// `manual` (#1967) is the other choice for the same two holds, never together with `rate`: one
+// positive decimal in either direction, for this original alone. It reads and changes no table.
 // A Reject has none, else unavailable before any read.
 // The accepted completion is choice 1 of the contribution's settlement row, with decision_ref and
 // the actor. The captured settlement of the receipt and the provider's report never change.
+// Either rate choice selects intake revision 2 in SRO1. The linked chain plan remains revision 1. A
+// manual choice binds the entered pair and spelling, the exact conversion and all existing consent
+// facts. The manual evidence retains the decision, actor and reason of the authorized revision.
+// Repeat checks the winning history before comparing the request, including the recovered rate
+// choice.
 // SRW1 and SRP1 do not hold the choices, because stored and bound facts fix them. A repeat derives
 // them: the pause is byte 3 of the retained RI1 context, the completion is that settlement row, the
-// rate is the selected intake revision 2 in SRO1.
+// rate is the selected intake revision 2 in SRO1, and its evidence tells which of the two it was.
 //
 // The recorded-rate choice binds the complete exact valuation and displayed conversion in addition
 // to the existing consent facts. Only this applied decision has original and selected intake
@@ -93,6 +101,8 @@ namespace subathon::server::reviewed_credit {
 // settlement, credit and root before deriving the choices and comparing the request.
 // In the basis these are "SRV1", the framed ERV1 of the value, then currency, rate, value and
 // sources of the Conversion, after everything that another Accept has. Its bytes stay as they were.
+// For a rate entered by hand they are "SRM1", then resolution, entered from, entered to, spelling,
+// target, and numerator and denominator of the effective rate and of the product.
 //
 // Scoped exception to rule-chain-state-v1 §6 for phase-3 reviewed first attempts only.
 // Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award. Require a new
@@ -183,8 +193,8 @@ namespace subathon::server::reviewed_credit {
 //   u64 receipt, u8 verb, "SRP1" + basis as one field, the empty normal options (10 zero
 //   bytes), decision_ref, reason. Up to the count at most 4096 bytes, the entry at most 61440.
 //   Never the proof.
-// SRO1: u8 status, decision_ref, original plan ref, u64 1, u64 1 (2 for an Accept at the recorded
-//   rate), current head token, u64 cid,
+// SRO1: u8 status, decision_ref, original plan ref, u64 1, u64 1 (2 for an Accept with either rate
+//   choice), current head token, u64 cid,
 //   u64 receipt, u8 0 (bundle), u32 n and u8 core blockers without the review ones, u8 0
 //   (timer), u32 n and active ordinary holds (hold, version), u32 0 (closed), u8 0 (created).
 // Rejected is status/kind 2/2 without an application link. Applied is 1/1 with a unique link to
@@ -198,8 +208,9 @@ namespace subathon::server::reviewed_credit {
 // exist, with a pass that decodes to the stored effects, and the unit has no closure. For a tip
 // also unless its settlement was accepted by the file or by exactly this decision and actor, and
 // unless the credited state is that of the original plan revision 1 with only this review and
-// choice added: a repeated Accept compares both. With `rate` that state also has the value of the
-// audited revision 2, which agrees with the chain plan, the contribution and the rates of the root.
+// choice added: a repeated Accept compares both. With a rate choice that state also has the value
+// of the audited revision 2, which agrees with the chain plan, the contribution and the root: with
+// its rates, or with its mark for a value entered by hand.
 // SQLite copies no cell above its limit. The effects
 // come from this history, never from a new check or today's totals. No product data uses this
 // format until R2 opens a route. Until then it may still change.
@@ -237,12 +248,20 @@ struct Selector {
 // Opaque equality only, never authority. Recompute the versioned projection on the writer.
 // Bind principal, intent, selector, capture, plan, current state and holds, Resume, pause
 // reasons, lifecycle branch, configurations, rights, rule outcomes, deltas and crossings. With
-// Settle::rate also the exact value and what the owner sees of it.
+// Settle::rate or Settle::manual also the exact value and what the owner sees of it.
 // Exclude clock-only movement, absolute Main after, tokens, observations and timestamps.
 using Basis = std::array<std::uint8_t, 32>;
+// #1967: one rate as the owner entered it, a positive decimal in its original spelling. Units of
+// the server file currency for one unit of the listed one, or the other way round if `inverse`.
+struct Entered {
+    bool inverse{};
+    std::string decimal;
+    bool operator==(const Entered &) const = default;
+};
 // The choices of the owner for the Accept of a tip.
 struct Settle {
     bool paused{}, completion{}, rate{}; // rate: at the recorded rate in force now (#1576)
+    std::optional<Entered> manual{};     // Never together with `rate`.
     bool operator==(const Settle &) const = default;
 };
 struct Request {
@@ -278,7 +297,7 @@ struct Details {
     std::vector<Stop> stops;
     std::optional<Award> award; // Suppressed on Reject. Absent when unknown.
 };
-// #1576: what the owner sees of a value at the recorded rate. Whole decimal digits, no rounding.
+// #1576: what the owner sees of a value at the chosen rate. Whole decimal digits, no rounding.
 struct Fraction {
     std::string numerator, denominator;
 };
@@ -290,13 +309,14 @@ struct RateSource {
 struct Conversion {
     std::string currency; // of the server file
     Fraction rate, value;
-    std::vector<RateSource> sources; // From the tip to the file currency, each once.
+    std::vector<RateSource> sources{}; // From the tip to the file currency, each once.
+    std::optional<Entered> manual{};   // Instead of sources, for a rate entered by hand.
 };
 struct Preview {
     Status status{Status::inert};
     std::optional<Details> details{};
     std::optional<Basis> basis{};           // Ready only. Refusals precede stale comparison.
-    std::optional<Conversion> conversion{}; // Only a ready Accept at the recorded rate.
+    std::optional<Conversion> conversion{}; // Only a ready Accept with a rate choice.
 };
 
 // The actor is account.principal_ref. No caller supplies another one, a grant or a stored proof.

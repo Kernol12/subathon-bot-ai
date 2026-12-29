@@ -324,9 +324,13 @@ core::RuleStop read_stop(Reader &r) {
 } // namespace
 
 QByteArray encode_capture(const CaptureDocument &document) {
-    require(!document.arrival_rates || document.kind == core::RuleTriggerKind::payment_received);
+    require((!document.arrival_rates && !document.by_hand) ||
+            (document.kind == core::RuleTriggerKind::payment_received &&
+             !(document.arrival_rates && document.by_hand)));
     Writer w;
-    w.data.append(document.arrival_rates ? converted_magic : capture_magic);
+    w.data.append(document.by_hand         ? by_hand_magic
+                  : document.arrival_rates ? converted_magic
+                                           : capture_magic);
     w.u8(unsigned(document.kind));
     w.vec(document.facts, [&](const core::RuleCapturedFact &f) { write_fact(w, f); });
     w.vec(document.authors, [&](const std::string &v) { w.str(v); });
@@ -340,12 +344,14 @@ CaptureDocument decode_capture(QByteArrayView bytes) {
     Reader r(bytes);
     const auto magic = r.take(capture_magic.size());
     const bool converted = magic == converted_magic;
-    require(converted || magic == capture_magic);
     CaptureDocument document;
+    document.by_hand = magic == by_hand_magic;
+    require(converted || document.by_hand || magic == capture_magic);
     document.kind = r.tag(core::RuleTriggerKind::named_event);
     document.facts = r.vec<core::RuleCapturedFact>([&] { return read_fact(r); });
     document.authors = r.vec<std::string>([&] { return r.str(); });
     document.context_modifiers = r.vec<std::string>([&] { return r.str(); });
+    require(!document.by_hand || document.kind == core::RuleTriggerKind::payment_received);
     if (converted) {
         const auto size = qsizetype(r.u32());
         require(document.kind == core::RuleTriggerKind::payment_received && size <= snapshot_bytes);

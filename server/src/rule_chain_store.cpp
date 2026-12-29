@@ -43,8 +43,38 @@ chain::UnitPurpose purpose(const QVariant &cell) {
 SqlRows select(const SqliteWorkSession &session, const QString &sql, const chain::ChainKey &key) {
     return session.execute({sql, key_values(key)});
 }
-// One statement and at most one row for a root in RCC2, none for any other. A missing cell, another
-// type, a size over the bounds of exact-valuation-storage-v1 §4 or a valuation that is not
+// #1967: the plan of the first credit of a root in RCC3, with the same bounds and without a
+// snapshot. The audited revision 2 of the intake plan of this receipt must have the same value, in
+// its document and in every column that repeats a part of it. IS also compares missing cells.
+std::optional<StoredCredit> read_by_hand(const SqliteWorkSession &session, const std::string &plan,
+                                         core::ReceiptId receipt) {
+    const auto rows = session.execute(
+        {"SELECT "
+         "p.exact_format_ref,p.exact_document,p.original_decimal,p.currency,p.resolution_ref "
+         "FROM main.subathon_plan_revisions p JOIN main.subathon_plan_headers h ON "
+         "h.plan_ref=p.plan_ref JOIN main.subathon_plan_headers i ON i.receipt_id=h.receipt_id "
+         "JOIN main.subathon_plan_revisions r ON r.plan_ref=i.plan_ref AND "
+         "r.exact_format_ref=p.exact_format_ref AND r.exact_document=p.exact_document AND "
+         "(r.monetary,r.missing_rate,r.original_decimal,r.currency,r.resolution_ref,"
+         "r.valuation_state,r.valuation_format) IS (p.monetary,p.missing_rate,p.original_decimal,"
+         "p.currency,p.resolution_ref,p.valuation_state,p.valuation_format) "
+         "WHERE p.plan_ref=? AND p.revision=? AND h.receipt_id=? AND i.plan_ref=? AND r.revision=? "
+         "AND p.valuation_state=2 AND p.valuation_format=1 AND p.monetary=1 AND p.missing_rate=0 "
+         "AND p.exact_snapshot_ref IS NULL AND r.exact_snapshot_ref IS NULL AND "
+         "typeof(p.original_decimal)='blob' AND length(p.original_decimal)<=512 AND "
+         "typeof(p.currency)='blob' AND length(p.currency)<=64 AND "
+         "typeof(p.resolution_ref)='blob' AND length(p.resolution_ref)<=256 AND "
+         "typeof(p.exact_format_ref)='blob' AND length(p.exact_format_ref)<=256 AND "
+         "typeof(p.exact_document)='blob' AND length(p.exact_document)<=65536",
+         {bytes(plan), encode_plan_revision_uint64(1), encode_receipt_uint64(receipt.value),
+          bytes(rule_intake::plan(receipt)), encode_plan_revision_uint64(2)}});
+    if (rows.size() != 1)
+        return std::nullopt;
+    const auto &r = rows.front();
+    return StoredCredit{{{text(r[0]), text(r[1])}, {}}, {text(r[2]), text(r[3])}, text(r[4]), {}};
+}
+// One statement and at most one row for a root in RCC2 or RCC3, none for any other. A missing cell,
+// another type, a size over the bounds of exact-valuation-storage-v1 §4 or a valuation that is not
 // monetary or misses its rate gives no value. The second branch is the identity valuation with
 // frozen comparison rates (#1957): it repeats its money and its policy and has no other provenance.
 std::optional<std::variant<StoredCredit, StoredComparison>>
@@ -53,10 +83,15 @@ read_credit(const SqliteWorkSession &session, const StoredChain &chain) {
         return std::nullopt;
     const auto &root = chain.events.front();
     const auto capture = chain.captures.find(root.event.binding.capture);
-    if (capture == chain.captures.end() ||
-        !capture->second.document.startsWith(codec::converted_magic))
+    if (capture == chain.captures.end())
+        return std::nullopt;
+    const auto &document = capture->second.document;
+    const bool by_hand = document.startsWith(codec::by_hand_magic);
+    if (!by_hand && !document.startsWith(codec::converted_magic))
         return std::nullopt;
     const auto plan = "rule-chain.plan:" + keys::operation(chain.key.root, chain.root->first_unit);
+    if (by_hand)
+        return read_by_hand(session, plan, root.receipt);
     const auto rows = session.execute(
         {"SELECT p.exact_format_ref,p.exact_document,v.format_ref,v.document,p.original_decimal,"
          "p.currency,p.resolution_ref,v.snapshot_ref FROM "

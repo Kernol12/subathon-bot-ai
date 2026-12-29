@@ -84,7 +84,8 @@ struct StoredCredit {
     RetainedExactValuationDocument value;
     core::ReceiptMoney money;
     std::string resolution;
-    std::string snapshot; // The key of the snapshot row, not the name inside its document.
+    std::string snapshot; // The key of the snapshot row, not the name inside its document. Empty
+                          // for a rate entered by hand (#1967), which has no such row.
 };
 // #1957: the plan of a root in the file currency with frozen comparison rates: its money, the key
 // that it names and the whole context under that key.
@@ -108,7 +109,7 @@ struct StoredChain {
     std::optional<StoredCutoff> cutoff;
     std::map<std::string, StoredCapture> captures;    // By capture_ref.
     std::map<std::string, QByteArray> configurations; // By configuration_ref, as referenced.
-    // #1962: only for a root in RCC2.
+    // #1962, #1967: only for a root in RCC2 or RCC3.
     std::optional<std::variant<StoredCredit, StoredComparison>> credit;
 };
 

@@ -87,7 +87,8 @@ struct Arrival {
     // for a comparison, supplies those of its receipt, also on each reopen. Other roots leave this
     // empty, and a child takes none. For a reviewed rate resolution only, the root takes the table
     // verified at confirmation. Publication must verify the held receipt against intake revision 1
-    // and the confirmed child against revision 2 before credit. Children take no rates.
+    // and the confirmed child against revision 2 before credit. Children take no rates. A rate
+    // entered by hand (#1967) is no table and leaves this empty.
     std::optional<core::EffectiveRateSnapshot> arrival_rates = {};
 };
 struct RootCapture {
@@ -506,16 +507,20 @@ class RuleChainHost {
     [[nodiscard]] bool has_paused() const;
     void release_paused();
     // `own` is the number of the caller's acknowledged attempt, which must be the open last one.
-    // Without it any open attempt is needs_resume.
+    // Without it any open attempt is needs_resume. `by_hand` is the one conversion of the root that
+    // the owner entered (#1967), instead of arrival rates.
     FirstTrial trial(const SqliteWorkSession &, const Arrival &, const RootCapture &, ActionOwner &,
-                     std::uint32_t own = 0) const;
+                     std::uint32_t own = 0,
+                     const core::RuleExplicitValuation *by_hand = nullptr) const;
     // Empty for a rooted, credited or stopped receipt and for rows outside the format.
     std::optional<FirstAttempts> first_attempts(const SqliteWorkSession &, const Arrival &) const;
     // The rows of a prepared unit in the transaction of its trial, from the actions of that trial.
     // The contribution is accepted. Any throw rolls the whole work back.
     void publish_first(const SqliteWorkSession &, const FirstCredit &, ActionOwner &) const;
     // #1576: the same for a tip that this work has valued. `child` is the confirmed revision 2 of
-    // its plan, stored before this call.
+    // its plan, stored before this call. Either rate choice selects intake revision 2 in SRO1. The
+    // linked chain plan remains revision 1. A value entered by hand (#1967) must be exactly the one
+    // of the trial.
     void publish_valued(const SqliteWorkSession &, const FirstCredit &, ActionOwner &,
                         const core::CapturedPlanRevision &child) const;
     // Once, with the writer's report of that transaction. An unknown outcome finishes nothing.

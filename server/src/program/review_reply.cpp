@@ -70,17 +70,22 @@ std::string encode(const credit::Fraction &value) {
 }
 std::string encode(const credit::Conversion &shown) {
     static constexpr const char *kinds[]{"fetched", "pinned", "temporary"};
-    return object(
-        {{"currency", quote(shown.currency)},
-         {"rate", encode(shown.rate)},
-         {"value", encode(shown.value)},
-         {"sources", array(shown.sources, [](const auto &source) {
-              return object(
-                  {{"kind", quote(kinds[std::size_t(source.kind)])},
-                   {"provider_ref",
-                    source.provider_ref.empty() ? std::string("null") : hex(source.provider_ref)},
-                   {"day", source.day.empty() ? std::string("null") : quote(source.day)}});
-          })}});
+    Fields out{{"currency", quote(shown.currency)},
+               {"rate", encode(shown.rate)},
+               {"value", encode(shown.value)}};
+    if (shown.manual) // A decimal has no character that JSON escapes.
+        out.emplace_back(shown.manual->inverse ? "manual_inverse_rate" : "manual_rate",
+                         quote(shown.manual->decimal));
+    else
+        out.emplace_back(
+            "sources", array(shown.sources, [](const auto &source) {
+                return object(
+                    {{"kind", quote(kinds[std::size_t(source.kind)])},
+                     {"provider_ref",
+                      source.provider_ref.empty() ? std::string("null") : hex(source.provider_ref)},
+                     {"day", source.day.empty() ? std::string("null") : quote(source.day)}});
+            }));
+    return object(out);
 }
 // A preview and a decision name these four alike.
 template <class Status> const char *undecided(Status status) {
