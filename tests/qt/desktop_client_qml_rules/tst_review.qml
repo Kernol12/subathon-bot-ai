@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The page of held support (#416): rows AU1-AU4, U1, U2, PU1, PU2, DU1-DU3, RU1 and RU2 are the tables of its briefs.
+// The page of held support (#416): rows AU1-AU4, U1, U2, PU1, PU2, DU1-DU3, RU1, RU2, EU1 and EU2 are the tables of its briefs.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -28,6 +28,8 @@ PageCase {
              unclear: "Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt.", locked: "Close the open card first.",
              ways: ["Use the recorded rate in effect now.", "Enter a rate by hand: what 1 USD is worth in the reporting currency.", "Enter a rate by hand: what 1 unit of the reporting currency is worth in USD."],
              rateInput: "Exchange rate for this tip only", rateWrong: "Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators.",
+             decline: "Preview rejection", whyNot: "Reason for rejecting", reject: "Reject", final: "Rejecting this support is final. Nothing will be credited.", rejected: "Support rejected. Nothing was credited.",
+             kept: "This support cannot be rejected now.", rejectConflict: "The server declined this request. Preview the support again if it is still listed.", rejectAgain: "Retry rejection", rejectUnclear: "Rejection is unconfirmed. Retry it before accepting or rejecting support, resuming a credit or ending an attempt.",
              entered: "Entered rate", rate: "Exchange rate", converted: "Converted amount", fetched: "Rate provider", pinned: "Fixed rate", temporary: "Temporary rate", day: "Rate date"},
         de: {title: "Zur Prüfung", refresh: "Von vorn aktualisieren", next: "Nächste Seite", unknown: "Unbekannt", reason: "Grund unbekannt", empty: "Nichts wartet.", wait: "Bitte warten…",
              tip: "StreamElements-Tip · Jeder kann einen Namen angeben.", bundle: "Geschenkpaket", sub: "Neues Abonnement", resub: "Im Chat geteilte Verlängerung", gifts: "Geschenke", amount: "Betrag",
@@ -46,6 +48,8 @@ PageCase {
              unclear: "Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden.", locked: "Schließen Sie zuerst die geöffnete Karte.",
              ways: ["Den aktuell gespeicherten Wechselkurs verwenden.", "Kurs von Hand eingeben: Wert von 1 USD in der Berichtswährung.", "Kurs von Hand eingeben: Wert von 1 Einheit der Berichtswährung in USD."],
              rateInput: "Wechselkurs nur für diesen Tip", rateWrong: "Geben Sie eine positive Zahl mit höchstens 256 Ziffern ein, bei Bedarf mit Dezimalkomma und ohne Tausendertrennzeichen.",
+             decline: "Vorschau der Ablehnung", whyNot: "Grund für die Ablehnung", reject: "Ablehnen", final: "Die Ablehnung dieser Unterstützung ist endgültig. Es wird nichts gutgeschrieben.", rejected: "Unterstützung abgelehnt. Es wurde nichts gutgeschrieben.",
+             kept: "Diese Unterstützung kann derzeit nicht abgelehnt werden.", rejectConflict: "Der Server hat diese Anfrage abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist.", rejectAgain: "Ablehnung erneut versuchen", rejectUnclear: "Die Ablehnung ist unbestätigt. Versuchen Sie sie erneut, bevor Sie Unterstützung annehmen oder ablehnen, eine Gutschrift fortsetzen oder einen Versuch beenden.",
              entered: "Eingegebener Kurs", rate: "Wechselkurs", converted: "Umgerechneter Betrag", fetched: "Kursanbieter", pinned: "Festgelegter Kurs", temporary: "Vorübergehender Kurs", day: "Kursdatum"}})
     // Numbers and dates follow the machine, not the language of the program (#1991).
     property string machine
@@ -86,10 +90,10 @@ PageCase {
     }
 
     function test_ReviewAU1_read() {
-        const first = w => [w.refresh, w.next, "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason, w.preview,
-                            w.tip, w.amount, "4.20 USD", "Name", "<b>A</b>  B", w.arrival, at, w.payment, w.unknown, ...w.five, w.preview]
-        const second = w => [w.refresh, "Twitch", w.sub, w.amount, w.unknown, "Name", w.unknown, w.arrival, at, w.reason, w.preview,
-                             "Twitch", w.resub, w.amount, w.unknown, "Name", "Ada", w.arrival, at, w.reason, w.preview]
+        const first = w => [w.refresh, w.next, "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason, w.preview, w.decline,
+                            w.tip, w.amount, "4.20 USD", "Name", "<b>A</b>  B", w.arrival, at, w.payment, w.unknown, ...w.five, w.preview, w.decline]
+        const second = w => [w.refresh, "Twitch", w.sub, w.amount, w.unknown, "Name", w.unknown, w.arrival, at, w.reason, w.preview, w.decline,
+                             "Twitch", w.resub, w.amount, w.unknown, "Name", "Ada", w.arrival, at, w.reason, w.preview, w.decline]
         enter({capabilities: withRules.concat("api.contribution-review.v1"), timer: "awaiting", setup: 1})
         orbit.timeZone(false)
         press("menuReview")
@@ -116,8 +120,8 @@ PageCase {
 
     function test_ReviewAU2_refresh() {
         const {en, de} = words, stops = ["menuReview", "menuServer"].concat(always.slice(pages.length), "reviewRefresh")
-        const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "é".repeat(80) + "…", w.arrival, at, w.reported, w.rates, w.preview,
-                           w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.repeated, w.preview,
+        const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "é".repeat(80) + "…", w.arrival, at, w.reported, w.rates, w.preview, w.decline,
+                           w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.repeated, w.preview, w.decline,
                            "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.interrupted, w.end]
         enter({capabilities: ["api.login.v1", "api.contribution-review.v1"], language: "de"})
         orbit.timeZone(false)
@@ -173,7 +177,7 @@ PageCase {
         for (const [language, dark, ink] of [["de", true, "#52bfe0"], ["en", false, "#0b6685"]]) {
             choose(language, dark)
             const w = words[language], panel = shown("reviewPanel"), button = shown(stop)
-            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, stop === "reviewReason" ? w.why : stop === "reviewRate" ? w.rateInput : button.text])
+            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, stop === "reviewReason" ? said(w).includes(w.why) ? w.why : w.whyNot : stop === "reviewRate" ? w.rateInput : button.text])
             verify(orbit.inView(button) && orbit.framePixels(button, ink) > 2 * button.width, "focus mark")
             const spots = labels(panel).map(part => part.mapToItem(panel, 0, 0, part.width, part.height))
             verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
@@ -260,7 +264,7 @@ PageCase {
 
     function test_ReviewDU1_keyboard() {
         const {en, de} = words
-        const held = w => [w.refresh, w.ended, "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.preview]
+        const held = w => [w.refresh, w.ended, "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.preview, w.decline]
         enter({capabilities: withRules.concat("api.contribution-review.v1")})
         orbit.timeZone(false)
         press("menuReview")
@@ -355,7 +359,7 @@ PageCase {
     }
     // B while `stop` has the focus and the preview of the card `open` is shown with these answers, if one is. All of it can be read by the page keys too.
     function checkB(picture, stop, open = -1, answered = w => []) {
-        const below = (w, card) => card !== open ? [w.preview] : [...(card ? w.count : []), ...answered(w), w.calculate, w.close]
+        const below = (w, card) => card !== open ? [w.preview, w.decline] : [...(card ? w.count : []), ...answered(w), w.calculate, w.close]
         const said = w => [w.refresh, w.next, "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason, ...below(w, 0),
                            w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.five[1], w.five[4], ...below(w, 1)]
         checkStop(picture, stop, said, w => below(w, open < 0 ? 0 : open))
@@ -581,6 +585,10 @@ PageCase {
     // That page while `stop` has the focus, with what the input and the answer say, and what is `near` it. The rest is read by the page keys.
     function checkR(picture, stop, input, answered, near) {
         const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "Ada", w.arrival, at, w.reported, w.five[3], ...w.ways, ...input(w), ...answered(w), w.calculate, w.close]
+        checkWhole(picture, stop, said, near)
+    }
+    // The page says exactly this while `stop` has the focus, and all of it can be read by the page keys too, in both languages.
+    function checkWhole(picture, stop, said, near) {
         checkStop(picture, stop, said, near)
         const before = view().contentY
         for (const language of ["de", "en"]) {
@@ -689,5 +697,129 @@ PageCase {
         checkBoth("rate-retried", w => [w.refresh, ...won(w), w.empty])
         reads(null, null)
         compare([orbit.ratePreviews(), orbit.rateDecisions()], [[asked, asked], [asked + ": checked", "again"]])
+    }
+
+    // The lines and the parts of a card of a rejection: that are always there, and to reject it.
+    function refusing(w) { return [w.final, w.whyNot, w.reject, w.close] }
+    function cheer(w) { return ["Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason] }
+
+    function test_ReviewEU1_keyboard() {
+        const {en} = words, asked = "0 1 reject", ready = w => [...figures(w), ...refusing(w)]
+        const page = below => w => [w.refresh, ...cheer(w), ...below(w)]
+        enter({capabilities: withRules.concat("api.contribution-review.v1")})
+        orbit.timeZone(false)
+        press("menuReview")
+        answer([row(0, "cheer", "250", "Ada")])
+        tabTo("reviewRejection0")
+        key(Qt.Key_Space, "reviewClose")
+        compare(orbit.previews(), [asked])
+        checkStop("reject-asking", "reviewClose", page(w => [w.wait, w.close]), w => [w.wait, w.close])
+        verify(hidden("reviewReason", "reviewReject", "reviewAccept", "reviewCalculate") && orbit.rejectAnswer(), "one preview waits")
+        settle()
+        checkWhole("reject-ready", "reviewClose", page(ready), refusing)
+        key(Qt.Key_Escape, "reviewRejection0")
+        checkStop("reject-openers", "reviewRejection0", page(w => [w.preview, w.decline]), w => [w.preview, w.decline])
+        key(Qt.Key_Space, "reviewClose")
+        verify(orbit.rejectAnswer(), "another preview waits")
+        settle()
+        for (const [code, stop] of [[Qt.Key_Backtab, "reviewReason"], [Qt.Key_Backtab, "reviewRefresh"], [Qt.Key_Tab, "reviewReason"], [Qt.Key_Tab, "reviewClose"], [Qt.Key_Backtab, "reviewReason"]])
+            key(code, stop)
+        type("reviewReason", "é".repeat(128) + "x")
+        compare([shown("reviewReject").enabled, orbit.describe(item("reviewReason"))], [false, en.wrong])
+        checkStop("reject-invalid", "reviewReason", page(w => [...figures(w), w.final, w.whyNot, w.wrong, w.reject, w.close]), w => [w.final, w.whyNot, w.wrong, w.reject])
+        type("reviewReason", "checked")
+        key(Qt.Key_Return, "reviewReason")
+        compare([shown("reviewReject").enabled, orbit.decisions()], [true, []])
+        for (const [code, stop] of [[Qt.Key_Tab, "reviewReject"], [Qt.Key_Tab, "reviewClose"], [Qt.Key_Backtab, "reviewReject"]])
+            key(code, stop)
+        checkWhole("reject-reason", "reviewReject", page(ready), refusing)
+        compare([item("reviewReason").text, orbit.describe(item("reviewReject"))], ["checked", en.final])
+        key(Qt.Key_Space, "menuReview")
+        checkBoth("rejecting", w => [w.refresh, w.wait])
+        verify(!item("reviewRefresh").enabled && orbit.decisionAnswer(200), "one decision waits")
+        answer([])
+        checkBoth("rejected", w => [w.refresh, w.rejected, w.empty])
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(qsTrId("review.reject_conflict"), words[language].rejectConflict) // The models show when it is said.
+        }
+        reads(null, null)
+        compare([orbit.previews(), orbit.decisions()], [[asked, asked], ["0 1 reject: checked"]])
+    }
+
+    function test_ReviewEU2_mouse() {
+        const {en} = words, open = {needs_resume: true, resume_unit: "U1"}, places = []
+        // Where these stand across the window, in both languages and whatever is scrolled.
+        const note = (...names) => {
+            for (const language of ["de", "en"]) {
+                choose(language, language === "de")
+                places.push(...names.map(name => ({name, language, at: shown(name).mapToItem(win.contentItem, 0, 0, shown(name).width, 1)})))
+            }
+        }
+        const summary = w => [w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at], unclear = w => [w.refresh, w.rejectUnclear, ...summary(w), w.rejectAgain]
+        enter({capabilities: withRules.concat("api.contribution-review.v1")})
+        orbit.timeZone(false)
+        click("menuReview")
+        answer([tip(0, "5.04", "USD", "Ada", reported, "settlement_review_required", "valuation_unresolved", "paused"), tip(1, "4.20", "EUR", "Ada", reported, "repeated_payment_reference"),
+                row(2, "cheer", "250", "Ada", Object.assign({automatic: true}, open)), row(3, "gift_bundle", "3", "Ada", open)])
+        note("reviewRejection0", "reviewPreview0", "reviewRejection1", "reviewPreview1")
+        for (const name of ["reviewResume2", "reviewEnd3"]) {
+            click(name)
+            note("reviewConfirm")
+            click("reviewCancel")
+        }
+        for (const button of ["reviewPreview0", "reviewReported", "reviewPaused", "reviewInverse"])
+            click(button)
+        type("reviewRate", "1.2000")
+        click("reviewCalculate")
+        verify(orbit.rateAnswer("5/6 21/5", "manual_inverse_rate 1.2000"), "one preview waits")
+        settle()
+        note("reviewPaused", "reviewReported", "reviewRecorded", "reviewDirect", "reviewInverse", "reviewRate", "reviewReason", "reviewAccept", "reviewCalculate", "reviewClose", "reviewRejection1")
+        click("reviewClose")
+        click("reviewRejection1")
+        verify(orbit.rejectAnswer("repeated_payment", false), "one preview waits")
+        settle()
+        for (const language of ["de", "en"]) {
+            choose(language, language === "de")
+            const said = texts(shown("reviewPanel")), {kept, repeated, close} = words[language]
+            compare([said.slice(said.indexOf(kept), said.indexOf(close) + 1), hidden("reviewReason", "reviewReject"), win.activeFocusItem.objectName], [[kept, repeated, close], true, "reviewClose"])
+            compare([orbit.survey(win.contentItem).problems, orbit.capture("review-reject-refused-" + language)], ["", true])
+        }
+        note("reviewClose")
+        click("reviewClose")
+        compare(win.activeFocusItem.objectName, "reviewRejection1")
+        click("reviewRefresh")
+        answer([tip(4, "4.20", "EUR", "Ada", reported, "settlement_review_required")])
+        click("reviewRejection0")
+        verify(orbit.rejectAnswer("settlement"), "one preview waits")
+        settle()
+        checkWhole("reject-settlement", "reviewClose", w => [w.refresh, ...summary(w), w.reported, w.five[1], ...w.blocked, ...refusing(w)], refusing)
+        type("reviewReason", "checked")
+        note("reviewReject", "reviewReason", "reviewClose")
+        view().contentY = view().contentHeight - view().height
+        note("reviewReject")
+        clickTwice("reviewReject", "reviewRefresh")
+        compare([orbit.decisions(), orbit.decisionAnswer(503)], [["4 5 reject: checked"], true], "one decision")
+        settle()
+        checkBoth("reject-unclear", unclear)
+        click("reviewRefresh")
+        answer([row(5, "cheer", "250", "Ada")])
+        checkBoth("reject-elsewhere", w => [...unclear(w), ...cheer(w), w.preview, w.decline])
+        note("reviewRetry")
+        click("reviewPreview0")
+        checkStop("reject-locked", "reviewCalculate", w => [...unclear(w), w.locked, ...cheer(w), w.calculate, w.close], w => [w.calculate, w.close])
+        compare([shown("reviewRetry").enabled, orbit.describe(item("reviewRetry"))], [false, en.locked])
+        click("reviewClose")
+        click("reviewRetry")
+        verify(orbit.decisionAnswer(200), "the same decision waits")
+        answer([])
+        checkBoth("reject-retried", w => [w.refresh, w.rejected, w.empty])
+        // Accept and Reject share one place, which nothing else ever has.
+        const final = ["reviewAccept", "reviewReject"]
+        for (const one of places.filter(place => final.includes(place.name)))
+            compare(places.filter(place => place.language === one.language && (final.includes(place.name) ? place.at.x !== one.at.x || place.at.width !== one.at.width
+                                                                                                         : place.at.x < one.at.right && place.at.right > one.at.x)), [], one.name)
+        reads(null, null, null, null)
+        compare([orbit.previews(), orbit.decisions()], [["0 1 accept paused,accept_labelled_completion manual_inverse_rate 1.2000", "1 2 reject", "4 5 reject"], ["4 5 reject: checked", "again"]])
     }
 }

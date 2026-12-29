@@ -397,6 +397,15 @@ const QString kF = test::rated(test::previewReady(), "5/6 21/5",
               kAskI = "0 1 accept manual_inverse_rate 1.2000",
               kAskD = "0 1 accept manual_rate 0.7500";
 
+// The tip that waits only for its payment. Then what is unclear about its Reject, and that it has
+// no clear answer yet.
+const QString kOwed = "4.20 EUR refund_coverage_unverified settlement_review_required",
+              kOwedTip = kHeldTip.section(" / ", 0, 5), kRejected = "review.rejected",
+              kSettlement = "review.blocked / review.settlement",
+              kRejectUnclear = "review.reject_unsure / " + kHeldTip.section(" / ", 0, 3),
+              kRetryReject = " ||  | refresh, retry rejection",
+              kReadyReject = "reject 0 | " + kSettlement + " | reason checked reject";
+
 // Each read of the list as it is sent: from the start, and after a receipt.
 const QByteArray kN = R"({"after_receipt_id":null})";
 QByteArray after(const QByteArray &receipt) { return "{\"after_receipt_id\":\"" + receipt + "\"}"; }
@@ -536,12 +545,71 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         return previewAnswer(std::move(result)) ? card() : "no valid preview";
     }
     QString answerCard(const QString &body) { return answerCard(test::reply(200, body.toUtf8())); }
-    // The open card: its choices, as "P+" if it is on, the rate if one is typed, whether it can be
-    // calculated, and what it says of its preview.
+    // Opens the page with this body, then asks for the rejection of its first contribution.
+    QString openReject(const QString &body = test::heldPage({test::held("0 1", "tip", kOwed)}),
+                       const QString &pair = "0 1") {
+        if (const auto opened = begin(); opened != u"overlay.running")
+            return opened;
+        page(body);
+        return askReject(0, pair);
+    }
+    // Asks for the rejection of this row, which sends exactly that read at once and until its
+    // answer nothing else. Then what the card says.
+    QString askReject(int row, const QString &pair) {
+        auto due = tally();
+        ++due.last();
+        model.previewReject(row);
+        if (previews.size() != due.last())
+            return "no preview of a rejection was asked for";
+        const auto waiting = card();
+        model.previewReject(row);
+        model.refresh();
+        model.next();
+        const bool alone = pressed("checked") && tally() == due && card() == waiting;
+        const bool exact = previewPending && test::rejectAsked(previews.last()) == pair;
+        return exact && alone && !model.canRefresh() ? waiting : "not this preview alone";
+    }
+    // Types this and presses all that a card of a rejection does not take, and Reject if it is
+    // locked. True if nothing is sent.
+    bool pressed(const QString &reason) {
+        const auto before = tally();
+        model.setReason(reason);
+        for (const auto &word : {kPaused, kReported, kRecorded, kInverse})
+            model.choose(word);
+        model.setRate("9");
+        model.calculate();
+        model.accept();
+        if (!model.canReject())
+            model.reject();
+        return tally() == before && !model.canAccept();
+    }
+    // Answers the preview of a rejection. Neither no reason nor a wrong one can be sent, but this
+    // one can. Then what the card says and its gate.
+    QString answerReject(const QString &body, const QString &reason = "checked") {
+        const auto answered = answerCard(body);
+        bool locked = model.reason().isEmpty() && !model.canReject();
+        for (const auto &wrong : {QString(), QString(128, QChar(0xE9)) + 'x'})
+            locked &= pressed(wrong) && !model.canReject();
+        const bool quiet = pressed(reason) && card() == answered;
+        return locked && quiet ? answered + " | " + gate() : "a decision without a reason";
+    }
+    // Asks for the rejection of the tip that waits for its payment, which is then ready.
+    QString readyReject() {
+        if (const auto opened = openReject(); opened != "reject 0" + kAsking)
+            return opened;
+        return answerReject(test::rejectReady("settlement"));
+    }
+    // Answers the Reject that waits as it was asked.
+    QString confirmReject() {
+        const auto request = decisions.value(decisions.size() - 1);
+        return decided(test::reply(200, test::rejected(request).toUtf8()));
+    }
+    // The open card and whether it is one of a rejection: its choices, as "P+" if it is on, the
+    // rate if one is typed, whether it can be calculated, and what it says of its preview.
     QString card() const {
         if (model.previewed() == -1)
             return {};
-        QString text = QString("card %1").arg(model.previewed());
+        QString text = QString(model.rejecting() ? "reject %1" : "card %1").arg(model.previewed());
         for (const auto &choice : model.choices()) {
             const auto word = choice.toMap()["word"].toString();
             text += word == kPaused     ? " P"
@@ -577,17 +645,20 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
             text += QString(", preview %1").arg(row);
         return text;
     }
-    // What the open card takes for its Accept: whether a reason can be typed, that reason, and
+    // What the open card takes for its decision: whether a reason can be typed, that reason, and
     // whether it is wrong or can be sent.
     QString gate() const {
         const auto typed = model.reason().isEmpty() ? QString() : ' ' + model.reason();
         return (model.canReason() ? "reason" : "locked") + typed +
-               (model.badReason() ? " wrong" : "") + (model.canAccept() ? " accept" : "");
+               (model.badReason() ? " wrong" : "") + (model.canAccept() ? " accept" : "") +
+               (model.canReject() ? " reject" : "");
     }
-    // What became of an Accept, all that can be pressed, and whether that Accept is unclear.
+    // What became of a decision, all that can be pressed, and whether that decision is unclear.
     QString seen() const {
         return linesOf({}, {QVariant(model.result())}) + " || " + whole() +
-               (model.canRetry()      ? ", retry"
+               (model.canRetry() ? model.retryId() == u"review.retry_accept"   ? ", retry"
+                                   : model.retryId() == u"review.retry_reject" ? ", retry rejection"
+                                                                               : ", no name"
                 : model.unconfirmed() ? ", unconfirmed"
                                       : "");
     }
@@ -601,10 +672,16 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     // Types the reason, accepts twice and presses everything else. That sends exactly this
     // decision, once and with a new ID. Then what is seen until its answer.
     QString accept(const QJsonObject &decision = test::decisionOf("0 1", kSettled, "checked")) {
+        return decide(&ReviewModel::accept, decision);
+    }
+    QString reject(const QJsonObject &decision = test::rejectOf()) {
+        return decide(&ReviewModel::reject, decision);
+    }
+    QString decide(void (ReviewModel::*press)(), const QJsonObject &decision) {
         model.setReason(decision["reason"].toString());
-        if (!model.canAccept())
-            return "no Accept: " + gate();
-        const auto sent = writesOnly(&ReviewModel::accept);
+        if (!(press == &ReviewModel::accept ? model.canAccept() : model.canReject()))
+            return "it is locked: " + gate();
+        const auto sent = writesOnly(press);
         ids << test::decisionId(sent, decision);
         return !ids.last().isEmpty() && ids.count(ids.last()) == 1 ? seen() : "not this decision";
     }
@@ -620,7 +697,7 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         const auto sent = decisions.size(), writes = reviewWrites.size();
         const auto reads = reviewReads.size(), asked = previews.size();
         for (const auto each : {press, press, &ReviewModel::refresh, &ReviewModel::next,
-                                &ReviewModel::retry, &ReviewModel::accept})
+                                &ReviewModel::retry, &ReviewModel::accept, &ReviewModel::reject})
             (model.*each)();
         const bool once = decisions.size() == sent + 1 && reviewWrites.size() == writes + 1;
         const bool alone = reviewReads.size() == reads && previews.size() == asked;
@@ -2169,6 +2246,346 @@ class DesktopContributionTests : public QObject {
         r.model.choose(kInverse);
         QCOMPARE(r.card(), "card 0 R- D- I+ [] | ");
         QCOMPARE(r.tally(), (Tally{1, 0, 1}));
+    }
+
+    // Reject: rows E0-E6 are the table of its brief. E0: there is none for an open attempt, and
+    // none with the consent to an Accept.
+    void ReviewRejectE0_none() {
+        ReviewRig r;
+        QCOMPARE(r.openP(), kShownP + kPressP);
+        for (const int row : {0, 1, 2}) {
+            r.model.previewReject(row);
+            QVERIFY(r.pressed("checked") && r.card().isEmpty() && r.gate() == u"locked");
+        }
+        QCOMPARE(r.tally(), (Tally{1, 0, 0}));
+        r.model.refresh();
+        r.page(test::heldTip());
+        r.model.openPreview(0);
+        QCOMPARE(r.calculate("SP", "0 1 accept " + kSettled), "card 0 P+ S+" + kAsking);
+        QCOMPARE(r.answerCard(test::previewReady()), "card 0 P+ S+, calculate | " + kReady);
+        r.model.setReason("checked");
+        r.model.reject();
+        QCOMPARE(r.gate(), "reason checked accept");
+        QCOMPARE(r.tally(), (Tally{2, 0, 1}));
+    }
+
+    // E1: each once, with all that holds an Accept and what is not credited, if that is known.
+    void ReviewRejectE1_rejected_data() {
+        QTest::addColumn<QString>("held");
+        QTest::addColumn<QString>("blockers");
+        QTest::addColumn<QString>("said");
+        QTest::addColumn<QString>("reason");
+        QTest::addColumn<bool>("known");
+        const auto tip = [](const QString &amount) { return test::held("0 1", "tip", amount); };
+        const auto cheer = test::held("0 1", "cheer", "250");
+        QTest::newRow("K02") << tip(kOwed) << "settlement" << kSettlement << "checked" << false;
+        QTest::newRow("K03") << tip("4.20 USD unclassified evidence_review_required,"
+                                    "settlement_review_required,settlement_record_only,"
+                                    "missing_rate,paused")
+                             << "evidence,valuation,settlement"
+                             << "review.blocked / review.evidence / review.valuation"
+                                " / review.settlement"
+                             << "checked" << false;
+        QTest::newRow("K04") << tip("5.04 USD refund_coverage_unverified valuation_unresolved")
+                             << "valuation" << "review.blocked / review.valuation"
+                             << QString(128, QChar(0xE9)) << false;
+        QTest::newRow("H") << cheer << "finished" << "review.blocked / timer.command.finished"
+                           << "checked" << false;
+        QTest::newRow("A") << cheer << "" << kReady << " " << true;
+        QTest::newRow("neither") << cheer << "" << "review.estimate provider.unknown" << "checked"
+                                 << false;
+        QTest::newRow("both") << cheer << "settlement" << kSettlement + " / " + kReady << "checked"
+                              << true;
+    }
+    void ReviewRejectE1_rejected() {
+        QFETCH(QString, held);
+        QFETCH(QString, blockers);
+        QFETCH(QString, said);
+        QFETCH(QString, reason);
+        QFETCH(bool, known);
+        ReviewRig r;
+        QCOMPARE(r.openReject(test::heldPage({held})), "reject 0" + kAsking);
+        QCOMPARE(r.answerReject(test::rejectReady(blockers, known), reason),
+                 "reject 0 | " + said + " | reason " + reason + " reject");
+        QCOMPARE(r.reject(test::rejectOf("0 1", reason)), kDeciding);
+        QCOMPARE(r.card() + r.gate(), "locked");
+        QCOMPARE(r.confirmReject(), kRejected + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kRejected + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 1, 1}));
+    }
+
+    // E2: the answers without a consent. From "Accept" on they check the decoder only.
+    void ReviewRejectE2_withheld_data() {
+        QTest::addColumn<QString>("pair");
+        QTest::addColumn<QString>("reasons");
+        QTest::addColumn<HttpReply>("answer");
+        QTest::addColumn<QString>("said");
+        const QString owed = "settlement_review_required", useless = "review.no_preview",
+                      good = test::rejectReady("settlement");
+        const auto row = [](const char *tag, const QString &reasons, const QString &answer,
+                            const QString &said, const QString &pair = "0 1") {
+            QTest::newRow(tag) << pair << reasons << test::reply(200, answer.toUtf8()) << said;
+        };
+        const auto refused = [](const QString &status, const QString &blockers = {},
+                                const QString &pair = "0 1") {
+            return test::toReject(test::previewRefused(pair, status, blockers));
+        };
+        row("K05", "repeated_payment_reference", refused("held", "repeated_payment", "1 2"),
+            "review.reject_blocked / review.repeated_payment_reference", "1 2");
+        row("needs_resume", owed, refused("needs_resume"), "review.interrupted");
+        row("unsupported", "paused", refused("unsupported"),
+            "review.reject_blocked / review.unsupported");
+        QTest::newRow("503") << "0 1" << owed << test::unavailable() << useless;
+        row("Accept", owed, with(good, "\"reject\"", "\"accept\""), useless);
+        row("conversion", owed, test::rated(good, "5/6 21/5", test::rateSource("pinned")), useless);
+        row("reversed", owed, test::rejectReady("settlement,evidence"), useless);
+        row("finished", owed, refused("finished", "finished"), useless);
+        QTest::newRow("409") << "0 1" << owed
+                             << test::reply(409, test::example("failure-conflict.json")) << useless;
+        row("financial", owed, test::rejectReady("financial"), useless);
+    }
+    void ReviewRejectE2_withheld() {
+        QFETCH(QString, pair);
+        QFETCH(QString, reasons);
+        QFETCH(HttpReply, answer);
+        QFETCH(QString, said);
+        const auto tip = "4.20 EUR refund_coverage_unverified " + reasons;
+        ReviewRig r;
+        QCOMPARE(r.openReject(test::heldPage({test::held(pair, "tip", tip)}), pair),
+                 "reject 0" + kAsking);
+        const auto list = r.shown();
+        QCOMPARE(r.answerCard(answer), "reject 0 | " + said);
+        QVERIFY(r.pressed("checked"));
+        QCOMPARE(r.card() + " | " + r.gate(), "reject 0 | " + said + " | locked");
+        if (said == u"review.interrupted") { // until the list is read again
+            r.model.closePreview();
+            r.model.previewReject(0);
+            QVERIFY(r.pressed("checked") && r.card() == "reject 0 | " + said);
+            r.model.closePreview();
+            r.model.openPreview(0);
+            QVERIFY(r.pressed("checked") && r.card() == "card 0 S- | " + said);
+        }
+        QVERIFY(r.shown() == list && r.model.canRefresh());
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
+    }
+
+    // E3: the clear answers but the one that confirms it, and the list that is read after them if
+    // any. That a financial hold follows a ready preview checks the decoder only.
+    void ReviewRejectE3_answer_data() {
+        QTest::addColumn<HttpReply>("answer");
+        QTest::addColumn<QString>("result");
+        QTest::addColumn<QString>("unit"); // of the tip on that list
+        QTest::addColumn<QString>("last");
+        const auto refused = [](const QString &status, const QString &blockers = {}) {
+            return test::reply(200, test::toReject(test::undecided(status, blockers)).toUtf8());
+        };
+        const auto listed = kOwedTip + " | refresh, preview 0";
+        QTest::newRow("409") << test::reply(409, test::example("failure-conflict.json"))
+                             << "review.reject_conflict" << "" << listed;
+        QTest::newRow("held") << refused("held", "financial")
+                              << "review.reject_blocked / review.financial" << "" << listed;
+        QTest::newRow("needs_resume") << refused("needs_resume") << "review.interrupted" << "U1"
+                                      << kOwedTip + " / review.interrupted | refresh, end 0";
+        QTest::newRow("unsupported")
+            << refused("unsupported") << "review.reject_blocked / review.unsupported" << ""
+            << listed;
+        QTest::newRow("400") << test::reply(400,
+                                            R"({"code":"invalid_primitive","correlation_id":null})")
+                             << "review.reject_blocked" << "" << " | refresh";
+        QTest::newRow("401") << test::reply(401, {}, {}) << "" << "" << " | ";
+        QTest::newRow("403") << test::reply(403, {}, {}) << "" << "" << "elements.denied | refresh";
+    }
+    void ReviewRejectE3_answer() {
+        QFETCH(HttpReply, answer);
+        QFETCH(QString, result);
+        QFETCH(QString, unit);
+        QFETCH(QString, last);
+        const bool read = last.startsWith(kOwedTip);
+        ReviewRig r;
+        QCOMPARE(r.readyReject(), kReadyReject);
+        QCOMPARE(r.reject(), kDeciding);
+        QCOMPARE(r.decided(answer), result + (read ? kDeciding : " || " + last));
+        QCOMPARE(r.login.state() == LoginModel::State::SignedIn, answer.status != 401);
+        if (read)
+            r.page(test::heldPage({test::held("0 1", "tip", kOwed, "Ada", unit)}));
+        r.model.retry();
+        QVERIFY(r.pressed("checked"));
+        QCOMPARE(r.seen(), result + " || " + last);
+        QCOMPARE(r.card() + r.gate(), "locked");
+        QCOMPARE(r.tally(), (Tally{read ? 2 : 1, 1, 1}));
+    }
+
+    // E4: the answers that say nothing. The retry by hand then finds the first Reject (K09).
+    void ReviewRejectE4_unclear_data() {
+        QTest::addColumn<Reply>("answer");
+        const auto fixed = [](const char *tag, const HttpReply &answer) {
+            QTest::newRow(tag) << Reply([answer](const QByteArray &) { return answer; });
+        };
+        const auto changed = [](const char *tag, const QString &piece, const QString &other) {
+            QTest::newRow(tag) << Reply([piece, other](const QByteArray &request) {
+                return test::reply(200, with(test::rejected(request), piece, other).toUtf8());
+            });
+        };
+        const QString operation = "\"operation_id\":\""; // moc cannot read it raw
+        fixed("unavailable", test::unavailable());
+        fixed("outcome_unknown", test::unknownOutcome());
+        changed("operation", operation, operation + "00");
+        changed("Accept", "\"reject\"", "\"accept\"");
+        changed("an amount", "null", "{}");
+        changed("applied", "rejected", "applied");
+        fixed("finished",
+              test::reply(200, test::toReject(test::undecided("finished", "finished")).toUtf8()));
+        fixed("409 cut off",
+              test::reply(409, test::example("failure-conflict.json").trimmed().chopped(1)));
+    }
+    void ReviewRejectE4_unclear() {
+        QFETCH(Reply, answer);
+        ReviewRig r;
+        QCOMPARE(r.readyReject(), kReadyReject);
+        QCOMPARE(r.reject(), kDeciding);
+        QCOMPARE(r.decided(answer(r.decisions.last())), kRejectUnclear + kRetryReject);
+        QCOMPARE(r.tally(), (Tally{1, 1, 1}));
+        QCOMPARE(r.retry(), kDeciding);
+        QCOMPARE(r.confirmReject(), kRejected + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kRejected + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 2, 1}));
+    }
+
+    // E5: nothing that was chosen, typed or allowed on one side of a card counts on the other.
+    void ReviewRejectE5_sides() {
+        const QString none = "card 0 P- S- R- D- I-, calculate | ";
+        const QString chosen = "card 0 P+ S+ R- D- I+ [1.2000]";
+        ReviewRig r;
+        QCOMPARE(r.openRate("5.04 USD refund_coverage_unverified "
+                            "settlement_review_required,valuation_unresolved,paused"),
+                 none);
+        r.type(kInverse, "1.2000");
+        QCOMPARE(r.calculate("SP", "0 1 accept " + kSettled + " manual_inverse_rate 1.2000"),
+                 chosen + kAsking);
+        QCOMPARE(r.answerCard(kI), chosen + ", calculate | " + kReadyI);
+        r.model.setReason("checked");
+        r.model.reject();
+        QCOMPARE(r.gate(), "reason checked accept");
+        r.model.closePreview();
+        QCOMPARE(r.askReject(0, "0 1"), "reject 0" + kAsking);
+        auto ready = test::rejectReady("valuation,settlement");
+        QCOMPARE(r.answerReject(ready.replace(QString(64, '0'), QString(64, '1')), "declined"),
+                 "reject 0 | review.blocked / review.valuation / review.settlement"
+                 " | reason declined reject");
+        r.model.closePreview();
+        r.model.openPreview(0);
+        QCOMPARE(r.card() + r.gate(), none + "locked");
+        r.model.setReason("checked");
+        r.model.accept();
+        r.model.reject();
+        QCOMPARE(r.tally(), (Tally{1, 0, 2}));
+    }
+    void ReviewRejectE5_late() {
+        const QString fresh = "card 0 S-, calculate | locked";
+        ReviewRig r;
+        QCOMPARE(r.openReject(), "reject 0" + kAsking);
+        r.model.closePreview();
+        const auto cancelled = r.previewLate;
+        QVERIFY(cancelled && !r.previewPending);
+        r.model.openPreview(0);
+        QCOMPARE(r.card() + r.gate(), fresh);
+        cancelled(test::reply(200, test::rejectReady("settlement").toUtf8()));
+        r.model.setReason("checked");
+        r.model.accept();
+        r.model.reject();
+        QCOMPARE(r.card() + r.gate(), fresh);
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
+    }
+
+    // E6: other support can be read and calculated both ways while one decision is unclear, and
+    // nothing else can be sent.
+    void ReviewRejectE6_browse_data() {
+        QTest::addColumn<bool>("rejecting");
+        QTest::newRow("a Reject") << true;
+        QTest::newRow("an Accept") << false;
+    }
+    void ReviewRejectE6_browse() {
+        QFETCH(bool, rejecting);
+        const auto unclear = rejecting ? kRejectUnclear : kUnclear;
+        const auto retry = rejecting ? kRetryReject : kRetry;
+        ReviewRig r;
+        QCOMPARE(rejecting ? r.readyReject() : r.readyTip(), rejecting ? kReadyReject : kReadyTip);
+        QCOMPARE(rejecting ? r.reject() : r.accept(), kDeciding);
+        QCOMPARE(r.decided(test::unavailable()), unclear + retry);
+        r.model.refresh();
+        r.page(test::heldPage({test::held("1 2", "cheer", "250", "Ada", "U1", true),
+                               test::held("2 3", "gift_bundle", "3", "Ada", "U1"),
+                               test::held("3 4", "cheer", "250")}));
+        const auto listed = unclear + " || " + kAutoCheer + "\n" + kShownP.section('\n', 0, 0) +
+                            "\n" + kCheer + " | refresh, resume 0, end 1, preview 2" +
+                            retry.section("refresh", 1);
+        r.model.ask(0);
+        r.model.confirm();
+        r.model.askRelease(1);
+        r.model.confirm();
+        QCOMPARE(r.seen(), listed);
+        QCOMPARE(r.askReject(2, "3 4"), "reject 2" + kAsking);
+        QCOMPARE(r.answerReject(test::rejectReady({}, true, "3 4")),
+                 "reject 2 | " + kReady + " | reason checked");
+        QCOMPARE(r.seen(), listed);
+        r.model.closePreview();
+        r.model.openPreview(2);
+        QCOMPARE(r.calculate("", "3 4 accept", 1), "card 2" + kAsking);
+        QCOMPARE(r.answerCard(test::previewReady("3 4")), "card 2, calculate | " + kReady);
+        r.model.setReason("checked");
+        r.model.accept();
+        r.model.reject();
+        QCOMPARE(r.gate(), "reason checked");
+        QCOMPARE(r.seen(), listed);
+        QCOMPARE(r.tally(), (Tally{2, 1, 3}));
+        r.model.closePreview();
+        QCOMPARE(r.retry(), kDeciding);
+        const auto done = rejecting ? kRejected : kWon;
+        QCOMPARE(rejecting ? r.confirmReject() : r.credit(), done + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), done + kNone);
+        QCOMPARE(r.tally(), (Tally{3, 2, 3}));
+    }
+    void ReviewRejectE6_lost() {
+        ReviewRig r;
+        QCOMPARE(r.readyReject(), kReadyReject);
+        QCOMPARE(r.reject(), kDeciding);
+        r.server.replies.clear();
+        QCOMPARE(r.decided(TransportFailure{}), kRejectUnclear + " ||  | , unconfirmed");
+        r.model.retry();
+        r.server.replies = {test::negotiatedWith({"api.login.v1", test::kReview})};
+        r.reconnect.advance(std::chrono::milliseconds(2000));
+        QCOMPARE(r.connection.state(), ConnectionState::Connected);
+        QCOMPARE(r.seen(), kRejectUnclear + kDeciding + ", unconfirmed");
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kRejectUnclear + kNone + ", retry rejection");
+        QCOMPARE(r.tally(), (Tally{2, 1, 1}));
+        QCOMPARE(r.retry(), kDeciding);
+        QCOMPARE(r.confirmReject(), kRejected + kDeciding);
+        r.answer(test::unavailable());
+        QCOMPARE(r.seen(), kRejected + " || review.unavailable | refresh");
+        QCOMPARE(r.tally(), (Tally{3, 2, 1}));
+    }
+    void ReviewRejectE6_renewed() {
+        ReviewRig r;
+        QCOMPARE(r.readyReject(), kReadyReject);
+        QCOMPARE(r.reject(), kDeciding);
+        r.server.loginReplies = {test::loginAgain()};
+        r.reviewBearer = test::bearerAgain();
+        r.login.renew(QString(8, 'p'));
+        const auto cancelled = r.decisionLate;
+        QVERIFY(cancelled && !r.decisionPending);
+        QCOMPARE(r.seen(), kDeciding);
+        cancelled(test::reply(401, {}, {}));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QCOMPARE(r.seen(), kDeciding);
+        r.page(test::heldPage({}));
+        r.model.retry();
+        QCOMPARE(r.seen(), kNone);
+        QCOMPARE(r.tally(), (Tally{2, 1, 1}));
     }
 
     void listProjection() {

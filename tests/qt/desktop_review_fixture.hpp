@@ -104,6 +104,29 @@ inline QString previewRefused(const QString &pair, const QString &status,
                                 : "[\"" + QString(blockers).replace(",", R"(",")") + "\"]");
 }
 
+// The same answer to a Reject, whether to its preview or to the decision.
+inline QString toReject(QString answer) { return answer.replace("\"accept\"", "\"reject\""); }
+// The answer that this pair can be rejected: what holds an Accept, as "evidence,valuation" or
+// nothing, and what is not credited, as in the example if it is known.
+inline QString rejectReady(const QString &blockers, bool known = false,
+                           const QString &pair = "0 1") {
+    auto answer = toReject(previewReady(pair));
+    if (!blockers.isEmpty())
+        answer.replace("[]", "[\"" + QString(blockers).replace(",", R"(",")") + "\"]");
+    const auto from = answer.indexOf(R"({"main_added_ms")"), to = answer.indexOf(",\"expected_");
+    return known ? answer : answer.replace(from, to - from, "null");
+}
+// The pair, as "0 1", whose rejection this asks for, if the request is exactly that and says it
+// once. No ID holds a colon.
+inline QString rejectAsked(const QByteArray &body) {
+    const auto object = QJsonDocument::fromJson(body).object();
+    const auto id = object["contribution_id"].toString(), receipt = object["receipt_id"].toString();
+    const QJsonObject request{
+        {"contribution_id", id}, {"receipt_id", receipt}, {"intent", "reject"}};
+    const bool exact = body.count(':') == 3 && object == request;
+    return exact ? id + ' ' + receipt : QString("not a rejection");
+}
+
 // The members of a Resume of this attempt, as "2 3 U1".
 inline QJsonObject resumeOf(const QString &attempt, const QString &id) {
     const auto parts = attempt.split(' ');
@@ -145,6 +168,13 @@ inline QJsonObject decisionOf(const QString &pair, const QString &settle, const 
         body["settle"] = QJsonArray::fromStringList(settle.split(','));
     return body;
 }
+// The same of its Reject, which has no choices.
+inline QJsonObject rejectOf(const QString &pair = "0 1", const QString &reason = "checked",
+                            const QString &revision = QString(64, '0')) {
+    auto body = decisionOf(pair, {}, reason, revision);
+    body["intent"] = "reject";
+    return body;
+}
 // The ID in a request that is exactly that, or nothing. A reason can hold a colon, so each name is
 // counted with its quotes, which no text holds without a backslash.
 inline QString decisionId(const QByteArray &body, QJsonObject decision) {
@@ -168,6 +198,15 @@ inline QString credited(const QByteArray &request, const QString &totals = "2000
     for (const char *name : {"main_added_ms", "debt_repaid_ms", "cap_loss_ms", "micro_points"})
         actual[name] = totals.section(' ', actual.size(), actual.size());
     echo["actual"] = actual;
+    return QString::fromUtf8(QJsonDocument(echo).toJson(QJsonDocument::Compact));
+}
+// The answer that this request was rejected.
+inline QString rejected(const QByteArray &request) {
+    auto echo = QJsonDocument::fromJson(request).object();
+    echo.remove("expected_revision");
+    echo.remove("reason");
+    echo["status"] = "rejected";
+    echo["actual"] = QJsonValue();
     return QString::fromUtf8(QJsonDocument(echo).toJson(QJsonDocument::Compact));
 }
 // The answer that the pair "0 1" was not, with its blockers as in previewRefused.

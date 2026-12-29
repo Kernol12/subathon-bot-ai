@@ -810,12 +810,16 @@ class OrbitScenario final : public MilestoneScenario {
         const auto echo = test::reply(200, test::released(attempt, id));
         return peer.reviewAnswer(status == 200 ? echo : test::unavailable(), true);
     }
-    // What every preview asked, as previewAsked reads it, and the answer to the one that waits:
-    // ready, or held by these blockers.
+    // What every preview asked, as previewAsked or with a rate rateAsked reads it, or "0 1 reject"
+    // for a rejection, and the answer to the one that waits: ready, or held by these blockers.
     Q_INVOKABLE QStringList previews() const {
         QStringList asked;
-        for (const auto &body : shell->server.previews)
-            asked << test::previewAsked(body);
+        for (const auto &body : shell->server.previews) {
+            const auto request = QJsonDocument::fromJson(body);
+            asked << (request["intent"] == "reject" ? test::rejectAsked(body) + " reject"
+                      : request["manual_inverse_rate"].isString() ? test::rateAsked(body)
+                                                                  : test::previewAsked(body));
+        }
         return shell->server.reviewValid ? asked : QStringList{"invalid"};
     }
     Q_INVOKABLE bool previewAnswer(const QString &blockers = {}) {
@@ -824,8 +828,16 @@ class OrbitScenario final : public MilestoneScenario {
                                              : test::previewRefused(pair, "held", blockers);
         return shell->server.previewAnswer(test::reply(200, body.toUtf8()));
     }
-    // What every decision sent, as "1 2 paused: checked", or "again" for the same bytes as the one
-    // before. No Resume was sent beside them.
+    // Answers the preview of a rejection that waits: ready with these blockers, or if there are
+    // none with the award of the example, or held by them.
+    Q_INVOKABLE bool rejectAnswer(const QString &blockers = {}, bool ready = true) {
+        const auto pair = previews().value(previews().size() - 1).section(' ', 0, 1);
+        const auto body = ready ? test::rejectReady(blockers, blockers.isEmpty(), pair)
+                                : test::toReject(test::previewRefused(pair, "held", blockers));
+        return shell->server.previewAnswer(test::reply(200, body.toUtf8()));
+    }
+    // What every decision sent, as "1 2 paused: checked" or "1 2 reject: checked", or "again" for
+    // the same bytes as the one before. No Resume was sent beside them.
     Q_INVOKABLE QStringList decisions() const {
         const auto &peer = shell->server;
         QStringList sent;
@@ -834,9 +846,13 @@ class OrbitScenario final : public MilestoneScenario {
             const auto request = QJsonDocument::fromJson(body);
             const auto pair =
                 request["contribution_id"].toString() + ' ' + request["receipt_id"].toString();
-            const auto settle = request["settle"].toVariant().toStringList().join(',');
+            const bool rejects = request["intent"] == "reject";
+            const auto settle = rejects ? QString("reject")
+                                        : request["settle"].toVariant().toStringList().join(',');
             const auto reason = request["reason"].toString();
-            const auto id = test::decisionId(body, test::decisionOf(pair, settle, reason));
+            const auto id =
+                test::decisionId(body, rejects ? test::rejectOf(pair, reason)
+                                               : test::decisionOf(pair, settle, reason));
             sent << (id.isEmpty()   ? QString("invalid")
                      : body == last ? QString("again")
                                     : pair + ' ' + settle + ": " + reason);
@@ -881,12 +897,14 @@ class OrbitScenario final : public MilestoneScenario {
         return peer.reviewValid && peer.reviewWrites == peer.decisions ? sent
                                                                        : QStringList{"invalid"};
     }
-    // Answers the decision that waits: 200 credits it.
+    // Answers the decision that waits: 200 credits or rejects it, as it was asked.
     Q_INVOKABLE bool decisionAnswer(int status) {
         auto &peer = shell->server;
         const auto request = peer.decisions.value(peer.decisions.size() - 1);
-        const auto applied = test::reply(200, test::credited(request).toUtf8());
-        return peer.decisionAnswer(status == 200 ? applied : test::unavailable());
+        const bool rejects = QJsonDocument::fromJson(request)["intent"] == "reject";
+        const auto echo = rejects ? test::rejected(request) : test::credited(request);
+        return peer.decisionAnswer(status == 200 ? test::reply(200, echo.toUtf8())
+                                                 : test::unavailable());
     }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).

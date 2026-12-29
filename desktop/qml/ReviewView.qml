@@ -6,12 +6,15 @@ import QtQuick.Controls.Basic
 // apart from the words of this program. An automatic credit that was cut off can be resumed, an
 // acceptance that was cut off can be ended, and for the rest a card can be opened that calculates
 // what an acceptance would credit now, for a tip without a value at a rate that is chosen or typed
-// there, and accepts it with a reason. An Accept without a clear
-// answer locks every other write until its retry has one, and an open card locks that retry.
+// there, and accepts it with a reason. A second button opens the same card to reject the support, also
+// with a reason. A decision without a clear answer locks every other write until its retry has one,
+// and an open card locks that retry.
 Column {
     id: panel
     objectName: "reviewPanel"
     required property var model
+    // Why every other write waits for the retry of an unclear decision, or empty.
+    readonly property string unsure: panel.model?.unconfirmed ? qsTrId(panel.model.result[0].word) : ""
     // A button went away or is locked and had the focus.
     signal abandoned()
     // Another page is shown, or none.
@@ -61,10 +64,10 @@ Column {
         compact: true
         primary: false
     }
-    // One that waits for the retry of an unclear Accept, which the top of the page explains.
+    // One that waits for the retry of an unclear decision, which the top of the page explains.
     component Write: Answer {
         enabled: !panel.model?.unconfirmed
-        Accessible.description: panel.model?.unconfirmed ? qsTrId("review.accept_unsure") : ""
+        Accessible.description: panel.unsure
     }
     // What the owner can allow for the tip of the open card.
     component Check: OrbitButton {
@@ -130,7 +133,7 @@ Column {
         delegate: Fact {}
     }
     // A click on the open card can make the page shorter and bring this button under the pointer.
-    // It is locked until the card is closed, so that a second click never sends the kept Accept. The
+    // It is locked until the card is closed, so that a second click never sends the kept decision. The
     // text beside it says so.
     Row {
         visible: !!panel.model?.unconfirmed
@@ -139,7 +142,7 @@ Column {
             id: retry
             objectName: "reviewRetry"
             enabled: visible && !!panel.model?.canRetry && !locked.visible
-            text: qsTrId("review.retry_accept")
+            text: qsTrId(panel.model?.retryId ?? "review.retry_accept")
             Accessible.description: locked.visible ? locked.text : ""
             onClicked: panel.model.retry()
         }
@@ -170,14 +173,24 @@ Column {
             readonly property bool releasable: !!panel.model?.releasable.includes(index)
             readonly property bool asking: panel.model?.asked === index
             readonly property bool previewing: panel.model?.previewed === index
-            // The reason can be read as long as it is kept, and typed on a ready estimate.
+            readonly property bool rejecting: previewing && panel.model.rejecting
+            // The reason can be read as long as it is kept, and typed on a ready preview.
             readonly property bool reasoned: previewing && (panel.model.canReason || panel.model.reason.length > 0)
-            // The left part of the open card holds what opens, chooses or is typed. Accept has a part of its
-            // own between that and the two buttons at the right edge, so that no other click ever hits it.
-            readonly property real strip: Math.max(preview.width, Math.floor(sheet.width - accept.width - buttons.both - 20))
-            readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, recorded, direct, inverse, rate.input, reason.input, accept, calculate, close].some(part => part.focus)
+            // The left part of the open card holds what opens, chooses or is typed. Accept and Reject share a
+            // part between that and the two buttons at the right edge, so that no other click ever hits them.
+            readonly property real middle: Math.max(accept.implicitWidth, reject.implicitWidth)
+            readonly property real opener: Math.max(preview.width, rejection.width)
+            readonly property real strip: Math.max(opener, Math.floor(sheet.width - middle - buttons.both - 20))
+            readonly property bool focused: [confirm, cancel, resume, preview, rejection, paused, reported, recorded, direct, inverse, rate.input, reason.input, accept, reject, calculate, close].some(part => part.focus)
             width: panel.width
             slim: true
+            // After this card opened: first its end, so that all of it comes into view, then this part.
+            function enter(stop) {
+                for (const part of [openers, buttons, sheet, card])
+                    part.forceLayout()
+                for (const part of [close, stop])
+                    part.forceActiveFocus(Qt.TabFocusReason)
+            }
             Repeater {
                 model: card.modelData
                 delegate: Fact {}
@@ -278,6 +291,12 @@ Column {
                     model: card.previewing ? panel.model.detail : []
                     delegate: Fact {}
                 }
+                Line {
+                    id: warning
+                    width: parent.width
+                    visible: card.rejecting && card.reasoned
+                    text: qsTrId("review.reject_warning")
+                }
                 Flow {
                     id: buttons
                     readonly property real both: calculate.width + spacing + close.width
@@ -285,13 +304,13 @@ Column {
                     spacing: 10
                     // The buttons of the open card stand at the right edge, one below the other if there is no
                     // room beside the one that opened it. So a second press at its place never calculates.
-                    leftPadding: card.previewing && !reason.visible ? Math.floor(width - (preview.width + both <= width ? both : Math.max(calculate.width, close.width))) : 0
+                    leftPadding: card.previewing && !reason.visible ? Math.floor(width - (card.opener + both <= width ? both : Math.max(calculate.width, close.width))) : 0
                     OrbitField {
                         id: reason
                         name: visible ? "reviewReason" : ""
                         visible: card.reasoned
                         width: card.strip
-                        label: qsTrId("review.reason")
+                        label: qsTrId(card.rejecting ? "review.reject_reason" : "review.reason")
                         readOnly: !panel.model?.canReason
                         problem: panel.model?.badReason ? qsTrId("review.reason_invalid") : ""
                         onEdited: panel.model.reason = text
@@ -306,31 +325,54 @@ Column {
                         id: accept
                         transform: drop
                         objectName: visible ? "reviewAccept" : ""
-                        visible: card.reasoned
+                        width: card.middle
+                        visible: card.reasoned && !card.rejecting
                         primary: true
                         enabled: !!panel.model?.canAccept
                         text: qsTrId("review.accept")
                         onClicked: panel.model.accept()
                     }
-                    Answer {
-                        id: preview
-                        objectName: "reviewPreview" + card.index
+                    Write {
+                        id: reject
+                        transform: drop
+                        objectName: visible ? "reviewReject" : ""
+                        width: card.middle
+                        visible: card.reasoned && card.rejecting
+                        primary: true
+                        enabled: !!panel.model?.canReject
+                        text: qsTrId("review.reject")
+                        Accessible.description: [panel.unsure, warning.text].filter(part => part).join(" ")
+                        onClicked: panel.model.reject()
+                    }
+                    Column {
+                        id: openers
                         visible: !card.previewing
-                        text: qsTrId("review.preview")
-                        onClicked: {
-                            panel.model.openPreview(card.index)
-                            for (const part of [buttons, sheet, card])
-                                part.forceLayout()
-                            // First the end of the card, so that all of it comes into view.
-                            for (const part of [close, [paused, reported, recorded, calculate, close].find(part => part.visible && part.enabled)])
-                                part.forceActiveFocus(Qt.TabFocusReason)
+                        spacing: 10
+                        Answer {
+                            id: preview
+                            objectName: "reviewPreview" + card.index
+                            text: qsTrId("review.preview")
+                            onClicked: {
+                                panel.model.openPreview(card.index)
+                                card.enter([paused, reported, recorded, calculate, close].find(part => part.visible && part.enabled))
+                            }
+                        }
+                        Answer {
+                            id: rejection
+                            objectName: "reviewRejection" + card.index
+                            enabled: !!panel.model?.canRefresh // It sends its read at once.
+                            text: qsTrId("review.preview_reject")
+                            onClicked: {
+                                panel.model.previewReject(card.index)
+                                card.enter(close)
+                            }
                         }
                     }
                     Answer {
                         id: calculate
                         transform: drop
                         objectName: visible ? "reviewCalculate" : ""
-                        visible: card.previewing
+                        visible: card.previewing && !card.rejecting
                         primary: true
                         enabled: !!panel.model?.canCalculate
                         text: qsTrId("review.calculate")
@@ -339,6 +381,8 @@ Column {
                             panel.model.calculate()
                         }
                     }
+                    // The empty place of Calculate, so that Close keeps its own.
+                    Item { visible: card.rejecting; width: calculate.width; height: 1 }
                     Answer {
                         id: close
                         transform: drop
@@ -346,8 +390,9 @@ Column {
                         visible: card.previewing
                         text: qsTrId("common.action.close")
                         onClicked: {
+                            const opener = card.rejecting ? rejection : preview
                             panel.model.closePreview()
-                            preview.forceActiveFocus(Qt.TabFocusReason)
+                            opener.forceActiveFocus(Qt.TabFocusReason)
                         }
                     }
                 }
