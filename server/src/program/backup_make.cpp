@@ -118,7 +118,8 @@ std::optional<Call> parse(int argc, const char *const *argv) {
     return {};
 }
 
-// A folder on a path without links. Only root and this user can change where the path leads.
+} // namespace
+
 bool safe_parents(QByteArray path) {
     for (;;) {
         struct stat info{};
@@ -131,6 +132,7 @@ bool safe_parents(QByteArray path) {
     }
 }
 
+namespace {
 // Opens the private folder `name` and makes it first if needed. The caller closes it.
 int private_folder(int parent, const char *name) {
     if (::mkdirat(parent, name, 0700) != 0 && errno != EEXIST)

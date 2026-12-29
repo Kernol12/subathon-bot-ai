@@ -96,6 +96,9 @@ class QDateTime;
 namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
 
+// A folder on a path without links. Only root and this user can change where the path leads.
+[[nodiscard]] bool safe_parents(QByteArray path);
+
 // The decision of --every on the records of backups/requests, the largest number first. Only
 // automatic ones with one of the request hashes count, in make-backup those of every keep count.
 // The newest complete or incomplete one is due again after `hours`, and five minutes early is due
