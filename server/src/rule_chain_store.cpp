@@ -44,7 +44,8 @@ SqlRows select(const SqliteWorkSession &session, const QString &sql, const chain
     return session.execute({sql, key_values(key)});
 }
 // #1967: the plan of the first credit of a root in RCC3, with the same bounds and without a
-// snapshot. The audited revision 2 of the intake plan of this receipt must have the same value.
+// snapshot. The audited revision 2 of the intake plan of this receipt must have the same value, in
+// its document and in every column that repeats a part of it. IS also compares missing cells.
 std::optional<StoredCredit> read_by_hand(const SqliteWorkSession &session, const std::string &plan,
                                          core::ReceiptId receipt) {
     const auto rows = session.execute(
@@ -53,7 +54,10 @@ std::optional<StoredCredit> read_by_hand(const SqliteWorkSession &session, const
          "FROM main.subathon_plan_revisions p JOIN main.subathon_plan_headers h ON "
          "h.plan_ref=p.plan_ref JOIN main.subathon_plan_headers i ON i.receipt_id=h.receipt_id "
          "JOIN main.subathon_plan_revisions r ON r.plan_ref=i.plan_ref AND "
-         "r.exact_format_ref=p.exact_format_ref AND r.exact_document=p.exact_document "
+         "r.exact_format_ref=p.exact_format_ref AND r.exact_document=p.exact_document AND "
+         "(r.monetary,r.missing_rate,r.original_decimal,r.currency,r.resolution_ref,"
+         "r.valuation_state,r.valuation_format) IS (p.monetary,p.missing_rate,p.original_decimal,"
+         "p.currency,p.resolution_ref,p.valuation_state,p.valuation_format) "
          "WHERE p.plan_ref=? AND p.revision=? AND h.receipt_id=? AND i.plan_ref=? AND r.revision=? "
          "AND p.valuation_state=2 AND p.valuation_format=1 AND p.monetary=1 AND p.missing_rate=0 "
          "AND p.exact_snapshot_ref IS NULL AND r.exact_snapshot_ref IS NULL AND "
