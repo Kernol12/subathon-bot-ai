@@ -373,6 +373,21 @@
       "schema_pointer": "/components/schemas/BackupNowResult"
     },
     {
+      "path": "examples/restore-review.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/RestoreReview"
+    },
+    {
+      "path": "examples/restore-continue.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/RestoreContinue"
+    },
+    {
+      "path": "examples/restore-continued.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/RestoreContinued"
+    },
+    {
       "path": "examples/scene-state.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SceneState"
