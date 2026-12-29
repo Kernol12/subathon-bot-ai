@@ -264,15 +264,24 @@ class ReviewHttp final : public ReviewTransport {
 
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
-        if (pending_ || authorization.isEmpty())
-            return completion(TransportFailure{});
-        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
-                                   "/api/v1/review/list", {{"Authorization", authorization}}, body);
-        finishProtected(pending_, reply, std::move(completion));
+        post("/api/v1/review/list", authorization, body, std::move(completion));
+    }
+    void resumeReview(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) override {
+        post("/api/v1/review/resume", authorization, body, std::move(completion));
     }
     void cancelReview() override { cancelProtected(pending_); }
 
   private:
+    void post(const char *path, const QByteArray &authorization, const QByteArray &body,
+              Completion completion) {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                                   path, {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
     QUrl origin_;
     QPointer<QNetworkReply> pending_;
     QNetworkAccessManager network_;
