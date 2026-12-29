@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 34
+# HTTP API — v1, revision 36
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
@@ -12,8 +12,9 @@ Revision 33 (#1959) adds the owner’s read and save of automatic backup setting
 `api.backup-settings.v1`.
 Revision 34: Contribution review also lets the owner preview and accept a held tip at the recorded
 rate in force (#1576).
-Next revision, its number follows with the merge of `main`: The owner may also preview and accept one
-held tip at a rate entered by hand (#1967).
+Revision 35 (#1960) adds the enrolled owner’s manual backup request and its state under
+`api.backup-now.v1`.
+Revision 36: The owner may also preview and accept one held tip at a rate entered by hand (#1967).
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -250,6 +251,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.scene-links.v1` | Scene links, [http-api-overlay-scenes-v1](http-api-overlay-scenes-v1.md) §2.1 | Registered, advertised only with the verified edge when enabled and the page `/overlay/scene` is built into the same release |
 | `api.backup-status.v1` | Backup status, [http-api-backups-v1](http-api-backups-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.backup-settings.v1` | Backup settings, [http-api-backups-v1](http-api-backups-v1.md) §4 | Registered, advertised only with the verified edge when enabled |
+| `api.backup-now.v1` | Manual backup, [http-api-backups-v1](http-api-backups-v1.md) §5 | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -323,7 +325,7 @@ and imports §§1–6 unchanged.
 | Milestone progress and details reads | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [#1793](https://github.com/Kernol12/subathon-bot-ai/issues/1793), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
 | Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), [http-api-contribution-review-v1](http-api-contribution-review-v1.md) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly. List, preview, Accept, Reject and reviewed Resume cover one held Twitch contribution or StreamElements tip. List and Resume also cover interrupted first automatic credits of both providers. Contribution review also lets the owner preview and accept a held tip at the recorded rate in force (#1576). The owner may also preview and accept one held tip at a rate entered by hand (#1967). The rest is [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) and several at once [#1677](https://github.com/Kernol12/subathon-bot-ai/issues/1677); the integrated path depends on open #294 | after-mvp |
 | Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988), [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: the recovery-review decision route is not part of the MVP (cut under decision 988.1 D2, to #988's follow-up) | mvp |
-| Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989), [#1874](https://github.com/Kernol12/subathon-bot-ai/issues/1874), [#1959](https://github.com/Kernol12/subathon-bot-ai/issues/1959), [http-api-backups-v1](http-api-backups-v1.md) | [Setup sections](sqlite-setup-sections-v1.md). Partly: only the backup status and the backup settings are done | after-mvp |
+| Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989), [#1874](https://github.com/Kernol12/subathon-bot-ai/issues/1874), [#1959](https://github.com/Kernol12/subathon-bot-ai/issues/1959), [#1960](https://github.com/Kernol12/subathon-bot-ai/issues/1960), [http-api-backups-v1](http-api-backups-v1.md) | [Setup sections](sqlite-setup-sections-v1.md). Partly: only the backup status, the backup settings and the manual backup are done | after-mvp |
 | Setup status | §16 | [#290](https://github.com/Kernol12/subathon-bot-ai/issues/290), [http-api-setup-status-v1](http-api-setup-status-v1.md) | [Timer lifecycle](http-api-timer-lifecycle-v1.md), [permission graph](sqlite-permission-graph-v1.md), server file (#1305) | mvp |
 | Setup trial | §16 | [#1527](https://github.com/Kernol12/subathon-bot-ai/issues/1527), [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | [Setup access](http-api-setup-status-v1.md), server file (#1305), rule simulator | mvp |
 | Setup time | §4, §16 | [#1716](https://github.com/Kernol12/subathon-bot-ai/issues/1716), [#1678](https://github.com/Kernol12/subathon-bot-ai/issues/1678), [http-api-setup-time-v1](http-api-setup-time-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305) | after-mvp |

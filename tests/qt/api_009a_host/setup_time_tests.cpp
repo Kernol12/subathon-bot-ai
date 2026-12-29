@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-time-v1, examples V01–V09 of the read (#1716) and V10–V20 of the save (#1678).
 // http-api-backups-v1, examples W01–W04 of the backup status (#1874) and E01–E08 of the backup
-// settings in its §4 (#1959).
+// settings in its §4 (#1959). N01–N06 are the manual backup in its §5 (#1960).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 
@@ -125,11 +125,16 @@ struct TimeRig : AssemblyRig {
     }
 };
 
-// The server with both ports of the backup status (#1874) and the calls that they got.
+using Manual = pg::ManualBackup; // #1960: what the two scripted ports answer
+
+// The server with the ports of the backup status (#1874) and of a manual backup (#1960), and the
+// calls that they got.
 struct BackupRig : TimeRig {
     std::optional<pg::BackupStatus> state = pg::BackupStatus{};
     std::atomic<int> keys = 0, states = 0;
-    std::atomic<bool> threads = true; // both are read on Qt
+    std::atomic<bool> threads = true;               // all are called on Qt
+    std::optional<Manual> answer = Manual::unknown; // nothing: no schedule, or it has stopped
+    std::vector<std::string> calls;                 // the form and the ID of each request
     void open(std::function<pg::BackupPublicKeyStatus()> key = [] {
         return pg::BackupPublicKeyStatus::usable;
     }) {
@@ -145,6 +150,15 @@ struct BackupRig : TimeRig {
             threads = threads && QThread::currentThread() == qt;
             return state;
         };
+        const auto scripted = [this, qt](const char *form) {
+            return [this, qt, form](const QByteArray &id) {
+                calls.push_back(form + id.toStdString());
+                threads = threads && QThread::currentThread() == qt;
+                return answer;
+            };
+        };
+        d.backups.back_up = scripted("start ");
+        d.backups.manual_state = scripted("check ");
         launch_scripted(std::move(d));
         require(ready() && owner(), "signed-in owner");
     }
@@ -174,6 +188,13 @@ std::string failed_as(const std::string &reason) {
            reason + R"("})";
 }
 
+// The two forms of a manual backup (#1960) and the reply.
+constexpr auto start = "operation_id", check = "check_id";
+std::string wish(const std::string &form, const std::string &id) {
+    return R"({")" + form + R"(":")" + id + R"("})";
+}
+std::string state_is(const std::string &word) { return ok_reply(R"({"state":")" + word + R"("})"); }
+
 // The body of a save of the backup settings (#1959) and the reply of the read.
 std::string schedule(const std::string &hours, const std::string &keep, const std::string &seen,
                      const std::string &id = "01") {
@@ -187,9 +208,17 @@ std::string in_force(const std::string &hours, const std::string &keep,
 }
 struct SettingsRig : BackupRig {
     static constexpr auto target = "/api/v1/backups/settings"sv,
-                          saving = "/api/v1/backups/settings/save"sv;
+                          saving = "/api/v1/backups/settings/save"sv,
+                          manual_backup = "/api/v1/backups/now"sv;
     // The branches that differ. Each is printed, so that one run names them all.
     int wrong = 0;
+    // What each server that `shutdown` ended wrote to its error output, from its start to its end.
+    QByteArray log;
+    bool shutdown() {
+        const bool ended = BackupRig::shutdown();
+        log += diagnostics + server.process.readAllStandardError();
+        return ended;
+    }
     void that(const std::string &name, bool holds) {
         if (!holds)
             std::cerr << ++wrong << ": " << bytes_of(name).replace("\r\n", " ").constData() << '\n';
@@ -225,6 +254,10 @@ struct SettingsRig : BackupRig {
         return ask(post_json(saving, text, lines));
     }
     std::string set(std::string_view text) { return set(text, auth()); }
+    std::string back_up(std::string_view text, std::string_view lines) {
+        return ask(post_json(manual_backup, text, lines));
+    }
+    std::string back_up(std::string_view text) { return back_up(text, auth()); }
     // The newest row, of the owner and from now.
     void row_of(const std::string &hours, const std::string &keep, qint64 revision, qint64 before) {
         const auto after = QDateTime::currentMSecsSinceEpoch();
@@ -431,7 +464,7 @@ class SetupTimeTests final : public QObject {
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                      R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                     R"("api.backup-settings.v1"]})"));
+                     R"("api.backup-settings.v1","api.backup-now.v1"]})"));
     }
     void V10() {
         TimeRig r;
@@ -732,7 +765,7 @@ class SetupTimeTests final : public QObject {
                     R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                     R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                    R"("api.backup-settings.v1"]})"));
+                    R"("api.backup-settings.v1","api.backup-now.v1"]})"));
         BRANCHES(r);
     }
     void W01() { offers("api.backup-status.v1"); }
@@ -861,9 +894,8 @@ class SetupTimeTests final : public QObject {
                 R"("interval_hours":"\u0036"})",
                 "6", "2", 2);
         QVERIFY(r.shutdown());
-        r.that("the log", !r.diagnostics.contains(id.c_str()) &&
-                              !r.diagnostics.contains(r.token.c_str()) &&
-                              !r.diagnostics.contains("interval_hours"));
+        r.that("the log", !r.log.contains(id.c_str()) && !r.log.contains(r.token.c_str()) &&
+                              !r.log.contains("interval_hours"));
         BRANCHES(r);
     }
     void E05() {
@@ -1038,6 +1070,148 @@ class SetupTimeTests final : public QObject {
         again.that("still one row", again.rows() == 1);
         QVERIFY(again.shutdown());
         r.wrong += again.wrong;
+        BRANCHES(r);
+    }
+    void N01() { offers("api.backup-now.v1"); }
+    void N02() {
+        const auto a = std::string(31, '0') + 'a', b = std::string(31, '0') + 'b';
+        SettingsRig r;
+        r.open();
+        const auto before = r.status();
+        REPLY(before, unseen("present", "false")); // the old route works
+        std::vector<std::string> expected;
+        const auto asks = [&](const std::string &form, const std::string &id, Manual answer,
+                              const std::string &reply, const std::string &text = {}) {
+            r.answer = answer;
+            expected.push_back((form == start ? "start " : "check ") + id);
+            r.same(expected.back(), r.back_up(text.empty() ? wish(form, id) : text), reply);
+        };
+        using enum Manual;
+        asks(check, a, unknown, state_is("unknown"));
+        asks(start, a, running, state_is("running"));
+        asks(check, a, running, state_is("running"));
+        asks(start, a, running, state_is("running"),
+             R"( {"operation_id" : ")" + std::string(31, '0') + R"(\u0061"})");
+        asks(start, b, busy, conflict);
+        asks(check, a, complete, state_is("complete"));
+        asks(start, a, complete, state_is("complete"));
+        asks(start, b, running, state_is("running"));
+        QVERIFY(r.startTimer());
+        asks(check, b, running, state_is("running"));
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        for (const auto &form : {start, check}) {
+            asks(form, b, running, state_is("running"));
+            asks(form, b, incomplete, state_is("incomplete"));
+            asks(form, b, failed, state_is("failed"));
+        }
+        REPLY(r.status(), before);
+        r.that("each request asks once", r.calls == expected && r.threads);
+        BRANCHES(r);
+    }
+    void N03() {
+        SettingsRig r;
+        r.open();
+        REPLY(r.status(), unseen("present", "false"));
+        const std::string id(32, 'a'), upper(32, 'A');
+        for (const std::string form : {start, check}) {
+            // No member, both, one too many and a number.
+            std::vector<std::string> wrong{
+                "{}", wish(start, id + R"(","check_id":")" + id),
+                wish(form, id + R"(","kind":"manual)"),
+                edit(bytes_of(wish(form, "1")), "\"1\"", "1").toStdString()};
+            for (const auto &value :
+                 {std::string(), id.substr(1), id + 'a', upper, id + "\\n", id.substr(1) + "\\n"})
+                wrong.push_back(wish(form, value));
+            for (const auto &lines : {r.auth(), std::string()}) { // before the credentials
+                for (const auto &text : wrong)
+                    r.same(text, r.back_up(text, lines), invalid);
+                const auto reply = r.back_up(wish(form, std::string(513, 'a')), lines);
+                r.that(form + " with 513 characters -> " + reply,
+                       reply.starts_with("HTTP/1.1 413 ") &&
+                           reply.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
+            }
+        }
+        r.that("no call", r.calls.empty());
+        BRANCHES(r);
+    }
+    void N04() {
+        SettingsRig r;
+        r.open();
+        const std::string token(64, 'b'), id(32, 'a');
+        r.other(token);
+        REPLY(r.status(""), unauthorized);
+        const auto refused = [&](const std::string &name, const std::string &lines,
+                                 const std::string &reply) {
+            for (const auto *form : {start, check})
+                r.same(name + ", " + form, r.back_up(wish(form, id), lines), reply);
+        };
+        refused("no session", "", unauthorized);
+        refused("a wrong Origin", r.auth() + origin_line, forbidden);
+        refused("another account", bearer(token), forbidden);
+        const auto expiry = r.value("SELECT max(expires_utc_ms) FROM subathon_account_sessions");
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1,expires_utc_ms=2");
+        refused("expired", r.auth(), unauthorized);
+        r.exec("UPDATE subathon_account_sessions SET expires_utc_ms=" + expiry.toString());
+        r.answer = Manual::running;
+        r.same("an old sign-in", r.back_up(wish(start, id)), state_is("running"));
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        refused("after logout", r.auth(), unauthorized);
+        r.that("one call", r.calls == std::vector{"start " + id});
+        BRANCHES(r);
+    }
+    void N05() {
+        const std::string id(32, 'a');
+        int wrong = 0;
+        {
+            // The shipped server lends its own schedule. The group may write to the folder of the
+            // database, so the command refuses it.
+            SettingsRig r;
+            r.first(readFile(API_009A_SAMPLE));
+            QVERIFY(QFile::setPermissions(r.dir.path(), QFile::permissions(r.dir.path()) |
+                                                            QFile::ReadGroup | QFile::WriteGroup |
+                                                            QFile::ExeGroup));
+            r.same("before", r.back_up(wish(check, id)), state_is("unknown"));
+            r.same("the start", r.back_up(wish(start, id)), state_is("running"));
+            std::string last;
+            (void)QTest::qWaitFor(
+                [&] { return (last = r.back_up(wish(check, id))) != state_is("running"); }, 30000);
+            r.same("the end", last, state_is("failed"));
+            r.same("again", r.back_up(wish(start, id)), state_is("failed"));
+            QVERIFY(r.shutdown());
+            r.that("the log: " + r.log.toStdString(),
+                   r.log.contains("The folder of the database is not safe.") &&
+                       !r.log.contains(id.c_str()));
+            wrong = r.wrong;
+        }
+        SettingsRig r;
+        r.wrong = wrong;
+        r.open();
+        REPLY(r.status(), unseen("present", "false"));
+        r.answer = {}; // no schedule, or it has stopped
+        for (const auto *form : {start, check})
+            r.same(form, r.back_up(wish(form, id)), unavailable);
+        r.answer = Manual::busy;
+        r.same("a start during a check", r.back_up(wish(start, id)), conflict);
+        r.answer = Manual::unknown;
+        r.same("the state during a check", r.back_up(wish(check, id)), state_is("unknown"));
+        BRANCHES(r);
+    }
+    void N06() {
+        SettingsRig r;
+        r.open();
+        REPLY(r.status(), unseen("present", "false"));
+        r.answer = Manual::running;
+        const auto text = TimeRig::post_json(SettingsRig::manual_backup,
+                                             wish(start, std::string(32, 'a')), r.auth());
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        r.that("a full queue", r.ending(text) == refused_at_once);
+        QVERIFY(queue.drain());
+        r.lose_next_commit();
+        r.that("a lost acknowledgement", r.ending(text) == closed_at_once);
+        r.that("no start", r.calls.empty());
         BRANCHES(r);
     }
 };

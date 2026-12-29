@@ -243,6 +243,12 @@ int main(int argc, char **argv) {
                     },
                     [&backups] {
                         return backups ? std::optional(backups->status()) : std::nullopt;
+                    },
+                    [&backups](const QByteArray &id) {
+                        return backups ? backups->back_up(id) : std::nullopt;
+                    },
+                    [&backups](const QByteArray &id) {
+                        return backups ? backups->manual_state(id) : std::nullopt;
                     }};
 #ifdef SUBATHON_SERVER_PROVIDERS
                 if (callback || bound.configuration.streamelements_channel_id)

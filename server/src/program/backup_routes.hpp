@@ -2,7 +2,8 @@
 #pragma once
 // #1874: the owner's read of the backup status (docs/contracts/http-api-backups-v1.md). The timer's
 // dispatcher (host.cpp) serves the route, like the provider status. #1959: the read and the save of
-// the backup settings (§4) have an own dispatcher, like setup_time.hpp.
+// the backup settings (§4) have an own dispatcher, like setup_time.hpp. #1960: it also serves the
+// owner's manual backup (§5).
 #include "backup_public_key.hpp"
 #include "backup_schedule.hpp"
 #include "setup_time.hpp"
@@ -21,6 +22,9 @@ struct Ports {
     std::function<BackupPublicKeyStatus()> key;
     // On Qt. Nothing while no schedule exists.
     std::function<std::optional<BackupStatus>()> status;
+    // The two calls of a manual backup with its ID (§5, backup_schedule.hpp). On Qt. Nothing while
+    // no schedule exists.
+    std::function<std::optional<ManualBackup>(const QByteArray &)> back_up, manual_state;
 };
 
 // The whole reply. It holds times, fixed names and one flag, and no text from anywhere else.
@@ -33,8 +37,13 @@ inline constexpr std::string_view save_target = "/api/v1/backups/settings/save";
 // The closed body of the save (§4), checked before the credentials. Keeps nothing of it.
 std::optional<auth_body::BodyCause> check_body(std::span<const std::byte> body) noexcept;
 
+inline constexpr std::string_view now_capability = "api.backup-now.v1";
+inline constexpr std::string_view now_target = "/api/v1/backups/now";
+// The same for the manual backup (§5).
+std::optional<auth_body::BodyCause> check_now(std::span<const std::byte> body) noexcept;
+
 struct Routes {
-    std::uint32_t settings, save;
+    std::uint32_t settings, save, now;
 };
 struct SettingsPorts {
     std::string installation;
@@ -47,6 +56,8 @@ struct SettingsPorts {
     overlay::Clock utc;
     std::function<bool()> current;
     decltype(setup_time::Ports::owner) owner;
+    // As in Ports. Called only after the known commit of the unit.
+    decltype(Ports::back_up) back_up, manual_state;
 };
 
 class Dispatcher final {
@@ -59,6 +70,7 @@ class Dispatcher final {
 
   private:
     struct Operation;
+    api_negotiation::Reply reply(Operation &op) const;
     TimerSave run(Operation &op, SqliteWorkContext &context,
                   const SqliteWorkSession &session) const;
     Routes routes_;

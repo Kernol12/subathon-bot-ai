@@ -363,6 +363,16 @@
       "schema_pointer": "/components/schemas/BackupSettingsSaved"
     },
     {
+      "path": "examples/backup-now.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/BackupNow"
+    },
+    {
+      "path": "examples/backup-now-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/BackupNowResult"
+    },
+    {
       "path": "examples/scene-state.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SceneState"

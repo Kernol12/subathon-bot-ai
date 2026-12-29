@@ -81,9 +81,14 @@ BackupSchedule::BackupSchedule(detail::LiveScheduler &wake, const QString &progr
     });
     arm(first_wake_ms);
 }
-BackupSchedule::~BackupSchedule() { wake_.cancel(); }
+BackupSchedule::~BackupSchedule() {
+    stopped_ = true; // The end of a present child follows in ~QProcess.
+    wake_.cancel();
+}
 
 void BackupSchedule::arm(std::int64_t delay_ms) {
+    if (stopped_)
+        return;
     wake_.arm(delay_ms, [this] {
         arm(hour_ms);
         if (process_.state() != QProcess::NotRunning)
@@ -98,6 +103,26 @@ void BackupSchedule::arm(std::int64_t delay_ms) {
     });
 }
 
+std::optional<ManualBackup> BackupSchedule::back_up(const QByteArray &id) {
+    if (stopped_ || id == manual_id_)
+        return manual_state(id);
+    if (process_.state() != QProcess::NotRunning)
+        return ManualBackup::busy;
+    manual_id_ = id;
+    manual_ = ManualBackup::running;
+    arm(hour_ms); // First, like the state, because a failed start may settle at once.
+    process_.setArguments(paths_ +
+                          QStringList{"--kind", "manual", "--request", QString::fromLatin1(id)});
+    process_.start(QIODevice::ReadOnly);
+    return manual_;
+}
+
+std::optional<ManualBackup> BackupSchedule::manual_state(const QByteArray &id) const {
+    if (stopped_)
+        return {};
+    return id == manual_id_ ? manual_ : ManualBackup::unknown;
+}
+
 // Kills the present child, if any. `settle` follows with its end. The first reason stays.
 void BackupSchedule::end(End reason) {
     if (process_.state() == QProcess::NotRunning)
@@ -108,7 +133,7 @@ void BackupSchedule::end(End reason) {
 }
 
 // Once per child: its output goes to the log unless it only says that no backup is due. The status
-// takes its result and, from accepted output only, its facts.
+// takes its result and, from accepted output only, its facts. A manual child gives only its state.
 void BackupSchedule::settle(std::optional<End> problem) {
     using enum BackupStatus::Result;
     static const QRegularExpression lines(R"(\A(?:[ -~]{0,256}\n)*+\z)");
@@ -133,14 +158,22 @@ void BackupSchedule::settle(std::optional<End> problem) {
                 qInfo("%s", line.constData());
     if (problem)
         qWarning("%s", problem->line);
-    if (facts)
-        status_.facts = facts;
-    status_.running = false;
-    status_.last_check = {utc, problem                             ? problem->result
-                               : process_.exitCode() == 0 && facts ? ok
-                               : process_.exitCode() == 2          ? incomplete
-                                                                   : failed};
-    first_ = false;
+    if (manual_ == ManualBackup::running) {
+        manual_ = problem                    ? ManualBackup::failed
+                  : process_.exitCode() == 0 ? ManualBackup::complete
+                  : process_.exitCode() == 2 ? ManualBackup::incomplete
+                                             : ManualBackup::failed;
+        arm(first_wake_ms);
+    } else {
+        if (facts)
+            status_.facts = facts;
+        status_.running = false;
+        status_.last_check = {utc, problem                             ? problem->result
+                                   : process_.exitCode() == 0 && facts ? ok
+                                   : process_.exitCode() == 2          ? incomplete
+                                                                       : failed};
+        first_ = false;
+    }
     ended_.reset();
     // Queued, so that QProcess is done with this child first.
     if (drained_)
@@ -148,6 +181,7 @@ void BackupSchedule::settle(std::optional<End> problem) {
 }
 
 void BackupSchedule::stop() {
+    stopped_ = true;
     wake_.cancel();
     end({"Backup ended with the server.", BackupStatus::Result::failed});
 }
