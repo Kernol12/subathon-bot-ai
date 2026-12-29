@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 37 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 38 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -2017,7 +2017,7 @@
     "/api/v1/review/list": {
       "post": {
         "operationId": "listHeldContributions",
-        "summary": "List the held Twitch contributions and StreamElements tips, and interrupted automatic credits",
+        "summary": "List the held Twitch contributions and StreamElements tips, and interrupted or stopped automatic credits",
         "description": "Owner only, capability api.contribution-review.v1, no fresh authentication. A read by POST without operation_id. See docs/contracts/http-api-contribution-review-v1.md.",
         "security": [
           {"DesktopAccountSession": []},
@@ -3134,8 +3134,11 @@
         "description": "Reasons in the order of the enum, which the schema does not check."
       },
       "ReviewListRequest": {
-        "type": "object", "additionalProperties": false, "required": ["after_receipt_id"],
-        "properties": {"after_receipt_id": {"anyOf": [{"$ref": "#/components/schemas/ReviewReceipt"}, {"type": "null"}]}}
+        "description": "The ordinary list, or only the automatic credits that stopped.",
+        "oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["after_receipt_id"], "properties": {"after_receipt_id": {"anyOf": [{"$ref": "#/components/schemas/ReviewReceipt"}, {"type": "null"}]}}},
+          {"type": "object", "additionalProperties": false, "required": ["stopped_after_receipt_id"], "properties": {"stopped_after_receipt_id": {"anyOf": [{"$ref": "#/components/schemas/ReviewReceipt"}, {"type": "null"}]}}}
+        ]
       },
       "ReviewRow": {
         "type": "object", "additionalProperties": false, "required": ["contribution_id", "receipt_id", "kind", "amount", "arrival_utc_ms", "supporter_name", "needs_resume", "resume_unit"],
@@ -3170,11 +3173,25 @@
         ]
       },
       "ReviewList": {
-        "type": "object", "additionalProperties": false, "required": ["items", "next_after_receipt_id"],
-        "properties": {
-          "items": {"type": "array", "maxItems": 16, "items": {"$ref": "#/components/schemas/ReviewRow"}},
-          "next_after_receipt_id": {"anyOf": [{"$ref": "#/components/schemas/ReviewReceipt"}, {"type": "null"}]}
-        }
+        "description": "The answer to the member that was sent.",
+        "oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["items", "next_after_receipt_id"], "properties": {
+            "items": {"type": "array", "maxItems": 16, "items": {"$ref": "#/components/schemas/ReviewRow"}},
+            "next_after_receipt_id": {"anyOf": [{"$ref": "#/components/schemas/ReviewReceipt"}, {"type": "null"}]}
+          }},
+          {"type": "object", "additionalProperties": false, "required": ["stopped", "next_after_receipt_id"], "properties": {
+            "stopped": {"type": "array", "maxItems": 16, "items": {
+              "type": "object", "additionalProperties": false, "required": ["contribution_id", "receipt_id", "provider", "reason"],
+              "properties": {
+                "contribution_id": {"$ref": "#/components/schemas/MilestoneDistance"},
+                "receipt_id": {"$ref": "#/components/schemas/ReviewReceipt"},
+                "provider": {"enum": ["twitch", "streamelements"]},
+                "reason": {"enum": ["no_root_capture", "capacity", "conflict", "begin_unavailable", "paused", "writer_rollback"]}
+              }
+            }},
+            "next_after_receipt_id": {"anyOf": [{"$ref": "#/components/schemas/ReviewReceipt"}, {"type": "null"}]}
+          }}
+        ]
       },
       "ReviewPreviewRequest": {
         "type": "object", "additionalProperties": false, "required": ["contribution_id", "receipt_id", "intent"],
