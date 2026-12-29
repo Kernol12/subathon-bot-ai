@@ -2112,6 +2112,11 @@
       <extracomment>Button on held support: opens what an acceptance would credit.</extracomment>
       <translation>Preview credit</translation>
     </message>
+    <message id="review.preview_reject">
+      <source>Preview rejection</source>
+      <extracomment>Button that opens the card to reject held support and asks at once what that would mean.</extracomment>
+      <translation>Preview rejection</translation>
+    </message>
     <message id="review.rate">
       <source>Exchange rate</source>
       <extracomment>On a preview of held support: the exchange rate of a tip.</extracomment>
@@ -2151,6 +2156,41 @@
       <source>Refresh from start</source>
       <extracomment>Button that reads the held support again from its first page.</extracomment>
       <translation>Refresh from start</translation>
+    </message>
+    <message id="review.reject">
+      <source>Reject</source>
+      <extracomment>Button that rejects held support for good. It is the only confirmation.</extracomment>
+      <translation>Reject</translation>
+    </message>
+    <message id="review.reject_blocked">
+      <source>This support cannot be rejected now.</source>
+      <extracomment>Heading of the reasons why held support cannot be rejected.</extracomment>
+      <translation>This support cannot be rejected now.</translation>
+    </message>
+    <message id="review.reject_conflict">
+      <source>The server declined this request. Preview the support again if it is still listed.</source>
+      <extracomment>The server refused a rejection because of another decision or a changed state.</extracomment>
+      <translation>The server declined this request. Preview the support again if it is still listed.</translation>
+    </message>
+    <message id="review.reject_reason">
+      <source>Reason for rejecting</source>
+      <extracomment>Label of the text that the owner enters for a rejection.</extracomment>
+      <translation>Reason for rejecting</translation>
+    </message>
+    <message id="review.reject_unsure">
+      <source>Rejection is unconfirmed. Retry it before accepting or rejecting support, resuming a credit or ending an attempt.</source>
+      <extracomment>A rejection without a clear answer. The support and the button to retry follow.</extracomment>
+      <translation>Rejection is unconfirmed. Retry it before accepting or rejecting support, resuming a credit or ending an attempt.</translation>
+    </message>
+    <message id="review.reject_warning">
+      <source>Rejecting this support is final. Nothing will be credited.</source>
+      <extracomment>Above the reason and the button Reject, and spoken with that button.</extracomment>
+      <translation>Rejecting this support is final. Nothing will be credited.</translation>
+    </message>
+    <message id="review.rejected">
+      <source>Support rejected. Nothing was credited.</source>
+      <extracomment>After a rejection that the server confirmed.</extracomment>
+      <translation>Support rejected. Nothing was credited.</translation>
     </message>
     <message id="review.released">
       <source>The server released this credit for another attempt. It has not confirmed the credit itself.</source>
@@ -2194,8 +2234,13 @@
     </message>
     <message id="review.retry_locked">
       <source>Close the open card first.</source>
-      <extracomment>Beside the locked button Retry acceptance while a card is open.</extracomment>
+      <extracomment>Beside the locked button that retries a decision while a card is open.</extracomment>
       <translation>Close the open card first.</translation>
+    </message>
+    <message id="review.retry_reject">
+      <source>Retry rejection</source>
+      <extracomment>Button that sends a rejection without a clear answer again.</extracomment>
+      <translation>Retry rejection</translation>
     </message>
     <message id="review.settlement">
       <source>Payment has not been cleared.</source>

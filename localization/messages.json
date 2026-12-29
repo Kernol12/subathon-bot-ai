@@ -4225,6 +4225,16 @@
       }
     },
     {
+      "id": "review.preview_reject",
+      "description": "Button that opens the card to reject held support and asks at once what that would mean.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview rejection"},
+        "de": {"text": "Vorschau der Ablehnung"}
+      }
+    },
+    {
       "id": "review.rate",
       "description": "On a preview of held support: the exchange rate of a tip.",
       "parameters": {},
@@ -4302,6 +4312,76 @@
       "translations": {
         "en": {"text": "Refresh from start"},
         "de": {"text": "Von vorn aktualisieren"}
+      }
+    },
+    {
+      "id": "review.reject",
+      "description": "Button that rejects held support for good. It is the only confirmation.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reject"},
+        "de": {"text": "Ablehnen"}
+      }
+    },
+    {
+      "id": "review.reject_blocked",
+      "description": "Heading of the reasons why held support cannot be rejected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This support cannot be rejected now."},
+        "de": {"text": "Diese Unterstützung kann derzeit nicht abgelehnt werden."}
+      }
+    },
+    {
+      "id": "review.reject_conflict",
+      "description": "The server refused a rejection because of another decision or a changed state.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server declined this request. Preview the support again if it is still listed."},
+        "de": {"text": "Der Server hat diese Anfrage abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist."}
+      }
+    },
+    {
+      "id": "review.reject_reason",
+      "description": "Label of the text that the owner enters for a rejection.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reason for rejecting"},
+        "de": {"text": "Grund für die Ablehnung"}
+      }
+    },
+    {
+      "id": "review.reject_unsure",
+      "description": "A rejection without a clear answer. The support and the button to retry follow.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rejection is unconfirmed. Retry it before accepting or rejecting support, resuming a credit or ending an attempt."},
+        "de": {"text": "Die Ablehnung ist unbestätigt. Versuchen Sie sie erneut, bevor Sie Unterstützung annehmen oder ablehnen, eine Gutschrift fortsetzen oder einen Versuch beenden."}
+      }
+    },
+    {
+      "id": "review.reject_warning",
+      "description": "Above the reason and the button Reject, and spoken with that button.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rejecting this support is final. Nothing will be credited."},
+        "de": {"text": "Die Ablehnung dieser Unterstützung ist endgültig. Es wird nichts gutgeschrieben."}
+      }
+    },
+    {
+      "id": "review.rejected",
+      "description": "After a rejection that the server confirmed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Support rejected. Nothing was credited."},
+        "de": {"text": "Unterstützung abgelehnt. Es wurde nichts gutgeschrieben."}
       }
     },
     {
@@ -4386,12 +4466,22 @@
     },
     {
       "id": "review.retry_locked",
-      "description": "Beside the locked button Retry acceptance while a card is open.",
+      "description": "Beside the locked button that retries a decision while a card is open.",
       "parameters": {},
       "plural": null,
       "translations": {
         "en": {"text": "Close the open card first."},
         "de": {"text": "Schließen Sie zuerst die geöffnete Karte."}
+      }
+    },
+    {
+      "id": "review.retry_reject",
+      "description": "Button that sends a rejection without a clear answer again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Retry rejection"},
+        "de": {"text": "Ablehnung erneut versuchen"}
       }
     },
     {

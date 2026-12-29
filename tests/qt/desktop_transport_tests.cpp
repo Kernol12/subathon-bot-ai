@@ -721,6 +721,59 @@ class DesktopTransportTests : public QObject {
         }
     }
 
+    // #416 EX: the same for a Reject, whose preview is asked for at once.
+    void ReviewEX_reject() {
+        const QString owed = "4.20 EUR refund_coverage_unverified settlement_review_required";
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kReview}),
+                        loginSuccess(),
+                        reply(200, heldPage({held("0 1", "tip", owed)}).toUtf8()),
+                        reply(200, rejectReady("settlement").toUtf8()),
+                        unavailable(),
+                        reply(200, heldPage({}).toUtf8())};
+        peer.beforeAnswer = [&peer] {
+            if (peer.requests.size() == 6)
+                peer.answers.prepend(reply(200, rejected(peer.requests.at(4).body).toUtf8()));
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *review = desktop.review();
+        const auto word = [](const QVariantList &lines) {
+            return lines.value(0).toMap()["word"].toString();
+        };
+        review->enter();
+        QVERIFY(QTest::qWaitFor([&] { return review->rows().size() == 1; }, 2000));
+        review->previewReject(0);
+        QCOMPARE(word(review->detail()), "overlay.running");
+        QVERIFY(QTest::qWaitFor([&] { return word(review->detail()) == u"review.blocked"; }, 2000));
+        review->setReason("checked");
+        QVERIFY(review->canReject());
+        review->reject();
+        QVERIFY(QTest::qWaitFor([&] { return review->canRetry(); }, 2000));
+        QCOMPARE(word(review->result()), "review.reject_unsure");
+        QCOMPARE(peer.requests.size(), 5);
+        review->retry();
+        QVERIFY(QTest::qWaitFor([&] { return review->statusId() == u"review.empty"; }, 2000));
+        QCOMPARE(word(review->result()), "review.rejected");
+        QCOMPARE(peer.requests.size(), 7);
+        QCOMPARE(rejectAsked(peer.requests.at(3).body), "0 1");
+        const auto decision = peer.requests.at(4).body;
+        QVERIFY(!decisionId(decision, rejectOf()).isEmpty());
+        QVERIFY(peer.requests.at(5).body == decision);
+        const QByteArrayList routes{"list", "preview", "decision", "decision", "list"};
+        for (int at = 2; at < 7; ++at) {
+            const auto &r = peer.requests.at(at);
+            QVERIFY(protectedEnvelope(r, "POST /api/v1/review/" + routes.at(at - 2) + " HTTP/1.1",
+                                      peer.serverPort()));
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+            QVERIFY(routes.at(at - 2) != "list" || r.body == R"({"after_receipt_id":null})");
+        }
+    }
+
     // #1515 BX: the save after that read, and the next read after its answer.
     void MilestonesBX_save() {
         Peer peer;

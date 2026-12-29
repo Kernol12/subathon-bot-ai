@@ -2969,6 +2969,13 @@
         "text": "Preview credit"
       }
     },
+    "review.preview_reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview rejection"
+      }
+    },
     "review.rate": {
       "parameters": {},
       "plural": null,
@@ -3023,6 +3030,55 @@
       "plural": null,
       "forms": {
         "text": "Refresh from start"
+      }
+    },
+    "review.reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reject"
+      }
+    },
+    "review.reject_blocked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This support cannot be rejected now."
+      }
+    },
+    "review.reject_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server declined this request. Preview the support again if it is still listed."
+      }
+    },
+    "review.reject_reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reason for rejecting"
+      }
+    },
+    "review.reject_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rejection is unconfirmed. Retry it before accepting or rejecting support, resuming a credit or ending an attempt."
+      }
+    },
+    "review.reject_warning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rejecting this support is final. Nothing will be credited."
+      }
+    },
+    "review.rejected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Support rejected. Nothing was credited."
       }
     },
     "review.released": {
@@ -3086,6 +3142,13 @@
       "plural": null,
       "forms": {
         "text": "Close the open card first."
+      }
+    },
+    "review.retry_reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Retry rejection"
       }
     },
     "review.settlement": {
