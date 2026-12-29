@@ -3,7 +3,6 @@
 
 #include <QCryptographicHash>
 #include <QDate>
-#include <QDir>
 #include <QFile>
 #include <QRegularExpression>
 #include <QtEndian>
@@ -191,14 +190,21 @@ bool remove_surplus(int backups, const std::vector<BackupRecord> &newest_first,
 }
 
 bool remove_unfinished(int backups, const QString &path) noexcept {
-    static const QRegularExpression unfinished(R"(\A\.backup-[0-9a-f]{32}\.part\z)");
-    for (const auto &name : QDir(path).entryList(QDir::Files | QDir::Hidden | QDir::System)) {
-        struct stat info{};
-        if (unfinished.match(name).hasMatch() &&
-            ::fstatat(backups, name.toLatin1().constData(), &info, AT_SYMLINK_NOFOLLOW) == 0 &&
-            S_ISREG(info.st_mode) && info.st_uid == geteuid())
-            ::unlinkat(backups, name.toLatin1().constData(), 0);
+    try {
+        bool removed = true;
+        for (const auto &entry :
+             std::filesystem::directory_iterator(QFile::encodeName(path).toStdString())) {
+            const auto name = QByteArray::fromStdString(entry.path().filename().string());
+            struct stat info{};
+            if (matches(R"(\A\.backup-[0-9a-f]{32}\.part\z)", name) &&
+                (::fstatat(backups, name.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0 ||
+                 (S_ISREG(info.st_mode) && info.st_uid == geteuid() &&
+                  ::unlinkat(backups, name.constData(), 0) != 0)))
+                removed = false;
+        }
+        return removed;
+    } catch (const std::exception &) {
+        return false;
     }
-    return true;
 }
 } // namespace subathon::server::program

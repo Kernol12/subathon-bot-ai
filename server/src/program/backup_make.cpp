@@ -191,22 +191,29 @@ template <class Number> void append(QByteArray &bytes, Number number) {
     const auto big = qToBigEndian(number);
     bytes.append(reinterpret_cast<const char *>(&big), sizeof big);
 }
+} // namespace
+
 // Prefix and configuration file, the key straight from its guarded memory, then the image.
-struct Content final : backup::Source {
+// Only this type may copy the key, so its name is known outside of this file.
+struct BackupContent final : backup::Source {
     QByteArray start;
     const CredentialKey *key;
     std::FILE *image;
     std::size_t at = 0, key_at = 0;
 
-    Content(QByteArray first, const CredentialKey *credential, std::FILE *file)
+    BackupContent(QByteArray first, const CredentialKey *credential, std::FILE *file)
         : start(std::move(first)), key(credential), image(file) {}
     backup::ReadResult read(std::span<unsigned char> into) noexcept override {
         const auto left = credential_detail::byte_view(start).subspan(at);
         auto count = std::min(left.size(), into.size());
         std::ranges::copy(left.first(count), into.begin());
         at += count;
-        if (count == 0 && key)
-            key_at += count = RepositoryAccess::copy_file(*key, key_at, into);
+        if (count == 0 && key) {
+            const auto copied = RepositoryAccess::copy_file(*key, key_at, into);
+            if (!copied)
+                return {backup::ReadStatus::failure};
+            key_at += count = *copied;
+        }
         if (count == 0)
             count = std::fread(into.data(), 1, into.size(), image);
         if (count != 0)
@@ -214,6 +221,8 @@ struct Content final : backup::Source {
         return {std::ferror(image) ? backup::ReadStatus::failure : backup::ReadStatus::end};
     }
 };
+
+namespace {
 struct Part final : backup::Sink {
     int fd;
     QCryptographicHash *hash; // Of the bytes as written, only for a record.
@@ -436,7 +445,7 @@ Answer make(const Call &call, QByteArray &facts) {
             return {EXIT_SUCCESS, {}};
         fresh = true;
     }
-    (void)remove_unfinished(folder.value, backups);
+    const bool clean = remove_unfinished(folder.value, backups);
     ::close(private_folder(folder.value, "stage"));
 
     const auto recipient = read_backup_public_key(configuration);
@@ -452,7 +461,10 @@ Answer make(const Call &call, QByteArray &facts) {
 
     const auto utc = stamp(now);
     const Job job{above, folder, backups, configuration, database, recipient, key, history, utc};
-    return call.request ? make_recorded(job, *call.request, record) : publish(job, nullptr);
+    auto answer = call.request ? make_recorded(job, *call.request, record) : publish(job, nullptr);
+    if (!clean && answer.first != EXIT_FAILURE) // A failure stays one fixed reason.
+        std::fputs("Unfinished files of earlier backups could not all be removed.\n", stderr);
+    return answer;
 }
 
 // Throws only while nothing is published. The entry gets its result here.
@@ -498,8 +510,9 @@ Answer publish(const Job &job, Entry *entry) {
                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
     if (part.value < 0)
         throw Refusal{not_saved};
+    // If this fails, nothing is said: the first reason stays, and the next call tries again.
     auto remove_part = qScopeGuard([&] { ::unlinkat(folder.value, part_name.constData(), 0); });
-    Content content(std::move(start), key ? &*key : nullptr, image.file.get());
+    BackupContent content(std::move(start), key ? &*key : nullptr, image.file.get());
     QCryptographicHash archive(QCryptographicHash::Sha256);
     Part sink(part.value, entry ? &archive : nullptr);
     const auto sealed = backup::seal(content, size, {recipient.bytes}, sink,

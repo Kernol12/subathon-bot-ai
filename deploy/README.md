@@ -167,9 +167,9 @@ the other parts.
 - **No command restores a backup yet** (#326). The server already recognises a [restored copy](#restored-copies).
 - **Copy every backup to another computer.** Nothing deletes a backup that this command makes.
 - **Exit status 2 and `-incomplete` in the name** mean that a part is missing. The command prints
-  which one. Saved credentials may not open: the named credential key does not fit, or you named
-  none. Before the first Start the configuration file may also be missing or not valid. Leave out
-  `--credential-key` only if that key is lost.
+  which one. Saved credentials may not open because they are damaged, the named credential key does
+  not fit, or you named none. Before the first Start the configuration file may also be missing or not
+  valid. Leave out `--credential-key` only if that key is lost.
 - **Check that the saved public key is yours** before you rely on a backup. After a change of the
   key, older backups still need their older `backup-recovery.key`. `backups/key-history` lists the
   changes. Do not edit it.

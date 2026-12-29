@@ -5,7 +5,11 @@
 
 #include <QByteArray>
 #include <array>
+#include <optional>
 
+namespace subathon::server::program {
+struct BackupContent; // The content of an encrypted backup, in backup_make.cpp.
+}
 namespace subathon::server::credential_detail {
 // Shared exact-row operations for the connector and FX families.
 using SelectedRecord = std::variant<QByteArray, CredentialMissing, CredentialError>;
@@ -24,11 +28,14 @@ struct RepositoryAccess {
                                      const QByteArray &record);
     static EncodedBytes seal_guarded(const CredentialKey &, std::span<const unsigned char> scope,
                                      const GuardedBytes &);
-    // For the encrypted backup only (#1831): copies the SKP1 file from `offset` on into the
-    // caller's locked memory and returns the number of bytes, 0 at its end.
     static constexpr std::size_t file_size = 52;
     static constexpr std::array<unsigned char, 4> file_magic{'S', 'K', 'P', '1'}; // Its start.
-    static std::size_t copy_file(const CredentialKey &, std::size_t offset,
-                                 std::span<unsigned char> into) noexcept;
+
+  private:
+    // For the encrypted backup only (#1831, #1842): copies the SKP1 file from `offset` on into the
+    // caller's locked memory. Returns no count beyond the end, 0 at the end, else the size.
+    friend program::BackupContent;
+    static std::optional<std::size_t> copy_file(const CredentialKey &, std::size_t offset,
+                                                std::span<unsigned char> into) noexcept;
 };
 } // namespace subathon::server::credential_detail

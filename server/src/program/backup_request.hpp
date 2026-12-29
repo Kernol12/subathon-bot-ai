@@ -80,6 +80,7 @@ enum class RecordRead { missing, damaged, sound };
 [[nodiscard]] bool remove_surplus(int backups, const std::vector<BackupRecord> &newest_first,
                                   const QByteArray &store, int keep) noexcept;
 // Removes the unfinished files .backup-<32 hex>.part of this user directly in backups, under its
-// lock. They hold only encrypted bytes.
+// lock. They hold only encrypted bytes. False: the folder could not be listed to its end, or such
+// a name could not be looked up or removed. The others are still tried.
 [[nodiscard]] bool remove_unfinished(int backups, const QString &path) noexcept;
 } // namespace subathon::server::program

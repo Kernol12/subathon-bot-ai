@@ -48,7 +48,8 @@ class QDateTime;
 //                                      Written before the backup gets its name: if that last step
 //                                      fails, the line names a time without a backup
 //   backups/.backup-<32 hex>.part      an unfinished file; the next call that is neither
-//                                      a repeat nor skipped by --every removes it
+//                                      a repeat nor skipped by --every removes it, or says that
+//                                      it could not (#1842, decision 1842.1)
 //
 // Beside the file that DB leads to lies <DB>.lock, 0600, never removed or replaced. If this
 // user can read and write it, owns it, and it is a regular file with one link, other rights are set
@@ -80,8 +81,9 @@ class QDateTime;
 // missing on standard output. 1: one fixed reason on standard error and no new backup. The only
 // exceptions are a failed flush of the folder after the rename and a failed save of the result in
 // the record. Both name the file that stays, and nothing is removed. After a failed save a repeat
-// follows the record that it finds, pending or with the result. A failed removal of older copies
-// adds one line on standard error and changes no exit code.
+// follows the record that it finds, pending or with the result. A failed removal of older copies,
+// or with code 0 or 2 of unfinished files, adds one line each on standard error and changes no exit
+// code.
 namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
 

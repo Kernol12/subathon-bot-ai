@@ -89,14 +89,14 @@ Run run(const QStringList &arguments, const QString &working = ".",
         return {};
     return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};
 }
-// Only the fixed texts of the command, never a stored byte.
+// A failure names the codes and the streams that differ, never a byte of the output.
 void ended(const Run &run, int code, const QByteArray &out, const QByteArray &err) {
+    const auto compared = [](bool same) { return same ? "matches" : "differs"; };
     require(run.code == code && run.out == out && run.err == err,
-            QString("Expected exit %1 '%2', got exit %3 '%4'")
+            QString("Expected exit %1, got exit %2. stdout %3, stderr %4.")
                 .arg(code)
-                .arg(QString::fromLatin1(out + err))
                 .arg(run.code)
-                .arg(QString::fromLatin1(run.out + run.err)));
+                .arg(compared(run.out == out), compared(run.err == err)));
 }
 
 struct Reading final : backup::Source {
