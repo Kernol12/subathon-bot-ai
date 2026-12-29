@@ -16,7 +16,7 @@ add_dependencies(server_api_009a subathon_server)
 foreach(symbol IN ITEMS sodium_init randombytes_buf sodium_malloc sodium_mlock sodium_free)
     target_link_options(server_api_009a PRIVATE "LINKER:--wrap=${symbol}")
 endforeach()
-# #326: the restore operation, on its own because the suite above is near its time limit.
+# #1875, #326: restored copies, on their own because the suite above is near its time limit.
 subathon_add_qt_suite(server_api_009a_restore
     NAME api-009a-restore SOURCES restore_operation_main.cpp restore_tests.cpp
         backup_check_tests.cpp backup_make_tests.cpp

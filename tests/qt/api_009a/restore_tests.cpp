@@ -868,7 +868,7 @@ class RestoreOperationTests final : public QObject {
             QTest::newRow(name) << kind++;
     }
   private slots:
-    void initTestCase() { // As in RestoreTests, but this is the only class of its process.
+    void initTestCase() { // As in RestoreTests, but this is the last class of its process.
         row([this] {
             const auto base =
                 qEnvironmentVariableIsEmpty("TMPDIR") ? keys::protected_home() : QDir::tempPath();
