@@ -1,4 +1,4 @@
-# HTTP API — contribution review v1, revision 3
+# HTTP API — contribution review v1, revision 4
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
@@ -7,13 +7,15 @@ and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
 and a Resume are in `server/include/subathon/server/reviewed_credit.hpp`. Revision 2
 ([#1847](https://github.com/Kernol12/subathon-bot-ai/issues/1847)) adds held StreamElements tips to
 the list and their Reject. Revision 3 (#1847) adds their Accept with the choices of `settle`. Nothing
-changes for Twitch.
+changes for Twitch. Revision 4 (#1847) adds interrupted first automatic credits of both providers to
+the list and to Resume.
 
 ## 1. Routes and access
 
 The owner lists the Twitch contributions and the StreamElements tips that the server holds,
 previews one, accepts or rejects it and closes an attempt that was cut off. A held contribution
-credits nothing until its Accept. The Accept of a tip carries the choices in §2.
+credits nothing until its Accept. The Accept of a tip carries the choices in §2. The list also shows
+a contribution whose first automatic credit was cut off. It needs a Resume and no Accept (§5).
 
 | Route | Request | 200 body |
 | --- | --- | --- |
@@ -33,8 +35,8 @@ transaction of every read and write, also on a retry. Rights for other reviewers
 
 ## 2. Values
 
-All bodies are closed and every member is required, `tip` only in the row of a tip and `settle` only
-where a choice applies. Every integer is
+All bodies are closed and every member is required, `tip` only in the row of a tip, `automatic` only
+in an interrupted automatic row and `settle` only where a choice applies. Every integer is
 a canonical decimal string, opaque bytes are lowercase hex with an even length.
 
 | Member | Value |
@@ -67,6 +69,7 @@ null. Only whole rows within 65,536 bytes are sent, so a page can be shorter.
 | `arrival_utc_ms` | When the server received it. The provider's own time is not shown |
 | `supporter_name` | The name as shown at arrival, null if anonymous |
 | `needs_resume`, `resume_unit` | true and the open unit of an attempt that was cut off, else false and null |
+| `automatic` | Only an interrupted automatic row includes `automatic`, always `true`, with `needs_resume:true` and its numbered `resume_unit`. Resume lets the server credit it by itself; no preview and no Accept follows |
 | `tip` | The object below. Only in the row of a tip |
 
 | Member of `tip` | Value |
@@ -74,7 +77,7 @@ null. Only whole rows within 65,536 bytes are sent, so a page can be shorter.
 | `amount` | The positive amount as text, spelled as it was received, at most 512 bytes |
 | `currency` | The code as it was received |
 | `settlement_reason` | `refund_coverage_unverified`: the provider reports the payment as completed, but refunds are not covered. `unclassified`: that is not known either |
-| `reasons` | Every reason that holds the tip, each once and at least one, in the order below |
+| `reasons` | Every reason that holds the tip, each once, in the order below. `[]` exactly when `automatic` is present, else at least one |
 
 | Reason | Cause |
 | --- | --- |
@@ -139,9 +142,16 @@ trial. When two operations meet, the first one decides and the other gets 409.
 ## 5. Resume
 
 An Accept that was cut off leaves an open unit. Resume closes only the named attempt, without a
-credit and without a decision, and requires a new preview. While the contribution is still held, the
-exact repeat answers the same. Another operation on a closed unit, or a unit that is not the open
-one, gives 409.
+credit and without a decision, and requires a new preview and Accept. While the contribution is still
+held, the exact repeat answers the same. Another operation on a closed unit, or a unit that is not
+the open one, gives 409.
+
+A first automatic credit that was cut off leaves an open unit too. The server never repeats it by
+itself, also not after a restart or a pause. Its Resume permits one new attempt, which the server
+makes at its next turn under its usual checks. Before credit, an acknowledged closure or exact repeat
+returns 200 `resumed`. A wrong unit on an open pair or another operation on the closed unit gives 409
+`conflict`. After credit every Resume gives 503 `unavailable` and the row is gone. An attempt that
+the server knows to have failed is not listed and has no Resume.
 
 ## 6. Failures
 
@@ -161,6 +171,8 @@ one, gives 409.
 | No running rule host with a Twitch setup or a StreamElements channel, then for every request that passes the checks of the transport | 503 `unavailable` |
 | Busy, or a changed pin | 503 `unavailable` |
 | The owner names a pair that does not exist, or one already decided for a preview or a Resume | 503 `unavailable` |
+| Preview or decision of an interrupted automatic credit, or a Resume without an open or resumed attempt of it | 503 `unavailable` |
+| A Resume that is known to be rolled back | 503 `unavailable`, and the unit stays open |
 | A first row above 65,536 bytes, damaged or unclear history | 503 `unavailable` |
 | A failed read after a credit | 503 `unavailable` |
 | The outcome of a decision or Resume is unknown | 503 `outcome_unknown`, then 503 `unavailable` until a restart |
@@ -242,6 +254,25 @@ micro-points, m1 and m2, and then an empty list. Reads and pre-attempt refusals 
 | B39 | B02 with a rule description of 4,096 characters | Counts once, also after a restart |
 | B40 (x2) | The rule description of B39, without a review: a Cheer of 250 Bits for 5,000 ms and no cap, and T01 | Credited at once and once, also after a restart: 85,000 ms, and the totals of T01 |
 | B41 | T57 with a later sync of 0.90 USD instead of G, then a preview and [P] | Counts, compared at F: 5.04 USD. The later rate would give 3.78 and no match. The root keeps exactly F, also after a restart and the repeat |
+
+An interrupted first automatic credit. Its row is `automatic` with U1 and a tip has `reasons` `[]`.
+Operation 72 resumes U1 unless a row says otherwise. "Once" means the totals of T01 in U2 without a
+decision of the owner, also after a restart, then no row and 503 for every Resume.
+
+| ID | Given | Expected |
+| --- | --- | --- |
+| C01 | A Cheer of 250 Bits for 5,000 ms, cut off, a restart, the Cheer again, then Resume | Listed as `cheer` "250", also after the repeat. Then 85,000 ms once in U2, also after a restart and another repeat |
+| C02 | T16, two restarts, a pause that ends, then Resume and the same tip again | Neither credits it. Tip A is listed. Then once, and the repeat is a retry |
+| C03 | The COMMIT of the attempt itself is not acknowledged, a restart | Tip A is listed. Resume, then once |
+| C04 | T17, a restart, Resume with operations 72 and 73 | T01 once in U1 and no closure. An empty list and 503 |
+| C05 | The stored U1 becomes U2 | 503 `unavailable` for the list and for Resume of U1 and U2, no write |
+| C06 | Operations 72 and 73, then 72 again before the next turn. Before them 72 meets other work | 503 for the first. Then 200, 409 and 200, one closure, then once |
+| C07 | The COMMIT of the closure is not acknowledged | 503 `outcome_unknown`, then 503 `unavailable`. After a restart once |
+| C08 | The closure is rolled back, a restart | 503 `unavailable`, and tip A is still listed. Another Resume, then once |
+| C09 | Resume of U2 and of the pair (9, 9), preview and decision of both intents, another account | 409 for U2, 503 for the others, 403 for the other account, also after the credit. U1 still resumes, then once |
+| C13 | A tip during a pause between two interrupted ones, Resume of the third | Three rows, the second with `paused` and without `automatic`. The third counts once, the others stay |
+| C15 | 17 interrupted tips of 5.04 USD, the 29 rates of T37, Resume of the last with 113 bytes | 16 rows and next "16", then 17 and null. 17 counts once at 5/6, then 16 rows and null |
+| C17 | T40 | An empty list, 503 for Resume, no new closure |
 
 **Measured for B32.** Only this combination and its permission graph, which every action loads again.
 It is no maximum for other stores. Access alone took 26 statements, 28 result rows, 1,740 bytes in and

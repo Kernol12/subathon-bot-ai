@@ -894,7 +894,8 @@ struct Tip {
     // With other writer limits, or on a copy after an unknown result, as in T17.
     void reopen(const StorageLimits &writer, bool copy = false) {
         review.reset();
-        p.detach();
+        if (p.intake)
+            p.detach();
         p.c.rules.reset();
         p.c.r.stop();
         if (copy)
@@ -903,6 +904,12 @@ struct Tip {
         p.opens = 0;
         p.attach();
         connect();
+    }
+    // The next COMMIT stays unknown.
+    void loses() {
+        require(subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    *p.c.r.writer, decision::Fault::lose_next_commit_ack) == StorageError::none,
+                "lose the next acknowledgement");
     }
     // Preview and decision decide nothing.
     void answers(const Consent &c, const char *status, const QJsonValue &blockers) {
@@ -1081,6 +1088,149 @@ QByteArray largestFile() {
     root["milestones"] = QJsonObject{{"track_ref", "track"}, {"targets", targets}};
     root["revision"] = 3;
     return QJsonDocument(root).toJson();
+}
+
+// #1847, part C: the server ended in the first automatic credit of a receipt, U1. C01 to C17 are in
+// section 7 of http-api-contribution-review-v1.md. This is the row that the host commits before it
+// credits, as in T16.
+void writeAttempt(const SqliteWorkSession &s, int receipt) {
+    const auto root = "rule-intake:" + QByteArray::number(receipt);
+    (void)s.execute({"INSERT INTO subathon_rule_chain_attempts(installation_ref,root_ref,unit_ref,"
+                     "purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
+                     "VALUES(X'49',?,X'5531',0,?,?,?)",
+                     {root, root, encode_receipt_uint64(std::uint64_t(receipt)), root}});
+}
+// The units of one receipt, each with the kind and the decision of its closure.
+void history(Credit &c, const SqlRows &closures, int receipt = 1) {
+    const auto root = "rule-intake:" + QByteArray::number(receipt);
+    SqlRows units;
+    for (const auto &closure : closures)
+        units.append(SqlRow{"U" + QByteArray::number(units.size() + 1), root, root,
+                            encode_receipt_uint64(std::uint64_t(receipt)), 0} +
+                     closure);
+    require(c.r.inspect("SELECT unit_ref,anchor_ref,normalized_occurrence_ref,receipt_id,purpose,"
+                        "ifnull(kind,-1),ifnull(decision_ref,X'') FROM "
+                        "subathon_rule_chain_attempts LEFT JOIN subathon_rule_chain_closures "
+                        "USING(installation_ref,root_ref,unit_ref) WHERE root_ref=CAST('" +
+                        root + "' AS BLOB) ORDER BY unit_ref") == units,
+            "the units and their closures");
+}
+// How often one receipt is credited, in each table that shows it.
+SqlRow credits(Credit &c, int receipt) {
+    const auto id = blob(receipt), of = " WHERE receipt_id=" + id;
+    return c.r
+        .inspect("SELECT (SELECT count(*) FROM subathon_rule_chain_roots WHERE root_ref="
+                 "CAST('rule-intake:" +
+                 QString::number(receipt) +
+                 "' AS BLOB)),(SELECT count(*) FROM subathon_rule_chain_units" + of +
+                 "),(SELECT count(*) FROM subathon_app_operations" + of +
+                 "),(SELECT count(*) FROM subathon_app_claims WHERE (subject_kind,subject_id) IN "
+                 "(VALUES(0,(SELECT contribution_id FROM subathon_rule_intake" +
+                 of + ")),(1," + id + "))),(SELECT count(*) FROM subathon_review_entries" + of +
+                 "),(SELECT count(*) FROM subathon_app_jobs)")
+        .front();
+}
+// Only reads and never turns the event loop, so a queued wake still waits.
+void cutOff(Credit &c, const SqlRows &closures = {openUnit}, int receipt = 1, qint64 main = 80000) {
+    history(c, closures, receipt);
+    require(phase(c, receipt) == 2 && credits(c, receipt) == SqlRow{0, 0, 0, 0, 0, 0} &&
+                c.r.inspect("SELECT main_ms FROM subathon_clock_checkpoint") == SqlRows{{main}},
+            "no credit of this receipt");
+}
+// The server ends after the receipts of these tips and with their open units, before another turn.
+void cutTips(Providers &p, const std::vector<std::string> &frames = {paid()}, int first = 1) {
+    Owner owner(p);
+    for (const auto &frame : frames)
+        p.astroSink(ws::Text{p.connection, frame});
+    p.detach();
+    const int end = first + int(frames.size());
+    for (int step = 0; step < 2 * (end - first); ++step)
+        owner.advance();
+    for (int receipt = first; receipt < end; ++receipt) {
+        require(phase(p.c, receipt) == 2, "a planned tip");
+        p.c.work([&](auto &s) { writeAttempt(s, receipt); });
+        cutOff(p.c, {openUnit}, receipt);
+    }
+    unpaid(p.c, 0);
+}
+// Requests as the client sends them, decoded as the Host does it.
+rv::Request sent(rv::Route route, const QJsonObject &body) {
+    const auto text = QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString();
+    const auto bytes = std::as_bytes(std::span(text));
+    rv::Request out;
+    require(!rv::routes()[std::size_t(route)].check(bytes) && !rv::decode(route, bytes, out),
+            "a valid request");
+    return out;
+}
+QJsonObject closing(const Pair &pair = firstTip, const char *unit = "U1",
+                    const QByteArray &operation = "72") {
+    auto body = about(pair);
+    body["unit"] = unit;
+    body["operation_id"] = QString::fromLatin1(operation);
+    return body;
+}
+rv::Request resuming(const QJsonObject &body = closing()) { return sent(rv::Route::resume, body); }
+void listed(Reviewing &review, const QJsonArray &rows, const QJsonValue &after = QJsonValue::Null,
+            const QJsonValue &next = QJsonValue::Null) {
+    review.reads(sent(rv::Route::list, {{"after_receipt_id", after}}),
+                 {{"items", rows}, {"next_after_receipt_id", next}});
+}
+QJsonObject automatic(QJsonObject row) {
+    row["automatic"] = true;
+    row["needs_resume"] = true;
+    row["resume_unit"] = "U1";
+    return row;
+}
+QJsonObject automaticTip() { return automatic(tipRow(firstTip, "")); }
+// The owner closes U1. Nothing is credited before the next turn, and only the memory has the owner.
+void resumes(Reviewing &review, const QJsonObject &body = closing(), qint64 main = 80000) {
+    auto expected = body;
+    expected["status"] = "resumed";
+    require(parsed(review.post(resuming(body))) == expected, "the unit is closed");
+    const int receipt = body["receipt_id"].toString().toInt();
+    const auto operation = body["operation_id"].toString().toLatin1();
+    cutOff(review.p.c, {{1, operation}}, receipt, main);
+    auto *rules = review.p.intake->idle_rules();
+    require(rules, "the wake is queued");
+    const auto audits = std::get<RuleReview>(rules->review()).audits.value();
+    require(audits.size() == 1 && audits[0].kind == rs::AuditKind::decision &&
+                audits[0].ref == operation.toStdString() && audits[0].principal == "A" &&
+                audits[0].chain->root == "rule-intake:" + std::to_string(receipt),
+            "one audited decision of the owner");
+}
+// The server alone credits the receipt, and `closures` are its earlier units.
+void credited(Providers &p, SqlRows closures, int receipt = 1) {
+    require(
+        QTest::qWaitFor([&] { return phase(p.c, receipt) == 4 && p.intake->idle_rules(); }, 5000),
+        "the next turn credits");
+    closures.append(openUnit);
+    history(p.c, closures, receipt);
+    require(credits(p.c, receipt) == SqlRow{1, 1, 1, 1, 0, 0} &&
+                p.c.r.inspect("SELECT unit_ref,sequence FROM subathon_rule_chain_units WHERE "
+                              "receipt_id=" +
+                              blob(receipt)) ==
+                    SqlRows{{"U" + QByteArray::number(closures.size()), 0}},
+            "one first pass");
+}
+// The tip of file M counts once, also after a restart, and nothing resumes it again.
+void once(Tip &tip, const SqlRows &closures, const QJsonArray &rows = {},
+          const QJsonObject &repeat = closing(), const StorageLimits &writer = limits) {
+    const int receipt = repeat["receipt_id"].toString().toInt();
+    for (int launch = 0; launch < 2; ++launch) {
+        if (launch)
+            tip.reopen(writer);
+        credited(tip.p, closures, receipt);
+        earned(tip.p.c, receipt, int(closures.size()) + 1);
+        require(!tip.p.c.r.count("subathon_contribution_settlements WHERE policy<>1 OR reason<>1 "
+                                 "OR decision_choice IS NOT NULL OR decision_ref IS NOT NULL OR "
+                                 "decision_actor_ref IS NOT NULL"),
+                "the label of the provider and no decision");
+        listed(*tip.review, rows);
+        auto other = repeat;
+        other["operation_id"] = "73";
+        for (const auto &body : {repeat, other})
+            tip.review->refuses(resuming(body), 503, "unavailable");
+    }
 }
 
 // #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
@@ -4048,6 +4198,293 @@ class IntakeTests final : public QObject {
                 counted(c.p.c, 1, 1, false);
                 c.compared(eurTip, kept, RuleAnswer::selected);
             }
+        });
+    }
+    // #1847, part C: C01 to C17. The owner resumes an interrupted automatic credit.
+    void C01_interrupted_cheer() {
+        row([] {
+            Providers p(providerFile(true, false));
+            QVERIFY(p.activate());
+            const auto lane = p.intake->status().lanes->twitch.value();
+            bool open = false;
+            p.intake->receive(lane.active, cheer(),
+                              {1000, "connection", lane.configuration, lane.modifier_context},
+                              [&](auto) {
+                                  open = p.c.r.writer->enqueue_work(
+                                             [](SqliteWorkContext context) -> QVariant {
+                                                 const auto s = context.begin();
+                                                 writeAttempt(s, 1);
+                                                 s.commit();
+                                                 return true;
+                                             },
+                                             [](auto) {}) == StorageError::none;
+                              });
+            QVERIFY(QTest::qWaitFor([&] { return open; }, 5000));
+            p.drive();
+            cutOff(p.c);
+            const auto repeated = [&p] {
+                return receive(p, p.intake->status().lanes->twitch->active, cheer())
+                           .intake->result->status == ci::IntakeStatus::exact_replay;
+            };
+            const auto stands = [&p] {
+                credited(p, {resumedUnit});
+                QVERIFY(p.c.follows(85000));
+                awards(p.c, 1, 1);
+                QCOMPARE(p.c.r.count("subathon_milestone_groups"), 0);
+            };
+            p.relaunch();
+            QVERIFY(p.activate());
+            {
+                Reviewing review(p);
+                auto row = automatic(rowOf(firstTip, "cheer"));
+                row["amount"] = "250";
+                listed(review, {row});
+                QVERIFY(repeated());
+                p.drive();
+                cutOff(p.c);
+                resumes(review);
+                stands();
+                listed(review, {});
+            }
+            p.relaunch();
+            QVERIFY(p.activate() && repeated());
+            p.drive();
+            stands();
+            Reviewing review(p);
+            listed(review, {});
+            review.refuses(resuming(), 503, "unavailable");
+        });
+    }
+    void C02_interrupted_tip() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            tip.restart();
+            tip.restart();
+            p.c.manual(true);
+            p.drive();
+            p.c.manual(false);
+            p.drive();
+            cutOff(p.c);
+            unpaid(p.c, 0);
+            listed(*tip.review, {automaticTip()});
+            resumes(*tip.review);
+            once(tip, {resumedUnit});
+            settled(p.c, 2, 1, false);
+            QVERIFY(p.final(paid(), 1, Verdict::retry));
+            QCOMPARE(p.c.r.count("subathon_receipts"), 1);
+            once(tip, {resumedUnit});
+        });
+    }
+    void C03_unknown_attempt() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            stopAfter(p, 2);
+            {
+                Host host(p.c);
+                tip.loses();
+                QCOMPARE(host.host.step().outcome, Outcome::stopped);
+            }
+            tip.reopen(limits, true);
+            cutOff(p.c);
+            unpaid(p.c, 0);
+            listed(*tip.review, {automaticTip()});
+            resumes(*tip.review);
+            once(tip, {resumedUnit});
+        });
+    }
+    void C04_unknown_pass() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            stopAfter(p, 2);
+            {
+                Host host(p.c);
+                QCOMPARE(rs::testing::ChainStoreAccess::arm_unit_fault(
+                             host.host, decision::Fault::lose_next_commit_ack),
+                         rs::ChainRefusal::none);
+                QCOMPARE(host.host.step().outcome, Outcome::stopped);
+            }
+            tip.reopen(limits, true);
+            once(tip, {});
+        });
+    }
+    void C05_damaged_history() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            tip.restart({"UPDATE subathon_rule_chain_attempts SET unit_ref=X'5532'"});
+            QVERIFY(p.intake->idle_rules());
+            tip.review->refuses(sent(rv::Route::list, {{"after_receipt_id", QJsonValue::Null}}),
+                                503, "unavailable");
+            for (const char *unit : {"U2", "U1"})
+                tip.review->refuses(resuming(closing(firstTip, unit)), 503, "unavailable");
+            QCOMPARE(p.c.r.inspect("SELECT unit_ref FROM subathon_rule_chain_attempts"),
+                     (SqlRows{{QByteArray("U2")}}));
+            QVERIFY(!p.c.r.count("subathon_rule_chain_closures"));
+            unpaid(p.c, 0);
+        });
+    }
+    void C06_two_operations() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            tip.restart();
+            p.intake->drive([](auto) {});
+            tip.review->refuses(resuming(), 503, "unavailable"); // The port is busy.
+            p.drive();
+            resumes(*tip.review);
+            tip.review->refuses(resuming(closing(firstTip, "U1", "73")), 409, "conflict");
+            auto same = closing();
+            same["status"] = "resumed";
+            tip.review->reads(resuming(), same);
+            cutOff(p.c, {resumedUnit});
+            once(tip, {resumedUnit});
+        });
+    }
+    void C07_closure_data() {
+        QTest::addColumn<bool>("stored");
+        QTest::newRow("C07-unknown") << true;
+        QTest::newRow("C08-rolled-back") << false;
+    }
+    void C07_closure() {
+        QFETCH(bool, stored);
+        row([&] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            tip.restart();
+            if (stored) {
+                tip.loses();
+                QCOMPARE(parsed(tip.review->post(resuming(), 503))["code"].toString(),
+                         QString("outcome_unknown"));
+                tip.review->refuses(resuming(), 503, "unavailable");
+                tip.reopen(limits, true);
+            } else {
+                listed(*tip.review, {automaticTip()});
+                auto &facts = ReviewFixture::facts(*p.intake->idle_rules());
+                int met = 0;
+                facts.at = [&met](Step step, const auto *) {
+                    met += step == Step::resume;
+                    dies({Step::resume})(step);
+                };
+                tip.review->refuses(resuming(), 503, "unavailable");
+                facts.at = {};
+                QVERIFY(met);
+                cutOff(p.c);
+                tip.restart();
+                listed(*tip.review, {automaticTip()});
+                resumes(*tip.review);
+            }
+            once(tip, {resumedUnit});
+        });
+    }
+    void C09_other_requests() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            tip.restart();
+            auto &review = *tip.review;
+            const Pair missing{{9}, {9}};
+            review.refuses(resuming(closing(firstTip, "U2")), 409, "conflict");
+            review.refuses(resuming(closing(missing)), 503, "unavailable");
+            for (const auto &pair : {firstTip, missing})
+                for (const char *intent : {"accept", "reject"})
+                    for (const auto route : {rv::Route::preview, rv::Route::decision})
+                        review.refuses(Consent{"", pair, intent}.request(route), 503,
+                                       "unavailable");
+            const auto denied = [&] {
+                review.account = 'B';
+                review.refuses(rv::ListRequest{}, 403, "not_authorized");
+                for (const auto &pair : {firstTip, missing})
+                    review.refuses(resuming(closing(pair)), 403, "not_authorized");
+                review.account = 'A';
+            };
+            denied();
+            listed(review, {automaticTip()});
+            cutOff(p.c);
+            resumes(review);
+            credited(p, {resumedUnit});
+            denied();
+            once(tip, {resumedUnit});
+        });
+    }
+    void C13_beside_a_held_tip() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            tip.restart();
+            p.c.manual(true);
+            QVERIFY(p.final(paid("two"), 1, Verdict::admitted));
+            p.c.manual(false);
+            p.drive();
+            cutTips(p, {paid("three")}, 3);
+            tip.restart();
+            const Pair third{{2}, {3}};
+            QJsonArray rows{automaticTip(), tipRow(secondTip, "paused"),
+                            automatic(tipRow(third, ""))};
+            unpaid(p.c, 0);
+            listed(*tip.review, rows);
+            resumes(*tip.review, closing(third));
+            rows.removeLast();
+            once(tip, {resumedUnit}, rows, closing(third));
+            cutOff(p.c, {openUnit}, 1, 82000);
+            QCOMPARE(phase(p.c, 2), 3);
+        });
+    }
+    // At the writer limits of the server program, with the rates of T37.
+    void C15_two_pages() {
+        row([] {
+            Converting c(fileIn("EUR"), "");
+            c.rates.publish(everyCurrency());
+            Tip tip(c.p);
+            tip.reopen(production_profile.writer);
+            std::vector<std::string> frames;
+            QJsonArray first;
+            for (std::uint64_t n = 1; n <= 17; ++n) {
+                frames.push_back(paid("t" + std::to_string(n), "success", "USD", "5.04"));
+                first.append(
+                    automatic(tipRow({{n - 1}, {n}}, "", "5.04", "USD", tip_rates::on(2, 9))));
+            }
+            cutTips(c.p, frames);
+            tip.reopen(production_profile.writer);
+            const QJsonArray last{first.takeAt(16)};
+            listed(*tip.review, first, {}, "16");
+            listed(*tip.review, last, "16");
+            const auto operation = QByteArray(113, 'r').toHex();
+            const auto body = closing({{16}, {17}}, "U1", operation);
+            resumes(*tip.review, body);
+            once(tip, {{1, operation}}, first, body, production_profile.writer);
+        });
+    }
+    void C17_known_stop() {
+        row([] {
+            Converting c(fileIn("EUR"));
+            auto &p = c.p;
+            stopAfter(p, 2, paid("one", "success", "USD", "5.04"));
+            // As in T40: the plan names GBP at 2/3 instead of EUR at 5/6.
+            auto plan = p.c.r.inspect("SELECT exact_document FROM subathon_plan_revisions")[0][0]
+                            .toByteArray();
+            const QByteArray size(3, '\0'), one = size + '\1', three = size + '\3';
+            const auto was = three + "EUR" + one + '5' + one + '6';
+            QCOMPARE(plan.count(was), 1);
+            plan.replace(was, three + "GBP" + one + '2' + one + '3');
+            p.relaunch(
+                {"UPDATE subathon_plan_revisions SET exact_document=X'" + plan.toHex() + "'"});
+            conflicted(p);
+            history(p.c, {rolledBack});
+            Tip tip(p);
+            p.ack();
+            listed(*tip.review, {});
+            tip.review->refuses(resuming(), 503, "unavailable");
+            history(p.c, {rolledBack});
+            conflicted(p);
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
