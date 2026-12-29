@@ -307,9 +307,11 @@ QStringList MilestoneSetupModel::messageIds() const {
 void MilestoneSetupModel::begin(const QString &kind) {
     const QPointer self(this);
     learnStart();
+    if (!self)
+        return;
     // Looked up once: the read can expire between two looks.
     const int at = kind == u"add" ? 0 : selected();
-    if (!self || at < 0 || !(kind == u"add" ? canAdd() : canEdit()))
+    if (at < 0 || !(kind == u"add" ? canAdd() : canEdit()))
         return;
     confirmed_ = {};
     const auto &now = *saved_;
