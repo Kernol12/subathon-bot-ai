@@ -2699,6 +2699,118 @@
         "text": "Yes"
       }
     },
+    "review.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nothing is waiting."
+      }
+    },
+    "review.evidence_review_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Payment was not confirmed."
+      }
+    },
+    "review.interrupted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Acceptance was interrupted."
+      }
+    },
+    "review.missing_rate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No exchange rate was available on arrival."
+      }
+    },
+    "review.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Next page"
+      }
+    },
+    "review.paused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer was paused on arrival."
+      }
+    },
+    "review.refresh": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Refresh from start"
+      }
+    },
+    "review.repeated_payment_reference": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "An earlier tip has the same payment reference."
+      }
+    },
+    "review.reported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Provider reports payment complete. Refund coverage is unverified."
+      }
+    },
+    "review.settlement_record_only": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This server only records tips."
+      }
+    },
+    "review.settlement_review_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Payment needs review."
+      }
+    },
+    "review.tip": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements tip · Anyone can enter a name."
+      }
+    },
+    "review.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Held support"
+      }
+    },
+    "review.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The list is not available right now. It needs Twitch or StreamElements to be set up."
+      }
+    },
+    "review.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reason unknown"
+      }
+    },
+    "review.valuation_unresolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The exchange rates could not be used."
+      }
+    },
     "rules.action_hint": {
       "parameters": {},
       "plural": null,

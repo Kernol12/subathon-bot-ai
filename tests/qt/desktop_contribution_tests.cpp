@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "desktop_review_fixture.hpp"
 #include "subathon/desktop/contribution_command_preview_model.hpp"
 
 #include <QFile>
@@ -332,10 +333,222 @@ class ScriptedSource final : public ContributionCommandSource {
     QList<ContributionPreview> previews_;
 };
 
+// #416: what the page G shows, a line for each contribution.
+const QString kArrival = " / rules.arrival_utc_ms 1 January 1970, 00:00:01 (UTC+0) / ";
+const QString kCheer =
+    "provider.twitch rules.cheer / guided.bits 250 / rules.name Ada" + kArrival + "review.unknown";
+const QString kShownG = kCheer + "\nreview.tip / rules.tip_amount 4.20 USD / rules.name Viewer" +
+                        kArrival +
+                        "rules.payment_evidence provider.unknown / review.evidence_review_required"
+                        " / review.settlement_review_required / review.settlement_record_only"
+                        " / review.missing_rate / review.paused";
+
+struct ReviewRig : test::TimerRig, test::ReviewPeer {
+    ReviewModel model{[] { return QTimeZone(QTimeZone::UTC); }};
+
+    explicit ReviewRig(const QString &capability = test::kReview)
+        : TimerRig(test::negotiatedWith({"api.login.v1", capability})) {
+        QLocale::setDefault(QLocale::English);
+        model.bind(connection, login, *this);
+    }
+    // Opens the page after the sign-in, or also shows G and refreshes. Then what is shown, or what
+    // is missing.
+    QString begin(bool refreshes = false) {
+        signIn();
+        if (login.state() != LoginModel::State::SignedIn || !reviewReads.isEmpty())
+            return "no sign-in, or a read before the page";
+        if (!model.offered())
+            return "the list is not offered";
+        model.enter();
+        if (refreshes && page(test::kHeldG) == kShownG)
+            model.refresh();
+        return reads() == QString(refreshes ? "null null" : "null") ? shown() : "wrong reads";
+    }
+    QString page(const QString &body) { return answer(test::reply(200, body.toUtf8())); }
+    QString answer(TransportResult result) {
+        return reviewAnswer(std::move(result)) ? shown() : "no valid read";
+    }
+    // After which receipt each read asked, as sent.
+    QString reads() const {
+        return QString(reviewReads.join(' ')).remove(R"({"after_receipt_id":)").remove('}');
+    }
+    // The state or each contribution with its lines.
+    QString shown() const {
+        QStringList rows{model.statusId()};
+        for (const auto &row : model.rows()) {
+            QStringList lines;
+            for (const auto &line : row.toList()) {
+                const auto at = [map = line.toMap()](const char *key) {
+                    return map[key].toString();
+                };
+                lines << (at("caption") + ' ' + at("word") + at("text")).trimmed();
+            }
+            rows << lines.join(" / ");
+        }
+        return rows.join('\n').trimmed();
+    }
+};
+
 class DesktopContributionTests : public QObject {
     Q_OBJECT
 
   private slots:
+    // #416: rows A1-A8 are the table of the brief.
+    void ReviewA1_open() {
+        ReviewRig other("api.contribution-review.v10");
+        QCOMPARE(other.begin(), "the list is not offered");
+        other.model.enter();
+        QCOMPARE(other.reads(), "");
+        ReviewRig r;
+        QCOMPARE(r.begin(), "overlay.running");
+        QCOMPARE(r.page(test::kHeldG), kShownG);
+    }
+
+    void ReviewA2_pages() {
+        const QString paused = "5.04 USD refund_coverage_unverified paused";
+        const auto tip = "review.tip / rules.tip_amount 5.04 USD / rules.name %1" + kArrival +
+                         "review.reported / review.paused";
+        QStringList rows;
+        for (int id = 0; id < 16; ++id)
+            rows << test::held(QString("%1 %2").arg(id).arg(id + 1), "tip", paused);
+        ReviewRig r;
+        QCOMPARE(r.begin(), "overlay.running");
+        QCOMPARE(r.page(test::heldPage(rows, R"("16")")),
+                 QStringList(16, tip.arg("Ada")).join('\n'));
+        r.model.next();
+        r.model.next();
+        QCOMPARE(r.reads(), R"(null "16")");
+        QCOMPARE(r.page(test::heldPage({test::held("16 17", "tip", paused, "Bea")})),
+                 tip.arg("Bea"));
+        QVERIFY(!r.model.canNext());
+        r.model.next();
+        r.model.refresh();
+        QCOMPARE(r.reads(), R"(null "16" null)");
+        QCOMPARE(r.page(test::heldPage({})), "review.empty");
+    }
+
+    void ReviewA3_shortPage() {
+        ReviewRig r;
+        QCOMPARE(r.begin(), "overlay.running");
+        QCOMPARE(r.page(test::heldPage({test::held("0 9007199254740993", "cheer", "250")},
+                                       R"("9007199254740993")")),
+                 kCheer);
+        r.model.next();
+        QCOMPARE(r.page(test::heldPage({})), "overlay.running");
+        QCOMPARE(r.reads(), R"(null "9007199254740993" null)");
+        QCOMPARE(r.page(test::heldPage({test::held("4 5", "gift_bundle", "3")})),
+                 "provider.twitch rules.gift_bundle / rules.gift_count 3 / rules.name Ada" +
+                     kArrival + "review.unknown");
+    }
+
+    // A4 is G with one piece replaced, A5 a refusal.
+    void ReviewA4A5_refused_data() {
+        QTest::addColumn<HttpReply>("answer");
+        QTest::addColumn<QString>("expected");
+        const auto damaged = [](const char *tag, const QString &piece, const QString &damage) {
+            if (test::kHeldG.count(piece) != 1)
+                qFatal("G does not hold one %s", qPrintable(piece));
+            const auto body = QString(test::kHeldG).replace(piece, damage).toUtf8();
+            QTest::newRow(tag) << test::reply(200, body) << "review.unavailable";
+        };
+        const QString one = R"("evidence_review_required")",
+                      two = R"("settlement_review_required")";
+        const auto all = one + ',' + two + R"(,"settlement_record_only","missing_rate","paused")";
+        damaged("A4 receipt 01", R"("receipt_id":"2")", R"("receipt_id":"01")");
+        damaged("A4 next 1", R"(_receipt_id":null)", R"(_receipt_id":"1")");
+        damaged("A4 U1 beside false", R"(null,"tip")", R"("U1","tip")");
+        damaged("A4 0e9", "4.20", "0e9");
+        damaged("A4 2, 1", all, two + ',' + one);
+        damaged("A4 1, 1", all, one + ',' + one);
+        QTest::newRow("A5 401") << test::reply(401, {}, {}) << "";
+        QTest::newRow("A5 403") << test::reply(403, {}, {}) << "elements.denied";
+        QTest::newRow("A5 503") << test::unavailable() << "review.unavailable";
+    }
+    void ReviewA4A5_refused() {
+        QFETCH(HttpReply, answer);
+        QFETCH(QString, expected);
+        ReviewRig r;
+        QCOMPARE(r.begin(true), "overlay.running");
+        QCOMPARE(r.answer(answer), expected);
+        const bool stays = answer.status != 401;
+        QCOMPARE(r.login.state() == LoginModel::State::SignedIn, stays);
+        QVERIFY(r.model.offered() == stays && r.model.canRefresh() == stays);
+        r.model.next();
+        QVERIFY(!r.model.canNext() && r.reads() == "null null");
+    }
+
+    void ReviewA6_loss_data() {
+        QTest::addColumn<bool>("again");
+        QTest::newRow("offered again") << true;
+        QTest::newRow("withdrawn") << false;
+    }
+    void ReviewA6_loss() {
+        QFETCH(bool, again);
+        ReviewRig r;
+        QCOMPARE(r.begin(true), "overlay.running");
+        r.server.replies.clear();
+        QCOMPARE(r.answer(TransportFailure{}), "");
+        r.model.refresh();
+        QVERIFY(r.model.offered() && !r.model.canRefresh() && r.reads() == "null null");
+        r.server.replies = {
+            test::negotiatedWith({"api.login.v1", again ? test::kReview : QString("x")})};
+        r.reconnect.advance(std::chrono::milliseconds(2000));
+        QCOMPARE(r.connection.state(), ConnectionState::Connected);
+        QCOMPARE(r.model.offered(), again);
+        QCOMPARE(r.reads(), again ? "null null null" : "null null");
+        QCOMPARE(r.page(test::kHeldG), again ? kShownG : QString("no valid read"));
+        if (!again)
+            return;
+        // The next loss is followed by one read. If that is lost too, only the owner reads again.
+        r.model.refresh();
+        QCOMPARE(r.answer(TransportFailure{}), "overlay.running");
+        QCOMPARE(r.reads(), "null null null null null");
+        QCOMPARE(r.answer(TransportFailure{}), "review.unavailable");
+        QCOMPARE(r.reads(), "null null null null null");
+        r.model.refresh();
+        QCOMPARE(r.reads(), "null null null null null null");
+    }
+
+    void ReviewA7_late_data() {
+        QTest::addColumn<HttpReply>("late");
+        QTest::newRow("401") << test::reply(401, {}, {});
+        QTest::newRow("G") << test::reply(200, test::kHeldG.toUtf8());
+    }
+    void ReviewA7_late() {
+        QFETCH(HttpReply, late);
+        ReviewRig r;
+        QCOMPARE(r.begin(true), "overlay.running");
+        r.model.leave();
+        const auto cancelled = r.reviewLate;
+        QVERIFY(cancelled && r.shown().isEmpty());
+        r.model.enter();
+        QCOMPARE(r.reads(), "null null null");
+        cancelled(late);
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QCOMPARE(r.shown(), "overlay.running");
+        QCOMPARE(r.page(test::kHeldG), kShownG);
+        r.login.invalidateSession();
+        QVERIFY(!r.model.offered() && r.shown().isEmpty());
+    }
+
+    // The open attempt beside this reason only checks the decoder; no server has such a history.
+    void ReviewA8_unfamiliar() {
+        const QChar e(0xE9), more(0x2026);
+        const auto page = [&](const QString &reason) {
+            return test::heldPage(
+                {test::held("0 1", "tip", "1.20e+2 EUR refund_coverage_unverified " + reason,
+                            QString(81, e), "U4294967295")});
+        };
+        ReviewRig r;
+        QCOMPARE(r.begin(), "overlay.running");
+        QCOMPARE(r.page(page("valuation_unresolved")),
+                 "review.tip / rules.tip_amount 1.20e+2 EUR / rules.name " + QString(80, e) + more +
+                     kArrival +
+                     "review.reported / review.valuation_unresolved / review.interrupted");
+        r.model.refresh();
+        QCOMPARE(r.page(page("new_reason")), "review.unknown");
+    }
+
     void listProjection() {
         const auto sample = fixtures_.sample();
         ContributionListModel model;

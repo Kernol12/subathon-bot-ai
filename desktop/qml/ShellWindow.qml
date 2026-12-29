@@ -11,6 +11,7 @@ Window {
     property var login: desktop ? desktop.login : null
     property var milestoneView: null
     property var milestoneSetup: null
+    property var review: null
     property var timeSetup: null
     property var rulesSetup: null
     property var guidedSetup: null
@@ -26,7 +27,7 @@ Window {
     readonly property real pageWidth: Math.min(941, scroll.availableWidth)
     // The pages of the menu: what the server offers, and always Connections and Server.
     readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
-                                  "connections", overlayLinks?.offered ? "links" : "",
+                                  "connections", review?.offered ? "review" : "", overlayLinks?.offered ? "links" : "",
                                   timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
     // The page picked in this session; until then, or when it is gone, the first one is open.
     property string picked: ""
@@ -87,6 +88,7 @@ Window {
         if (page === "timeSettings")
             timePage.enter()
         page === "milestones" ? milestoneSetup?.enter() : milestoneSetup?.leave()
+        page === "review" ? review.enter() : review?.leave()
         page === "rules" ? rulesSetup.enter() : rulesSetup?.leave()
     }
 
@@ -130,7 +132,7 @@ Window {
         timePage.arrange(targetsPage)
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
-                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
+                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, panels])
             part.forceLayout()
     }
 
@@ -690,6 +692,15 @@ Window {
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 panel: rulesPage
+            }
+            ReviewView {
+                id: reviewPage
+                visible: window.page === "review"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.review
+                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onTurned: scroll.contentItem.contentY = 0
             }
         }
     }

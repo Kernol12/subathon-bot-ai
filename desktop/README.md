@@ -51,10 +51,11 @@ one of an older server, is "Milestone 3" by its place. The list and the card add
 reached, to the minute and in the time zone of this computer. A time that the server does not know is left out.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
-Milestones, Connections, Overlay links, Time, Rules and Server; all but Connections and Server only if
+Milestones, Connections, Held support, Overlay links, Time, Rules and Server; all but Connections and Server only if
 the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
-Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
-and go on reading, except Rules and the saved milestones, which are read only while their page is open. The
+Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded.
+Rules and saved milestones update only while open. Held support reads one page on entry, on Next page or on
+Refresh from start. It shows held Twitch support and StreamElements tips without deciding them. The
 live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line

@@ -1922,6 +1922,86 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="review.empty">
+      <source>Nothing is waiting.</source>
+      <extracomment>On the page of held support when there is none.</extracomment>
+      <translation>Nichts wartet.</translation>
+    </message>
+    <message id="review.evidence_review_required">
+      <source>Payment was not confirmed.</source>
+      <extracomment>Why a tip is held: nothing confirms the payment.</extracomment>
+      <translation>Die Zahlung wurde nicht bestätigt.</translation>
+    </message>
+    <message id="review.interrupted">
+      <source>Acceptance was interrupted.</source>
+      <extracomment>On held support whose acceptance began and has no known end.</extracomment>
+      <translation>Die Annahme wurde unterbrochen.</translation>
+    </message>
+    <message id="review.missing_rate">
+      <source>No exchange rate was available on arrival.</source>
+      <extracomment>Why a tip is held: no exchange rate.</extracomment>
+      <translation>Beim Eingang fehlte der Wechselkurs.</translation>
+    </message>
+    <message id="review.next">
+      <source>Next page</source>
+      <extracomment>Button that shows the next page of held support.</extracomment>
+      <translation>Nächste Seite</translation>
+    </message>
+    <message id="review.paused">
+      <source>The timer was paused on arrival.</source>
+      <extracomment>Why a tip is held: the timer was paused.</extracomment>
+      <translation>Beim Eingang war der Timer pausiert.</translation>
+    </message>
+    <message id="review.refresh">
+      <source>Refresh from start</source>
+      <extracomment>Button that reads the held support again from its first page.</extracomment>
+      <translation>Von vorn aktualisieren</translation>
+    </message>
+    <message id="review.repeated_payment_reference">
+      <source>An earlier tip has the same payment reference.</source>
+      <extracomment>Why a tip is held: its payment reference is not new.</extracomment>
+      <translation>Ein früherer Tip hat dieselbe Zahlungsreferenz.</translation>
+    </message>
+    <message id="review.reported">
+      <source>Provider reports payment complete. Refund coverage is unverified.</source>
+      <extracomment>Payment status of a held tip that the provider reports as complete.</extracomment>
+      <translation>Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt.</translation>
+    </message>
+    <message id="review.settlement_record_only">
+      <source>This server only records tips.</source>
+      <extracomment>Why a tip is held: the server is set to record only.</extracomment>
+      <translation>Dieser Server zeichnet Tips nur auf.</translation>
+    </message>
+    <message id="review.settlement_review_required">
+      <source>Payment needs review.</source>
+      <extracomment>Why a tip is held: the server is set to have payments reviewed.</extracomment>
+      <translation>Die Zahlung muss geprüft werden.</translation>
+    </message>
+    <message id="review.tip">
+      <source>StreamElements tip · Anyone can enter a name.</source>
+      <extracomment>Kind of a held tip. The name in it is not verified.</extracomment>
+      <translation>StreamElements-Tip · Jeder kann einen Namen angeben.</translation>
+    </message>
+    <message id="review.title">
+      <source>Held support</source>
+      <extracomment>Title and menu entry of the page of support that waits for a decision.</extracomment>
+      <translation>Zur Prüfung</translation>
+    </message>
+    <message id="review.unavailable">
+      <source>The list is not available right now. It needs Twitch or StreamElements to be set up.</source>
+      <extracomment>On the page of held support when it cannot be read; the cause is not known.</extracomment>
+      <translation>Die Liste ist gerade nicht verfügbar. Dafür muss Twitch oder StreamElements eingerichtet sein.</translation>
+    </message>
+    <message id="review.unknown">
+      <source>Reason unknown</source>
+      <extracomment>Held support whose reason is not known.</extracomment>
+      <translation>Grund unbekannt</translation>
+    </message>
+    <message id="review.valuation_unresolved">
+      <source>The exchange rates could not be used.</source>
+      <extracomment>Why a tip is held: no usable exchange rate.</extracomment>
+      <translation>Die Wechselkurse waren nicht nutzbar.</translation>
+    </message>
     <message id="rules.action_hint">
       <source>Edit amounts or change the list once. Triggers and conditions stay unchanged.</source>
       <extracomment>Above the actions of a rule that are being edited.</extracomment>

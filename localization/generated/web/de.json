@@ -2699,6 +2699,118 @@
         "text": "Ja"
       }
     },
+    "review.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nichts wartet."
+      }
+    },
+    "review.evidence_review_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zahlung wurde nicht bestätigt."
+      }
+    },
+    "review.interrupted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Annahme wurde unterbrochen."
+      }
+    },
+    "review.missing_rate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beim Eingang fehlte der Wechselkurs."
+      }
+    },
+    "review.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nächste Seite"
+      }
+    },
+    "review.paused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beim Eingang war der Timer pausiert."
+      }
+    },
+    "review.refresh": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Von vorn aktualisieren"
+      }
+    },
+    "review.repeated_payment_reference": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein früherer Tip hat dieselbe Zahlungsreferenz."
+      }
+    },
+    "review.reported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt."
+      }
+    },
+    "review.settlement_record_only": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Server zeichnet Tips nur auf."
+      }
+    },
+    "review.settlement_review_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zahlung muss geprüft werden."
+      }
+    },
+    "review.tip": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements-Tip · Jeder kann einen Namen angeben."
+      }
+    },
+    "review.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zur Prüfung"
+      }
+    },
+    "review.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Liste ist gerade nicht verfügbar. Dafür muss Twitch oder StreamElements eingerichtet sein."
+      }
+    },
+    "review.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Grund unbekannt"
+      }
+    },
+    "review.valuation_unresolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Wechselkurse waren nicht nutzbar."
+      }
+    },
     "rules.action_hint": {
       "parameters": {},
       "plural": null,

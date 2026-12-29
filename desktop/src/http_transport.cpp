@@ -7,6 +7,7 @@
 #include "provider_http.hpp"
 #include "rules_setup_http.hpp"
 #include "sign_out_http.hpp"
+#include "subathon/desktop/review_model.hpp"
 #include "time_setup_http.hpp"
 #include "twitch_setup_http.hpp"
 #include <QJsonDocument>
@@ -254,6 +255,29 @@ class MilestoneHttp final : public MilestoneTransport, public MilestoneSetupTran
     QNetworkAccessManager network_;
 };
 
+class ReviewHttp final : public ReviewTransport {
+  public:
+    explicit ReviewHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~ReviewHttp() override { cancelReview(); }
+
+    void readReview(const QByteArray &authorization, const QByteArray &body,
+                    Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                                   "/api/v1/review/list", {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+    void cancelReview() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 class TimeSetupHttp final : public TimeSetupTransport {
   public:
     explicit TimeSetupHttp(const QUrl &origin) : origin_(origin) {
@@ -486,6 +510,9 @@ std::unique_ptr<MilestoneSetupTransport> makeMilestoneSetupHttp(const QUrl &orig
     return std::make_unique<MilestoneHttp>(origin);
 }
 
+std::unique_ptr<ReviewTransport> makeReviewHttp(const QUrl &origin) {
+    return std::make_unique<ReviewHttp>(origin);
+}
 std::unique_ptr<TimeSetupTransport> makeTimeSetupHttp(const QUrl &origin) {
     return std::make_unique<TimeSetupHttp>(origin);
 }

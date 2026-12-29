@@ -40,6 +40,7 @@ class DesktopApplication final : public QObject {
     class GuidedSetupModel *guidedSetup() const;
     class RulesSetupModel *rulesSetup() const;
     class MilestoneSetupModel *milestoneSetup() const;
+    class ReviewModel *review() const;
     // Offered next to login on the same connection (#1187).
     OwnerSetupModel *ownerSetup() const;
     const Clock *clock() const;
