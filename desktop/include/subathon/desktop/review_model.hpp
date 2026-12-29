@@ -34,9 +34,11 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 // request ends the open attempt of an Accept that was cut off, which credits nothing.
 // For the rest a card can be opened that calculates what an acceptance would credit now. Such an
 // estimate can be accepted with a reason. A tip without a value also takes one of three rates: the
-// recorded one, or one typed by hand in either direction. Without a clear answer that request is
-// kept until the session ends, only retry() sends it again, and nothing else can be credited or
-// ended meanwhile. Detach before replacing a borrowed session or port.
+// recorded one, or one typed by hand in either direction. The other side of a card, which has no
+// choices, shows what holds an acceptance or would be lost, and can reject the support for good.
+// Without a clear answer that decision is kept until the session ends, only retry() sends it again,
+// and nothing else can be decided or ended meanwhile. Detach before replacing a borrowed session or
+// port.
 class ReviewModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -52,6 +54,7 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(int asked READ asked NOTIFY cardChanged)
     Q_PROPERTY(QList<int> previewable READ previewable NOTIFY changed)
     Q_PROPERTY(int previewed READ previewed NOTIFY cardChanged)
+    Q_PROPERTY(bool rejecting READ rejecting NOTIFY cardChanged) // whether that is for a Reject
     // What the owner can allow for this one tip, each as {"word", "on", "currency"}: the last is
     // the currency of the tip, which a word can name.
     Q_PROPERTY(QVariantList choices READ choices NOTIFY cardChanged)
@@ -62,15 +65,17 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(bool manual READ manual NOTIFY cardChanged)
     Q_PROPERTY(QString rate READ rate WRITE setRate NOTIFY cardChanged)
     Q_PROPERTY(bool badRate READ badRate NOTIFY cardChanged)
-    // The reason of the Accept, which belongs to the open card and is typed on a ready estimate.
+    // The reason of the decision, which belongs to the open card and is typed on a ready preview.
     Q_PROPERTY(bool canReason READ canReason NOTIFY reasonChanged)
     Q_PROPERTY(QString reason READ reason WRITE setReason NOTIFY reasonChanged)
     Q_PROPERTY(bool badReason READ badReason NOTIFY reasonChanged)
     Q_PROPERTY(bool canAccept READ canAccept NOTIFY reasonChanged)
-    // What became of the last Accept, as the lines of a row, and whether that is not known.
+    Q_PROPERTY(bool canReject READ canReject NOTIFY reasonChanged)
+    // What became of the last decision, as the lines of a row, and whether that is not known.
     Q_PROPERTY(QVariantList result READ result NOTIFY changed)
     Q_PROPERTY(bool unconfirmed READ unconfirmed NOTIFY changed)
     Q_PROPERTY(bool canRetry READ canRetry NOTIFY cardChanged)
+    Q_PROPERTY(QString retryId READ retryId NOTIFY changed) // what the button of that says
 
   public:
     explicit ReviewModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {
@@ -97,7 +102,7 @@ class ReviewModel final : public QObject {
     QVariantList choices() const;
     QVariantList detail() const { return detail_; }
     bool canChoose() const {
-        return canRefresh() && previewed_ != -1 && !offers_[previewed_].interrupted;
+        return canRefresh() && previewed_ != -1 && !rejecting_ && !offers_[previewed_].interrupted;
     }
     bool canCalculate() const { return canChoose() && !(manual() && spelled_.isEmpty()); }
     bool manual() const;
@@ -108,15 +113,16 @@ class ReviewModel final : public QObject {
     QString reason() const { return reason_; }
     void setReason(const QString &reason); // as it is typed, which sends nothing
     bool badReason() const { return !reason_.isEmpty() && !isReason(); }
-    bool canAccept() const {
-        return canCalculate() && canReason() && kept_.isEmpty() && isReason();
-    }
+    // Each decision takes only its own ready preview.
+    bool canAccept() const { return canCalculate() && canDecide("accept"); }
+    bool rejecting() const { return rejecting_; }
+    bool canReject() const { return canRefresh() && rejecting_ && canDecide("reject"); }
     QVariantList result() const;
     bool unconfirmed() const { return open_ && !kept_.isEmpty() && !sent_.contains("reason"); }
     bool canRetry() const { return unconfirmed() && canRefresh(); }
-    bool rejecting() const { return false; }
-    bool canReject() const { return false; }
-    QString retryId() const { return "review.retry_accept"; }
+    QString retryId() const {
+        return keepsReject() ? "review.retry_reject" : "review.retry_accept";
+    }
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();
@@ -132,9 +138,10 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void choose(const QString &word); // or takes it back
     Q_INVOKABLE void calculate();                 // the only one that asks for a preview
     Q_INVOKABLE void accept();                    // what was calculated, once
-    Q_INVOKABLE void retry();                     // the kept Accept, byte for byte
-    Q_INVOKABLE void previewReject(int) {}
-    Q_INVOKABLE void reject() {}
+    Q_INVOKABLE void retry();                     // the kept decision, byte for byte
+    // Opens the other side of a card and asks for its preview at once.
+    Q_INVOKABLE void previewReject(int row);
+    Q_INVOKABLE void reject(); // what was previewed there, once
 
   signals:
     void changed();
@@ -146,10 +153,16 @@ class ReviewModel final : public QObject {
     bool signedIn() const { return login_ && login_->state() == LoginModel::State::SignedIn; }
     void sessionChanged();
     void clear();
+    void openCard(int row, bool rejecting);
     void endPreview();
     void withdraw();
     void forget();
     bool isReason() const;
+    bool canDecide(const QString &intent) const {
+        return ready_["intent"] == intent && kept_.isEmpty() && isReason();
+    }
+    void decide();
+    bool keepsReject() const;
     void askAbout(const QMap<int, QJsonObject> &attempts, int row);
     void request(const QString &after = {});
     void send(const QJsonObject &body);
@@ -181,12 +194,13 @@ class ReviewModel final : public QObject {
     };
     QMap<int, Offer> offers_; // each row that can be previewed
     int asked_ = -1, previewed_ = -1;
+    bool rejecting_ = false; // the open card is for a Reject
     QStringList chosen_;
     QString rate_, spelled_; // as it was typed, and as the contract spells it or empty if wrong
     QVariantList detail_;
-    QJsonObject ready_; // the previewed request with its revision, while it can be accepted
+    QJsonObject ready_; // the previewed request with its revision, while it can be decided
     QString reason_;
-    QByteArray kept_; // the Accept that was sent and has no clear answer yet, or empty
+    QByteArray kept_; // the decision that was sent and has no clear answer yet, or empty
     QVariantList support_, result_; // the support of that one, and the last clear answer
 };
 

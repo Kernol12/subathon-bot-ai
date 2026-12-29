@@ -152,10 +152,11 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
     return lines;
 }
 
-// An Accept repeats the preview and has a reason too.
+// A decision repeats the preview and has a reason too.
 bool isPreview(const QJsonObject &request) {
     return request.contains("intent") && !request.contains("reason");
 }
+bool isReject(const QJsonObject &request) { return request["intent"] == "reject"; }
 
 const QString kPaused = "review.count_paused", kReported = "review.count_reported";
 // A rate for a tip without a value: the recorded one, or by hand in reporting units for one of the
@@ -374,9 +375,9 @@ QVariantList linesOfConversion(const QJsonObject &conversion, const QJsonObject 
     return recorded && sources.isEmpty() ? QVariantList{} : lines + sources;
 }
 
-// Why it cannot be accepted, each reason once and in the order of the contract, or none if the
-// blockers are not like that.
-QVariantList linesOfBlockers(const QJsonValue &blockers) {
+// Below this heading why it cannot be decided, each reason once and in the order of the contract,
+// or none if the blockers are not like that.
+QVariantList linesOfBlockers(const QJsonValue &blockers, const QString &heading) {
     static const QStringList known{
         "evidence",  "valuation",        "settlement", "recovery",     "ordinary",
         "financial", "repeated_payment", "author_use", "author_grant", "authority_unavailable",
@@ -385,7 +386,7 @@ QVariantList linesOfBlockers(const QJsonValue &blockers) {
         {"recovery", "timer.reason.recovery_review"},
         {"repeated_payment", "review.repeated_payment_reference"},
         {"finished", "timer.command.finished"}};
-    QVariantList lines{line({}, "review.blocked")};
+    QVariantList lines{line({}, heading)};
     QJsonArray named;
     for (const auto &blocker : known) {
         if (blockers.toArray().contains(blocker)) {
@@ -396,19 +397,43 @@ QVariantList linesOfBlockers(const QJsonValue &blockers) {
     return !named.isEmpty() && blockers == QJsonValue(named) ? lines : QVariantList{};
 }
 
-// Why an acceptance is not possible, or none if that is not as the contract says.
-QVariantList linesOfRefusal(const QString &status, const QJsonValue &blockers) {
-    if (status == u"held" ||
-        (status == u"finished" && blockers.toArray().contains(QJsonValue("finished"))))
-        return linesOfBlockers(blockers);
-    const bool interrupted = status == u"needs_resume";
-    return blockers.isNull() && (interrupted || status == u"unsupported")
-               ? QVariantList{line({}, interrupted ? "review.interrupted" : "review.unsupported")}
-               : QVariantList{};
+// The heading of why this decision is not possible.
+QString refusalOf(const QJsonObject &asked) {
+    return isReject(asked) ? "review.reject_blocked" : "review.blocked";
+}
+
+// Why this decision is not possible, or none if that is not as the contract says. A finished timer
+// alone never holds a Reject.
+QVariantList linesOfRefusal(const QString &status, const QJsonValue &blockers,
+                            const QJsonObject &asked) {
+    if (status == u"held" || (status == u"finished" && !isReject(asked) &&
+                              blockers.toArray().contains(QJsonValue("finished"))))
+        return linesOfBlockers(blockers, refusalOf(asked));
+    if (blockers.isNull() && status == u"needs_resume")
+        return {line({}, "review.interrupted")};
+    if (!blockers.isNull() || status != u"unsupported")
+        return {};
+    const QVariantList lines{line({}, "review.unsupported")};
+    return isReject(asked) ? QVariantList{line({}, refusalOf(asked))} + lines : lines;
+}
+
+// What a Reject that is possible now loses: all that holds an acceptance, what it would credit, or
+// that this is not known. None if that is not as the contract says; two of the reasons hold a
+// Reject too.
+QVariantList linesOfReject(const QJsonValue &blockers, const QJsonValue &award) {
+    const auto named = blockers.toArray();
+    const bool free = blockers == QJsonValue(QJsonArray());
+    const auto reasons = free ? QVariantList{} : linesOfBlockers(blockers, "review.blocked");
+    const auto figures = award.isNull() ? QVariantList{} : linesOfAward(award.toObject());
+    if (reasons.isEmpty() != free || figures.isEmpty() != award.isNull() ||
+        named.contains(QJsonValue("financial")) || named.contains(QJsonValue("repeated_payment")))
+        return {};
+    return free && award.isNull() ? QVariantList{line("review.estimate", "provider.unknown")}
+                                  : reasons + figures;
 }
 
 // What the answer to this preview says, or none if it is another one or not as the contract says.
-// Only a ready one has a revision, which an Accept repeats, and with a rate also a conversion.
+// Only a ready one has a revision, which the decision repeats, and with a rate also a conversion.
 QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, const QString &listed,
                             bool &interrupted, QString &ready) {
     QStringList members{"contribution_id", "receipt_id", "intent",           "status",
@@ -424,11 +449,13 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, co
     const auto blockers = body["blockers"], award = body["award"],
                revision = body["expected_revision"];
     if (status == u"ready") {
-        const auto lines = linesOfAward(award.toObject());
+        const bool rejects = isReject(asked);
+        const auto lines =
+            rejects ? linesOfReject(blockers, award) : linesOfAward(award.toObject());
         const auto conversion =
             converted ? linesOfConversion(body["conversion"].toObject(), asked, listed)
                       : QVariantList{};
-        if (blockers != QJsonValue(QJsonArray()) || lines.isEmpty() ||
+        if ((!rejects && blockers != QJsonValue(QJsonArray())) || lines.isEmpty() ||
             rated == conversion.isEmpty() || !matches(revision.toString(), "[0-9a-f]{64}"))
             return {};
         ready = revision.toString();
@@ -437,28 +464,33 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, co
     if (converted || !award.isNull() || !revision.isNull())
         return {};
     interrupted = status == u"needs_resume" && blockers.isNull();
-    return linesOfRefusal(status, blockers);
+    return linesOfRefusal(status, blockers, asked);
 }
 
-// What the answer to this Accept says for certain: what was credited, why nothing was, or that
-// another decision or state came first. None if that remains unclear.
+// What the answer to this decision says for certain: what was credited or that it was rejected, why
+// neither was done, or that another decision or state came first. None if that remains unclear.
 QVariantList linesOfDecision(const HttpReply &reply, const QJsonObject &asked) {
     if (reply.status == 409)
-        return failureOf(reply) == u"conflict" ? QVariantList{line({}, "review.conflict")}
-                                               : QVariantList{};
+        return failureOf(reply) == u"conflict"
+                   ? QVariantList{line({}, isReject(asked) ? "review.reject_conflict"
+                                                           : "review.conflict")}
+                   : QVariantList{};
     QStringList same{"contribution_id", "receipt_id", "intent"};
     const auto refused = http_json::successObject(reply, same + QStringList{"status", "blockers"});
-    const bool credited = refused.isEmpty();
-    if (credited)
+    const bool decided = refused.isEmpty();
+    if (decided)
         same << "operation_id";
-    const auto body = credited
-                          ? http_json::successObject(reply, same + QStringList{"status", "actual"})
-                          : refused;
+    const auto body =
+        decided ? http_json::successObject(reply, same + QStringList{"status", "actual"}) : refused;
     for (const auto &member : same)
         if (body[member] != asked[member] || reply.body.size() > 65536)
             return {};
-    if (!credited)
-        return linesOfRefusal(body["status"].toString(), body["blockers"]);
+    if (!decided)
+        return linesOfRefusal(body["status"].toString(), body["blockers"], asked);
+    if (isReject(asked))
+        return body["status"] == "rejected" && body["actual"].isNull()
+                   ? QVariantList{line({}, "review.rejected")}
+                   : QVariantList{};
     const auto actual = body["actual"].toObject();
     const auto totals = linesOfTotals(actual);
     if (body["status"] != "applied" || actual.size() != 4 || totals.isEmpty())
@@ -502,6 +534,7 @@ void ReviewModel::clear() {
     ends_.clear();
     offers_.clear();
     asked_ = previewed_ = -1;
+    rejecting_ = false;
     chosen_.clear();
     rate_.clear();
     spelled_.clear();
@@ -511,7 +544,7 @@ void ReviewModel::clear() {
         transport_->cancelReview();
 }
 
-// What became of the last write, also the Accept that is kept.
+// What became of the last write, also the decision that is kept.
 void ReviewModel::forget() {
     outcome_ = Outcome::None;
     kept_.clear();
@@ -623,6 +656,8 @@ void ReviewModel::confirm() {
 
 QVariantList ReviewModel::choices() const {
     QVariantList choices;
+    if (rejecting_)
+        return choices;
     const auto offer = offers_.value(previewed_);
     for (const auto &word : offer.choices)
         choices << QVariantMap{
@@ -633,6 +668,7 @@ QVariantList ReviewModel::choices() const {
 // Forgets the open card, also a preview that is on its way.
 void ReviewModel::endPreview() {
     previewed_ = -1;
+    rejecting_ = false;
     chosen_.clear();
     rate_.clear();
     spelled_.clear();
@@ -645,15 +681,33 @@ void ReviewModel::endPreview() {
     }
 }
 
-void ReviewModel::openPreview(int row) {
-    if (!offers_.contains(row))
-        return;
+// One side of a card, without anything of the other one.
+void ReviewModel::openCard(int row, bool rejecting) {
     endPreview();
     asked_ = -1;
     previewed_ = row;
+    rejecting_ = rejecting;
     if (offers_[row].interrupted)
         detail_ = {line({}, "review.interrupted")};
+}
+
+void ReviewModel::openPreview(int row) {
+    if (!offers_.contains(row))
+        return;
+    openCard(row, false);
     emit cardChanged();
+}
+
+// An attempt that is open is not asked about again until the list is read.
+void ReviewModel::previewReject(int row) {
+    if (!canRefresh() || !offers_.contains(row))
+        return;
+    openCard(row, true);
+    if (offers_[row].interrupted)
+        return emit cardChanged();
+    auto body = offers_[row].pair;
+    body["intent"] = "reject";
+    send(body);
 }
 
 void ReviewModel::closePreview() {
@@ -732,8 +786,16 @@ void ReviewModel::setReason(const QString &reason) {
 }
 
 void ReviewModel::accept() {
-    if (!canAccept())
-        return;
+    if (canAccept())
+        decide();
+}
+
+void ReviewModel::reject() {
+    if (canReject())
+        decide();
+}
+
+void ReviewModel::decide() {
     auto body = ready_;
     body["reason"] = reason_;
     body["operation_id"] = newOperation();
@@ -748,15 +810,18 @@ void ReviewModel::retry() {
         send(QJsonDocument::fromJson(kept_).object());
 }
 
+bool ReviewModel::keepsReject() const { return isReject(QJsonDocument::fromJson(kept_).object()); }
+
 QVariantList ReviewModel::result() const {
-    return unconfirmed() ? QVariantList{line({}, "review.accept_unsure")} + support_ : result_;
+    const auto *unsure = keepsReject() ? "review.reject_unsure" : "review.accept_unsure";
+    return unconfirmed() ? QVariantList{line({}, unsure)} + support_ : result_;
 }
 
 void ReviewModel::request(const QString &after) {
     send({{"after_receipt_id", after.isEmpty() ? QJsonValue() : QJsonValue(after)}});
 }
 
-// Sends an Accept, a Resume or a read of the list, until whose answer the page shows nothing else,
+// Sends a decision, a Resume or a read of the list, until whose answer the page shows nothing else,
 // or a preview, which leaves the list as it is.
 void ReviewModel::send(const QJsonObject &body) {
     const bool preview = isPreview(body), decision = body.contains("reason");
@@ -782,7 +847,7 @@ void ReviewModel::send(const QJsonObject &body) {
                                               : &ReviewTransport::readReview;
     const auto bytes =
         decision && !kept_.isEmpty() ? kept_ : QJsonDocument(body).toJson(QJsonDocument::Compact);
-    if (decision) { // from here on it may be credited
+    if (decision) { // from here on it may be credited or rejected
         kept_ = bytes;
         returned_ = false; // One that is lost is followed by a read.
     }
@@ -821,8 +886,7 @@ void ReviewModel::complete(const TransportResult &result) {
     } else if (sent.contains("reason")) {
         status_.clear();
         const bool refused = isRefused(*reply);
-        result_ =
-            refused ? QVariantList{line({}, "review.blocked")} : linesOfDecision(*reply, sent);
+        result_ = refused ? QVariantList{line({}, refusalOf(sent))} : linesOfDecision(*reply, sent);
         if (!result_.isEmpty())
             kept_.clear();
         if (!result_.isEmpty() && !refused) {

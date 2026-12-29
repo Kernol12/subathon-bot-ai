@@ -61,9 +61,12 @@ End attempt ends an acceptance that was cut off, also after a confirmation. That
 support can be previewed again.
 Preview credit opens a card, for a tip with the choices that apply to it. Calculate asks the server what an
 acceptance would credit now, or why it cannot be accepted, and stores nothing. Accept then credits exactly
-that, with a reason of 1 to 256 bytes, and the page shows the actual credit. If no clear answer arrives, the
-program keeps the request in memory until the session ends. Only Retry acceptance sends it again. It is
-locked while a card is open. Until it has a clear answer no other support can be accepted, resumed or ended.
+that, with a reason of 1 to 256 bytes, and the page shows the actual credit.
+Preview rejection opens the other side of the card and asks at once what holds an acceptance or would not be
+credited. Reject is final, credits nothing and needs a reason of its own.
+If no clear answer to a decision arrives, the program keeps the request in memory until the session ends.
+Only Retry acceptance or Retry rejection sends it again. It is locked while a card is open. Until it has a
+clear answer no other support can be accepted, rejected, resumed or ended.
 A tip without a value can take the recorded rate or one typed by hand in either direction, with the decimal
 sign of the program's language. The estimate then shows the rate, the value and the sources of a recorded rate.
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
