@@ -534,6 +534,42 @@ class DesktopTransportTests : public QObject {
         QVERIFY(peer.requests.at(2).body == peer.requests.at(4).body);
     }
 
+    // #416 DX: the same for an Accept that was cut off. Then the tip can be previewed.
+    void ReviewDX_end() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kReview}), loginSuccess(),
+                        reply(200, heldTip("U1").toUtf8()), reply(200, heldTip().toUtf8())};
+        const auto id = [&peer] { return resumeId(peer.requests.value(3).body, "0 1 U1"); };
+        peer.beforeAnswer = [&] {
+            if (peer.requests.size() == 4)
+                peer.answers.prepend(reply(200, released("0 1 U1", id())));
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *review = desktop.review();
+        review->enter();
+        QVERIFY(QTest::qWaitFor([&] { return review->rows().size() == 1; }, 2000));
+        QCOMPARE(review->releasable(), QList<int>{0});
+        review->askRelease(0);
+        review->confirm();
+        QVERIFY(QTest::qWaitFor([&] { return review->previewable() == QList<int>{0}; }, 2000));
+        QCOMPARE(review->noticeId(), "review.ended");
+        QCOMPARE(peer.requests.size(), 5);
+        QVERIFY(!id().isEmpty());
+        for (const int at : {2, 3, 4}) {
+            const auto &r = peer.requests.at(at);
+            const auto route = QByteArray(at == 3 ? "resume" : "list");
+            QVERIFY(protectedEnvelope(r, "POST /api/v1/review/" + route + " HTTP/1.1",
+                                      peer.serverPort()));
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+            QVERIFY(at == 3 || r.body == R"({"after_receipt_id":null})");
+        }
+    }
+
     // #416 PX: the preview of a tip with both choices, after the list.
     void ReviewPX_preview() {
         Peer peer;

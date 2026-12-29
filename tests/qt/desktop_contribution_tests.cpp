@@ -354,6 +354,12 @@ const QString kShownP = "provider.twitch rules.gift_bundle / rules.gift_count 3 
 const QString kPressP = "refresh, next, resume 1, resume 2", kWaiting = "overlay.running | ";
 const QString kUnsure = "review.empty | review.resume_unsure, refresh";
 
+// The tip whose Accept was cut off, once that attempt has ended, and what follows on both lists.
+const QString kHeldTip = "review.tip / rules.tip_amount 4.20 EUR / rules.name Ada" + kArrival +
+                         "review.reported / review.settlement_review_required / review.paused",
+              kOpenTip = kHeldTip + " / review.interrupted | ";
+using Tally = QList<qsizetype>;
+
 // What a card says while its preview is on its way, if that is no use, and for the example.
 const QString kAsking = " | overlay.running", kUseless = ", calculate | review.no_preview",
               kReady = "review.estimate / guided.change +0:00:02 / review.repaid 0:00:00"
@@ -404,9 +410,9 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         return all();
     }
     // Asks for this row and confirms twice, which sends exactly this attempt once, with a new ID.
-    bool resume(int row, const QString &attempt) {
+    bool resume(int row, const QString &attempt, bool acceptance = false) {
         const auto before = reviewWrites.size();
-        model.ask(row);
+        acceptance ? model.askRelease(row) : model.ask(row);
         model.confirm();
         model.confirm();
         if (reviewWrites.size() != before + 1 || !reviewWriting || !reviewValid)
@@ -432,6 +438,15 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         model.next();
         return !resume(2, "2 3 U1") && reviewWrites.size() == 1 ? all() : "more than one Resume";
     }
+    // Opens the page with the tip and ends its attempt. Then everything on it.
+    QString endTip() {
+        if (const auto opened = begin(); opened != u"overlay.running")
+            return opened;
+        page(test::heldTip("U1"));
+        if (const auto listed = whole(); listed != kOpenTip + "refresh, end 0")
+            return listed;
+        return resume(0, "0 1 U1", true) ? whole() : "not one Resume";
+    }
     QString answerResume(TransportResult result) {
         return reviewAnswer(std::move(result), true) ? all() : "no valid Resume";
     }
@@ -447,11 +462,15 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     }
     // Presses these choices, as "SP", and calculates the open card. That sends exactly `asked`,
     // once, and until its answer nothing else. Then what the card says.
-    QString calculate(const QString &presses, const QString &asked) {
+    QString calculate(const QString &presses, const QString &asked, int writes = 0) {
         const auto list = shown();
         const auto sent = previews.size(), reads = reviewReads.size();
-        for (const QChar press : presses)
+        for (const QChar press : presses) {
             model.choose(press == u'P' ? kPaused : kReported);
+            if (previews.size() != sent || reviewReads.size() != reads ||
+                reviewWrites.size() != writes)
+                return "a choice sent something";
+        }
         model.calculate();
         const auto waiting = card();
         model.calculate();
@@ -461,7 +480,7 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         model.choose(kReported);
         const bool once = previews.size() == sent + 1 && previewPending && reviewValid &&
                           test::previewAsked(previews.last()) == asked;
-        const bool alone = reviewReads.size() == reads && reviewWrites.isEmpty() &&
+        const bool alone = reviewReads.size() == reads && reviewWrites.size() == writes &&
                            shown() == list && card() == waiting && !model.canRefresh();
         return once && alone ? waiting : "not this preview alone";
     }
@@ -493,6 +512,20 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
             rest << QString("asked %1").arg(model.asked());
         rest.removeAll(QString());
         return shown() + " | " + rest.join(", ");
+    }
+    // The same with the rows whose attempt can be ended and those that can be previewed.
+    QString whole() const {
+        auto text = all();
+        for (const int row : model.releasable())
+            text += QString(", end %1").arg(row);
+        for (const int row : model.previewable())
+            text += QString(", preview %1").arg(row);
+        return text;
+    }
+    // How many reads from the start, Resumes and previews were sent, or nothing if one is wrong.
+    Tally tally() const {
+        const bool valid = reviewValid && reviewReads.count(kN) == reviewReads.size();
+        return valid ? Tally{reviewReads.size(), reviewWrites.size(), previews.size()} : Tally{};
     }
     QStringList ids; // of every Resume
     // The state or each contribution with its lines.
@@ -925,6 +958,177 @@ class DesktopContributionTests : public QObject {
         QCOMPARE(r.reviewWrites.size(), 2);
     }
 
+    // The end of a cut-off Accept: rows L0-L5 are the table of its brief. L0: other rows have none.
+    void ReviewL0_others() {
+        ReviewRig r;
+        QCOMPARE(r.begin(), "overlay.running");
+        r.page(test::heldPage({test::held("0 1", "cheer", "250"),
+                               test::held("1 2", "cheer", "250", "Ada", "U1", true)}));
+        const auto listed = kCheer + "\n" + kAutoCheer + " | refresh, resume 1, preview 0";
+        QCOMPARE(r.whole(), listed);
+        for (const int row : {-1, 0, 1, 2}) {
+            r.model.askRelease(row);
+            r.model.confirm();
+        }
+        QCOMPARE(r.whole(), listed);
+        QCOMPARE(r.tally(), (Tally{1, 0, 0}));
+    }
+
+    // L1: the bundle of P and the tip. Afterwards each is held as before and can be previewed.
+    void ReviewL1_ended_data() {
+        QTest::addColumn<bool>("tip");
+        QTest::newRow("bundle") << false;
+        QTest::newRow("tip") << true;
+    }
+    void ReviewL1_ended() {
+        QFETCH(bool, tip);
+        const auto listed = tip ? kOpenTip + "refresh" : kShownP + kPressP;
+        const auto held = tip ? kHeldTip : kShownP.section(" / review.interrupted", 0, 0);
+        ReviewRig r;
+        QCOMPARE(r.begin(), "overlay.running");
+        r.page(tip ? test::heldTip("U1") : test::kHeldP);
+        QCOMPARE(r.whole(), listed + ", end 0");
+        r.model.ask(0); // It is not automatic.
+        r.model.askRelease(0);
+        QCOMPARE(r.whole(), listed + ", asked 0, end 0");
+        r.model.dismiss();
+        r.model.confirm();
+        QCOMPARE(r.whole(), listed + ", end 0");
+        QVERIFY(r.resume(0, "0 1 U1", true));
+        QCOMPARE(r.whole(), kWaiting);
+        const auto echo = test::released("0 1 U1", r.ids.last());
+        QCOMPARE(r.answerResume(test::reply(200, echo)), kWaiting + "review.ended");
+        r.page(tip ? test::heldTip() : test::heldPage({test::held("0 1", "gift_bundle", "3")}));
+        QCOMPARE(r.whole(), held + " | review.ended, refresh, preview 0");
+        if (tip) {
+            r.model.openPreview(0);
+            QCOMPARE(r.card(), "card 0 P- S-, calculate | ");
+            QCOMPARE(r.calculate("SP", "0 1 accept paused,accept_labelled_completion", 1),
+                     "card 0 P+ S+" + kAsking);
+            QCOMPARE(r.answerCard(test::previewReady()), "card 0 P+ S+, calculate | " + kReady);
+        }
+        QCOMPARE(r.tally(), (Tally{2, 1, tip ? 1 : 0}));
+    }
+
+    // L2: what the other answers lead to, with the read that follows as in M3 if there is one.
+    void ReviewL2_answer_data() {
+        QTest::addColumn<HttpReply>("answer");
+        QTest::addColumn<QString>("list");
+        QTest::addColumn<QString>("last");
+        QTest::newRow("401") << test::reply(401, {}, {}) << "" << " | ";
+        QTest::newRow("403") << test::reply(403, {}, {}) << "" << "elements.denied | refresh";
+        QTest::newRow("409") << test::reply(409, test::example("failure-conflict.json"))
+                             << test::heldTip()
+                             << kHeldTip + " | review.end_unsure, refresh, preview 0";
+        QTest::newRow("unavailable") << test::unavailable() << test::heldTip("U1")
+                                     << kOpenTip + "review.end_unsure, refresh, end 0";
+        QTest::newRow("outcome_unknown") << test::unknownOutcome() << "503"
+                                         << "review.unavailable | twitch.link_unsure, refresh";
+        QTest::newRow("operation")
+            << test::reply(200, test::released("0 1 U1", "00ID")) << test::heldPage({})
+            << "review.empty | review.end_unsure, refresh";
+    }
+    void ReviewL2_answer() {
+        QFETCH(HttpReply, answer);
+        QFETCH(QString, list);
+        QFETCH(QString, last);
+        ReviewRig r;
+        QCOMPARE(r.endTip(), kWaiting);
+        answer.body.replace("ID", r.ids.last().toLatin1());
+        r.answerResume(answer);
+        QCOMPARE(r.whole(), list.isEmpty() ? last : kWaiting + "twitch.link_unsure");
+        QCOMPARE(r.login.state() == LoginModel::State::SignedIn, answer.status != 401);
+        QCOMPARE(r.model.offered(), answer.status != 401);
+        if (!list.isEmpty())
+            r.answer(list == u"503" ? test::unavailable() : test::reply(200, list.toUtf8()));
+        QCOMPARE(r.whole(), last);
+        // Only a new confirmation of an attempt that is listed sends another Resume.
+        r.model.confirm();
+        const bool open = last.endsWith("end 0");
+        QCOMPARE(r.resume(0, "0 1 U1", true), open);
+        if (open) {
+            r.answerResume(test::reply(200, test::released("0 1 U1", r.ids.last())));
+            r.page(test::heldTip());
+            QCOMPARE(r.whole(), kHeldTip + " | review.ended, refresh, preview 0");
+        }
+        QCOMPARE(r.tally(), open ? (Tally{3, 2, 0}) : (Tally{list.isEmpty() ? 1 : 2, 1, 0}));
+    }
+
+    void ReviewL3_loss_data() { ReviewA6_loss_data(); }
+    void ReviewL3_loss() {
+        QFETCH(bool, again);
+        ReviewRig r;
+        QCOMPARE(r.endTip(), kWaiting);
+        r.server.replies.clear();
+        QCOMPARE(r.answerResume(TransportFailure{}), " | twitch.link_unsure");
+        QVERIFY(!r.resume(0, "0 1 U1", true));
+        r.model.refresh();
+        r.server.replies = {
+            test::negotiatedWith({"api.login.v1", again ? test::kReview : QString("x")})};
+        r.reconnect.advance(std::chrono::milliseconds(2000));
+        QCOMPARE(r.connection.state(), ConnectionState::Connected);
+        QCOMPARE(r.model.offered(), again);
+        QCOMPARE(r.whole(), again ? kWaiting + "twitch.link_unsure" : QString(" | "));
+        r.page(test::heldTip("U1"));
+        QCOMPARE(r.whole(),
+                 again ? kOpenTip + "review.end_unsure, refresh, end 0" : QString(" | "));
+        QCOMPARE(r.tally(), (Tally{again ? 2 : 1, 1, 0}));
+    }
+
+    // L4: this question ends with its page too.
+    void ReviewL4_dropped_data() {
+        QTest::addColumn<bool>("renews");
+        QTest::newRow("refresh") << false;
+        QTest::newRow("renewed") << true;
+    }
+    void ReviewL4_dropped() {
+        QFETCH(bool, renews);
+        ReviewRig r;
+        QCOMPARE(r.openP(), kShownP + kPressP);
+        r.model.askRelease(0);
+        QCOMPARE(r.whole(), kShownP + kPressP + ", asked 0, end 0");
+        if (renews) {
+            r.server.loginReplies = {test::loginAgain()};
+            r.reviewBearer = test::bearerAgain();
+            r.login.renew(QString(8, 'p'));
+        } else {
+            r.model.refresh();
+        }
+        r.model.confirm();
+        QCOMPARE(r.whole(), kWaiting);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.whole(), "review.empty | refresh");
+        QCOMPARE(r.tally(), (Tally{2, 0, 0}));
+    }
+
+    // L5: the answer to a Resume that was left is not heard.
+    void ReviewL5_late() {
+        ReviewRig r;
+        QCOMPARE(r.endTip(), kWaiting);
+        r.model.leave();
+        const auto cancelled = r.reviewLate;
+        QVERIFY(cancelled && r.whole() == " | ");
+        r.model.enter();
+        cancelled(test::reply(200, test::released("0 1 U1", r.ids.last())));
+        QVERIFY(r.login.state() == LoginModel::State::SignedIn && r.whole() == kWaiting);
+        r.page(test::kHeldP);
+        QCOMPARE(r.whole(), kShownP + kPressP + ", end 0");
+        QCOMPARE(r.tally(), (Tally{2, 1, 0}));
+    }
+
+    // #2004: the fixture takes only the three arrays, not a text that looks the same once joined.
+    void ReviewPreviewAsked() {
+        const auto asked = [](const QString &rest) {
+            const QString pair = R"({"contribution_id":"0","receipt_id":"1","intent":"accept",)";
+            return test::previewAsked((pair + rest + '}').toUtf8());
+        };
+        const QString both = R"("settle":["paused","accept_labelled_completion"])";
+        QCOMPARE(asked(both), "0 1 accept paused,accept_labelled_completion");
+        for (const auto &other :
+             {with(both, R"(",")", ","), both + ',' + both, QString(R"("settle":[])")})
+            QCOMPARE(asked(other), "not a preview");
+    }
+
     // The preview: rows P0-P5 are the table of its brief. P0: an open attempt has none.
     void ReviewP0_interrupted() {
         ReviewRig r;
@@ -1064,9 +1268,11 @@ class DesktopContributionTests : public QObject {
             QCOMPARE(r.shown(), kCheer);
             QCOMPARE(r.calculate("", "0 1 accept"), "card 0" + kAsking);
             QCOMPARE(r.answerCard(test::previewReady()), "card 0, calculate | " + kReady);
+            QCOMPARE(r.tally(), (Tally{1, 0, 2}));
             return;
         }
         QCOMPARE(r.all(), status == 403 ? "elements.denied | refresh" : " | ");
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
         if (status != 0)
             return;
         const bool again = failure == u"offered again";
@@ -1134,6 +1340,7 @@ class DesktopContributionTests : public QObject {
         QCOMPARE(r.shown(), kCheer);
         QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
         QVERIFY(r.reviewReads == QByteArrayList{kN} && r.previews.size() == 2);
+        QVERIFY(r.reviewWrites.isEmpty());
     }
 
     // P5: what ends a preview, a ready one or one that waits. The answer to that one comes late.
