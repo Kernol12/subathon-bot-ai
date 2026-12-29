@@ -238,6 +238,10 @@ server saves them in its database, not in the server file. The folder `backups` 
 is fixed. The daily backup needs the [public backup key](#public-backup-key-on-the-server).
 If you set that key later, the first backup follows within an hour, without a restart.
 
+The owner can also ask for a backup at once over the management connection. It stays until you
+delete it, and the next automatic check follows five minutes after its end. If it fails, the log of
+the server names the reason.
+
 Five minutes after the start and then every hour the server runs its own `make-backup` with a new
 ID and `--kind automatic --keep 14 --every 24`, or with your numbers. `--every HOURS`, from 1 to
 8760, saves only when the newest automatic backup is that old (five minutes less are enough),
