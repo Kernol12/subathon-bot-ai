@@ -212,12 +212,18 @@ these records.
 
 ### Restored copies
 
-A database that was restored from a backup is not served. It waits for the owner's review, and no
-command can do that review yet (#1877). Keep the installation that you have now.
+A complete restored copy waits for the owner. With a checked deployment the server says
+`server.restricted` and accepts only negotiation, sign-in, sign-out, review and Continue. Without it
+the copy stays closed. No command restores a backup yet. Keep your original installation.
+
+Use the owner login from the backup. Check the saved time, pauses and fixed end. Providers were
+offline. Add missed support by hand after continuing. Continue restarts the server and disconnects
+clients. If the reply is lost, reconnect and check before acting. An operator stop keeps the server
+stopped.
 
 The names `restore-unfinished-…` and `restored-` with 64 characters from `0-9a-f` are reserved for
 the folder of a restored database. Do not use them for your own folders and do not rename or move a
-restored folder. The server prints one of these lines and then `store.refused`:
+restored folder. On refusal the server prints one of these lines and then `store.refused`:
 
 - **`Restored copy unfinished.`** The restore was not completed. Use the folder for nothing else.
 - **`Restored copy in wrong folder.`** The restored database of this folder is missing or damaged,
