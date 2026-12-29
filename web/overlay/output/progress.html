@@ -43,7 +43,7 @@ body {
       }
       @media (prefers-reduced-motion: reduce) { #fill { transition: none; } }
       #text {
-        position: relative; flex: 1; display: flex; align-items: center; gap: 14px;
+        position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px;
         text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 3px var(--surface);
       }
       #check {
@@ -51,6 +51,13 @@ body {
         border: solid var(--text); border-width: 0 5px 5px 0;
       }
       #overlay:not([data-layout='final']) #check { display: none; }
+      /* Authored text on one line: only the label shrinks. The padding keeps accents,
+         descenders and the shadow inside the clipping; the margin takes its room back. */
+      #label {
+        overflow: hidden; text-overflow: ellipsis; white-space: pre; unicode-bidi: isolate;
+        padding: 10px 4px; margin: -10px -4px;
+      }
+      #remaining, #percent { flex: none; }
       #remaining { margin-left: auto; }
       #percent { min-width: 96px; color: var(--text); font-size: 36px; text-align: right; }
       #percent:empty { display: none; }
@@ -58,7 +65,7 @@ body {
     <script type="module">
 var CREDENTIAL_HEADER = "Authorization";
 var CREDENTIAL_SCHEME = "Bearer";
-var PROGRESS_READ_PATH = "/api/v1/overlay/progress";
+var PROGRESS_READ_PATH = "/api/v1/overlay/progress-label";
 // src/poll.ts
 var POLL_INTERVAL_MS = 1e3;
 function readCredential(hash) {
@@ -281,6 +288,9 @@ var unsigned64 = (v) => integer(v, 0n, unsigned64Max);
 function reference(value) {
 	return typeof value === "string" && /^([0-9a-f]{2}){1,256}$/.test(value);
 }
+function milestoneName(value) {
+	return typeof value === "string" && !/^\p{Zs}*$|[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(value) && new TextEncoder().encode(value).length <= 160;
+}
 function parseProgress(body) {
 	const o = closed(parseJson(body), [
 		"track_ref",
@@ -289,6 +299,7 @@ function parseProgress(body) {
 		"completed_count",
 		"deficit_micro_points",
 		"remaining_micro_points",
+		"next_name",
 		"interval"
 	]);
 	if (o === null || !reference(o["track_ref"])) return null;
@@ -313,6 +324,8 @@ function parseProgress(body) {
 	const remainingMicro = remainingRaw === null ? null : unsigned64(remainingRaw);
 	if (remainingRaw !== null && remainingMicro === null) return null;
 	if (hasNext !== (remainingMicro !== null)) return null;
+	const nextName = o["next_name"];
+	if (nextName !== null && !(hasNext && milestoneName(nextName))) return null;
 	const rawInterval = o["interval"];
 	let interval = null;
 	if (rawInterval !== null) {
@@ -341,21 +354,31 @@ function parseProgress(body) {
 		deficitMicro,
 		remainingMicro,
 		interval,
-		beforeFirst
+		beforeFirst,
+		nextName
 	};
 }
 // src/pages/progress.ts
-var words = {
-	interval: "Next milestone",
-	"no-origin": "Next milestone",
-	final: "All milestones reached",
-	empty: "No milestones"
-};
+function labelledView(state) {
+	const view = progressView(state);
+	if (view.layout === "empty") return {
+		...view,
+		label: "No milestones"
+	};
+	if (view.layout === "final") return {
+		...view,
+		label: "All milestones reached"
+	};
+	return {
+		...view,
+		label: state.nextName ?? `Milestone ${state.completedCount + 1}`
+	};
+}
 runPage({
 	path: PROGRESS_READ_PATH,
 	parse: parseProgress,
 	anchorKey: () => null,
-	view: (state) => progressView(state),
+	view: (state) => labelledView(state),
 	render(root, shown) {
 		const view = shown.kind === "shown" ? shown.view : null;
 		const layout = view?.layout ?? "";
@@ -367,7 +390,7 @@ runPage({
 			if (fill.style.width !== `${percent}%`) fill.style.width = `${percent}%`;
 		}
 		const unavailable = shown.kind === "unavailable" ? "Unavailable" : "";
-		setText(root, "#label", view === null ? unavailable : words[view.layout]);
+		setText(root, "#label", view === null ? unavailable : view.label);
 		setText(root, "#percent", view?.percentText ?? "");
 		const remaining = view?.remainingText;
 		setText(root, "#remaining", remaining == null ? "" : `${BigInt(remaining).toLocaleString("en")} points to go`);
@@ -378,7 +401,7 @@ runPage({
   <body>
     <main id="overlay" data-state="pending">
       <div id="track"><div id="fill"></div></div>
-      <div id="text"><i id="check"></i><span id="label"></span><span id="remaining"></span><b id="percent"></b></div>
+      <div id="text"><i id="check"></i><span id="label" dir="auto"></span><span id="remaining"></span><b id="percent"></b></div>
     </main>
   </body>
 </html>

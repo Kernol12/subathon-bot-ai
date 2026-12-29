@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // /overlay/progress: the milestone progress bar between the previous completed milestone
-// and the next (spec l.273), its percentage, and the points still needed.
+// and the next (spec l.273), the next one's name, the percentage and the points still needed.
 import { PROGRESS_READ_PATH } from '../constants';
 import { runPage, setText } from '../page';
 import { progressView, type ProgressView } from '../progress-view';
 import { parseProgress, type ProgressState } from '../wire';
 
-const words: Record<ProgressView['layout'], string> = {
-  interval: 'Next milestone',
-  'no-origin': 'Next milestone',
-  final: 'All milestones reached',
-  empty: 'No milestones',
-};
+type LabelledView = ProgressView & { label: string };
 
-runPage<ProgressState, ProgressView>({
+// The view with its label. A next milestone without a name shows its number.
+function labelledView(state: ProgressState): LabelledView {
+  const view = progressView(state);
+  if (view.layout === 'empty') return { ...view, label: 'No milestones' };
+  if (view.layout === 'final') return { ...view, label: 'All milestones reached' };
+  return { ...view, label: state.nextName ?? `Milestone ${state.completedCount + 1}` };
+}
+
+runPage<ProgressState, LabelledView>({
   path: PROGRESS_READ_PATH,
   parse: parseProgress,
   anchorKey: () => null,
-  view: (state) => progressView(state),
+  view: (state) => labelledView(state),
   render(root, shown) {
     const view = shown.kind === 'shown' ? shown.view : null;
     const layout = view?.layout ?? '';
@@ -30,7 +33,7 @@ runPage<ProgressState, ProgressView>({
       if (fill.style.width !== `${percent}%`) fill.style.width = `${percent}%`;
     }
     const unavailable = shown.kind === 'unavailable' ? 'Unavailable' : '';
-    setText(root, '#label', view === null ? unavailable : words[view.layout]);
+    setText(root, '#label', view === null ? unavailable : view.label);
     setText(root, '#percent', view?.percentText ?? '');
     const remaining = view?.remainingText;
     setText(root, '#remaining', remaining == null ? '' : `${BigInt(remaining).toLocaleString('en')} points to go`);
