@@ -169,9 +169,9 @@ PageCase {
         check("held", "en", false, saidP(en))
         check("held", "de", true, saidP(de))
         tabTo("reviewResume1")
-        const top = view().contentY
+        view().contentY = 150 // Here the question has room below, so that nothing moves.
         key(Qt.Key_Space, "reviewCancel")
-        verify(top > 0 && view().contentY >= top, "a question turns no page")
+        compare(view().contentY, 150, "a question turns no page")
         checkCard("ask", 1, "reviewCancel")
         for (const [code, stop] of [[Qt.Key_Backtab, "reviewConfirm"], [Qt.Key_Backtab, "reviewNext"], [Qt.Key_Tab, "reviewConfirm"],
                                     [Qt.Key_Tab, "reviewCancel"], [Qt.Key_Tab, "reviewResume2"], [Qt.Key_Backtab, "reviewCancel"]])
