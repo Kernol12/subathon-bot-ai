@@ -1251,7 +1251,7 @@ struct Unvalued : Converting {
         valued(c, kept, unit);
     }
 };
-// #1967: M01 to M18. The same tips, and the owner's Accept at a rate entered by hand for one tip:
+// #1967: M01 to M19. The same tips, and the owner's Accept at a rate entered by hand for one tip:
 // EUR for one unit of the tip or, `inverse`, units of the tip for one EUR. `rate` and `value` are
 // the conversion that the preview shows, written by hand.
 struct Entered {
@@ -5452,6 +5452,19 @@ class IntakeTests final : public QObject {
             const auto consent = c.offers(less, "", nothingEarned());
             c.applies(consent, "0 0 0 0");
             c.matchless(consent, less);
+        });
+    }
+    // 256 ones give (14 * 10^256 - 14) / 25, and 10^256 gives 504 * 10^254.
+    void M19_longest_numbers() {
+        row([] {
+            ByHand c;
+            const std::string ones(256, '1');
+            for (const auto &[decimal, rate, value] :
+                 {std::tuple{ones, ones + "/1", "13" + std::string(254, '9') + "86/25"},
+                  std::tuple{std::string("1e256"), "1" + std::string(256, '0') + "/1",
+                             "504" + std::string(254, '0') + "/1"}})
+                (void)c.offers(Entered{decimal, rate.c_str(), value.c_str()});
+            c.waiting();
         });
     }
     // #1847, part C: C01 to C19. The owner resumes an interrupted automatic credit.
