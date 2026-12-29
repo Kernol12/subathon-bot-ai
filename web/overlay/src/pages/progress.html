@@ -20,7 +20,7 @@
       }
       @media (prefers-reduced-motion: reduce) { #fill { transition: none; } }
       #text {
-        position: relative; flex: 1; display: flex; align-items: center; gap: 14px;
+        position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px;
         text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 3px var(--surface);
       }
       #check {
@@ -28,6 +28,13 @@
         border: solid var(--text); border-width: 0 5px 5px 0;
       }
       #overlay:not([data-layout='final']) #check { display: none; }
+      /* Authored text on one line: only the label shrinks. The padding keeps accents,
+         descenders and the shadow inside the clipping; the margin takes its room back. */
+      #label {
+        overflow: hidden; text-overflow: ellipsis; white-space: pre; unicode-bidi: isolate;
+        padding: 10px 4px; margin: -10px -4px;
+      }
+      #remaining, #percent { flex: none; }
       #remaining { margin-left: auto; }
       #percent { min-width: 96px; color: var(--text); font-size: 36px; text-align: right; }
       #percent:empty { display: none; }
@@ -36,7 +43,7 @@
   <body>
     <main id="overlay" data-state="pending">
       <div id="track"><div id="fill"></div></div>
-      <div id="text"><i id="check"></i><span id="label"></span><span id="remaining"></span><b id="percent"></b></div>
+      <div id="text"><i id="check"></i><span id="label" dir="auto"></span><span id="remaining"></span><b id="percent"></b></div>
     </main>
     <script type="module" src="./progress.ts"></script>
   </body>
