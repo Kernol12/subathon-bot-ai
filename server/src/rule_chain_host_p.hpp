@@ -45,6 +45,8 @@ struct LoadedCapture {
     std::string configuration_ref;
     codec::CaptureDocument document;
     bool stored = false; // Its _captures row exists.
+    // #1967: the one conversion of a root valued by hand, from the plan of its first credit.
+    std::optional<core::RuleExplicitValuation> by_hand = {};
 };
 using Captures = std::map<std::string, std::shared_ptr<LoadedCapture>>;
 

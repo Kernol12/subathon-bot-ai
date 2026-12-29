@@ -1,5 +1,6 @@
 # StreamElements live tips v1 (#1587, #1577)
 
+Revision 11: #1967 lets the owner accept such a tip at a rate entered by hand for it alone.
 Revision 10: #1576 lets the owner accept a tip that waits for a rate, at the recorded rate in force.
 Revision 9: #1847 lets the owner resume an interrupted first credit.
 Revision 8: #1977 compares the value of a receipt with its own evidence policy at the first credit.
@@ -81,9 +82,14 @@ sync, a manual rate, a restart or a repeat never changes it. A refused rate look
 needs conversion to the file currency. For a tip already in that currency, only the foreign
 comparison becomes unknown. A failure that leaves as an exception undoes the whole receipt.
 
-Only explicit acceptance can add a valuation to a held tip later. It freezes the confirmed table in
-a new audited intake plan revision and the first credit together. The receipt, its observation and
-revision 1 never change. Rate sync, reporting changes and restart alone never release it.
+Only explicit acceptance can add a valuation to a held tip later. At the recorded rate it freezes the
+confirmed table in a new audited intake plan revision and the first credit together. The receipt, its
+observation and revision 1 never change. Rate sync, reporting changes and restart alone never release
+it. An explicit Accept may instead record one rate entered by hand for this tip. Only the original
+amount and its conversion to the server file currency are known from that choice. A comparison in a
+third currency is unknown. No table is read or changed for the choice. The receipt, observation and
+intake revision 1 stay unchanged. The audited revision 2 and first credit commit together. A refund
+uses the original actual effects.
 
 ## 5. What the rules see
 
@@ -98,10 +104,10 @@ contradicts itself. It is held without a credit, and other support is not affect
 of the rule host shows it with the reason `no_root_capture`. There is no way to release it yet.
 
 A tip in the server file currency has the identity rate 1. A tip in another currency keeps its own
-amount, the exact rate to the file currency and the whole snapshot of the rates in force: every
-source, manual rate, original spelling and time, also the absent ones. Inverse and crossed pairs
-count, and a pinned rate goes before a fetched one. For converted tips the reference of the snapshot
-is the reference of the resolution.
+amount, the exact rate to the file currency and, unless the owner entered its rate by hand (§4), the
+whole snapshot of the rates in force: every source, manual rate, original spelling and time, also
+the absent ones. Inverse and crossed pairs count, and a pinned rate goes before a fetched one. The
+reference of the snapshot is then the reference of the resolution.
 The same snapshot compares the root with an amount in any currency, at the credit and
 at every reopen. A pair that it does not have is unknown, and that condition does not match.
 Amounts are compared exactly. Only the final milliseconds and micro-points are rounded, half to even.
@@ -112,8 +118,8 @@ verified nonempty effective table separately for comparison if it fits the write
 rates count without an age limit. The runner owns the warnings. An absent or unusable pair gives an
 unknown comparison. Earlier receipts keep their original result.
 
-For converted tips, and for tips in the file currency with frozen comparison rates, the next
-statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
+For tips converted with a snapshot, and for tips in the file currency with frozen comparison rates,
+the next statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 
 - A newly converted StreamElements root supplies the effective snapshot frozen at receipt as
   arrival_rates, including on reopen. A root without frozen rates keeps its existing behaviour. A
@@ -135,6 +141,13 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
   such a root and restores its snapshot reference from that document. RCC1 is unchanged. Children
   carry no snapshot. Only `payment_received` may write RCC2. RCC1 stays byte-identical and children
   take no rates.
+
+Only a reviewed payment root with this choice uses RCC3. It has exactly the fields of RCC1 and says
+that the first credit was valued by hand. The value itself stays in that credit’s plan and is not
+copied into the root. At reopen the plan must hold a manual valuation of the root’s original money,
+its repeated columns must agree, and it must equal the valuation of the audited intake revision 2.
+Otherwise the history is unavailable. A child receives neither rates nor manual evidence. RCC1 and
+RCC2 remain unchanged.
 
 ## 6. Why a tip is held
 
@@ -185,7 +198,8 @@ reached, and again only after that warning has ended or the server has started a
 - After a gap, compare the tips in StreamElements with the program. Missed tips are not fetched.
 - A tip in another currency counts with the rates in force at its receipt. Choose the source of the
   rates before the first such tip: one without a rate waits, also after the rate arrives. Then the
-  owner can accept it in the review at the recorded rate that the preview shows.
+  owner can accept it in the review at the recorded rate that the preview shows, or at a rate entered
+  there by hand.
 - A foreign threshold for a file-currency tip uses the rates saved at receipt. A later update cannot
   make it match.
 - A tip with an unknown status or received during a manual pause waits. The review list names every

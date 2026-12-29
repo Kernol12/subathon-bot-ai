@@ -171,6 +171,26 @@ bool values_root(const codec::CaptureDocument &root,
                core::encode_valuation_snapshot(*root.arrival_rates).document;
 }
 
+// #1967: what a value entered by hand says to the rules of this event: its original money in one
+// other currency. Empty for any other basis.
+std::optional<core::RuleExplicitValuation>
+entered_value(const core::ExactRetainedValuationData &exact, const std::string &event) {
+    if (!std::holds_alternative<core::ManualValuationBasis>(exact.basis))
+        return {};
+    return core::RuleExplicitValuation{exact.resolution_ref,
+                                       event,
+                                       {core::RuleMoneyField::source_amount, exact.original_money},
+                                       exact.comparison_currency,
+                                       exact.effective_numerator,
+                                       exact.effective_denominator};
+}
+bool same(const core::RuleExplicitValuation &a, const core::RuleExplicitValuation &b) {
+    return a.resolution_ref == b.resolution_ref && a.event_ref == b.event_ref &&
+           a.original.field == b.original.field && a.original.value == b.original.value &&
+           a.comparison_currency == b.comparison_currency && a.numerator == b.numerator &&
+           a.denominator == b.denominator;
+}
+
 // The stored chain as the core's ModeledHistory. Every document is bounded before any is
 // decoded (resource_limit); a missing row, a gap or a document that does not decode is
 // history_unavailable (C5, C16, A1).
@@ -206,9 +226,25 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
         }
         const auto &root_event = stored.events.front().event;
         for (const auto &[ref, capture] : *out.captures)
-            if (capture->document.arrival_rates && ref != root_event.binding.capture)
+            if ((capture->document.arrival_rates || capture->document.by_hand) &&
+                ref != root_event.binding.capture)
                 return ChainRefusal::history_unavailable; // Only the root has rates (#1577).
-        const auto &root = out.captures->at(root_event.binding.capture)->document;
+        auto &loaded_root = *out.captures->at(root_event.binding.capture);
+        const auto &root = loaded_root.document;
+        if (root.by_hand) { // #1967: the plan of the first credit has the value, and only it.
+            const auto *credit =
+                stored.credit ? std::get_if<store::StoredCredit>(&*stored.credit) : nullptr;
+            if (!credit)
+                return ChainRefusal::history_unavailable;
+            const auto exact = decode_retained_exact_valuation(credit->value);
+            const auto &value = exact.data();
+            loaded_root.by_hand = entered_value(value, root_event.binding.event);
+            if (!loaded_root.by_hand || !has_money(root, value.original_money) ||
+                credit->money != value.original_money ||
+                credit->resolution != value.resolution_ref ||
+                value.resolution_ref != rule_intake::manual(stored.events.front().receipt))
+                return ChainRefusal::history_unavailable;
+        }
         if (root.arrival_rates) { // They stay those of the plan of the first credit (#1962).
             if (!stored.credit)
                 return ChainRefusal::history_unavailable;
@@ -642,6 +678,7 @@ struct Handover {
 // #1577: whether the root was compared with the rates that value its contribution. Only a
 // valuation with a snapshot has them. It must also be the resolution of the original money.
 // #1957: an identity valuation that needs frozen rates has exactly those in the root.
+// #1967: a value entered by hand has a root that says so, and no other value has one.
 bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &plan,
                 const core::ContributionState &state) {
     if (sd::comparison_required(plan.valuation, state.conditions))
@@ -653,13 +690,18 @@ bool same_rates(const codec::CaptureDocument &root, const core::PlanCapture &pla
                        core::encode_valuation_snapshot(*root.arrival_rates).document);
     const auto *exact = plan.valuation.exact ? &plan.valuation.exact->data() : nullptr;
     const auto *basis = exact ? std::get_if<core::SnapshotValuationBasis>(&exact->basis) : nullptr;
-    if (!basis || !root.arrival_rates)
+    const bool manual = exact && std::holds_alternative<core::ManualValuationBasis>(exact->basis);
+    if (manual != root.by_hand)
+        return false;
+    if (!manual && (!basis || !root.arrival_rates))
         return !basis && !root.arrival_rates;
     const auto &value = state.conditions.valuation;
     return plan.valuation.state == core::PlanValuationState::resolved && !value.missing_rate &&
            plan.event.facts.money == exact->original_money &&
            value.original_money == exact->original_money &&
-           value.resolution_ref == exact->resolution_ref && values_root(root, *exact);
+           value.resolution_ref == exact->resolution_ref &&
+           (manual ? !root.arrival_rates && has_money(root, exact->original_money)
+                   : values_root(root, *exact));
 }
 
 // #1577: whether the plan has the whole value that the receipt froze: the pair, the rate, the
@@ -709,7 +751,9 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
                    "AND receipt_id=? AND phase=? AND capture_ref=?",
                    {bytes(key.installation), encode_receipt_uint64(receipt.value), handover.phase,
                     bytes(rule_intake::context(receipt))}});
-    if (key.root != rule_intake::root(receipt) || rows.size() != 1)
+    // Only a confirmed revision 2 can have a value entered by hand (#1967).
+    if (key.root != rule_intake::root(receipt) || rows.size() != 1 ||
+        (handover.root.by_hand && !handover.child))
         refuse(ChainRefusal::conflict);
     const auto cid = decode_contribution_id(rows.front()[0].toByteArray());
     const SqliteApplicationBundleStore bundles(s);
@@ -867,7 +911,8 @@ chain::OwnerView owner_view(host::HostState &state, std::shared_ptr<Captures> ca
                      rates ? &*rates : nullptr,
                      rates ? std::optional(rates->data().snapshot_ref) : std::nullopt},
                     c.document.authors,
-                    {}};
+                    c.by_hand ? std::span(&*c.by_hand, 1)
+                              : std::span<const core::RuleExplicitValuation>()};
             },
             [&state](const chain::ChainKey &self) {
                 chain::CapacityUse use{};
@@ -2011,9 +2056,17 @@ void RuleChainHost::publish(const SqliteWorkSession &s, const FirstCredit &credi
     const auto &key = credit.oc.key;
     const auto &root = credit.oc.root.event;
     const auto receipt = credit.first.arrival.receipt;
+    const auto &capture = *credit.oc.captures->at(root.capture);
+    if (capture.by_hand) { // #1967: the pass used exactly the value that is stored with it.
+        const auto *exact =
+            child && child->captured.valuation.exact ? &*child->captured.valuation.exact : nullptr;
+        const auto entered = exact ? entered_value(exact->data(), root.event) : std::nullopt;
+        if (!entered || !same(*entered, *capture.by_hand))
+            refuse(ChainRefusal::conflict);
+    }
     write_root(s, limits, credit.oc, credit.first, credit.unit_ref);
     write_operation(s, actions, key, credit.unit_ref, root, receipt, {},
-                    Handover{3, credit.oc.captures->at(root.capture)->document, child});
+                    Handover{3, capture.document, child});
     write_unit(s, limits, key, credit.unit_ref, chain::UnitPurpose::event_pass, root.event, receipt,
                std::get<chain::Publication>(*credit.prepared));
     (void)state_->ports.milestones.stage(s, root); // As in run_unit (#1771).
@@ -2041,8 +2094,8 @@ bool RuleChainHost::first_finished(FirstCredit &credit, TransactionOutcome outco
 }
 
 FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arrival,
-                                const RootCapture &capture, ActionOwner &actions,
-                                std::uint32_t own) const {
+                                const RootCapture &capture, ActionOwner &actions, std::uint32_t own,
+                                const core::RuleExplicitValuation *by_hand) const {
     using Result = FirstTrial::Result;
     auto &st = *state_;
     FirstTrial out;
@@ -2069,8 +2122,11 @@ FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arriv
     auto loaded = std::make_shared<LoadedCapture>();
     loaded->configuration = std::make_shared<const core::RuleConfiguration>(capture.configuration);
     loaded->configuration_ref = capture.configuration.data().configuration_ref;
-    loaded->document = {arrival.kind, arrival.facts, capture.authors, arrival.context_modifiers,
-                        arrival.arrival_rates};
+    loaded->document = {arrival.kind,          arrival.facts,
+                        capture.authors,       arrival.context_modifiers,
+                        arrival.arrival_rates, by_hand != nullptr};
+    if (by_hand)
+        loaded->by_hand = *by_hand;
     if (std::size_t(codec::encode_capture(loaded->document).size()) > st.limits.capture_bytes ||
         std::size_t(encode_rule_configuration(capture.configuration).size()) >
             st.limits.configuration_bytes)

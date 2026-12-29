@@ -27,12 +27,15 @@ class ChainDocumentFailure final : public std::runtime_error {
 // event and configuration refs are the row's own columns. RCC1 holds these fields. RCC2 (#1577)
 // adds the rates of a converted root, or those frozen for the comparison of a root in the file
 // currency (#1957), as one framed RSV1, which also restores their reference. A child has none.
+// RCC3 (#1967) has exactly the fields of RCC1. It says that the first credit was valued by hand,
+// and that value stays in the plan of that credit.
 struct CaptureDocument {
     core::RuleTriggerKind kind{core::RuleTriggerKind::cheer};
     std::vector<core::RuleCapturedFact> facts;
     std::vector<std::string> authors;
     std::vector<std::string> context_modifiers;
     std::optional<core::EffectiveRateSnapshot> arrival_rates = {};
+    bool by_hand = false; // Only a payment without rates.
 };
 
 // A named suppression's stop: the chain's one cutoff, or the retained policy exceeding the
@@ -50,6 +53,7 @@ struct PassDocument {
 
 inline constexpr std::int64_t pass_format = 0;
 inline constexpr QByteArrayView converted_magic{"RCC2"};
+inline constexpr QByteArrayView by_hand_magic{"RCC3"};
 
 [[nodiscard]] QByteArray encode_capture(const CaptureDocument &);
 [[nodiscard]] CaptureDocument decode_capture(QByteArrayView);
