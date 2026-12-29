@@ -16,6 +16,15 @@ add_dependencies(server_api_009a subathon_server)
 foreach(symbol IN ITEMS sodium_init randombytes_buf sodium_malloc sodium_mlock sodium_free)
     target_link_options(server_api_009a PRIVATE "LINKER:--wrap=${symbol}")
 endforeach()
+# #326: the restore operation, on its own because the suite above is near its time limit.
+subathon_add_qt_suite(server_api_009a_restore
+    NAME api-009a-restore SOURCES restore_operation_main.cpp restore_tests.cpp
+        backup_check_tests.cpp backup_make_tests.cpp
+    LIBRARIES $<TARGET_PROPERTY:server_api_009a,LINK_LIBRARIES>
+    LABELS "api-009a;acceptance;qt;server" TIMEOUT 300)
+target_compile_definitions(server_api_009a_restore PRIVATE
+    $<TARGET_PROPERTY:server_api_009a,COMPILE_DEFINITIONS>)
+add_dependencies(server_api_009a_restore subathon_server)
 
 # #1815: the automatic exchange rates against TLS loopback peers and scripted answers. One CTest run
 # per row; the certificates carry no label, so the label selects exactly the rows.

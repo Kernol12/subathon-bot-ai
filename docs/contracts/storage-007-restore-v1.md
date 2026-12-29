@@ -1,4 +1,4 @@
-# STORAGE-007 · A restored copy starts in Recovery review · revision 2
+# STORAGE-007 · A restored copy starts in Recovery review · revision 3
 
 This contract joins the stopped restore command, SQLite, startup and the review service. It follows specification v0.45 §§4 and 16, board.383 §5, board.386 and decision 1875.1.
 The cited storage and session contracts supply requirements. Source observations are from inspection at 90d1dd53. The examples below are required results. Live provider coverage and crash durability remain unproved.
@@ -33,13 +33,13 @@ A v35 program cannot recognize v36, and a v36 program refuses an older store in 
 
 ## 3. Only an acknowledged transaction permits handover
 
-Require trusted provenance and a complete archive authenticated through the final frame and EOF. The recovery key is never retained. Check the staged image, schema, integrity, foreign keys, installation, effective configuration, clock, credentials and applicable assets. #326 refuses a backup without an owner.
+Require trusted provenance and a complete archive authenticated through the final frame and EOF. The recovery key is never retained. Check the staged image, schema, integrity, foreign keys, installation, effective configuration, clock and credentials. SBKP v1 has no asset files, so restore does not decode scenes or check assets until #774 adds files to backup and restore together before the first upload. #326 refuses a backup without an owner.
 Under exclusive use of the unfinished copy, start one transaction on its Qt writer. Compare the complete expected installation, prior restore evidence and receipt maximum. Refuse damaged data, exhausted limits or missing time.
 Draw a fresh epoch and revision. The epoch must differ from the current one and every installation epoch captured by any stored session, including expired and revoked ones. Reject reused R and unchanged revision.
 Call `SqliteAccountSessionUnit::replace_installation_epoch(expected, epoch, revision)` exactly once and require `staged`. Insert R as an uncleared restore marker, append the waiting row and commit together. Roll back on failure before commit.
 Only normal completion of this exact work with `committed`, `WorkError::none` and its matching result authorizes publication. A committed row alone cannot prove acknowledgment (sqlite-account-sessions-v1, case AS11 and session-clock-v1:177–178).
 If the result is uncertain, stop and leave the candidate unfinished. After an unknown outcome close the failed writer. Never replay, promote by inspection or reuse that folder. Start again from the archive in a new folder with a new R.
-After acknowledgment verify the result on reopen, close cleanly and leave a self-contained database. Flush each file and directory from the bottom up. Rename without replacement and sync the parent last. Only then hand the service path to the operator.
+The same image check returns the restore facts, effective configuration file and presence of an owner after every credential passes. After acknowledgment close the writer, repeat that check on reopen, require the expected waiting row and changed installation epoch and revision, close cleanly and leave a self-contained database. Flush each file and directory from the bottom up. Rename without replacement and sync the parent last. Only then hand the service path to the operator.
 A visible rename before parent sync does not prove durability. If publication is uncertain, withhold the handover. A surviving complete copy is still blocked for review.
 
 ## 4. Which work came from the backup
@@ -97,6 +97,6 @@ A marker alone allows first credit and its clearance can request redispatch (rul
 | Rate synchronization wakes and sends requests. | Preserve valuations and provider waits. Resolve interrupted attempts as uncertain before normal scheduling. |
 | Trial events and rule previews execute simulations. | Block them through review and keep them isolated thereafter. |
 
-* **#326** owns validation and publication under §§1–3. It may rely on the internal transaction and startup refusal. It must test real crash cuts, mounts and flush failures.
+* **#326** owns validation and publication under §§1–3. It may rely on the internal transaction and startup refusal. End a child process at each restore step and force failures of writes, flushes and rename. Test both sides of the transaction and its rollback without pausing inside it. Check missing and wrong folders at both starts. Rehearse an unmounted or wrong disk with Docker before offering the command. These tests do not prove survival of power loss.
 * **#1876** gets a durable wait even before first Start. Invent no timer then. Otherwise require the matching slot, freeze Main or Grace and active-time effects, retain independent pauses and enforce the hard end. With 90 seconds saved and 45 seconds waiting, 90 remain unless the hard end wins.
 * **#1877** builds the classification of §4 and proves each path to the root. It owns restricted review access and one authorized, revision-checked decision to continue from saved time. Record the decision and clear every open marker together, with archived exclusions already effective. Clear only the review pause after acknowledged commit. Counting elapsed time and deciding individual jobs remain later work.
