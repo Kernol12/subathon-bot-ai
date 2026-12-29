@@ -31,7 +31,6 @@
 // restore uses or removes it.
 namespace subathon::server::program {
 enum class RestoreEnd {
-    feature_not_implemented, // Only from the stub of the tests.
     published,
     archive,    // The reader refused a file. `read.status` says why.
     incomplete, // The backup names a missing part, see `read`.

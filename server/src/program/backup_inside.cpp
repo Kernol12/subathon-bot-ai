@@ -67,6 +67,7 @@ std::optional<CredentialError> refused(std::span<const unsigned char> key, const
 
 BackupInsideResult check_inside(const BackupInside &backup) {
     bool no_crypto = false, waits = false;
+    std::optional<RestoreInside> restore;
     const auto reason = detail::snapshot::check(
         backup.image, backup.bytes, production_profile.writer, backup.opened,
         [&](const SqliteWorkSession &session, const QByteArray &installation,
@@ -86,6 +87,13 @@ BackupInsideResult check_inside(const BackupInside &backup) {
             if (newest && newest->contradicts_itself())
                 return false;
             waits = newest && !newest->decided;
+            if (backup.restore) {
+                const auto owner = session.execute(
+                    {"SELECT 1 FROM main.subathon_permission_head WHERE installation_ref=?",
+                     {installation}});
+                restore = {restore_facts(session, id).value(),
+                           bound ? bound->file_document : backup.configuration, !owner.isEmpty()};
+            }
             return bound ? started(session, id, *state, *bound)
                          : ready_to_start(session, id, backup.configuration);
         },
@@ -95,6 +103,8 @@ BackupInsideResult check_inside(const BackupInside &backup) {
                 throw std::runtime_error("A saved credential does not open");
             }
         });
-    return {reason, no_crypto, reason == MigrationReason::none && waits};
+    if (reason != MigrationReason::none)
+        return {reason, no_crypto};
+    return {reason, no_crypto, waits, std::move(restore)};
 }
 } // namespace subathon::server::program

@@ -31,13 +31,6 @@ std::array<QByteArray, 4> real_backup(bool started, const std::function<void(Rig
 QByteArray changed_backup(int row, const std::function<void(Rig &)> &before);
 void restored_in_place(const QString &db); // Below.
 
-// Stands in for the operation until it exists.
-RestoreOutcome subathon::server::program::testing::restore_backup(const char *, const char *,
-                                                                  const char *,
-                                                                  const RestoreSetup &) {
-    return {.end = RestoreEnd::feature_not_implemented};
-}
-
 namespace {
 constexpr qint64 now = 1'798'761'600'000;
 const auto every = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
