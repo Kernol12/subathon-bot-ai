@@ -170,11 +170,22 @@ TimerSave save_timer(const SqliteWorkSession &session, const std::string &instal
     return TimerSave::staged;
 }
 
-TimerSave save_backups(const SqliteWorkSession &session, const std::string &installation,
-                       const BackupSettings &current, const BackupsChange &change,
-                       std::optional<BackupSettings> &next) {
+std::optional<BackupSettings> read_saved_backups(const SqliteWorkSession &session,
+                                                 const std::string &installation,
+                                                 const ServerFileConfiguration &file) {
     const auto saved = read_saved_sections(session, installation);
-    if (!saved || saved->backups != current)
+    if (!saved || std::holds_alternative<SavedSectionDamaged>(apply_saved_sections(
+                      file, saved->timer.document, saved->rules.document,
+                      saved->milestones.document, saved->streamelements.document)))
+        return {};
+    return saved->backups;
+}
+
+TimerSave save_backups(const SqliteWorkSession &session, const std::string &installation,
+                       const ServerFileConfiguration &file, const BackupSettings &current,
+                       const BackupsChange &change, std::optional<BackupSettings> &next) {
+    const auto saved = read_saved_backups(session, installation, file);
+    if (!saved || *saved != current)
         return TimerSave::unavailable;
     if (current.revision != change.expected_revision)
         return TimerSave::conflict;

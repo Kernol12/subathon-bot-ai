@@ -1099,7 +1099,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                 i.timer->backups_route.emplace(
                     backups_routes,
                     backup_routes::SettingsPorts{
-                        i.installation,
+                        i.installation, configuration,
                         [program = i.timer->program] { return program->backup_settings(); },
                         [program = i.timer->program](const auto &work, const auto &next) {
                             program->publish_backups(work, next);

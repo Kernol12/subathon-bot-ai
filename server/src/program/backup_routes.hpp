@@ -38,7 +38,9 @@ struct Routes {
 };
 struct SettingsPorts {
     std::string installation;
-    std::function<BackupSettings()> settings; // in force at the moment of the call, on Qt
+    // The server file's settings and the pair in force at the moment of the call, on Qt.
+    std::function<const ServerFileConfiguration *()> configuration;
+    std::function<BackupSettings()> settings;
     // Puts the pair of a committed save in force (Program::publish_backups). On Qt.
     std::function<void(const SqliteWorkResult &, const std::optional<BackupSettings> &)> publish;
     // As in setup_time::Ports.

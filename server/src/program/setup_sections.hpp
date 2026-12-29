@@ -67,9 +67,16 @@ enum class TimerSave { unavailable, conflict, staged };
                                    const TimerChange &change,
                                    std::unique_ptr<const ServerFileConfiguration> &next);
 
-// #1959, http-api-backups-v1.md §4: the same for the pair of the automatic backups, also after the
-// Start. `current` is the one in force. Only with `staged` it sets `next`, for
-// Program::publish_backups.
+// #1959: the saved pair for the read and the save of the backup settings. nullopt: as in
+// read_saved_sections, or the newest document of a file section is damaged. `file` holds the
+// settings in force. A sound section that differs from them or does not fit is no damage.
+[[nodiscard]] std::optional<BackupSettings> read_saved_backups(const SqliteWorkSession &session,
+                                                               const std::string &installation,
+                                                               const ServerFileConfiguration &file);
+
+// #1959, http-api-backups-v1.md §4: like save_timer, for the pair of the automatic backups, also
+// after the Start. `file` as above, and `current` is the pair in force. Only with `staged` it sets
+// `next`, for Program::publish_backups.
 struct BackupsChange {
     BackupSettings settings; // its revision is not read
     std::int64_t expected_revision{0};
@@ -77,8 +84,9 @@ struct BackupsChange {
     std::optional<std::int64_t> utc_ms; // absent: there is no current time
 };
 [[nodiscard]] TimerSave save_backups(const SqliteWorkSession &session,
-                                     const std::string &installation, const BackupSettings &current,
-                                     const BackupsChange &change,
+                                     const std::string &installation,
+                                     const ServerFileConfiguration &file,
+                                     const BackupSettings &current, const BackupsChange &change,
                                      std::optional<BackupSettings> &next);
 
 // #1761, http-api-setup-rules-v1.md §7, and #1834, http-api-setup-milestones-v1.md §3: one change

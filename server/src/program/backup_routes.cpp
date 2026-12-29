@@ -113,16 +113,19 @@ bool Dispatcher::handles(api_host::CommandView view) const {
 // Inside the unit, for the current owner only. A read stages nothing and is never `conflict`.
 TimerSave Dispatcher::run(Operation &op, SqliteWorkContext &context,
                           const SqliteWorkSession &session) const {
+    const auto *file = ports_.configuration();
+    if (!file)
+        return TimerSave::unavailable;
     const auto settings = ports_.settings();
     if (op.command.route == routes_.save) {
         op.change.utc_ms = ports_.utc(context);
         // Built before the row. Unsigned, because the largest revision has no next one.
         op.body = R"({"revision":")" +
                   std::to_string(std::uint64_t(op.change.expected_revision) + 1) + "\"}";
-        return save_backups(session, ports_.installation, settings, op.change, op.next);
+        return save_backups(session, ports_.installation, *file, settings, op.change, op.next);
     }
-    const auto saved = read_saved_sections(session, ports_.installation);
-    if (!saved || saved->backups != settings)
+    const auto saved = read_saved_backups(session, ports_.installation, *file);
+    if (!saved || *saved != settings)
         return TimerSave::unavailable;
     op.body = R"({"interval_hours":")" + std::to_string(settings.interval_hours) + R"(","keep":")" +
               std::to_string(settings.keep) + R"(","revision":")" +
