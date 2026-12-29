@@ -21,7 +21,8 @@ class ReviewTransport {
                               Completion completion) = 0;
     virtual void previewReview(const QByteArray &authorization, const QByteArray &body,
                                Completion completion) = 0;
-    virtual void decideReview(const QByteArray &, const QByteArray &, Completion) {}
+    virtual void decideReview(const QByteArray &authorization, const QByteArray &body,
+                              Completion completion) = 0;
     virtual void cancelReview() = 0;
 };
 std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // the real port
@@ -30,7 +31,9 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 // refresh() and by next(), and forgotten when its page is left or the session ends or is renewed.
 // An automatic credit that was cut off can be resumed (§5), once for each confirmation. The same
 // request ends the open attempt of an Accept that was cut off, which credits nothing.
-// For the rest a card can be opened that calculates what an acceptance would credit now.
+// For the rest a card can be opened that calculates what an acceptance would credit now. Such an
+// estimate can be accepted with a reason. Without a clear answer that request is kept until the
+// session ends, only retry() sends it again, and nothing else can be credited or ended meanwhile.
 // Detach before replacing a borrowed session or port.
 class ReviewModel final : public QObject {
     Q_OBJECT
@@ -51,10 +54,12 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(QVariantList choices READ choices NOTIFY cardChanged)
     Q_PROPERTY(QVariantList detail READ detail NOTIFY cardChanged) // lines as those of a row
     Q_PROPERTY(bool canCalculate READ canCalculate NOTIFY cardChanged)
+    // The reason of the Accept, which belongs to the open card and is typed on a ready estimate.
     Q_PROPERTY(bool canReason READ canReason NOTIFY reasonChanged)
     Q_PROPERTY(QString reason READ reason WRITE setReason NOTIFY reasonChanged)
     Q_PROPERTY(bool badReason READ badReason NOTIFY reasonChanged)
     Q_PROPERTY(bool canAccept READ canAccept NOTIFY reasonChanged)
+    // What became of the last Accept, as the lines of a row, and whether that is not known.
     Q_PROPERTY(QVariantList result READ result NOTIFY changed)
     Q_PROPERTY(bool unconfirmed READ unconfirmed NOTIFY changed)
     Q_PROPERTY(bool canRetry READ canRetry NOTIFY cardChanged)
@@ -62,6 +67,7 @@ class ReviewModel final : public QObject {
   public:
     explicit ReviewModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {
         connect(this, &ReviewModel::changed, this, &ReviewModel::cardChanged);
+        connect(this, &ReviewModel::cardChanged, this, &ReviewModel::reasonChanged);
     }
     ~ReviewModel() override { clear(); }
     void bind(ConnectionModel &connection, LoginModel &login, ReviewTransport &transport);
@@ -83,14 +89,16 @@ class ReviewModel final : public QObject {
     bool canCalculate() const {
         return canRefresh() && previewed_ != -1 && !offers_[previewed_].interrupted;
     }
-    bool canReason() const { return false; }
-    QString reason() const { return {}; }
-    void setReason(const QString &) {}
-    bool badReason() const { return false; }
-    bool canAccept() const { return false; }
-    QVariantList result() const { return {}; }
-    bool unconfirmed() const { return false; }
-    bool canRetry() const { return false; }
+    bool canReason() const { return !ready_.isEmpty(); }
+    QString reason() const { return reason_; }
+    void setReason(const QString &reason); // as it is typed, which sends nothing
+    bool badReason() const { return !reason_.isEmpty() && !isReason(); }
+    bool canAccept() const {
+        return canCalculate() && canReason() && kept_.isEmpty() && isReason();
+    }
+    QVariantList result() const;
+    bool unconfirmed() const { return open_ && !kept_.isEmpty() && !sent_.contains("reason"); }
+    bool canRetry() const { return unconfirmed() && canRefresh(); }
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();
@@ -105,13 +113,13 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void closePreview();
     Q_INVOKABLE void choose(const QString &word); // or takes it back
     Q_INVOKABLE void calculate();                 // the only one that asks for a preview
-    Q_INVOKABLE void accept() {}
-    Q_INVOKABLE void retry() {}
+    Q_INVOKABLE void accept();                    // what was calculated, once
+    Q_INVOKABLE void retry();                     // the kept Accept, byte for byte
 
   signals:
     void changed();
-    void cardChanged(); // alone while the page stays: a question or a preview
-    void reasonChanged();
+    void cardChanged();   // alone while the page stays: a question or a preview
+    void reasonChanged(); // alone while a reason is typed
     void offeredChanged();
 
   private:
@@ -119,6 +127,8 @@ class ReviewModel final : public QObject {
     void sessionChanged();
     void clear();
     void endPreview();
+    void forget();
+    bool isReason() const;
     void askAbout(const QMap<int, QJsonObject> &attempts, int row);
     void request(const QString &after = {});
     void send(const QJsonObject &body);
@@ -150,6 +160,10 @@ class ReviewModel final : public QObject {
     int asked_ = -1, previewed_ = -1;
     QStringList chosen_;
     QVariantList detail_;
+    QJsonObject ready_; // the previewed request with its revision, while it can be accepted
+    QString reason_;
+    QByteArray kept_; // the Accept that was sent and has no clear answer yet, or empty
+    QVariantList support_, result_; // the support of that one, and the last clear answer
 };
 
 } // namespace subathon::desktop

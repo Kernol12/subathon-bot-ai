@@ -5,7 +5,8 @@ import QtQuick.Controls.Basic
 // One page of the held support, a card for each contribution. Names are plain text of their own,
 // apart from the words of this program. An automatic credit that was cut off can be resumed, an
 // acceptance that was cut off can be ended, and for the rest a card can be opened that calculates
-// what an acceptance would credit now.
+// what an acceptance would credit now and accepts it with a reason. An Accept without a clear
+// answer locks all of these until its retry has one.
 Column {
     id: panel
     objectName: "reviewPanel"
@@ -27,6 +28,23 @@ Column {
         font.pixelSize: 16
         Accessible.name: text
     }
+    component Fact: Row {
+        id: line
+        required property var modelData
+        width: parent.width
+        spacing: 12
+        Line {
+            id: caption
+            visible: text.length > 0
+            width: parent.width * 0.35
+            text: line.modelData.caption ? qsTrId(line.modelData.caption) : ""
+            color: palette.placeholderText
+        }
+        Line {
+            width: parent.width - (caption.visible ? caption.width + parent.spacing : 0)
+            text: line.modelData.word ? qsTrId(line.modelData.word) : line.modelData.text
+        }
+    }
     component Choice: OrbitButton {
         compact: true
         primary: false
@@ -42,6 +60,11 @@ Column {
         compact: true
         primary: false
     }
+    // One that waits for the retry of an unclear Accept, which the top of the page explains.
+    component Write: Answer {
+        enabled: !panel.model?.unconfirmed
+        Accessible.description: panel.model?.unconfirmed ? qsTrId("review.accept_unsure") : ""
+    }
     // What the owner can allow for the tip of the open card.
     component Check: OrbitButton {
         id: check
@@ -49,7 +72,7 @@ Column {
         required property Item host
         readonly property var choice: host.previewing ? panel.model.choices.find(each => each.word === word) : undefined
         visible: !!choice
-        width: parent.width
+        width: host.strip
         compact: true
         checkable: true
         checked: !!choice?.on
@@ -101,6 +124,17 @@ Column {
         visible: text.length > 0
         text: panel.model?.noticeId ? qsTrId(panel.model.noticeId) : ""
     }
+    Repeater {
+        model: panel.model?.result ?? []
+        delegate: Fact {}
+    }
+    Choice {
+        objectName: "reviewRetry"
+        visible: !!panel.model?.unconfirmed
+        enabled: visible && !!panel.model?.canRetry
+        text: qsTrId("review.retry_accept")
+        onClicked: panel.model.retry()
+    }
     Line {
         width: parent.width
         visible: text.length > 0
@@ -120,29 +154,17 @@ Column {
             readonly property bool releasable: !!panel.model?.releasable.includes(index)
             readonly property bool asking: panel.model?.asked === index
             readonly property bool previewing: panel.model?.previewed === index
-            readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, calculate, close].some(part => part.focus)
+            // The reason can be read as long as it is kept, and typed on a ready estimate.
+            readonly property bool reasoned: previewing && (panel.model.canReason || panel.model.reason.length > 0)
+            // The left part of the open card holds what opens, chooses or is typed. Accept has a part of its
+            // own between that and the two buttons at the right edge, so that no other click ever hits it.
+            readonly property real strip: Math.max(preview.width, Math.floor(sheet.width - accept.width - buttons.both - 20))
+            readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, reason.input, accept, calculate, close].some(part => part.focus)
             width: panel.width
             slim: true
             Repeater {
-                id: lines
                 model: card.modelData
-                Row {
-                    id: line
-                    required property var modelData
-                    width: parent.width
-                    spacing: 12
-                    Line {
-                        id: caption
-                        visible: text.length > 0
-                        width: parent.width * 0.35
-                        text: line.modelData.caption ? qsTrId(line.modelData.caption) : ""
-                        color: palette.placeholderText
-                    }
-                    Line {
-                        width: parent.width - (caption.visible ? caption.width + parent.spacing : 0)
-                        text: line.modelData.word ? qsTrId(line.modelData.word) : line.modelData.text
-                    }
-                }
+                delegate: Fact {}
             }
             Line {
                 width: parent.width
@@ -175,7 +197,7 @@ Column {
                         resume.forceActiveFocus(Qt.TabFocusReason)
                     }
                 }
-                Answer {
+                Write {
                     id: resume
                     objectName: (card.releasable ? "reviewEnd" : "reviewResume") + card.index
                     visible: !card.asking
@@ -206,7 +228,7 @@ Column {
                 }
                 Repeater {
                     model: card.previewing ? panel.model.detail : []
-                    delegate: lines.delegate
+                    delegate: Fact {}
                 }
                 Flow {
                     id: buttons
@@ -215,7 +237,33 @@ Column {
                     spacing: 10
                     // The buttons of the open card stand at the right edge, one below the other if there is no
                     // room beside the one that opened it. So a second press at its place never calculates.
-                    leftPadding: card.previewing ? Math.floor(width - (preview.width + both <= width ? both : Math.max(calculate.width, close.width))) : 0
+                    leftPadding: card.previewing && !reason.visible ? Math.floor(width - (preview.width + both <= width ? both : Math.max(calculate.width, close.width))) : 0
+                    OrbitField {
+                        id: reason
+                        name: visible ? "reviewReason" : ""
+                        visible: card.reasoned
+                        width: card.strip
+                        label: qsTrId("review.reason")
+                        readOnly: !panel.model?.canReason
+                        problem: panel.model?.badReason ? qsTrId("review.reason_invalid") : ""
+                        onEdited: panel.model.reason = text
+                        Connections {
+                            target: panel.model
+                            function onReasonChanged() { reason.text = panel.model.reason }
+                        }
+                    }
+                    // These stand beside the input, not beside its label.
+                    Translate { id: drop; y: reason.visible ? Math.floor(reason.input.parent.y + (reason.input.height - close.height) / 2) : 0 }
+                    Write {
+                        id: accept
+                        transform: drop
+                        objectName: visible ? "reviewAccept" : ""
+                        visible: card.reasoned
+                        primary: true
+                        enabled: !!panel.model?.canAccept
+                        text: qsTrId("review.accept")
+                        onClicked: panel.model.accept()
+                    }
                     Answer {
                         id: preview
                         objectName: "reviewPreview" + card.index
@@ -232,6 +280,7 @@ Column {
                     }
                     Answer {
                         id: calculate
+                        transform: drop
                         objectName: visible ? "reviewCalculate" : ""
                         visible: card.previewing
                         primary: true
@@ -244,6 +293,7 @@ Column {
                     }
                     Answer {
                         id: close
+                        transform: drop
                         objectName: visible ? "reviewClose" : ""
                         visible: card.previewing
                         text: qsTrId("common.action.close")
