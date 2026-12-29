@@ -114,6 +114,9 @@ class ReviewModel final : public QObject {
     QVariantList result() const;
     bool unconfirmed() const { return open_ && !kept_.isEmpty() && !sent_.contains("reason"); }
     bool canRetry() const { return unconfirmed() && canRefresh(); }
+    bool rejecting() const { return false; }
+    bool canReject() const { return false; }
+    QString retryId() const { return "review.retry_accept"; }
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();
@@ -130,6 +133,8 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void calculate();                 // the only one that asks for a preview
     Q_INVOKABLE void accept();                    // what was calculated, once
     Q_INVOKABLE void retry();                     // the kept Accept, byte for byte
+    Q_INVOKABLE void previewReject(int) {}
+    Q_INVOKABLE void reject() {}
 
   signals:
     void changed();
