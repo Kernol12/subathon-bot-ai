@@ -4200,7 +4200,7 @@ class IntakeTests final : public QObject {
             }
         });
     }
-    // #1847, part C: C01 to C17. The owner resumes an interrupted automatic credit.
+    // #1847, part C: C01 to C19. The owner resumes an interrupted automatic credit.
     void C01_interrupted_cheer() {
         row([] {
             Providers p(providerFile(true, false));
@@ -4311,19 +4311,63 @@ class IntakeTests final : public QObject {
             once(tip, {});
         });
     }
+    // One changed column of the open U1. C18 names receipt 2, C19 a root that no receipt has.
+    void C05_damaged_history_data() {
+        QTest::addColumn<QString>("column");
+        QTest::addColumn<int>("index");
+        QTest::addColumn<QByteArray>("value");
+        QTest::newRow("C05") << "unit_ref" << 2 << QByteArray("U2");
+        QTest::newRow("C18-receipt") << "receipt_id" << 5 << encode_receipt_uint64(2);
+        QTest::newRow("C19-root") << "root_ref" << 1 << QByteArray("rule-intake:99");
+    }
     void C05_damaged_history() {
-        row([] {
+        QFETCH(QString, column);
+        QFETCH(int, index);
+        QFETCH(QByteArray, value);
+        row([&] {
             Providers p(tipFile());
             Tip tip(p);
             cutTips(p);
-            tip.restart({"UPDATE subathon_rule_chain_attempts SET unit_ref=X'5532'"});
+            if (column == "receipt_id") { // The other receipt is of a tip that a pause holds.
+                tip.restart();
+                p.c.manual(true);
+                QVERIFY(p.final(paid("two"), 1, Verdict::admitted));
+                p.c.manual(false);
+                p.drive();
+                QCOMPARE(phase(p.c, 2), 3);
+                p.detach();
+            }
+            // The writer of the server accepts the change, and it is the only one.
+            const QString attempts = "SELECT * FROM subathon_rule_chain_attempts";
+            const auto was = p.c.r.inspect(attempts);
+            auto stored = p.c.r.image();
+            QCOMPARE(was.size(), 1);
+            p.c.work([&](auto &s) {
+                (void)s.execute(
+                    {"UPDATE subathon_rule_chain_attempts SET " + column + "=?", {value}});
+            });
+            auto damaged = was;
+            damaged[0][index] = value;
+            QVERIFY(damaged != was);
+            std::ranges::replace(stored, was, damaged);
+            QVERIFY(p.c.r.image() == stored);
+            tip.restart();
+            p.drive();
             QVERIFY(p.intake->idle_rules());
+            QCOMPARE(p.c.r
+                         .inspect("SELECT ifnull(group_concat(hex(receipt_id)||' '||"
+                                  "CAST(unit_ref AS TEXT)),'') FROM subathon_rule_chain_units")
+                         .front()
+                         .front()
+                         .toString(),
+                     QString());
+            QCOMPARE(credits(p.c, 1), (SqlRow{0, 0, 0, 0, 0, 0}));
+            QCOMPARE(phase(p.c), 2);
             tip.review->refuses(sent(rv::Route::list, {{"after_receipt_id", QJsonValue::Null}}),
                                 503, "unavailable");
             for (const char *unit : {"U2", "U1"})
                 tip.review->refuses(resuming(closing(firstTip, unit)), 503, "unavailable");
-            QCOMPARE(p.c.r.inspect("SELECT unit_ref FROM subathon_rule_chain_attempts"),
-                     (SqlRows{{QByteArray("U2")}}));
+            QCOMPARE(p.c.r.inspect(attempts), damaged);
             QVERIFY(!p.c.r.count("subathon_rule_chain_closures"));
             unpaid(p.c, 0);
         });
