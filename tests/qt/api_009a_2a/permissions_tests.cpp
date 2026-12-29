@@ -5,6 +5,7 @@
 #include "../support/session_installation_epoch_fixture.hpp"
 #include "../support/sqlite_permission_graph_fixture.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
+#include "combined_permissions_internal.hpp"
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/rule_action_authority.hpp>
 
@@ -23,6 +24,8 @@ using Timer = TimerPermission;
 const auto active = epoch::lookup(epoch::record());
 const auto staged = PermissionGraphWrite::staged;
 const auto removeOp = "credentials.remove.v1", resetOp = "credentials.recovery-reset.v1";
+const auto adjustOp = "timer.adjust";
+const std::string lowest = "-9223372036854775808", highest = "9223372036854775807";
 
 // PG §§1,6, RO:33–41, TL/MP G1 and rule_action_authority.hpp:21–42.
 PermissionGraphTrust catalog(std::optional<Old> old = {}) {
@@ -65,7 +68,20 @@ PermissionGraphTrust catalog(std::optional<Old> old = {}) {
     add("rule.connector", {"connection", "operation"});
     return t;
 }
-const auto combined = catalog();
+const auto combinedV1 = catalog();
+// #1588: v2 keeps v1 as it is and appends the signed correction of one timer in whole ms.
+const auto combined = [] {
+    auto t = combinedV1;
+    t.catalog.revision = "permission-combined-v2";
+    t.catalog.operations.push_back(
+        {adjustOp,
+         PermissionOperationClass::ordinary,
+         {"timer"},
+         {{"adjustment", "ms", PermissionNumberKind::integer, PermissionRational{lowest, "1"},
+           PermissionRational{highest, "1"}, 13}},
+         {}});
+    return t;
+}();
 PermissionResourceConstraint only(std::string slot, std::string ref) {
     return {slot, PermissionResourceMode::allowed_set, {ref}};
 }
@@ -88,15 +104,22 @@ PermissionPolicyEntry delta(std::string unit, std::string target) {
     e.quantities = {{"amount", unit, Mode::any, {}, {}}};
     return e;
 }
+PermissionPolicyEntry correction(std::string timer) {
+    auto e = allow(adjustOp, {only("timer", timer)});
+    e.quantities = {{"adjustment", "ms", Mode::any, {}, {}}};
+    return e;
+}
+// The owner's rights: six USE entries of v1, the correction of #1588 behind them, two GRANT.
 struct Grants {
     std::string timer = "main", track = "track";
     Entries grant{delta("milliseconds", timer), delta("micro_points", track)};
-    Entries use{allow("timer.state.read", {only("timer", timer)}),
+    Entries six{allow("timer.state.read", {only("timer", timer)}),
                 allow("timer.start", {only("timer", timer)}),
                 allow("timer.manual_pause", {only("timer", timer)}),
                 allow("milestone.progress.read", {only("track", track)}),
                 grant[0],
                 grant[1]};
+    Entries use{six[0], six[1], six[2], six[3], six[4], six[5], correction(timer)};
 };
 void exact(const PermissionGraphRead<StoredPermissionGraph> &read, const PermissionGraphTrust &t,
            uint64_t revision, const Entries &use, const Entries &grant) {
@@ -153,17 +176,19 @@ struct Store {
         auto p = policy(rows);
         work([&](Session s) { require(Graph(s, "I", t).bootstrap("A", p, p) == staged, "Seed"); });
     }
-    ResolvedAccountSession actor(Session s) {
+    ResolvedAccountSession actor(Session s, char account = 'A') {
+        const auto row = epoch::record(account);
         SqliteAccountSessionUnit accounts(s, {});
-        auto r = resolve_current_account_session(active, false, accounts, clock);
-        epoch::exact_session(r, epoch::record());
+        auto r = resolve_current_account_session(epoch::lookup(row), false, accounts, clock);
+        epoch::exact_session(r, row);
         return std::get<ResolvedAccountSession>(r);
     }
-    void provisioned(const Grants &g, const std::string &ref) {
+    void provisioned(const Grants &g, const std::string &ref,
+                     const PermissionGraphTrust &t = combined) {
         seed(trust());
         work([&](Session s) {
             (void)actor(s);
-            Graph graph(s, "I", combined);
+            Graph graph(s, "I", t);
             require(graph.synchronize_catalog(1) == staged &&
                         graph.replace_use(2, policy(g.use)) == staged &&
                         graph.replace_grant_from_owner(3, policy(g.grant)) == staged,
@@ -222,6 +247,39 @@ ServerFileConfiguration emptyLists() {
     return config_1305::resolved(decode_server_file(bytes));
 }
 
+// #1588: what one stored channel answers to one request of a signed-in account.
+using Answer = std::variant<EffectivePermissionDecisionData, EffectivePermissionError>;
+Answer answer(const StoredPermissionGraph &graph, const PermissionEditableState &channel,
+              const ResolvedAccountSession &actor, const PermissionRequest &request) {
+    auto facts =
+        detail::expand_permission_policy(channel, actor.account_ref, PermissionGraphLimits{}.items);
+    require(facts.has_value(), "Stored policy of the account");
+    try {
+        return evaluate_effective_permission({actor.account_ref, actor.snapshot_ref, graph.catalog,
+                                              graph.owner, *facts, request})
+            .data();
+    } catch (const EffectivePermissionFailure &e) {
+        return e.code();
+    }
+}
+PermissionRequest adjust(std::string timer, std::string ms, std::string per = "1") {
+    return {adjustOp, {{"timer", timer}}, {{"adjustment", "ms", {ms, per}}}};
+}
+void decided(const Answer &answer, const PermissionRequest &request, PermissionReason reason) {
+    auto d = std::get_if<EffectivePermissionDecisionData>(&answer);
+    auto permit = reason == PermissionReason::individual_allow;
+    require(d && d->request.operation == request.operation &&
+                d->request.resources.at(0).resource == request.resources.at(0).resource &&
+                d->request.quantities.at(0).value.numerator ==
+                    request.quantities.at(0).value.numerator &&
+                d->outcome == (permit ? Result::permit : Result::deny) && d->reason == reason,
+            "The decision names the request, the outcome and its reason");
+}
+void invalid(const Answer &answer) {
+    auto e = std::get_if<EffectivePermissionError>(&answer);
+    require(e && *e == EffectivePermissionError::invalid_request, "Invalid request");
+}
+
 class Permissions final : public QObject {
     Q_OBJECT
   private slots:
@@ -265,14 +323,17 @@ class Permissions final : public QObject {
             });
         });
     }
-    void enrolledRate() {
-        scenario([] {
+
+  private:
+    // The owner's rate is saved and recovered on either revision of the catalog.
+    static void savesRate(const PermissionGraphTrust &t) {
+        scenario([&] {
             Store db;
-            db.seed(combined, {rate::grant()});
+            db.seed(t, {rate::grant()});
             auto p = rate::first_preview();
             for (auto origin : {RateReceiptOrigin::newly_staged, RateReceiptOrigin::retained})
                 db.work([&](Session s) {
-                    auto graph = Graph(s, "I", combined).load();
+                    auto graph = Graph(s, "I", t).load();
                     rate::Authority source(RateAuthorityFacts{
                         db.actor(s), epoch::selected<StoredPermissionGraph>(graph)});
                     SqliteRateOverrideUnit unit(s);
@@ -282,16 +343,19 @@ class Permissions final : public QObject {
                         rate::expect_receipt(*r, origin, p);
                     };
                     if (origin == RateReceiptOrigin::newly_staged)
-                        receipt(
-                            unit.save(source, combined, p.edit, p, p.basis, [] { return 2000; }));
+                        receipt(unit.save(source, t, p.edit, p, p.basis, [] { return 2000; }));
                     else
-                        receipt(unit.recover(source, combined, p.edit, p));
+                        receipt(unit.recover(source, t, p.edit, p));
                     require(s.execute({"SELECT count(*) FROM main.subathon_rate_decisions", {}}) ==
                                 SqlRows{{1}},
                             "One decision");
                 });
         });
     }
+
+  private slots:
+    void enrolledRate() { savesRate(combinedV1); }
+    void A3_enrolledRateOnV2() { savesRate(combined); }
     void setup_data() {
         QTest::addColumn<OwnerSetup>("expected");
         // P01 (1465.4, #1792): any fixed amount of both kinds on the exact configured targets,
@@ -356,9 +420,10 @@ class Permissions final : public QObject {
         scenario([] {
             Store db;
             Grants old;
+            old.use = old.six;
             old.use.pop_back();
             old.grant.pop_back();
-            db.provisioned(old, config(false).configuration_ref);
+            db.provisioned(old, config(false).configuration_ref, combinedV1);
             const auto file = config();
             epoch::Image before;
             db.work([&](Session s) { before = epoch::active_image(s, tables); });
@@ -369,11 +434,87 @@ class Permissions final : public QObject {
                             "The earlier sign-in stays the only grant");
                 });
                 db.work([&](Session s) {
-                    exact(Graph(s, "I", combined).load(), combined, 4, old.use, old.grant);
+                    exact(Graph(s, "I", combinedV1).load(), combinedV1, 4, old.use, old.grant);
                     require(epoch::active_image(s, tables) == before,
                             "Graph and audit stay as they were");
                 });
             }
+            // #1588: its rights are for the earlier catalog, so the current one refuses Start.
+            db.work([&](Session s) {
+                require(startOnMain(db, s) == Checked{Refusal::catalog_unavailable} &&
+                            epoch::active_image(s, tables) == before,
+                        "Start refused on the earlier catalog without writes");
+            });
+        });
+    }
+    // #1588: the owner may correct the configured timer by any whole amount, nobody else may.
+    void A1_correction() {
+        scenario([] {
+            Store db;
+            db.provisioned({}, config().configuration_ref);
+            db.work([&](Session s) {
+                const auto before = epoch::active_image(s, tables);
+                const auto a = db.actor(s), b = db.actor(s, 'B');
+                const auto read = Graph(s, "I", combined).load();
+                const auto &graph = epoch::selected<StoredPermissionGraph>(read);
+                for (auto ms : std::vector<std::string>{lowest, "-1", "0", "1", highest}) {
+                    const auto own = adjust("main", ms), other = adjust("other", ms);
+                    decided(answer(graph, graph.use, a, own), own,
+                            PermissionReason::individual_allow);
+                    decided(answer(graph, graph.use, b, own), own, PermissionReason::default_deny);
+                    decided(answer(graph, graph.use, a, other), other,
+                            PermissionReason::default_deny);
+                    decided(answer(graph, graph.grant, a, own), own,
+                            PermissionReason::default_deny);
+                }
+                invalid(answer(graph, graph.use, a, {adjustOp, {{"timer", "main"}}, {}}));
+                invalid(answer(graph, graph.use, a, adjust("main", "1", "2")));
+                invalid(answer(graph, graph.use, a, adjust("main", "-9223372036854775809")));
+                invalid(answer(graph, graph.use, a, adjust("main", "9223372036854775808")));
+
+                // The earlier addition keeps its own three slots and stays without negatives.
+                const auto adding = policy({allowance()});
+                PermissionRequest add{allowance().operation,
+                                      {{"installation", "I"}, {"timer", "T"}, {"source", "S"}},
+                                      {{"adjustment", "ms", {"0", "1"}}}};
+                decided(answer(graph, adding, a, add), add, PermissionReason::individual_allow);
+                add.quantities[0].value.numerator = "-1";
+                invalid(answer(graph, adding, a, add));
+                require(epoch::active_image(s, tables) == before, "Reads and refusals write none");
+            });
+        });
+    }
+    // #1588: a removed right stays removed, also after the next sign-in.
+    void A2_removedCorrection() {
+        scenario([] {
+            Store db;
+            const Grants g;
+            const auto file = config();
+            db.provisioned(g, file.configuration_ref);
+            db.work([&](Session s) {
+                require(Graph(s, "I", combined).replace_use(4, policy(g.six)) == staged,
+                        "Remove the correction");
+            });
+            epoch::Image before;
+            db.work([&](Session s) {
+                before = epoch::active_image(s, tables);
+                require(provision_owner_permissions(s, active, {}, db.clock, file, "P2", 1) ==
+                            OwnerSetup::already_provisioned,
+                        "The next sign-in grants nothing");
+            });
+            db.work([&](Session s) {
+                const auto read = Graph(s, "I", combined).load();
+                exact(read, combined, 5, g.six, g.grant);
+                const auto &graph = epoch::selected<StoredPermissionGraph>(read);
+                const auto a = db.actor(s);
+                const auto request = adjust("main", "-1");
+                for (auto channel : {&graph.use, &graph.grant})
+                    decided(answer(graph, *channel, a, request), request,
+                            PermissionReason::default_deny);
+                require(epoch::active_image(s, tables) == before, "Graph and audit unchanged");
+                require(startOnMain(db, s) == Checked{std::uint64_t(5)},
+                        "Start stays permitted at head 5");
+            });
         });
     }
     void execution_data() {
@@ -432,6 +573,10 @@ class Permissions final : public QObject {
     }
 
   private:
+    using Checked = std::variant<std::uint64_t, Refusal>;
+    static Checked startOnMain(Store &db, Session s) {
+        return check_timer_permission(s, active, {}, db.clock, Timer::start, "main");
+    }
     static void rule(Session s, const QString &id, const Grants &g) {
         PermissionGraphRuleAuthority authority("I", combined);
         auto check = [&](std::string unit, std::string target, std::string amount) {
