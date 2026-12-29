@@ -3,14 +3,15 @@
 ## 1. Scope
 
 #1682 (rulings board.320, 321 and 324), #1774 (rulings board.352 and 1761.1), #1834 (ruling 1598.1) and #1817 (rulings
-1817.14 and 1817.15). One schema step
+1817.14 and 1817.15) and #1959 (ruling 1959.1). One schema step
 stores saved setup sections as immutable revisions, and the server uses the newest saved timer, rules and milestones at
 every start and at the first Start. [Setup time](http-api-setup-time-v1.md) (#1678) saves a timer over HTTP before the
 first Start and uses it without a restart. The owner saves one rule change before the first Start through
 [Setup rules](http-api-setup-rules-v1.md) (#1761) and one milestone through
 [Setup milestones](http-api-setup-milestones-v1.md) (#1834). [StreamElements setup](http-api-streamelements-setup-v1.md)
-§6 (#1817) saves the confirmed channel. The code knows only the sections `timer`, `rules`, `milestones` and
-`streamelements`. The server file stays read-only.
+§6 (#1817) saves the confirmed channel. [Backup settings](http-api-backups-v1.md) §4 (#1959) save the automatic
+backups at any time. The code knows only the four file sections `timer`, `rules`, `milestones` and `streamelements`,
+each a value of the server file, and the fifth section `backups` (§3). The server file stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -30,7 +31,7 @@ CREATE TABLE subathon_setup_sections(
 ```
 
 A row is one save of one section: who saved it, when, and the complete section as text. Revisions count from 1 per
-installation and section, so the four sections count independently. Product code only adds rows. No row means
+installation and section, so the five sections count independently. Product code only adds rows. No row means
 that the section was never saved, revision 0.
 The step keeps every earlier object, row and history byte and seeds nothing. It adds this table and one implicit
 index with NULL SQL, 392 objects in all.
@@ -47,7 +48,7 @@ at v35 and v36. Each gate adds the exact `verified_v35` and [#1875](storage-007-
 
 ## 3. Effective configuration
 
-The server file is read once and checked completely before any database is opened, except for the number of milestones
+The server file and the four file sections make the effective configuration. The file is read once and checked completely before any database is opened, except for the number of milestones
 that an event can start with (§4). An invalid file is refused as before, even with saved sections. A stored section is
 one JSON object with nothing before or after it. Valid whitespace inside it stays.
 
@@ -66,6 +67,12 @@ the size is checked, and the result goes through the same strict decoder with th
 
 With a saved section, other valid values in the file's value of that key have no effect, before and after Start. After
 Start every other change of the effective bytes is `configuration.changed-after-start`, as before.
+
+The independent `backups` section holds exactly `{"interval_hours":"6","keep":"2"}` for six hours and two copies, in
+that order and compact spelling for every pair. It uses the HTTP ranges. Only the newest row counts. Without a row use
+the defaults. The section has its own revision, account and UTC milliseconds. It remains writable after Start, survives
+backup and restore, and never enters the server file, its size or the retained event configuration. A bad newest row
+refuses startup and image validation. An older program that does not know this name refuses the store.
 
 ## 4. Reading at start
 
@@ -91,7 +98,8 @@ rule. A size over the limit with more than one section saved is `saved sections:
 
 A refusal for a saved section activates nothing, writes nothing and contacts no provider. An older server program that
 does not know a section refuses a store that has it as `store_refused`: one from before #1774 saved rules, one from
-before #1834 saved milestones, one from before #1817 a saved StreamElements channel.
+before #1834 saved milestones, one from before #1817 a saved StreamElements channel, one from before #1959 saved backup
+settings.
 
 The 64-milestone startup limit (#1781) is a separate check after the installation and saved sections are verified and
 applied. It runs only when the application state read succeeds with no head. A new store can already have its schema
@@ -100,9 +108,10 @@ and installation identity. No event, clock, Host or provider connection starts o
 The [time](http-api-setup-time-v1.md), [rules](http-api-setup-rules-v1.md) and
 [milestones](http-api-setup-milestones-v1.md) routes read in the same way inside their
 own unit. They put the newest documents into the settings in force and go on only if every byte stays the same. A
-section without a row replaces nothing.
+section without a row replaces nothing. The routes of the backup settings check all five sections and compare only the
+pair and revision of `backups` with those in force.
 
-A save reads in the same way inside its own unit. It appends the complete object of the section being saved
+A save of a file section reads in the same way inside its own unit. It appends the complete object of the section being saved
 as the next revision, only while no timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
 later work runs. The save of a StreamElements channel appends its row together with the token and its audit row, and none
 if the newest row already has this channel. An unknown commit puts nothing in force; the next start reads what is stored.

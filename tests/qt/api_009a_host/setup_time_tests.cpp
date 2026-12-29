@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-time-v1, examples V01–V09 of the read (#1716) and V10–V20 of the save (#1678).
-// http-api-backups-v1, examples W01–W04 of the backup status (#1874).
+// http-api-backups-v1, examples W01–W04 of the backup status (#1874) and E01–E08 of the backup
+// settings in its §4 (#1959).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
+
+#include <iostream>
 
 using namespace assembly;
 namespace {
@@ -151,12 +154,12 @@ struct BackupRig : TimeRig {
     std::string status(std::string_view lines) { return wire(get(lines)).bytes; }
     std::string status() { return status(auth()); }
 };
-// No facts yet, while the first check runs.
-std::string unseen(const char *key) {
+// No facts yet, by default while the first check runs.
+std::string unseen(const char *key, const char *running = "true") {
     return ok_reply(
         R"({"observed_at":"unknown","last_complete":"unknown","last_failure":"unknown",)"
         R"("next_due":"unknown","public_key":")"s +
-        key + R"(","running":true,"last_check":"unknown"})");
+        key + R"(","running":)" + running + R"(,"last_check":"unknown"})");
 }
 // The package example with other records or another result.
 std::string known(const std::string &records, const std::string &result) {
@@ -170,9 +173,89 @@ std::string failed_as(const std::string &reason) {
            R"("reason":")" +
            reason + R"("})";
 }
+
+// The body of a save of the backup settings (#1959) and the reply of the read.
+std::string schedule(const std::string &hours, const std::string &keep, const std::string &seen,
+                     const std::string &id = "01") {
+    return R"({"interval_hours":")" + hours + R"(","keep":")" + keep + R"(","operation_id":")" +
+           id + R"(","expected_revision":")" + seen + "\"}";
+}
+std::string in_force(const std::string &hours, const std::string &keep,
+                     const std::string &revision) {
+    return ok_reply(R"({"interval_hours":")" + hours + R"(","keep":")" + keep +
+                    R"(","revision":")" + revision + "\"}");
+}
+struct SettingsRig : BackupRig {
+    static constexpr auto target = "/api/v1/backups/settings"sv,
+                          saving = "/api/v1/backups/settings/save"sv;
+    // The branches that differ. Each is printed, so that one run names them all.
+    int wrong = 0;
+    void that(const std::string &name, bool holds) {
+        if (!holds)
+            std::cerr << ++wrong << ": " << bytes_of(name).replace("\r\n", " ").constData() << '\n';
+    }
+    void same(const std::string &name, const std::string &actual, const std::string &expected) {
+        that(name + " -> " + actual, actual == expected);
+    }
+    // The folder beside the store, with one file that nobody may touch.
+    [[nodiscard]] QString folder() const { return QFileInfo(db).path() + "/backups"; }
+    SettingsRig() {
+        require(QDir().mkdir(folder()), "a folder for backups");
+        writeOnce(folder() + "/backup-20260101T000000Z.sbke", "synthetic");
+    }
+    [[nodiscard]] QByteArrayList files() const {
+        QByteArrayList all;
+        for (const auto &one :
+             QDir(folder()).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot))
+            all << one.fileName().toUtf8() << readFile(one.filePath());
+        return all;
+    }
+    // One settings request. Only an accepted save may add a row, and none touches the folder.
+    std::string ask(const std::string &request, bool saves = false) {
+        const auto old = files();
+        const auto rows = image("subathon_setup_sections");
+        auto reply = wire(request).bytes;
+        that("the folder of backups", files() == old && old.size() == 2);
+        that("the stored rows", saves || image("subathon_setup_sections") == rows);
+        return reply;
+    }
+    std::string settings(std::string_view lines) { return ask(request("GET", target, lines)); }
+    std::string settings() { return settings(auth()); }
+    std::string set(std::string_view text, std::string_view lines) {
+        return ask(post_json(saving, text, lines));
+    }
+    std::string set(std::string_view text) { return set(text, auth()); }
+    // The newest row, of the owner and from now.
+    void row_of(const std::string &hours, const std::string &keep, qint64 revision, qint64 before) {
+        const auto after = QDateTime::currentMSecsSinceEpoch();
+        const auto rows = image("subathon_setup_sections");
+        const auto text = R"({"interval_hours":")" + hours + R"(","keep":")" + keep + "\"}";
+        const QVariantList first{QByteArray("I"), QString("backups"), revision,
+                                 QString::fromStdString(text),
+                                 value("SELECT account_ref FROM subathon_accounts "
+                                       "WHERE account_ref<>X'42'")};
+        that("the row of revision " + std::to_string(revision),
+             std::ranges::count_if(rows, [&](const auto &one) {
+                 return one.first(5) == first && before <= one[5].toLongLong() &&
+                        one[5].toLongLong() <= after;
+             }) == 1);
+    }
+    // An accepted save: its reply, one more row and the pair at once.
+    void saves(const std::string &text, const std::string &hours, const std::string &keep,
+               qint64 revision) {
+        const auto old = rows();
+        const auto before = QDateTime::currentMSecsSinceEpoch();
+        const auto next = std::to_string(revision);
+        same("save " + next, ask(post_json(saving, text, auth()), true), stored(next));
+        that("one more row", rows() == old + 1);
+        row_of(hours, keep, revision, before);
+        same("read " + next, settings(), in_force(hours, keep, next));
+    }
+};
 } // namespace
 
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
+#define BRANCHES(rig) QCOMPARE((rig).wrong, 0)
 
 class SetupTimeTests final : public QObject {
     Q_OBJECT
@@ -347,7 +430,8 @@ class SetupTimeTests final : public QObject {
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                     R"("api.setup-milestones.v1","api.backup-status.v1"]})"));
+                     R"("api.setup-milestones.v1","api.backup-status.v1",)"
+                     R"("api.backup-settings.v1"]})"));
     }
     void V10() {
         TimeRig r;
@@ -615,14 +699,15 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.program->configuration()->file_document, before);
         REPLY(r.time(), unavailable);
     }
-    void W01() {
+    // The offer of a capability without and with the edge. No row, because it has a parameter.
+    void offers(const std::string &capability) {
         const auto offer = [](const std::string &required) {
             return post("/api/v1/negotiate",
                         R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required +
                             "]}",
                         false);
         };
-        const auto old = offer(""), required = offer(R"("api.backup-status.v1")");
+        const auto old = offer(""), required = offer('"' + capability + '"');
         {
             TimeRig r;
             r.configure();
@@ -634,19 +719,23 @@ class SetupTimeTests final : public QObject {
                           "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
             QVERIFY(r.shutdown());
         }
-        TimeRig r;
+        SettingsRig r;
         r.open();
         for (const auto &text : {old, required})
-            REPLY(r.exchange(text),
-                  ok_reply(
-                      R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                      R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
-                      R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
-                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
-                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
-                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                      R"("api.setup-milestones.v1","api.backup-status.v1"]})"));
+            r.same(
+                capability, r.exchange(text),
+                ok_reply(
+                    R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                    R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
+                    R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
+                    R"("api.overlay-links.v1","api.twitch-setup.v1",)"
+                    R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
+                    R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
+                    R"("api.setup-milestones.v1","api.backup-status.v1",)"
+                    R"("api.backup-settings.v1"]})"));
+        BRANCHES(r);
     }
+    void W01() { offers("api.backup-status.v1"); }
     void W02() {
         using Status = pg::BackupStatus;
         BackupRig r;
@@ -718,6 +807,209 @@ class SetupTimeTests final : public QObject {
         r.lose_next_commit();
         QCOMPARE(r.ending(BackupRig::get(r.auth())), closed_at_once);
         QVERIFY(r.keys == 1 && r.states == 0);
+    }
+    void E01() { offers("api.backup-settings.v1"); }
+    void E02() {
+        SettingsRig r;
+        r.open([] { return pg::BackupPublicKeyStatus::none; });
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1");
+        const auto first = messages().size();
+        REPLY(r.status(), unseen("missing", "false")); // the old route works
+        r.same("defaults", r.settings(), in_force("24", "14", "0"));
+        r.saves(schedule("6", "2", "0"), "6", "2", 1);
+        REPLY(r.status(), unseen("missing", "false"));
+        r.that("only the status reads the key", r.keys == 2 && r.states == 2);
+        r.that("no line in the log", messages().size() == first);
+        BRANCHES(r);
+    }
+    void E03() {
+        SettingsRig r;
+        r.first(readFile(API_009A_SAMPLE));
+        QVERIFY(r.startTimer() && r.manual(true, "02"));
+        const auto time = ok_reply(settled(unsaved));
+        REPLY(r.time(), time);
+        const auto retained = r.image("subathon_retained_configurations");
+        QVERIFY(!retained.isEmpty());
+        r.saves(schedule("1", "1", "0"), "1", "1", 1);
+        r.saves(schedule("8760", "365", "1"), "8760", "365", 2);
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile());
+        r.same("after the restart", r.settings(), in_force("8760", "365", "2"));
+        REPLY(r.time(), time);
+        QVERIFY(readFile(r.file) == r.config &&
+                r.image("subathon_retained_configurations") == retained);
+        BRANCHES(r);
+        QVERIFY(r.shutdown());
+    }
+    void E04() {
+        const std::string id = "5e7713e1"; // must not get into the log
+        SettingsRig r;
+        r.first(readFile(API_009A_SAMPLE));
+        REPLY(r.time(), ok_reply(unsaved));
+        r.saves(schedule("6", "2", "0", id), "6", "2", 1);
+        r.same("the other save", r.set(schedule("12", "3", "0", "02")), conflict);
+        r.same("an exact repeat", r.set(schedule("6", "2", "0", id)), conflict);
+        r.same("a repeat with other hours", r.set(schedule("7", "2", "0", id)), conflict);
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile());
+        r.same("a repeat after the restart", r.set(schedule("6", "2", "0", id)), conflict);
+        r.saves(R"({"expected_revision":"1", "k\u0065ep":"\u0032","operation_id":"\u003502",)"
+                R"("interval_hours":"\u0036"})",
+                "6", "2", 2);
+        QVERIFY(r.shutdown());
+        r.that("the log", !r.diagnostics.contains(id.c_str()) &&
+                              !r.diagnostics.contains(r.token.c_str()) &&
+                              !r.diagnostics.contains("interval_hours"));
+        BRANCHES(r);
+    }
+    void E05() {
+        SettingsRig r;
+        r.open();
+        REPLY(r.status(), unseen("present", "false"));
+        const auto good = bytes_of(schedule("6", "2", "0"));
+        std::vector<std::string> wrong{"{}", "[]"};
+        const auto with = [&](const QByteArray &from, const QByteArray &to) {
+            wrong.push_back(edit(good, from, to).toStdString());
+        };
+        for (const auto *extra : {R"({"folder":"f",)", R"({"key":"k",)", R"({"destination":"d",)",
+                                  R"({"revision":"0",)"})
+            with("{", extra);
+        for (const auto *member : {R"("interval_hours":"6",)", R"("keep":"2",)",
+                                   R"("operation_id":"01",)", R"(,"expected_revision":"0")"})
+            with(member, "");
+        for (const QByteArray number :
+             {R"("interval_hours":"6")", R"("keep":"2")", R"("expected_revision":"0")"})
+            for (const auto *value : {"1", "true", "null", R"("")", R"("01")", R"("-1")", R"("+1")",
+                                      R"("1e0")", R"("9223372036854775808")"})
+                with(number, number.first(number.indexOf(':') + 1) + value);
+        for (const auto *value : {R"("0")", R"("8761")"})
+            with(R"("6")", value);
+        for (const auto *value : {R"("0")", R"("366")"})
+            with(R"("2")", value);
+        for (const auto *value : {R"("")", R"("0")", R"("0A")", R"("0g")", "10", "null"})
+            with(R"("01")", value);
+        for (const auto &lines : {r.auth(), std::string()}) { // before the credentials
+            for (const auto &text : wrong)
+                r.same(text, r.set(text, lines), invalid);
+            const auto reply = r.set(schedule("6", "2", "0", std::string(513, 'f')), lines);
+            r.that("513 characters -> " + reply,
+                   reply.starts_with("HTTP/1.1 413 ") &&
+                       reply.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
+        }
+        r.same("nothing saved", r.settings(), in_force("24", "14", "0"));
+        r.saves(schedule("6", "2", "0", std::string(512, 'f')), "6", "2", 1);
+        BRANCHES(r);
+    }
+    void E06() {
+        SettingsRig r;
+        r.open();
+        const std::string token(64, 'b');
+        r.other(token);
+        REPLY(r.status(""), unauthorized);
+        const auto refused = [&](const std::string &name, const std::string &lines,
+                                 const std::string &reply) {
+            r.same(name + ", read", r.settings(lines), reply);
+            for (const auto *seen : {"0", "1"}) // one of them is always stale
+                r.same(name + ", save at " + seen, r.set(schedule("6", "2", seen), lines), reply);
+        };
+        const auto strangers = [&] {
+            refused("no session", "", unauthorized);
+            refused("another account", bearer(token), forbidden);
+            refused("a wrong Origin", r.auth() + origin_line, forbidden);
+        };
+        strangers();
+        r.saves(schedule("6", "2", "0"), "6", "2", 1);
+        strangers();
+        const auto expiry = r.value("SELECT max(expires_utc_ms) FROM subathon_account_sessions");
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1,expires_utc_ms=2");
+        refused("expired", r.auth(), unauthorized);
+        r.exec("UPDATE subathon_account_sessions SET expires_utc_ms=" + expiry.toString());
+        REPLY(r.status(), unseen("present", "false"));
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        refused("after logout", r.auth(), unauthorized);
+        BRANCHES(r);
+    }
+    void E07() {
+        const auto sample = readFile(API_009A_SAMPLE);
+        int wrong = 0;
+        // Every change comes after the launch, and none of it is in force.
+        const auto damaged = [&](const char *section, const std::vector<const char *> &documents) {
+            QSqlDatabase::removeDatabase("api009ahost");
+            SettingsRig r;
+            r.first(sample);
+            REPLY(r.time(), ok_reply(unsaved));
+            for (std::size_t i = 0; i < documents.size(); ++i) {
+                r.row(section, qint64(i) + 1, documents[i]);
+                const auto name = section + " "s + documents[i];
+                r.same(name + ", read", r.settings(), unavailable);
+                r.same(name + ", save", r.set(schedule("6", "2", std::to_string(i + 1))),
+                       unavailable);
+            }
+            wrong += r.wrong;
+        };
+        damaged("a", {"{}"});
+        damaged("c", {"{}"});
+        damaged("backups",
+                {R"({"interval_hours":"24","keep":"14"})", R"({"interval_hours":"6","keep":"2"})",
+                 "{}", R"({"keep":"2","interval_hours":"6"})", R"({"interval_hours":6,"keep":2})",
+                 R"({"interval_hours":"6", "keep":"2"})", R"({"interval_hours":"06","keep":"2"})",
+                 R"({"interval_hours":"8761","keep":"2"})", R"({"interval_hours":"6","keep":"0"})",
+                 R"({"interval_hours":"6","keep":"2","folder":"f"})"});
+        QSqlDatabase::removeDatabase("api009ahost");
+        SettingsRig r;
+        r.first(sample);
+        QVERIFY(r.shutdown());
+        r.row("backups", std::numeric_limits<qint64>::max(),
+              R"({"interval_hours":"6","keep":"2"})");
+        r.closeReader();
+        const bool started = r.bootFile();
+        r.that("a start with the largest revision: " + r.diagnostics.toStdString(), started);
+        if (started) {
+            r.same("the largest revision", r.settings(), in_force("6", "2", largest));
+            r.same("a stale save", r.set(schedule("6", "2", "0")), conflict);
+            r.same("no revision is left", r.set(schedule("6", "2", largest)), unavailable);
+        }
+        r.wrong += wrong;
+        BRANCHES(r);
+    }
+    void E08() {
+        SettingsRig r;
+        r.open();
+        REPLY(r.time(), ok_reply(unsaved));
+        const auto text =
+            TimeRig::post_json(SettingsRig::saving, schedule("6", "2", "0"), r.auth());
+        const auto old = r.files();
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        r.that("a full queue", r.ending(text) == refused_at_once);
+        QVERIFY(queue.drain());
+        r.that("no row", r.rows() == 0);
+        const auto before = QDateTime::currentMSecsSinceEpoch();
+        r.lose_next_commit();
+        r.that("a lost acknowledgement", r.ending(text) == closed_at_once);
+        r.that("one row", r.rows() == 1);
+        r.row_of("6", "2", 1, before);
+        r.that("the folder of backups", r.files() == old);
+        // The committed files again, below the shipped server.
+        r.closeReader();
+        SettingsRig again;
+        again.config = readFile(API_009A_SAMPLE);
+        TimeRig::writeOnce(again.file, again.config);
+        again.token = r.token;
+        for (const auto *end : {"", "-wal"})
+            QVERIFY(!QFile::exists(r.db + end) || QFile::copy(r.db + end, again.db + end));
+        QVERIFY(again.bootFile());
+        REPLY(again.time(), ok_reply(unsaved));
+        again.same("after the restart", again.settings(), in_force("6", "2", "1"));
+        again.same("the old retry", again.set(schedule("6", "2", "0")), conflict);
+        again.that("still one row", again.rows() == 1);
+        QVERIFY(again.shutdown());
+        r.wrong += again.wrong;
+        BRANCHES(r);
     }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)

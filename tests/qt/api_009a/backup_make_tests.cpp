@@ -38,6 +38,10 @@ using credential_detail::blob, credential_detail::byte_view;
 // From restore_tests.cpp.
 void restored_in_place(const QString &db);
 
+namespace subathon::server::program {
+struct BackupSettings;
+}
+
 namespace {
 constexpr auto credentials_sql =
     "SELECT scope,record FROM subathon_provider_credentials ORDER BY scope";
@@ -584,6 +588,22 @@ struct Log {
         return text == lines && types == QList<QtMsgType>(lines.count('\n'), type);
     }
 };
+// #1959, the settings that the server lends to its schedule. Without them E09 runs the same steps.
+template <class T> struct Lent {
+    int interval_hours = 24, keep = 14;
+};
+template <class T>
+    requires(sizeof(T) > 0)
+struct Lent<T> : T {};
+template <class Schedule, class Settings>
+std::unique_ptr<Schedule> lending(sd::LiveScheduler &wake, const QString &program,
+                                  const QStringList &launch, const Settings &lent) {
+    if constexpr (std::is_constructible_v<Schedule, sd::LiveScheduler &, const QString &,
+                                          const QStringList &, const Settings &>)
+        return std::make_unique<Schedule>(wake, program, launch, lent);
+    else
+        return std::make_unique<Schedule>(wake, program, launch);
+}
 // The schedule of a server. The helper notes its arguments, its environment, its standard input
 // and descriptor 200. Then it gives the chosen output and ends with a code, a crash or not at all.
 struct Served {
@@ -594,7 +614,7 @@ struct Served {
     int started = 0, finished = 0, failed = 0;
 
     explicit Served(const QStringList &launch = {"--configuration", "C", "--database", "D"},
-                    const QString &program = {}) {
+                    const QString &program = {}, const Lent<BackupSettings> *lent = nullptr) {
         const auto path = wake.dir.filePath("helper");
         keys::KeyFixture::write(QFile::encodeName(path), R"(#!/usr/bin/python3 -I
 import os, pathlib, signal, sys
@@ -618,8 +638,9 @@ if end == "pause":
 sys.exit(int(end))
 )",
                                 0700);
-        schedule =
-            std::make_unique<BackupSchedule>(wake, program.isEmpty() ? path : program, launch);
+        const auto &chosen = program.isEmpty() ? path : program;
+        schedule = lent ? lending<BackupSchedule>(wake, chosen, launch, *lent)
+                        : std::make_unique<BackupSchedule>(wake, chosen, launch);
         require(wake.delay == 300000 && wake.wake, "The first wake comes after five minutes");
         child = schedule->findChild<QProcess *>();
         require(child, "One process");
@@ -1819,6 +1840,65 @@ class BackupMakeTests final : public QObject {
             s.helper("0", facts("unknown", "unknown", "unknown"));
             s.ends(Result::failed);
             s.recovers();
+        });
+    }
+    // #1959, the settings of the owner (http-api-backups-v1.md §4). A child keeps its own.
+    void E09_new_settings_start_with_the_next_child() {
+        row([] {
+            const QByteArray evening = "20270101T180000Z";
+            QByteArray during; // The due time while the second child runs.
+            Lent<BackupSettings> lent;
+            Checked s({"--configuration", "C", "--database", "D"}, {}, &lent);
+            QObject::connect(s.child, &QProcess::started, s.child, [&] {
+                lent.interval_hours = 6;
+                lent.keep = 2;
+                if (const auto &facts = s.schedule->status().facts)
+                    during = facts->next_due;
+            });
+            for (const auto &due : {jan(2), evening}) {
+                s.helper("0", first_line("b.sbke", 0) + facts(jan(1), "none", due));
+                s.ends(Result::ok, {{{}, jan(1), {}, due}});
+            }
+            QCOMPARE(during, jan(2));
+            QCOMPARE(s.started, 2);
+            const auto seen = QString::fromUtf8(content(s.wake.dir.filePath("seen")));
+            static const QRegularExpression child(
+                R"(\n--request\n([0-9a-f]{32})\n--keep\n(\d+)\n--every\n(\d+)\n)");
+            QStringList ids, pairs;
+            for (const auto &one : child.globalMatch(seen)) {
+                ids << one.captured(1);
+                pairs << one.captured(2) + '/' + one.captured(3);
+            }
+            QCOMPARE(pairs, (QStringList{"14/24", "2/6"}));
+            QVERIFY(ids[0] != ids[1]);
+        });
+    }
+    void E10_one_history_for_every_number() {
+        for (const auto &[keep, hours] : {std::pair{"2", 6}, std::pair{"14", 1}})
+            daily([&](Daily &s) {
+                const auto t = utc();
+                (void)s.place(1, 1, "14", t);
+                s.write(2, s.head(2, 2, "automatic", "365", t, "failed") << no_space.chopped(1));
+                const auto run =
+                    s.ask("automatic", 9, {"--keep", keep, "--every", QString::number(hours)});
+                s.answered(run, 0, facts(t, t + " failed", later(t, hours * 3600)));
+            });
+    }
+    void E11_a_smaller_number_waits_for_a_complete_backup() {
+        requested([](Requests &s) {
+            const QStringList two{"--keep", "2"};
+            const auto oldest = s.made(s.ask("automatic", 1), 1, 1, "automatic", "14");
+            (void)s.made(s.ask("manual", 2), 2, 2, "manual");
+            (void)s.made(s.ask("pre-upgrade", 3), 3, 3, "pre-upgrade");
+            (void)s.made(s.ask("automatic", 4), 4, 4, "automatic", "14");
+            const auto away = s.r.file + ".away";
+            require(QFile::rename(s.r.file, away), "The configuration file is away");
+            (void)s.made(s.ask("automatic", 5, two), 5, 5, "automatic", "2", 2);
+            require(QFile::rename(away, s.r.file), "The configuration file is back");
+            (void)s.made(s.ask("automatic", 6, two), 6, 6, "automatic", "2", 0, oldest);
+            QCOMPARE(QDir(s.requests).entryList(QDir::Files).size(), 6);
+            s.answered(s.ask("automatic", 6), 1,
+                       "This ID belongs to another request. Nothing was changed. Use a new ID.\n");
         });
     }
     // #1842: the copy of the credential key, the message of `ended` and old unfinished files.
