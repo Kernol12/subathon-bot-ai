@@ -584,6 +584,7 @@ PageCase {
         checkStop(picture, stop, said, near)
         const before = view().contentY
         for (const language of ["de", "en"]) {
+            choose(language, language === "de")
             view().contentY = 0
             check(picture, language, language === "de", said(words[language]), stop)
         }
