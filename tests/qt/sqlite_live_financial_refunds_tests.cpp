@@ -85,6 +85,150 @@ void version(File &f, bool resolution, const ApplicationOperationKey &key, char 
             "Private journal version is encoded in the first signed big-endian word");
 }
 
+// #2003: €4 credited 1 ms of debt, 7 micro-points and, at a cap of 5, two later time additions.
+const OriginalCredit spread{.amount = "4",
+                            .requested = 1,
+                            .main = 0,
+                            .repayment = 1,
+                            .cap_tail = 0,
+                            .score = 7,
+                            .count = 0};
+FileSeed spread_seed(const std::string &later_rule = "historical-rule") {
+    return {.maximum_main = 5, .extra_time = {{8, 5, 3, later_rule}, {0, 0, 0, later_rule}}};
+}
+
+void spread_original(File &f, const std::string &later_rule = "historical-rule") {
+    std::optional<RecordedApplicationBundle> source;
+    f.write([&](const auto &s) { source = SqliteApplicationBundleStore(s).lookup(original); });
+    const auto &requests = f.support_capture.captured.requested_effects;
+    require(source && source->effects.size() == 4 && requests.size() == 4 &&
+                source->effects[1].components.front().units == 7 &&
+                requests[2].rule_ref == later_rule && requests[3].rule_ref == later_rule &&
+                requests[2].action_ref != requests[3].action_ref,
+            "Stored score credit and three time additions of distinct actions");
+    // Ordinal, request, Main added, debt delta, cap loss.
+    constexpr std::array<std::array<Number, 5>, 3> additions{
+        {{1, 1, 0, -1, 0}, {3, 8, 5, 0, 3}, {4, 0, 0, 0, 0}}};
+    for (const auto &[ordinal, requested, main, debt, tail] : additions) {
+        const auto &e = source->effects.at(std::size_t(ordinal - 1));
+        require(e.request_ordinal == ordinal && e.requested_units == requested &&
+                    e.maximum_main_ms == 5 && e.components.at(0).units == main &&
+                    e.components.at(1).units == debt && e.components.at(2).units == tail,
+                "Each stored time addition keeps its literal actual components");
+    }
+    f.check_head(5, 0, 7, 0);
+}
+
+// Sets the later ordinals only where the member exists; the third commit replaces it.
+template <class Time> void set_later(Time &time, const std::vector<Number> &ordinals) {
+    if constexpr (requires { time.additional_ordinals; })
+        time.additional_ordinals = ordinals;
+}
+FinancialEntitlement covering(FinancialEntitlement p, const std::vector<Number> &later = {3, 4}) {
+    set_later(*p.time, later);
+    return p;
+}
+
+core::TimerState exhausted(core::TimerState timer) {
+    timer.lifecycle = Life::Finished;
+    timer.main_remaining_ms = 0;
+    return timer;
+}
+
+// Every stored row of the database. A failed comparison names no content.
+std::vector<SqlRows> stored(File &f) {
+    std::vector<SqlRows> result;
+    for (const auto &table :
+         f.rows("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"))
+        result.push_back(f.rows("SELECT * FROM \"" + table[0].toString() + "\""));
+    require(result.size() > 20, "The complete catalog is compared");
+    return result;
+}
+
+// Names the actual disposition by its number, so that a red row shows its reason.
+void disposed(const FinancialWorkReply &reply, D expected,
+              std::source_location at = std::source_location::current()) {
+    require(reply.disposition == expected && (expected == D::applied || expected == D::existing ||
+                                              std::holds_alternative<std::monostate>(reply.record)),
+            QString("disposition %1, expected %2").arg(int(reply.disposition)).arg(int(expected)),
+            at);
+}
+
+FinancialRefundRecord fresh(Fixture &f, const FinancialRefundCommand &c,
+                            const FinancialEntitlement &p,
+                            std::source_location at = std::source_location::current()) {
+    const auto calls = f.input.calls;
+    const auto reply = f.refund(c, p);
+    disposed(reply, D::applied, at);
+    require(f.input.calls == calls + 1, "One observation per fresh accepted refund", at);
+    return accepted(reply);
+}
+
+// A repeat or a refusal: no observation and no changed row.
+FinancialWorkReply answered(Fixture &f, const FinancialRefundCommand &c,
+                            const FinancialEntitlement &p, D expected,
+                            std::source_location at = std::source_location::current()) {
+    f.file.check_raw(c.receipt);
+    const auto rows = stored(f.file);
+    const auto calls = f.input.calls;
+    const auto reply = f.refund(c, p);
+    disposed(reply, expected, at);
+    require(f.input.calls == calls && stored(f.file) == rows,
+            "Neither an observation nor a changed row", at);
+    return reply;
+}
+
+// The complete typed record of one refund: a grouped time request and one score link.
+void same_refund(const FinancialRefundRecord &r, const FinancialEntitlement &p, Number position) {
+    require(r.payment_position == position && r.entitlement.previous_money == p.previous_money &&
+                r.entitlement.accepted_money == p.accepted_money &&
+                r.entitlement.fraction == p.fraction && r.entitlement.full == p.full &&
+                r.entitlement.time && !r.hold && r.timer && r.application.effects.size() == 2 &&
+                r.application.reversals.size() == 1,
+            "Exact money, one grouped time effect, one score effect and no hold");
+    const auto &a = *r.entitlement.time, &b = *p.time;
+    require(same(a.original.operation, original) && a.original.request_ordinal == 1 &&
+                a.original.component_kind == CK::main_delta && a.request_ordinal == 1 &&
+                a.expected_basis_position == position - 1 && a.previous == b.previous &&
+                a.cumulative == b.cumulative && a.exact_cumulative == b.exact_cumulative &&
+                a.residual == b.residual && a.main_request == b.main_request &&
+                a.restoration_request == b.restoration_request,
+            "Exact Main-first split, exact total, residual and both signed requests");
+    const auto &time = r.application.effects[0], &score = r.application.effects[1];
+    const auto &link = r.application.reversals[0];
+    const auto &expected = p.components.at(0);
+    require(time.requested_units == b.main_request &&
+                time.components.at(0).units == -r.timer->actual.main_removed &&
+                time.components.at(1).units == r.timer->actual.restored &&
+                time.components.at(2).units == 0 &&
+                score.requested_units == expected.requested_increment &&
+                score.components.at(0).units == expected.requested_increment,
+            "Actual effects of both time legs and of the score");
+    require(same(link.original.operation, original) && link.original.request_ordinal == 2 &&
+                link.original.component_kind == CK::score && link.request_ordinal == 2 &&
+                link.basis_position == position &&
+                link.previous_cumulative == expected.expected_prior_cumulative &&
+                link.cumulative == expected.cumulative &&
+                link.requested_increment == expected.requested_increment &&
+                link.cumulative_fraction == p.fraction &&
+                link.exact_entitlement == expected.exact_entitlement &&
+                link.rounding_residual == expected.rounding_residual && link.full_refund == p.full,
+            "Exact score link");
+}
+
+// Every original basis stands at this refund, together with the payment.
+void advanced(File &f, const FinancialRefundRecord &r, const std::vector<Number> &later = {3, 4}) {
+    const auto position = qint64(r.payment_position);
+    const auto ref = bytes(r.command.operation.operation_ref);
+    SqlRows expected{{1, int(CK::main_delta), position, ref}, {2, int(CK::score), position, ref}};
+    for (const auto ordinal : later)
+        expected.append({qint64(ordinal), int(CK::main_delta), position, ref});
+    require(f.rows("SELECT original_ordinal,kind,position,operation_ref FROM "
+                   "subathon_financial_bases ORDER BY original_ordinal") == expected,
+            "All original bases advance together to this refund");
+    journal(f, r.payment_position, r.entitlement.accepted_money);
+}
+
 struct OrderedPrefix {
     Fixture f{ordered};
     std::array<FinancialTimerHold, 3> holds;
@@ -1276,6 +1420,187 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
             refused(f.refund(cmd, order_quote(0)), D::unavailable);
             unchanged(f.file, cmd, head);
             require(still_missing(), "Refusal preserves the track, definition and action history");
+        });
+    }
+
+    void m1PausedFullRefundOfEveryTimeAddition() {
+        check([] {
+            Fixture f(spread, spread_seed());
+            f.file.reopen();
+            spread_original(f.file);
+            const auto before = f.file.head().timer;
+            const auto after = exhausted(before);
+            f.input.cap = 5;
+            f.input.cuts = {{10, 100, true}};
+            const auto p = covering(full_quote(4, 5, 1, 7, 0));
+            const auto c = f.command("spread-full", "4", 0);
+            const auto r = fresh(f, c, p);
+            clock_and_state(f.file, r, before, before, after, {TD::applied, {5, 1}}, 1, immediate);
+            same_refund(r, p, 1);
+            advanced(f.file, r);
+            f.file.check_head(0, 1, 0, 0, Life::Finished);
+            active(f.file, {});
+            f.file.reopen();
+            const auto old = accepted(answered(f, c, p, D::existing), D::existing);
+            same_refund(old, p, 1);
+            require(old.timer == r.timer && old.application.transitions == immediate &&
+                        old.application.after.envelope.document ==
+                            r.application.after.envelope.document,
+                    "The exact repeat returns the original record");
+            advanced(f.file, r);
+            answered(f, c, covering(p, {3}), D::identity_conflict);
+
+            Fixture other(spread, spread_seed());
+            const auto valid = other.command("spread-probe", "4", 0);
+            for (const auto &later :
+                 std::vector<std::vector<Number>>{{3}, {3, 99}, {3, 3}, {4, 3}, {2, 4}})
+                answered(other, valid, covering(p, later), D::invalid_financial_input);
+            auto foreign = p;
+            foreign.time->original.operation.operation_ref = "foreign";
+            answered(other, valid, foreign, D::invalid_financial_input);
+            const auto accepted_probe = fresh(other, valid, p);
+            advanced(other.file, accepted_probe);
+            const auto legacy =
+                other.file.legacy_reversal("spread-legacy", CK::main_delta, false, 3);
+            const auto rows = stored(other.file);
+            const auto reply = other.file.run_reply([&](const auto &s) {
+                return stage_financial_aware_nonfinancial_reversal(s, legacy);
+            });
+            disposed(reply, D::basis_conflict);
+            require(stored(other.file) == rows, "The nonfinancial reversal writes nothing");
+        });
+    }
+
+    void m2PartialRefundsAcrossTwoRules() {
+        check([] {
+            Fixture f(spread, spread_seed("second-rule"));
+            spread_original(f.file, "second-rule");
+            f.input.cap = 5;
+            auto before = f.file.head().timer;
+            const auto step = [&](const char *name, const char *amount, Number position,
+                                  const FinancialEntitlement &p, Number main,
+                                  RefundTimerActual actual, Number debt, Number score) {
+                const auto c = f.command(name, amount, position);
+                const auto r = fresh(f, c, p);
+                auto after = p.full ? exhausted(before) : before;
+                after.main_remaining_ms = main;
+                clock_and_state(f.file, r, before, before, after, {TD::applied, actual}, debt,
+                                p.full ? immediate : std::vector<Transition>{});
+                same_refund(r, p, position + 1);
+                advanced(f.file, r);
+                f.file.check_head(main, debt, score, 0, after.lifecycle);
+                before = after;
+                return r;
+            };
+            // Time 3, 9/2, 6 rounds to 3, 4, 6. Score 7/2, 21/4, 7 rounds to 4, 5, 7.
+            const auto half = covering(
+                quote(0, 20, 40, false, time(0, {}, {3, 0}, fraction(3), -3, 0),
+                      {link(CK::score, 2, 2, 0, 0, 4, fraction(1, 2), fraction(7, 2), false)}));
+            const auto three_quarters = covering(
+                quote(20, 30, 40, false, time(1, {3, 0}, {4, 0}, fraction(9, 2), -1, 0),
+                      {link(CK::score, 2, 2, 1, 4, 5, fraction(3, 4), fraction(21, 4), false)}));
+            const auto whole =
+                covering(quote(30, 40, 40, true, time(2, {4, 0}, {5, 1}, fraction(6), -1, 1),
+                               {link(CK::score, 2, 2, 2, 5, 7, 1, 7, true)}));
+            require(half.components[0].rounding_residual == fraction(-1, 2) &&
+                        three_quarters.time->residual == fraction(1, 2) &&
+                        three_quarters.components[0].rounding_residual == fraction(1, 4) &&
+                        whole.time->residual == 0,
+                    "Residuals by hand");
+            const auto first = step("spread-half", "2", 0, half, 2, {3}, 0, 3);
+            f.file.reopen();
+            step("spread-three-quarters", "1", 1, three_quarters, 1, {1}, 0, 2);
+            const auto last = step("spread-whole", "1", 2, whole, 0, {1, 1}, 1, 0);
+            const auto old = accepted(answered(f, first.command, half, D::existing), D::existing);
+            same_refund(old, half, 1);
+            require(old.timer == first.timer &&
+                        old.application.after.token == first.application.after.token,
+                    "The first outcome still reads and repeats after two later refunds");
+            advanced(f.file, last);
+        });
+    }
+
+    void m3FirstTimeAdditionAloneIsRefused() {
+        check([] {
+            Fixture f(spread, spread_seed());
+            spread_original(f.file);
+            const auto c = f.command("spread-debt-only", "4", 0);
+            answered(f, c, full_quote(4, 0, 1, 7, 0), D::invalid_financial_input);
+            f.file.check_head(5, 0, 7, 0);
+        });
+    }
+
+    void m4OrdinaryReversalOfALaterTimeAddition() {
+        check([] {
+            File f(spread, spread_seed());
+            spread_original(f);
+            const auto legacy = f.legacy_reversal("spread-ordinary", CK::main_delta, false, 3);
+            f.write([&](const auto &s) {
+                require(SqliteApplicationBundleStore(s).stage(legacy).disposition ==
+                            SqliteBundleStageDisposition::staged,
+                        "Real committed nonfinancial reversal of the second time addition");
+            });
+            f.write([&](const auto &s) {
+                const auto selected = SqliteApplicationBundleStore(s).read_reversal_basis(
+                    {original, 3, CK::main_delta});
+                require(selected.basis && selected.basis->progress.position == 1 &&
+                            selected.basis->progress.cumulative == 0,
+                        "The ordinary link advances only its own position");
+            });
+            const auto c = f.command(
+                "spread-after-ordinary",
+                f.refund("spread-after-ordinary-delivery", core::ReceiptMoney{"4", "EUR"}), 0);
+            Effects port;
+            port.apply(-5, 1, {5, 1});
+            const auto rows = stored(f);
+            const auto reply = f.refund_reply(c, covering(full_quote(4, 5, 1, 7, 0)), port);
+            disposed(reply, D::basis_conflict);
+            require(port.observations == 0 && port.adjustments == 0 && port.milestone_reads == 0 &&
+                        stored(f) == rows && !f.history(),
+                    "No port call, no changed row and no financial progress");
+            f.check_raw(c.receipt);
+            f.check_head(5, 0, 7, 0);
+        });
+    }
+
+    void m5TimeTotalBeyondSigned64() {
+        check([] {
+            Fixture f(spread, {.extra_time = {{maximum, maximum, 0}}});
+            f.file.check_head(maximum, 0, 7, 0);
+            const auto exact = fraction(maximum) + 1;
+            require(exact == core::Exact("9223372036854775808"), "Aggregate by hand");
+            const auto p =
+                covering(quote(0, 40, 40, true, time(0, {}, {maximum, 1}, exact, -maximum, 1),
+                               {link(CK::score, 2, 2, 0, 0, 7, 1, 7, true)}),
+                         {3});
+            const auto c = f.command("spread-overflow", "4", 0);
+            answered(f, c, p, D::refused);
+            f.file.check_head(maximum, 0, 7, 0);
+        });
+    }
+
+    void m6OneTimeAdditionKeepsItsBytes() {
+        check([] {
+            auto credit = spread;
+            credit.requested = 9;
+            credit.main = 5;
+            credit.cap_tail = 3;
+            Fixture f(credit, {.maximum_main = 5});
+            const auto before = f.file.head().timer;
+            const auto after = exhausted(before);
+            const auto p = full_quote(4, 5, 1, 7, 0);
+            const auto c = f.command("single-full", "4", 0);
+            const auto r = fresh(f, c, p);
+            clock_and_state(f.file, r, before, before, after, {TD::applied, {5, 1}}, 1, immediate);
+            same_refund(r, p, 1);
+            advanced(f.file, r, {});
+            version(f.file, false, c.operation, 2);
+            const auto document = payload(f.file, false, c.operation);
+            f.file.reopen();
+            same_refund(accepted(answered(f, c, p, D::existing), D::existing), p, 1);
+            require(payload(f.file, false, c.operation) == document && f.input.calls == 1,
+                    "Identical payload bytes and one observation overall");
+            advanced(f.file, r, {});
         });
     }
 

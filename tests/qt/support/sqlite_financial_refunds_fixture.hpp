@@ -228,6 +228,12 @@ struct FreshHead {
         initial;
 };
 
+// #2003: one more time addition of the original, after its score and count.
+struct ExtraTime {
+    Number requested, main, tail;
+    std::string rule{"historical-rule"};
+};
+
 // Opt-in seed inputs for later-catalog composition tests. The v15 controls keep
 // the same initial state, balances, catalog and envelope.
 struct FileSeed {
@@ -241,6 +247,7 @@ struct FileSeed {
     bool omit_time{};
     std::function<ApplicationStateSnapshot(ApplicationStateSnapshot,
                                            std::optional<std::string>)> encode_state{};
+    std::vector<ExtraTime> extra_time{};
     // v26 (#1046): the fresh-store head with W1 in place of the manifest; other seeds unchanged.
     std::optional<FreshHead> fresh_head{};
 };
@@ -282,7 +289,17 @@ class File final {
         if (credit.beside_complete_request)
             requested.push_back(
                 request(Unit::milliseconds, *credit.beside_complete_request, "main"));
+        const auto first_extra = requested.size();
+        for (const auto &extra : seed_.extra_time) {
+            auto q = request(Unit::milliseconds, extra.requested, "main");
+            q.action_ref += "-" + std::to_string(requested.size() + 1);
+            q.rule_ref = extra.rule;
+            requested.push_back(std::move(q));
+        }
         support_capture = valued_capture(support, cid, original_state, std::move(requested));
+        if (!seed_.extra_time.empty() && seed_.extra_time.back().rule != "historical-rule")
+            support_capture.rules.push_back(
+                {seed_.extra_time.back().rule, "second-rule-v1", true, "selected"});
         write([&](const auto &s) {
             auto before = initial_state(credit);
             SqliteApplicationBundleStore store(s);
@@ -330,6 +347,8 @@ class File final {
             b.after = before;
             b.after.token = "awarded";
             b.after.timer.main_remaining_ms += credit.main;
+            for (const auto &extra : seed_.extra_time)
+                b.after.timer.main_remaining_ms += extra.main;
             b.after.time_debt_ms -= credit.repayment;
             b.after.balances.at(b.after.balances.size() - 2).units += credit.score;
             b.after.balances.back().units += credit.count;
@@ -344,7 +363,12 @@ class File final {
             for (std::size_t index = seed_.omit_time ? 0 : 1; index < captured.size(); ++index) {
                 const auto &effect = captured[index];
                 const auto ordinal = static_cast<Number>(index + 1);
-                if (effect.unit == Unit::milliseconds) {
+                if (index >= first_extra) {
+                    const auto &extra = seed_.extra_time[index - first_extra];
+                    b.effects.push_back(addition(extra.requested, extra.main, 0, extra.tail));
+                    b.effects.back().request_ordinal = ordinal;
+                    b.effects.back().maximum_main_ms = seed_.maximum_main;
+                } else if (effect.unit == Unit::milliseconds) {
                     b.effects.push_back({ordinal,
                                          ApplicationArithmeticRole::time_reversal,
                                          effect.unit,
@@ -733,11 +757,13 @@ class File final {
                 ApplicationHoldHeldOrigin{origin, 1, CK::unapplied_time, -75000}};
     }
 
-    PreparedApplicationBundle legacy_reversal(const std::string &ref, CK kind, bool full) {
+    PreparedApplicationBundle legacy_reversal(const std::string &ref, CK kind, bool full,
+                                              Number time_ordinal = 1) {
         const auto receipt = intake(ref, {}, "nonfinancial-correction");
         PreparedApplicationBundle result;
         write([&](const auto &s) {
-            const auto ordinal = kind == CK::main_delta ? 1 : kind == CK::score ? 2 : 3;
+            const auto ordinal =
+                kind == CK::main_delta ? time_ordinal : Number(kind == CK::score ? 2 : 3);
             const auto unit = kind == CK::main_delta ? Unit::milliseconds
                               : kind == CK::score    ? Unit::micro_points
                                                      : Unit::whole_count;
