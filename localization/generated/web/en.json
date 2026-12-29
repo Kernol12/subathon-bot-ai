@@ -2776,6 +2776,34 @@
         "text": "Nothing is waiting."
       }
     },
+    "review.end_attempt": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "End attempt"
+      }
+    },
+    "review.end_question": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "End this interrupted acceptance? This adds no credit. The support stays on hold for a new decision."
+      }
+    },
+    "review.end_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the end of the attempt. Check the new list before trying again."
+      }
+    },
+    "review.ended": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Attempt ended. Nothing was credited. Preview the support again before deciding."
+      }
+    },
     "review.estimate": {
       "parameters": {},
       "plural": null,
