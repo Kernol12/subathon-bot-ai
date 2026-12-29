@@ -36,7 +36,7 @@ PageCase {
     function check(picture, language, dark, expected) {
         choose(language, dark)
         const flick = view(), panel = shown("reviewPanel"), tab = item("menuReview"), title = words[language].title, parts = labels(panel)
-        const named = part => /^review/.test(part.parent.objectName) ? part.parent : part // a button has the name of its text
+        const named = part => part.parent.contentItem === part ? part.parent : part // a button has the name of its text
         compare([texts(panel), parts.filter(part => orbit.nameOf(named(part)) !== part.text), win.activeFocusItem?.objectName], [expected, [], "menuReview"])
         compare([orbit.tabOf(tab), orbit.nameOf(tab), shown("pageTitle").text, flick.contentY], ["chosen", title, title, 0])
         const spots = parts.map(part => part.mapToItem(panel, 0, 0, part.width, part.height))
