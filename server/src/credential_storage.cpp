@@ -23,6 +23,15 @@ constexpr auto key_magic = RepositoryAccess::file_magic;
 constexpr std::size_t key_size = key_magic.size() + KeyIdView::extent + KeyView::extent;
 static_assert(key_size == RepositoryAccess::file_size);
 
+// The number of bytes that copy_file copies. The offset is checked before anything is subtracted.
+constexpr std::optional<std::size_t> copy_count(std::size_t offset, std::size_t capacity) noexcept {
+    if (offset > key_size)
+        return {};
+    return std::min(key_size - offset, capacity);
+}
+static_assert(copy_count(0, 52) == 52u && copy_count(51, 52) == 1u && copy_count(52, 52) == 0u &&
+              !copy_count(53, 52) && !copy_count(std::size_t(-1), 52));
+
 class FileDescriptor final {
   public:
     explicit FileDescriptor(int fd) noexcept : fd_(fd) {}
@@ -187,12 +196,12 @@ EncodedBytes RepositoryAccess::seal_guarded(const CredentialKey &key,
     return seal_guarded_record(scope, input, key.storage_->id(), key.storage_->key());
 }
 
-std::size_t RepositoryAccess::copy_file(const CredentialKey &key, std::size_t offset,
-                                        std::span<unsigned char> into) noexcept {
+std::optional<std::size_t> RepositoryAccess::copy_file(const CredentialKey &key, std::size_t offset,
+                                                       std::span<unsigned char> into) noexcept {
     // The storage has one byte more, which only finds a file that is too long.
-    const auto file = key.storage_->file.bytes().first(key_size).subspan(offset);
-    const auto count = std::min(file.size(), into.size());
-    std::ranges::copy(file.first(count), into.begin());
+    const auto count = copy_count(offset, into.size());
+    if (count)
+        std::ranges::copy(key.storage_->file.bytes().subspan(offset, *count), into.begin());
     return count;
 }
 
