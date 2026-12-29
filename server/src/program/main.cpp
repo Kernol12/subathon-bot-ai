@@ -152,7 +152,8 @@ int main(int argc, char **argv) {
                 if (const auto *host = serving->host();
                     host && host->inspect().state == api_host::State::serving) {
                     backups = std::make_unique<program::BackupSchedule>(
-                        backup_wake, QCoreApplication::applicationFilePath(), launch.arguments);
+                        backup_wake, QCoreApplication::applicationFilePath(), launch.arguments,
+                        server.backup_settings());
                     rates->ready();
                 }
                 // Serving until a stop signal: the Host stops, then the program's drain.

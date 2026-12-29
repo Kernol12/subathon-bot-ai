@@ -12,6 +12,7 @@
 #include "program/restore_operation.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_milestone_edit_detail.hpp"
+#include "start_seed.hpp"
 
 #include <QDir>
 #include <QDirIterator>
@@ -126,6 +127,10 @@ struct Copy {
         }
         static const std::array made{real_backup(false), real_backup(true)};
         Rig::write(db(), checked(made[source]));
+    }
+    explicit Copy(const std::array<QByteArray, 4> &made) {
+        folder(at);
+        Rig::write(db(), checked(made));
     }
     [[nodiscard]] QString named(const char *start) const {
         return r.dir.filePath(start + QString::fromLatin1(ref_of(id).toHex()));
@@ -243,6 +248,18 @@ const QString decide = "UPDATE subathon_restores SET decision_ref=X'44',actor_re
                        "decided_utc_ms=1798761600001";
 const QString clear = "INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,X'44' FROM "
                       "subathon_restore_markers";
+
+// #1959: one save of the backup settings on a stopped store.
+void set_backups(const Rig &r, int revision, const QByteArray &document) {
+    api009a_seed::commit(r.db, [&](const SqliteWorkSession &session) {
+        (void)session.execute({"INSERT INTO subathon_setup_sections "
+                               "VALUES(X'49','backups',?,CAST(? AS TEXT),X'41',500)",
+                               {revision, document}});
+    });
+}
+const QString settings = "SELECT CAST(installation_ref AS TEXT),section,revision,document,"
+                         "CAST(account_ref AS TEXT),saved_utc_ms FROM subathon_setup_sections";
+const QByteArray pair = R"({"interval_hours":"6","keep":"2"})";
 
 class RestoreTests final : public QObject {
     Q_OBJECT
@@ -645,6 +662,32 @@ class RestoreTests final : public QObject {
                     "Below a decided row with an open marker an older row may be in any state");
         });
     }
+    // #1959: the backup settings stay in a backup and in the restored copy, before and after Start.
+    void E12_backup_settings() {
+        row([] { // A sound older row does not help.
+            const auto made = real_backup(false, [](Rig &r) {
+                set_backups(r, 1, pair);
+                set_backups(r, 2, R"({"interval_hours":"0","keep":"2"})");
+            });
+            Rig r;
+            const auto image = r.dir.filePath("image");
+            Rig::write(image, made[3]);
+            const auto inside =
+                check_inside({image, made[3].size(), made[1], {}, [] { return true; }});
+            require(inside.reason != Why::none, "The image is refused");
+            Rig::write(r.db, made[3]);
+            require(r.launch().status == Status::store_refused, "The start is refused");
+        });
+        for (const bool started : {false, true})
+            row([started] {
+                Copy c(real_backup(started, [](Rig &r) { set_backups(r, 1, pair); }));
+                c.mark();
+                require(c.rows(settings) == SqlRows{{"I", "backups", 1, QString(pair), "A", 500}},
+                        "The same row after the restore");
+                c.publish();
+                refused(c.r, c.db(), restore_waiting);
+            });
+    }
     void R11_the_controls_start() {
         row([] {
             for (const auto source : {Copy::fresh, Copy::started}) {
@@ -825,7 +868,7 @@ class RestoreOperationTests final : public QObject {
             QTest::newRow(name) << kind++;
     }
   private slots:
-    void initTestCase() { // As in RestoreTests, but this is the only class of its process.
+    void initTestCase() { // As in RestoreTests, but this is the last class of its process.
         row([this] {
             const auto base =
                 qEnvironmentVariableIsEmpty("TMPDIR") ? keys::protected_home() : QDir::tempPath();

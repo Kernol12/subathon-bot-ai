@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 33,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 34,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -12,7 +12,7 @@ http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
 http-api-contribution-review-v1 revision 1 to 5 (#1847, #1576),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
-http-api-backups-v1 (#1874)).
+http-api-backups-v1 revision 1 to 2 (#1874, #1959)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -101,6 +101,13 @@ _NOON, _NO_TIME = "20270101T120000Z", ("20271301T120000Z", "20270132T120000Z", "
 _FAILED, _CHECKED = {"utc": _NOON, "reason": "failed"}, {"utc": _NOON, "result": "ok"}
 _BACKUP = {"observed_at": _NOON, "last_complete": _NOON, "last_failure": _FAILED, "next_due": _NOON,
            "public_key": "present", "running": False, "last_check": _CHECKED}
+# #1959: the backup settings, their save and its answer. Each value is a canonical decimal string in its range.
+_SCHEDULE = {"interval_hours": "24", "keep": "14", "revision": "0"}
+_RESCHEDULE = {"interval_hours": "6", "keep": "2", "operation_id": "01", "expected_revision": "0"}
+_NO_NUMBER = ("", "01", "-1", "+1", " 1", "1\n", "1.0", "1e1", 1, None)
+_NO_REVISION = (*_NO_NUMBER, "9223372036854775808", "10000000000000000000")
+_NO_SCHEDULE = (*(("interval_hours", value) for value in (*_NO_NUMBER, "0", "8761", "8800", "9000", "10000")),
+                *(("keep", value) for value in (*_NO_NUMBER, "0", "366", "370", "400", "1000")))
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -813,6 +820,27 @@ API_V1_CASES = (
     *((f"backup.{name}_missing_{part}", "BackupStatus", {**_BACKUP, name: {
         key: value for key, value in _BACKUP[name].items() if key != part}}, False)
       for name in ("last_failure", "last_check") for part in _BACKUP[name]),
+    ("backup.settings", "BackupStatus", {**_BACKUP, "interval_hours": "24"}, False),
+    *((f"schedule.valid_{target}_{index}", target, {**value, **change}, True)
+      for target, value in (("BackupSettings", _SCHEDULE), ("BackupSettingsSave", _RESCHEDULE))
+      for index, change in enumerate((
+          {}, *({"interval_hours": hours} for hours in ("1", "9", "10", "999", "1000", "7999", "8699", "8759", "8760")),
+          *({"keep": keep} for keep in ("1", "9", "10", "99", "100", "299", "359", "365"))))),
+    ("schedule.newest", "BackupSettings", {**_SCHEDULE, "revision": _MAXIMUM}, True),
+    ("schedule.largest_save", "BackupSettingsSave",
+     {**_RESCHEDULE, "operation_id": "ff" * 256, "expected_revision": _MAXIMUM}, True),
+    *((f"schedule.saved_{value}", "BackupSettingsSaved", {"revision": value}, True) for value in ("1", _MAXIMUM)),
+    *((f"schedule.{target}_{index}", target, {**value, name: wrong}, False)
+      for target, value, own in (
+          ("BackupSettings", _SCHEDULE, (*_NO_SCHEDULE, *(("revision", wrong) for wrong in _NO_REVISION))),
+          ("BackupSettingsSave", _RESCHEDULE, (
+              *_NO_SCHEDULE, *(("expected_revision", wrong) for wrong in _NO_REVISION),
+              *(("operation_id", wrong) for wrong in ("", "0", "0A", "0g", "ff" * 257, 10, None)))),
+          ("BackupSettingsSaved", {"revision": "1"}, (("revision", wrong) for wrong in (*_NO_REVISION, "0"))))
+      for index, (name, wrong) in enumerate((*own, ("folder", "f"), ("destination", "f"), ("public_key", "present")))),
+    *((f"schedule.{target}_missing_{name}", target, {key: item for key, item in value.items() if key != name}, False)
+      for target, value in (("BackupSettings", _SCHEDULE), ("BackupSettingsSave", _RESCHEDULE),
+                            ("BackupSettingsSaved", {"revision": "1"})) for name in value),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",

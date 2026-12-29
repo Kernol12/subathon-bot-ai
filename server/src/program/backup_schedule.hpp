@@ -2,6 +2,7 @@
 #pragma once
 
 #include "live_clock.hpp"
+#include "setup_sections.hpp"
 #include <QProcess>
 #include <optional>
 
@@ -35,7 +36,7 @@ struct BackupStatus {
     bool operator==(const BackupStatus &) const = default;
 };
 
-// The daily automatic backup (#1873, OPS-01). The server starts itself as `make-backup --every 24`,
+// The daily automatic backup (#1873, OPS-01). The server starts itself as `make-backup --every N`,
 // five minutes after it is ready and then every hour. The command decides whether a backup is due
 // (backup_make.hpp). Never two at a time: the next wake ends a child that still runs. All of it
 // happens on the Qt thread, without a wait, a file or SQL. The log gets the first result, every
@@ -43,8 +44,10 @@ struct BackupStatus {
 class BackupSchedule final : public QObject {
   public:
     using Drain = std::function<void(std::function<void()>)>;
-    // Arms the first wake. `launch` holds the option pairs of the running server.
-    BackupSchedule(detail::LiveScheduler &wake, const QString &program, const QStringList &launch);
+    // Arms the first wake. `launch` holds the option pairs of the running server. Each new child
+    // gets the lent `settings` of that moment and keeps them (#1959).
+    BackupSchedule(detail::LiveScheduler &wake, const QString &program, const QStringList &launch,
+                   const BackupSettings &settings = default_backup_settings);
     ~BackupSchedule() override;
     // The first sign of a stop: no further child, and the present one is killed. It may repeat.
     void stop();
@@ -65,6 +68,7 @@ class BackupSchedule final : public QObject {
 
     detail::LiveScheduler &wake_;
     QStringList paths_;
+    const BackupSettings &settings_;
     BackupStatus status_;
     QByteArray out_, err_;
     std::optional<End> ended_; // For a child that this class killed.

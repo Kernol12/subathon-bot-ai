@@ -348,6 +348,21 @@
       "schema_pointer": "/components/schemas/BackupStatus"
     },
     {
+      "path": "examples/backup-settings.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/BackupSettings"
+    },
+    {
+      "path": "examples/backup-settings-save.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/BackupSettingsSave"
+    },
+    {
+      "path": "examples/backup-settings-saved.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/BackupSettingsSaved"
+    },
+    {
       "path": "examples/scene-state.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SceneState"

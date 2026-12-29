@@ -196,7 +196,8 @@ these records.
   finished file may exist, but nothing confirms it and nothing removes it.
 - **`automatic`** keeps the newest 14 complete automatic backups of this database, or as many as
   `--keep K` says, from 1 to 365. It removes older ones only after the new one is safely saved, and
-  only files that are still exactly as recorded. Every other backup stays until you delete it.
+  only files that are still exactly as recorded. A smaller number removes nothing until a new
+  complete automatic backup is saved with it. Every other backup stays until you delete it.
 - **`pre-upgrade`** needs a stopped server (`Stop the server first.`). A complete one also records
   the fingerprint of the stopped store: the SHA-256 of the database and that of its WAL file, or a
   dash if the WAL file is missing or empty. The server and this command use the file
@@ -230,13 +231,18 @@ database only because of its newer version. Never start it on such a folder.
 ### Daily automatic backup
 
 The running server makes a backup by itself every 24 hours and keeps the newest 14 complete ones.
-Both numbers are fixed for now. It needs the [public backup key](#public-backup-key-on-the-server).
+The owner can change both numbers over the management connection, also after the event has started:
+1 to 8760 hours and 1 to 365 backups. No program of this project shows them yet. The next hourly
+check uses new numbers without a restart, and a backup that already runs keeps its old ones. The
+server saves them in its database, not in the server file. The folder `backups` beside the database
+is fixed. The daily backup needs the [public backup key](#public-backup-key-on-the-server).
 If you set that key later, the first backup follows within an hour, without a restart.
 
 Five minutes after the start and then every hour the server runs its own `make-backup` with a new
-ID and `--kind automatic --keep 14 --every 24`. `--every HOURS`, from 1 to 8760, saves only when the
-newest automatic backup is that old (five minutes less are enough). The records hold this time. So a
-restart does not move it, and several missed days give one backup. The log of the server shows the
+ID and `--kind automatic --keep 14 --every 24`, or with your numbers. `--every HOURS`, from 1 to
+8760, saves only when the newest automatic backup is that old (five minutes less are enough),
+whatever number it was made with. The records hold this time. So a restart does not move it, and
+several missed days give one backup. The log of the server shows the
 result of the first run, of every backup and of every failure. The three facts in UTC come from the
 command, so after a failed start or an early crash there may be only the line of the server:
 
@@ -254,7 +260,8 @@ backup.next_due=20270102T120000Z
 - **These lines do not say that a file is still there or can be read.** Check a copy as below.
 - **After a new installation under the same paths** the first automatic backup can come up to 24
   hours later. Make one by hand.
-- **Keep room** for 14 backups and twice the size of the database.
+- **Keep room** for one more backup than you keep, 15 by default, and twice the size of the
+  database.
 
 ### Check a backup with the recovery key
 

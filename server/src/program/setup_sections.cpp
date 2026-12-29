@@ -32,6 +32,23 @@ QByteArray encode(const ServerFileTimer &timer, const std::string &timer_ref) {
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
+// The one spelling of a pair in its row (§3).
+QByteArray encode(const BackupSettings &settings) {
+    return R"({"interval_hours":")" + QByteArray::number(settings.interval_hours) +
+           R"(","keep":")" + QByteArray::number(settings.keep) + "\"}";
+}
+// nullopt: not that spelling, or out of range. Without a row the defaults.
+std::optional<BackupSettings> decode_backups(const SavedSection &saved) {
+    if (saved.revision == 0)
+        return BackupSettings{};
+    const auto object = QJsonDocument::fromJson(saved.document).object();
+    const BackupSettings settings{object["interval_hours"].toString().toInt(),
+                                  object["keep"].toString().toInt(), saved.revision};
+    if (!settings.in_range() || encode(settings) != saved.document)
+        return {};
+    return settings;
+}
+
 // One new row of a checked save.
 void append(const SqliteWorkSession &session, const std::string &installation,
             const QString &section, std::int64_t revision, const QByteArray &document,
@@ -77,16 +94,18 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
                          {id}})
                 .size() != 1)
         return {};
-    // In the primary key every other name sorts before, between or after the four known ones.
+    // In the primary key every other name sorts before, between or after the five known ones.
     const auto unknown = session.execute(
         {"SELECT EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE installation_ref=? AND "
-         "section<'milestones') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
+         "section<'backups') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
+         "installation_ref=? AND section>'backups' AND section<'milestones') OR EXISTS(SELECT 1 "
+         "FROM main.subathon_setup_sections WHERE "
          "installation_ref=? AND section>'milestones' AND section<'rules') OR EXISTS(SELECT 1 FROM "
          "main.subathon_setup_sections WHERE installation_ref=? AND section>'rules' AND "
          "section<'streamelements') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
          "installation_ref=? AND section>'streamelements' AND section<'timer') OR EXISTS(SELECT 1 "
          "FROM main.subathon_setup_sections WHERE installation_ref=? AND section>'timer')",
-         {id, id, id, id, id}});
+         {id, id, id, id, id, id}});
     if (unknown.front().front().toLongLong() != 0)
         return {};
     auto timer = newest(session, id, "timer");
@@ -101,8 +120,12 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
     auto streamelements = newest(session, id, "streamelements");
     if (!streamelements)
         return {};
+    const auto pair = newest(session, id, "backups");
+    const auto backups = pair ? decode_backups(*pair) : std::nullopt;
+    if (!backups)
+        return {};
     return SavedSections{std::move(*timer), std::move(*rules), std::move(*milestones),
-                         std::move(*streamelements)};
+                         std::move(*streamelements), *backups};
 }
 
 std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &session,
@@ -144,6 +167,36 @@ TimerSave save_timer(const SqliteWorkSession &session, const std::string &instal
     append(session, installation, "timer", revision + 1, document, change.account_ref,
            *change.utc_ms);
     next = std::move(settings);
+    return TimerSave::staged;
+}
+
+std::optional<BackupSettings> read_saved_backups(const SqliteWorkSession &session,
+                                                 const std::string &installation,
+                                                 const ServerFileConfiguration &file) {
+    const auto saved = read_saved_sections(session, installation);
+    if (!saved || std::holds_alternative<SavedSectionDamaged>(apply_saved_sections(
+                      file, saved->timer.document, saved->rules.document,
+                      saved->milestones.document, saved->streamelements.document)))
+        return {};
+    return saved->backups;
+}
+
+TimerSave save_backups(const SqliteWorkSession &session, const std::string &installation,
+                       const ServerFileConfiguration &file, const BackupSettings &current,
+                       const BackupsChange &change, std::optional<BackupSettings> &next) {
+    const auto saved = read_saved_backups(session, installation, file);
+    if (!saved || *saved != current)
+        return TimerSave::unavailable;
+    if (current.revision != change.expected_revision)
+        return TimerSave::conflict;
+    if (current.revision == std::numeric_limits<std::int64_t>::max() || !change.utc_ms ||
+        *change.utc_ms < 0)
+        return TimerSave::unavailable;
+    auto settings = change.settings;
+    settings.revision = current.revision + 1;
+    append(session, installation, "backups", settings.revision, encode(settings),
+           change.account_ref, *change.utc_ms);
+    next = settings;
     return TimerSave::staged;
 }
 

@@ -202,6 +202,7 @@ void Program::bind(bool fresh) {
     bool bound = false;
     auto status = Status::store_refused;
     std::optional<ServerFileConfiguration> effective;
+    BackupSettings backups;
     auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) -> QVariant {
         auto session = context.begin();
         if (const auto *line = refused_restore(session, restore_folder(database_), installation_)) {
@@ -234,6 +235,7 @@ void Program::bind(bool fresh) {
             } else if (auto *file = std::get_if<ServerFileConfiguration>(&applied)) {
                 status = Status::ready;
                 effective.emplace(std::move(*file));
+                backups = saved->backups;
             }
         }
         if (effective) {
@@ -260,6 +262,7 @@ void Program::bind(bool fresh) {
     if (status != Status::ready)
         return finish(status);
     file_.emplace(std::move(*effective));
+    backups_ = backups;
     // #1467 (Q4 = B): the production entry activates the Host before clock entry.
     if (auto activate = std::exchange(activate_, {}))
         return activate(Bound{installation_, runtime_, *file_, writer_,
