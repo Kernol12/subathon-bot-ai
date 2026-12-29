@@ -10,7 +10,7 @@ namespace {
 using namespace auth_body;
 using View = std::string_view;
 constexpr auto wrong = BodyCause::invalid_primitive;
-constexpr std::size_t most = 7, longest = 512;
+constexpr std::size_t most = 9, optional = 3, longest = 512;
 
 std::span<const MemberRule> members(Route route) {
     static constexpr MemberRule cid{"contribution_id", 1024, longest},
@@ -18,10 +18,12 @@ std::span<const MemberRule> members(Route route) {
         operation{"operation_id", 1024, longest}, unit{"unit", 1024, longest},
         revision{"expected_revision", 1024, longest},
         reason{"reason", 4096, longest}, // Every valid reason fits, however it is escaped.
-        settle{"settle", 1024, longest}; // The only optional member, always last.
+        // The optional members, always last and in this order.
+        settle{"settle", 1024, longest}, forward{"manual_rate", 1024, longest},
+        inverse{"manual_inverse_rate", 1024, longest};
     static constexpr MemberRule list[]{{"after_receipt_id", 1024, longest}},
-        preview[]{cid, receipt, intent, settle},
-        decision[]{cid, receipt, intent, operation, revision, reason, settle},
+        preview[]{cid, receipt, intent, settle, forward, inverse},
+        decision[]{cid, receipt, intent, operation, revision, reason, settle, forward, inverse},
         resume[]{cid, receipt, unit, operation};
     static constexpr std::span<const MemberRule> all[]{list, preview, decision, resume};
     return all[std::size_t(route)];
@@ -81,23 +83,28 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     RootShape root;
     if (auto cause = scan_body(body, rules, std::span(slots).first(rules.size()), root))
         return cause;
-    const bool optional = route == Route::preview || route == Route::decision;
-    const auto required = rules.size() - optional;
-    const auto *chosen = optional && slots[required].present ? &slots[required] : nullptr;
-    if (!root.object || root.members != required + (chosen != nullptr))
+    const bool accepts = route == Route::preview || route == Route::decision;
+    const auto required = rules.size() - (accepts ? optional : 0);
+    const auto extra = std::span(slots).first(rules.size()).subspan(required);
+    const auto given = std::size_t(std::ranges::count(extra, true, &MemberSlot::present));
+    if (!root.object || root.members != required + given)
         return wrong;
     if (route == Route::list && slots[0].present && slots[0].kind == ValueKind::null)
         return {}; // A new Request is the first page.
     char text[most][longest];
     View value[most];
-    for (std::size_t i = 0; i < required; ++i) {
+    const auto decode_slot = [&](std::size_t i) {
         const auto &slot = slots[i];
         if (!slot.present || slot.kind != ValueKind::string ||
             !decode_string(body.subspan(slot.token_at, slot.token_size),
                            std::as_writable_bytes(std::span(text[i]).first(slot.decoded_size))))
-            return wrong;
+            return false;
         value[i] = {text[i], slot.decoded_size};
-    }
+        return true;
+    };
+    for (std::size_t i = 0; i < required; ++i)
+        if (!decode_slot(i))
+            return wrong;
     const auto first = number(value[0]);
     if (route == Route::list) {
         if (!first || !*first)
@@ -122,10 +129,22 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     if (value[2] != "accept" && value[2] != "reject")
         return wrong;
     const auto intent = value[2] == "accept" ? credit::Intent::accept : credit::Intent::reject;
-    credit::Settle settle;
-    if (chosen && (intent != credit::Intent::accept || chosen->kind != ValueKind::array ||
-                   !choices(body.subspan(chosen->token_at, chosen->token_size), settle)))
+    if (given && intent != credit::Intent::accept)
         return wrong;
+    credit::Settle settle;
+    if (const auto &list = extra[0];
+        list.present && (list.kind != ValueKind::array ||
+                         !choices(body.subspan(list.token_at, list.token_size), settle)))
+        return wrong;
+    // At most one rate: the recorded one, or one of the two entered by hand (#1967).
+    const bool forward = extra[1].present, inverse = extra[2].present;
+    if (forward || inverse) {
+        const auto at = required + (forward ? 1 : 2);
+        if (settle.rate || (forward && inverse) || !decode_slot(at) || !rated(value[at]))
+            return wrong;
+        if (out)
+            settle.manual = credit::Entered{inverse, std::string(value[at])};
+    }
     if (route == Route::preview) {
         if (out)
             *out = PreviewRequest{subject, intent, settle};

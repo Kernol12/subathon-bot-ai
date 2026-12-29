@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1681, contract revision 5: the owner's list, preview, decision and Resume of held Twitch
+// #1681, contract revision 6: the owner's list, preview, decision and Resume of held Twitch
 // contributions and StreamElements tips (#1847), over reviewed_credit.hpp. Typed results only.
 // List and Resume also cover the interrupted first automatic credit of either provider.
 // review_reply.cpp maps them to HTTP (#1330).
@@ -35,8 +35,8 @@
 // decision is used again.
 // preview: ready, held, finished, needs_resume or unsupported, with the details and basis of
 // reviewed_credit.hpp. No write. The Accept of a tip carries the owner's choices (credit::Settle).
-// Only the ready Accept preview that explicitly requests a recorded rate shows the conversion. A
-// decision never takes a rate from the client.
+// Only a ready Accept preview with an explicit rate choice shows the conversion. The owner can ask
+// for the recorded rate or supply one decimal in either direction for this tip alone.
 // decide: the operation ID in lowercase hex is both the work key and the decision ref. Applied and
 // rejected also stand for the exact repeat, with the effects stored then. conflict: the consent is
 // stale, the operation belongs to another request, or another operation decided this exact pair and
