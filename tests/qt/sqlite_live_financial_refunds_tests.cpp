@@ -119,13 +119,8 @@ void spread_original(File &f, const std::string &later_rule = "historical-rule")
     f.check_head(5, 0, 7, 0);
 }
 
-// Sets the later ordinals only where the member exists; the third commit replaces it.
-template <class Time> void set_later(Time &time, const std::vector<Number> &ordinals) {
-    if constexpr (requires { time.additional_ordinals; })
-        time.additional_ordinals = ordinals;
-}
 FinancialEntitlement covering(FinancialEntitlement p, const std::vector<Number> &later = {3, 4}) {
-    set_later(*p.time, later);
+    p.time->additional_ordinals = later;
     return p;
 }
 
@@ -187,6 +182,7 @@ void same_refund(const FinancialRefundRecord &r, const FinancialEntitlement &p, 
                 r.application.reversals.size() == 1,
             "Exact money, one grouped time effect, one score effect and no hold");
     const auto &a = *r.entitlement.time, &b = *p.time;
+    require(a.additional_ordinals == b.additional_ordinals, "Complete list of later additions");
     require(same(a.original.operation, original) && a.original.request_ordinal == 1 &&
                 a.original.component_kind == CK::main_delta && a.request_ordinal == 1 &&
                 a.expected_basis_position == position - 1 && a.previous == b.previous &&
