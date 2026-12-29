@@ -407,7 +407,7 @@ int main(int argc, char **argv) {
     const int code = app.exec();
 #ifdef SUBATHON_SERVER_HOST
     if (serving && serving->replaces()) {
-        serving.reset(); // the last threads, then the former signal handlers
+        serving.reset(); // the last threads; a stop signal is still noted
         return start_again(original);
     }
 #endif

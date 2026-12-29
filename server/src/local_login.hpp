@@ -140,7 +140,8 @@ class LocalLoginOwner final : public auth::AuthStageDispatcher {
     // or elapsed failure is unavailable. Either refusal cancels Q with no reply.
     std::optional<Category> start(auth::AuthRequestHandle);
     void set_handoff(std::shared_ptr<AcceptedHandoff>);
-    // LA cancel/shutdown (l.132): ends every live Q, abandons the bridge cell, admits nothing new.
+    // LA cancel/shutdown (l.132): ends every live Q, also one after its handoff (#1877), abandons
+    // the bridge cell, admits nothing new. Qt owner only.
     void shutdown();
 
     // LA l.153, §5 (Q4): reserves `login` for `work` after membership, request liveness, the

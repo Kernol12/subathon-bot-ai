@@ -266,7 +266,7 @@ struct AcceptedLogin::Binding {
     std::uint64_t generation = 0;
     // SESSION-002: the AcceptedLogin object that holds Q now (it moves; null once dropped), so
     // the owner can see Q's termination after the handoff (LA l.427-428). Qt owner only.
-    mutable const AcceptedLogin *login = nullptr;
+    mutable AcceptedLogin *login = nullptr;
 };
 
 struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
@@ -831,6 +831,8 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
             f->bridge->release_native();
             invalidate(*f);
             end(*f, Category::cancelled);
+            if (handed_live(*f)) // #1877: its session work, waiting or queued, then runs nothing
+                f->handed.lock()->login->request_->cancel();
         }
         timer.stop();
     }

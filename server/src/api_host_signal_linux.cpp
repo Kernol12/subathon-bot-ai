@@ -41,18 +41,22 @@ struct StopSignalBridge::Impl {
     std::thread::id owner = std::this_thread::get_id();
     int pipe[2]{-1, -1};
     struct sigaction term{}, interrupt{};
-    bool installed = false;
+    bool installed = false, keep = false;
     std::unique_ptr<QSocketNotifier> notifier;
     explicit Impl(Host &h) : host(h) {}
 };
 StopSignalBridge::StopSignalBridge(Host &host) : impl_(std::make_unique<Impl>(host)) {}
+void StopSignalBridge::keep_handlers() noexcept { impl_->keep = true; }
 StopSignalBridge::~StopSignalBridge() {
     auto &s = *impl_;
     if (!s.installed)
         return;
-    // The former handlers first: no signal finds the gate closed and this handler installed.
-    ::sigaction(SIGTERM, &s.term, nullptr);
-    ::sigaction(SIGINT, &s.interrupt, nullptr);
+    // The former handlers first: no signal finds the gate closed and this handler installed. A kept
+    // handler finds it closed and only notes the signal.
+    if (!s.keep) {
+        ::sigaction(SIGTERM, &s.term, nullptr);
+        ::sigaction(SIGINT, &s.interrupt, nullptr);
+    }
     gate.fetch_or(closed, std::memory_order_acq_rel);
     while ((gate.load(std::memory_order_acquire) & ~closed) != 0)
         std::this_thread::yield();

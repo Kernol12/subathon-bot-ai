@@ -812,8 +812,9 @@ struct Serving::Impl {
     std::vector<std::string> advertised;
 
     std::unique_ptr<overlay::Grants> grants;
-    // Destroyed in reverse: consoles, signals, AuthHost and its parts, then the Host.
+    // Destroyed in reverse: consoles, AuthHost and its parts, then the Host. ~Impl has the signals.
     std::unique_ptr<ah::Host> host;
+    std::unique_ptr<ah::StopSignalBridge> signals;
     std::unique_ptr<session_clock::HostClock> clock; // SESSION-009: the stages' current UTC
     std::shared_ptr<identity::SqlIdentityProducers> producers;
     std::shared_ptr<identity::SetupIssuer> issuer;
@@ -821,10 +822,21 @@ struct Serving::Impl {
     std::shared_ptr<local_login::LocalLoginOwner> login;
     std::shared_ptr<auth_login::LoginIssue> issue;
     std::unique_ptr<auth::AuthHost> auth;
-    std::unique_ptr<ah::StopSignalBridge> signals;
     std::unique_ptr<identity::ConsoleAdapter> console;
     std::unique_ptr<overlay::Console> links;
 
+    // #1877: before a replacement the bridge stays until the workers have ended, and its handlers
+    // stay after it, so no stop signal is lost. Any other end puts the former handlers back first.
+    ~Impl() {
+        if (signals && replaces()) {
+            signals->keep_handlers();
+            return;
+        }
+        links.reset();
+        console.reset();
+        signals.reset();
+    }
+    bool replaces() const { return restart && drained && !ah::StopSignalBridge::signalled(); }
     std::optional<ah::ListenerEndpoints> listening() const {
         std::lock_guard lock(endpoints_mutex);
         return endpoints;
@@ -959,9 +971,7 @@ void Serving::start(const Program::Waiting &copy, Program &program,
     start(impl_->waiting.emplace(copy).bound(program), std::move(done));
 }
 
-bool Serving::replaces() const {
-    return impl_->restart && impl_->drained && !ah::StopSignalBridge::signalled();
-}
+bool Serving::replaces() const { return impl_->replaces(); }
 
 void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::string)> done) {
     auto &i = *impl_;
