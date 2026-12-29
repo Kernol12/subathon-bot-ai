@@ -179,6 +179,14 @@ foreach(suite IN ITEMS api-009a-4 twitch-007 streamelements-005)
         set_tests_properties(${suite}-intake.suite PROPERTIES ENVIRONMENT INTAKE_PART=first)
     endif()
 endforeach()
+# #1877: so does the program of credit_tests.cpp, which only api-009a-4 builds.
+if(TARGET server_api_009a_4_credit)
+    get_property(labels TEST api-009a-4-credit.suite PROPERTY LABELS)
+    add_test(NAME api-009a-4-credit-second.suite COMMAND server_api_009a_4_credit)
+    set_tests_properties(api-009a-4-credit-second.suite PROPERTIES
+        LABELS "${labels}" TIMEOUT 300 ENVIRONMENT CREDIT_PART=second)
+    set_tests_properties(api-009a-4-credit.suite PROPERTIES ENVIRONMENT CREDIT_PART=first)
+endif()
 
 # #1468 (API-009a-3): the program's first Start, its timer ports under the #280 Dispatcher, the
 # pending pair at opening and the provider gate (start_tests.cpp). Opt-in

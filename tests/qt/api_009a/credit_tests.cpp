@@ -621,5 +621,41 @@ class CreditTests final : public QObject {
         });
     }
 };
-QTEST_GUILESS_MAIN(CreditTests)
+// CREDIT_PART runs one half of the rows, in their order here: `first` up to the last row before
+// J_clear of reviewedDecision, `second` from there on. Without it the program runs every row.
+int main(int argc, char *argv[]) {
+    QCoreApplication app(argc, argv);
+    CreditTests tests;
+    QTEST_SET_MAIN_SOURCE_PATH
+    auto arguments = app.arguments();
+    if (qEnvironmentVariableIsSet("CREDIT_PART")) {
+        const auto part = qgetenv("CREDIT_PART");
+        if (part != "first" && part != "second")
+            qFatal("CREDIT_PART is first or second");
+        bool second = false;
+        const auto add = [&](const QByteArray &row) {
+            if (second == (part == "second"))
+                arguments += QString::fromLatin1(row);
+        };
+        const auto *rows = tests.metaObject();
+        for (int i = rows->methodOffset(); i < rows->methodCount(); ++i) {
+            const auto row = rows->method(i);
+            const auto name = row.name();
+            if (row.methodType() != QMetaMethod::Slot || row.access() != QMetaMethod::Private ||
+                row.parameterCount() || name.endsWith("_data") || name == "init")
+                continue;
+            if (name != "reviewedDecision") {
+                add(name);
+                continue;
+            }
+            for (const auto &one : decision::rows) {
+                second = second || qstrcmp(one.name, "J_clear") == 0;
+                add(name + ':' + one.name);
+            }
+        }
+        if (!second) // In both halves: otherwise the second would be empty and the first whole.
+            qFatal("CREDIT_PART misses its boundary row");
+    }
+    return QTest::qExec(&tests, arguments);
+}
 #include "credit_tests.moc"
