@@ -12,7 +12,7 @@ http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
 http-api-contribution-review-v1 revision 1 to 4 (#1847),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
-http-api-backups-v1 revision 1 to 2 (#1874, #1959)).
+http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -108,6 +108,9 @@ _NO_NUMBER = ("", "01", "-1", "+1", " 1", "1\n", "1.0", "1e1", 1, None)
 _NO_REVISION = (*_NO_NUMBER, "9223372036854775808", "10000000000000000000")
 _NO_SCHEDULE = (*(("interval_hours", value) for value in (*_NO_NUMBER, "0", "8761", "8800", "9000", "10000")),
                 *(("keep", value) for value in (*_NO_NUMBER, "0", "366", "370", "400", "1000")))
+# #1960: the ID of a manual backup, 32 lowercase hex digits, and wrong ones.
+_WISH = "0a" * 16
+_NO_WISH = ("", "0a" * 15 + "0", "0a" * 16 + "0", "0A" * 16, "0g" * 16, _WISH + "\n", _WISH[1:] + "\n", 10, None)
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -808,6 +811,16 @@ API_V1_CASES = (
     *((f"schedule.{target}_missing_{name}", target, {key: item for key, item in value.items() if key != name}, False)
       for target, value in (("BackupSettings", _SCHEDULE), ("BackupSettingsSave", _RESCHEDULE),
                             ("BackupSettingsSaved", {"revision": "1"})) for name in value),
+    *((f"manual.valid_{name}", "BackupNow", {name: _WISH}, True) for name in ("operation_id", "check_id")),
+    *((f"manual.{index}", "BackupNow", value, False) for index, value in enumerate((
+        {}, {"operation_id": _WISH, "check_id": _WISH}, {"operationId": _WISH}, _WISH,
+        *({name: _WISH, extra: "f"} for name in ("operation_id", "check_id") for extra in ("folder", "kind", "keep")),
+        *({name: wrong} for name in ("operation_id", "check_id") for wrong in _NO_WISH)))),
+    *((f"manual.{state}", "BackupNowResult", {"state": state}, True)
+      for state in ("running", "complete", "incomplete", "failed", "unknown")),
+    *((f"manual.result_{index}", "BackupNowResult", value, False) for index, value in enumerate((
+        {}, "running", {"state": "busy"}, {"state": "Running"}, {"state": None},
+        *({"state": "running", name: _WISH} for name in ("operation_id", "check_id", "id"))))),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",
