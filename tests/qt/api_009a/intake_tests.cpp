@@ -5298,6 +5298,7 @@ class IntakeTests final : public QObject {
             c.respelled(consent, "rule-intake:1/plan", 2);
         });
     }
+    // The host also refuses a second plan of the tip with another amount beside the same document.
     void M14_other_spelling_of_the_credit() {
         row([] {
             ByHand c;
@@ -5307,6 +5308,11 @@ class IntakeTests final : public QObject {
             c.tip->review.reset();
             c.p.detach();
             const auto chain = "rule-chain.plan:" + unitOperation(1, 1);
+            const auto documents = [&] {
+                return c.p.c.r.inspect("SELECT exact_document FROM subathon_plan_revisions WHERE "
+                                       "exact_document IS NOT NULL ORDER BY plan_ref");
+            };
+            const auto sound = documents();
             account_sessions_fixture::Observer(c.p.c.r.db).rows(c.respelling(chain, 1));
             c.respelled(consent, chain, 1);
             const auto image = c.p.c.r.image();
@@ -5314,6 +5320,30 @@ class IntakeTests final : public QObject {
             QCOMPARE(host.host.load({"I", "rule-intake:1"}), rs::ChainRefusal::history_unavailable);
             earned(c.p.c);
             QCOMPARE(c.p.c.r.image(), image);
+
+            const auto load = [&] { return Host(c.p.c).host.load({"I", "rule-intake:1"}); };
+            const auto set = [&](const QString &change) {
+                account_sessions_fixture::Observer(c.p.c.r.db)
+                    .rows("UPDATE subathon_plan_revisions SET " + change);
+            };
+            set("exact_document=X'" + QString::fromLatin1(sound.at(0)[0].toByteArray().toHex()) +
+                "' WHERE plan_ref=CAST('" + QString::fromLatin1(chain) + "' AS BLOB)");
+            QCOMPARE(documents(), sound);
+            QCOMPARE(load(), rs::ChainRefusal::none);
+            const QString second =
+                " WHERE plan_ref=CAST('rule-intake:1/plan' AS BLOB) AND revision=" + blob(2);
+            const auto amount = [&] {
+                return c.p.c.r.inspect("SELECT original_decimal FROM subathon_plan_revisions" +
+                                       second);
+            };
+            QCOMPARE(amount(), (SqlRows{{QByteArray("5.04")}}));
+            set("original_decimal=CAST('9.00' AS BLOB)" + second);
+            QCOMPARE(amount(), (SqlRows{{QByteArray("9.00")}}));
+            QCOMPARE(documents(), sound);
+            const auto changed = c.p.c.r.image();
+            QCOMPARE(load(), rs::ChainRefusal::history_unavailable);
+            earned(c.p.c);
+            QCOMPARE(c.p.c.r.image(), changed);
         });
     }
     void M15_refund() {
