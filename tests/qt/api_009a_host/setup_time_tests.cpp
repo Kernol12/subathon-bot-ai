@@ -856,7 +856,8 @@ class SetupTimeTests final : public QObject {
         r.closeReader();
         QVERIFY(r.bootFile());
         r.same("a repeat after the restart", r.set(schedule("6", "2", "0", id)), conflict);
-        r.saves(R"({"expected_revision":"1", "k\u0065ep":"\u0032","operation_id":"\u003502",)"
+        // ID 02 again after its refused save: a refused ID is neither stored nor recognised again.
+        r.saves(R"({"expected_revision":"1", "k\u0065ep":"\u0032","operation_id":"\u00302",)"
                 R"("interval_hours":"\u0036"})",
                 "6", "2", 2);
         QVERIFY(r.shutdown());
