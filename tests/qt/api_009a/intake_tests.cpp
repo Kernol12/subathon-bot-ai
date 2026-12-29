@@ -1763,6 +1763,22 @@ void stops(Providers &p, const char *provider, const char *reason, int closures)
     review.refuses(resuming(), 503, "unavailable");
     review.reads(asking(), stopPage({stopRow(firstTip, provider, reason)}));
 }
+// Changes exactly one stored value, by hand in the running store and without a turn.
+void alters(Providers &p, const QString &table, const QString &change) {
+    const auto before = p.c.r.image();
+    p.c.work(
+        [&](auto &s) { (void)s.execute({"UPDATE subathon_" + table + " SET " + change, {}}); });
+    const auto after = p.c.r.image();
+    require(after.size() == before.size(), "the same tables");
+    int changed = 0;
+    for (std::size_t t = 0; t < after.size(); ++t) {
+        require(after[t].size() == before[t].size(), "the same rows");
+        for (qsizetype n = 0; n < after[t].size(); ++n)
+            for (qsizetype i = 0; i < after[t][n].size(); ++i)
+                changed += after[t][n][i] != before[t][n][i];
+    }
+    require(changed == 1, "one stored value changed");
+}
 // Originals of one provider, planned while the timer runs and before their first turn. No intake
 // runs, so each turn is asked for.
 struct Planned {
@@ -6280,6 +6296,32 @@ class IntakeTests final : public QObject {
             listed(review, {});
             review.reads(asking(), stopPage(rows, "16"));
             review.reads(asking("16"), stopPage(last));
+        });
+    }
+    // A tip that waits for the owner is no automatic credit, whatever its phase says.
+    void N12_held_as_automatic() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p, Pause::stays, tipRow(firstTip, "paused"));
+            tip.review->reads(asking(), stopPage());
+            QCOMPARE(phase(p.c), 3);
+            alters(p, "rule_intake", "phase=2");
+            QCOMPARE(phase(p.c), 2);
+            tip.review->refuses(asking(), 503, "unavailable");
+        });
+    }
+    void N13_entry_of_another_time() {
+        row([] {
+            Planned o(true, 0);
+            o.turns({Outcome::idle});
+            o.shows("no_root_capture", 0);
+            const auto arrival = [&] {
+                return o.p.c.r.inspect("SELECT arrival_ms FROM subathon_intake_entries");
+            };
+            const auto was = arrival();
+            alters(o.p, "intake_entries", "arrival_ms=arrival_ms+1");
+            QCOMPARE(arrival(), (SqlRows{{was[0][0].toLongLong() + 1}}));
+            Reviewing(o.p).refuses(asking(), 503, "unavailable");
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
