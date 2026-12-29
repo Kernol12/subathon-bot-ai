@@ -3,6 +3,7 @@
 
 #include <QCryptographicHash>
 #include <QDate>
+#include <QDir>
 #include <QFile>
 #include <QRegularExpression>
 #include <QtEndian>
@@ -187,5 +188,17 @@ bool remove_surplus(int backups, const std::vector<BackupRecord> &newest_first,
     } catch (const std::exception &) {
         return false;
     }
+}
+
+bool remove_unfinished(int backups, const QString &path) noexcept {
+    static const QRegularExpression unfinished(R"(\A\.backup-[0-9a-f]{32}\.part\z)");
+    for (const auto &name : QDir(path).entryList(QDir::Files | QDir::Hidden | QDir::System)) {
+        struct stat info{};
+        if (unfinished.match(name).hasMatch() &&
+            ::fstatat(backups, name.toLatin1().constData(), &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(info.st_mode) && info.st_uid == geteuid())
+            ::unlinkat(backups, name.toLatin1().constData(), 0);
+    }
+    return true;
 }
 } // namespace subathon::server::program

@@ -79,4 +79,7 @@ enum class RecordRead { missing, damaged, sound };
 // archive if there are at most `keep` such records. False: a removal failed or may not last.
 [[nodiscard]] bool remove_surplus(int backups, const std::vector<BackupRecord> &newest_first,
                                   const QByteArray &store, int keep) noexcept;
+// Removes the unfinished files .backup-<32 hex>.part of this user directly in backups, under its
+// lock. They hold only encrypted bytes.
+[[nodiscard]] bool remove_unfinished(int backups, const QString &path) noexcept;
 } // namespace subathon::server::program

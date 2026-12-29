@@ -411,6 +411,10 @@ void flip(const QString &path, qint64 at) {
                 file.seek(at) && file.putChar(char(byte ^ 1)) && file.flush(),
             "One byte of a file changes");
 }
+// #1842: whether unrelated code can call the copy of the credential key.
+template <class T>
+concept CopiesKey = requires(const CredentialKey &key, std::size_t offset,
+                             std::span<unsigned char> into) { T::copy_file(key, offset, into); };
 template <class Body> void requested(Body body) {
     row([&] {
         Requests s;
@@ -1815,6 +1819,59 @@ class BackupMakeTests final : public QObject {
             s.helper("0", facts("unknown", "unknown", "unknown"));
             s.ends(Result::failed);
             s.recovers();
+        });
+    }
+    // #1842: the copy of the credential key, the message of `ended` and old unfinished files.
+    void C1_only_the_backup_copies_the_key() {
+        QVERIFY(!CopiesKey<credential_detail::RepositoryAccess>);
+    }
+    void C2_message_without_the_output() {
+        QByteArray text; // The source location, ": " and the message.
+        try {
+            ended({2, "marker", {}}, 2, {}, {});
+        } catch (const std::runtime_error &failure) {
+            text = failure.what();
+        }
+        QVERIFY2(text.mid(text.indexOf(": ")) ==
+                     ": Expected exit 2, got exit 2. stdout differs, stderr matches.",
+                 "A failed comparison names the exit codes and the streams that differ");
+    }
+    // 30 + 65455 bytes leave 51 of the first frame of 65536, so the last key byte is in the next.
+    void C3_frame_ends_inside_the_key() {
+        ready([](Site &s) {
+            const auto padded = s.r.bytes.leftJustified(65455, ' ');
+            Rig::write(s.r.file, padded);
+            (void)s.provisioned(s.credential_key);
+            const auto b = saved(s, s.make({"--credential-key", s.credential_key}));
+            QVERIFY(b.configuration == 1 && b.file.size() == 65455 && b.file == padded);
+            QVERIFY(b.key.size() == 52 && b.key == content(s.credential_key) && b.unopened == 0);
+        });
+    }
+    void C4_unfinished_files_that_cannot_go() {
+        row([] {
+            const QTemporaryDir dir;
+            const Lock held(dir.path()); // Open since the folder was 0700.
+            const auto rights = [name = QFile::encodeName(dir.path())](mode_t mode) {
+                return ::chmod(name.constData(), mode) == 0;
+            };
+            const auto restore = qScopeGuard([&] { (void)rights(0700); });
+            const auto part = [&](char digit) {
+                return dir.filePath(".backup-" + QString(32, QChar(digit)) + ".part");
+            };
+            const auto old = part('a'), other = part('b'), upper = part('A');
+            for (const auto &path : {old, upper})
+                keys::KeyFixture::write(QFile::encodeName(path), "unfinished");
+            folder(other);
+            // No removal, no lookup, no list, and then everything.
+            for (const mode_t mode : {0500, 0600, 0300, 0700}) {
+                require(held.taken && rights(mode), "Mode");
+                const bool removed = remove_unfinished(held.fd, dir.path());
+                require(rights(0700), "Mode");
+                require(removed == (mode == 0700), "Only the whole removal succeeds");
+                require(QFileInfo::exists(old) == (mode != 0700) && QFileInfo(other).isDir() &&
+                            QFileInfo(upper).isFile(),
+                        "Only the owned file with the exact name goes");
+            }
         });
     }
 };

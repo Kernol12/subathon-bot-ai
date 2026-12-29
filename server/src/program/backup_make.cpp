@@ -11,7 +11,6 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -141,18 +140,6 @@ int private_folder(int parent, const char *name) {
     if (folder.value < 0 || ::fstat(folder.value, &info) != 0 || !own(info, S_IFDIR | 0700))
         throw Refusal{unsafe_backups};
     return std::exchange(folder.value, -1);
-}
-
-// Under the lock nobody writes these files any more. They hold only encrypted bytes.
-void remove_unfinished(int folder, const QString &path) {
-    static const QRegularExpression unfinished(R"(\A\.backup-[0-9a-f]{32}\.part\z)");
-    for (const auto &name : QDir(path).entryList(QDir::Files | QDir::Hidden | QDir::System)) {
-        struct stat info{};
-        if (unfinished.match(name).hasMatch() &&
-            ::fstatat(folder, name.toLatin1().constData(), &info, AT_SYMLINK_NOFOLLOW) == 0 &&
-            S_ISREG(info.st_mode) && info.st_uid == geteuid())
-            ::unlinkat(folder, name.toLatin1().constData(), 0);
-    }
 }
 
 CredentialKey credential_key(const QByteArray &path) {
@@ -449,7 +436,7 @@ Answer make(const Call &call, QByteArray &facts) {
             return {EXIT_SUCCESS, {}};
         fresh = true;
     }
-    remove_unfinished(folder.value, backups);
+    (void)remove_unfinished(folder.value, backups);
     ::close(private_folder(folder.value, "stage"));
 
     const auto recipient = read_backup_public_key(configuration);
