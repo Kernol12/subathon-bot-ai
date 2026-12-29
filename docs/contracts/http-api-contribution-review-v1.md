@@ -127,6 +127,7 @@ A remaining blocker gives `held`. Otherwise missing pause consent or an extra ch
 | `conversion` | Only a `ready` preview with `use_recorded_rate` includes `conversion`. It has `currency` (three uppercase letters of the server file), `rate` (file currency units per unit of the listed currency), `value` (the original amount times that rate) and `sources`. Both numbers have exactly `numerator` and `denominator`, coprime positive decimal integer strings without leading zeros. Each component has at most 2,467 digits and 8,192 bits for the rate or 2,979 digits for the value. |
 | `sources` | `sources` lists each distinct source and day once in order from the tip to the file currency along a shortest path of active constraints, using stored constraint order to break ties. Each of the 1 to 18 objects has `kind` (`fetched`, `pinned` or `temporary`), `provider_ref` (1 to 256 bytes as lowercase hex for fetched, otherwise null) and `day` (the verified source date YYYY-MM-DD or null if unknown). A pin or temporary override has no source day. Never substitute a fetch, publication or decision date. Every object is closed and every nested member is required. The whole body stays within 65,536 bytes. |
 | Without a value | For either valuation hold, omitting the choice, lacking a pair in a valid table or exceeding the exact valuation bounds keeps valuation blocked. The result is `held` with `valuation` and any other remaining blockers, null award and revision. A choice that does not apply gives `unsupported` after blockers. Damaged or unreadable history gives 503 `unavailable`. The existing order of refusals applies. An otherwise ready decision with a changed table, source, day, rate or value gives 409 `conflict` even for equal effects. The owner must preview again. |
+| Later | Only explicit acceptance can add a valuation to a held tip later. No other hold is lifted without its own consent. Resume of an interrupted Accept only closes the attempt. A repeat of a committed decision uses its stored result even after rates change. |
 
 The list and the preview are reads by POST. They have no `operation_id`, no 409 and only 503
 `unavailable`.
@@ -150,10 +151,6 @@ The exact repeat of a decided request returns the first result, also after a res
 credits. The same `operation_id` with any other member changed gives 409, also another `settle`. The
 server authorizes and verifies a stored decision and compares the full request before any fresh
 trial. When two operations meet, the first one decides and the other gets 409.
-
-Only explicit acceptance can add a valuation to a held tip later. No other hold is lifted without
-its own consent. Resume of an interrupted Accept only closes the attempt. A repeat of a committed
-decision uses its stored result even after rates change.
 
 ## 5. Resume
 
