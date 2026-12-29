@@ -137,6 +137,8 @@ constexpr RateCatalogEnrollment rate_catalog_enrollments[]{
      rate_edit_v1_shape},
     {"permission-combined-v1", "4aaf47be60150d4b1ee9f32c3d68560edda0aeb1da5fc44602cfaa9a64dc7948",
      rate_edit_v1_shape},
+    {"permission-combined-v2", "b0fca09b3dcde65a9763cf33b3b5cb4356a45350ea06857edd9ed40c4dcbc949",
+     rate_edit_v1_shape},
 #ifdef SUBATHON_RATE_CATALOG_ENROLLMENT_FIXTURE
     {"permission-rates-fixture-843",
      "3cf08fb4299e4f4ee6f6882f016d60b709eccf3828dbcc2d8e6fc529a6c420f8", rate_edit_v1_shape},

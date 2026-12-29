@@ -17,6 +17,7 @@ using Failure = PermissionGraphFailure;
 using Graph = SqlitePermissionGraphUnit;
 using Session = const SqliteWorkSession &;
 constexpr std::array timer_operations{"timer.state.read", "timer.start", "timer.manual_pause"};
+constexpr auto adjust_operation = "timer.adjust";
 
 PermissionGraphTrust rates() {
     auto t = reference_permission_graph_trust();
@@ -131,6 +132,10 @@ bool configure(StoredPermissionGraph &graph, const ServerFileConfiguration &file
     // Both kinds in catalog order, whatever the rules give now: the owner can save others (#1792).
     add("milliseconds", timer);
     add("micro_points", track);
+    // The correction by hand is for use alone, never to pass on (#1588).
+    auto correction = allow(adjust_operation, "timer", timer);
+    correction.quantities.push_back({"adjustment", "ms", PermissionQuantityMode::any, {}, {}});
+    u.push_back(std::move(correction));
     return true;
 }
 } // namespace
@@ -148,6 +153,14 @@ PermissionGraphTrust combined_permission_graph_trust() {
     ops.push_back(
         {"milestone.progress.read", PermissionOperationClass::ordinary, {"track"}, {}, {}});
     detail::append_rule_operations(t);
+    // Signed whole ms with modes 13: at_most would admit every negative amount (#1588).
+    ops.push_back({adjust_operation,
+                   PermissionOperationClass::ordinary,
+                   {"timer"},
+                   {{"adjustment", "ms", PermissionNumberKind::integer,
+                     PermissionRational{"-9223372036854775808", "1"},
+                     PermissionRational{"9223372036854775807", "1"}, 13}},
+                   {}});
     return t;
 }
 
