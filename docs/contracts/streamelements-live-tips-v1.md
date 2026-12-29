@@ -1,5 +1,6 @@
 # StreamElements live tips v1 (#1587, #1577)
 
+Revision 9: #1847 lets the owner resume an interrupted first credit.
 Revision 8: #1977 compares the value of a receipt with its own evidence policy at the first credit.
 Revision 7: #1847 lets the owner accept a held tip.
 Revision 6: #1957 compares a tip in the server file currency with a rule amount in another currency
@@ -156,9 +157,10 @@ settled, and without the owner no settlement decision is made. Phase 3 is never 
 automatically.
 
 A first pass that was interrupted after its attempt is credited only after an audited Resume, because
-nobody can know whether it was written (`rule-chain-state-v1`, C24 and C28). The interrupted
-automatic pass still has no route. The test of it calls the rule host directly and is no route for a
-tip. An Accept that was cut off is closed by the Resume of the contribution review. Closing a
+nobody can know whether it was written (`rule-chain-state-v1`, C24 and C28). Only explicit audited
+Resume permits another automatic attempt. A committed pass stays credited once even if its reply was
+lost. The route is the Resume of the [contribution review](http-api-contribution-review-v1.md) §5,
+which also closes an Accept that was cut off. Closing a
 reviewed attempt awards nothing.
 
 Old rates hold no tip. The server log warns with one line when a threshold of the settings is
@@ -208,7 +210,7 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T11 | Two tips of the same person, time and amount | Two credits, 82,000 ms, 5 points, each goal once |
 | T12 | No transaction, a currency in small letters, then a tip | Two item gaps, T01 |
 | T13–T15 | The server stops after the receipt, the evidence or the plan | T01 before the first connection, same contribution and plan |
-| T16 | It stops after the attempt of the pass | Held, no credit before the Resume, T01 once after it |
+| T16 | It stops after the attempt of the pass | Held and listed, no credit before the audited Resume, T01 once after it |
 | T17 | The commit of the credit is not acknowledged | The host stops, the next start finds T01, no second pass |
 | T18 | A repeated payment stopped after its receipt loses its stored hold, then a tip with its own payment | The first tip is credited once, the damaged one held with `no_root_capture`, the new one credited: 82,000 ms, 5 points |
 | T19 | A tip paused at its receipt, its stored review changed to not required, pause ended | Held with `no_root_capture`, no credit |

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 31,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 32,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -10,7 +10,7 @@ http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
-http-api-contribution-review-v1 revision 1 to 3 (#1847),
+http-api-contribution-review-v1 revision 1 to 4 (#1847),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 (#1874)).
 
@@ -156,6 +156,8 @@ _ROW = {**_PAIR, "kind": "cheer", "amount": "500", "arrival_utc_ms": "1234", "su
 _TIP = {"amount": "4.20", "currency": "EUR", "settlement_reason": "refund_coverage_unverified",
         "reasons": ["settlement_review_required"]}
 _TIP_ROW = {**_ROW, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "tip": _TIP}
+_AUTOMATIC = {**_ROW, "automatic": True, "needs_resume": True, "resume_unit": "U1"}
+_AUTOMATIC_TIP = {**_AUTOMATIC, **_TIP_ROW, "needs_resume": True, "resume_unit": "U1", "tip": {**_TIP, "reasons": []}}
 _FIVE = {"amount": "4.20", "currency": "USD", "settlement_reason": "unclassified",
          "reasons": ["evidence_review_required", "settlement_review_required", "settlement_record_only",
                      "missing_rate", "paused"]}
@@ -485,6 +487,17 @@ API_V1_CASES = (
     ("review.row_tip_reason_twice", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "reasons": ["paused", "paused"]}}, False),
     ("review.row_tip_extra", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "transaction": "a"}}, False),
     ("review.row_tip_number", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "amount": 4.2}}, False),
+    ("review.row_automatic", "ReviewRow", _AUTOMATIC, True),
+    ("review.row_automatic_tip", "ReviewRow", _AUTOMATIC_TIP, True),
+    ("review.row_automatic_false", "ReviewRow", {**_AUTOMATIC, "automatic": False}, False),
+    ("review.row_automatic_no_flag", "ReviewRow", {k: v for k, v in _AUTOMATIC.items() if k != "needs_resume"}, False),
+    ("review.row_automatic_not_open", "ReviewRow", {**_ROW, "automatic": True}, False),
+    ("review.row_automatic_unit_null", "ReviewRow", {**_AUTOMATIC, "resume_unit": None}, False),
+    ("review.row_automatic_no_unit", "ReviewRow", {k: v for k, v in _AUTOMATIC.items() if k != "resume_unit"}, False),
+    ("review.row_automatic_tip_reason", "ReviewRow", {**_AUTOMATIC_TIP, "tip": _TIP}, False),
+    ("review.row_automatic_tip_unclassified", "ReviewRow", {**_AUTOMATIC_TIP, "tip": {**_TIP, "reasons": [], "settlement_reason": "unclassified"}}, False),
+    ("review.row_tip_no_reason", "ReviewRow", {**_TIP_ROW, "tip": {**_TIP, "reasons": []}}, False),
+    ("review.row_tip_reasons_missing", "ReviewRow", {**_TIP_ROW, "tip": {k: v for k, v in _TIP.items() if k != "reasons"}}, False),
     ("review.list_16", "ReviewList", {"items": [_ROW] * 16, "next_after_receipt_id": "16"}, True),
     ("review.list_17", "ReviewList", {"items": [_ROW] * 17, "next_after_receipt_id": "17"}, False),
     ("review.preview_request", "ReviewPreviewRequest", _CHOICE, True),

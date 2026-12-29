@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1681, contract revision 3: the owner's list, preview, decision and Resume of held Twitch
+// #1681, contract revision 4: the owner's list, preview, decision and Resume of held Twitch
 // contributions and StreamElements tips (#1847), over reviewed_credit.hpp. Typed results only.
+// List and Resume also cover the interrupted first automatic credit of either provider.
 // review_reply.cpp maps them to HTTP (#1330).
 //
 // Every call runs on the Qt owner, in this order. The first refusal ends it.
@@ -19,7 +20,9 @@
 //    follow a credit that stays: see decide.
 //
 // list: the held originals of this installation, by receipt after the exclusive cursor: Twitch,
-// paused on arrival, still pending, and tips with every reason that holds them.
+// paused on arrival, still pending, and tips with every reason that holds them. Between them the
+// automatic originals with an open first attempt, `automatic` with their resume_unit. A tip of
+// these has no reason. Both kinds are read in receipt order, at most 17 keys each.
 // None with a final decision. One read, ended by its rollback. At
 // most 16 rows, and only whole ones within 65,536 bytes of body(). `next` is the last receipt when
 // more follow. A first row over that size: unavailable, no rows. The same for damaged or
@@ -45,7 +48,10 @@
 // unit, or a unit that is not the open one, is conflict. After a decision: unavailable.
 // A known rollback or an abnormal end after a COMMIT is unavailable, an unknown COMMIT or ROLLBACK
 // of a command outcome_unknown. After an unknown or abnormal end the rule host stays stopped until
-// a restart. A list, a preview and the first check of a command only read: an unknown ROLLBACK
+// a restart. For an automatic row it lets the server credit the original by itself, in a turn after
+// the reply: no preview and no decision. Until then the exact repeat is answered, and after the
+// credit every Resume is unavailable, as without an attempt that a Resume can close or closed.
+// A list, a preview and the first check of a command only read: an unknown ROLLBACK
 // there is unavailable.
 //
 // Examples. The timer is paused at 80,000 ms, the cap is 82,000 ms. 250 bits request 5,000 ms and
@@ -61,6 +67,8 @@
 //   Given 17 held originals with receipts 1 to 17, expected 1 to 16 and next 16, then 17 and none.
 //   Given an attempt U1 that was cut off, expected the row with resume_unit U1, a preview
 //     needs_resume without a basis, and after its Resume an Accept in U2 with new consent.
+//   Given a tip whose first automatic credit was cut off in U1, expected its `automatic` row
+//     without a reason. After the Resume the server alone credits it once in U2, then no row.
 //   Given 500 bits by Ada at 1234 ms, contribution 7, receipt 12 and the open unit U1, expected
 //     body() of one row: {"items":[{"contribution_id":"7","receipt_id":"12","kind":"cheer",
 //     "amount":"500","arrival_utc_ms":"1234","supporter_name":"Ada","needs_resume":true,
@@ -77,7 +85,7 @@ enum class Kind { cheer, gift_bundle, new_subscription, reported_resub, tip };
 struct Tip {
     core::ReceiptMoney money;
     core::UnresolvedSettlementReason settlement{};
-    std::vector<rule_intake::Arrivals::TipReason> reasons;
+    std::vector<rule_intake::Arrivals::TipReason> reasons; // Empty only in an automatic row.
 };
 struct Row {
     credit::Selector subject;
@@ -87,6 +95,7 @@ struct Row {
     std::optional<std::string> supporter_name; // Exact, as shown at arrival. Absent if anonymous.
     std::optional<std::string> resume_unit;    // The open unit of a cut off attempt.
     std::optional<Tip> tip = {};               // Of kind tip only.
+    bool automatic{}; // The server credits it itself after a Resume. Then resume_unit is set.
 };
 struct Page {
     std::vector<Row> items;

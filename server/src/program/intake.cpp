@@ -794,6 +794,16 @@ struct Intake::State : QObject {
                         if (self && !self->stopping && self->rules->has_paused())
                             self->wake();
                     });
+                    // #1847: queued, so the port stays idle until the reply is complete.
+                    rules->on_credit_resumed([this] {
+                        QMetaObject::invokeMethod(
+                            this,
+                            [self = QPointer(this)] {
+                                if (self && !self->stopping)
+                                    self->wake();
+                            },
+                            Qt::QueuedConnection);
+                    });
 #if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
                     observer.activation(IntakeState::committed, IntakeReason::none, mode());
 #endif
