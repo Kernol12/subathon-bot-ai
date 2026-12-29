@@ -454,15 +454,19 @@ struct RestoredRig : TimeRig {
                    "RC1" + id + QByteArray::fromHex(QByteArray::fromStdString(revision));
     }
 };
-// SIGINT is ignored in this process, and has its former handler again afterwards.
+// SIGINT is ignored in this process. Both stop signals have their former handlers again afterwards.
 struct Ignored {
-    struct sigaction former{};
+    struct sigaction former{}, former_term{};
     Ignored() {
         struct sigaction ignore{};
         ignore.sa_handler = SIG_IGN;
         require(::sigaction(SIGINT, &ignore, &former) == 0, "SIGINT is ignored");
+        require(::sigaction(SIGTERM, nullptr, &former_term) == 0, "the handler of SIGTERM");
     }
-    ~Ignored() { ::sigaction(SIGINT, &former, nullptr); }
+    ~Ignored() {
+        ::sigaction(SIGINT, &former, nullptr);
+        ::sigaction(SIGTERM, &former_term, nullptr);
+    }
     static auto handler() {
         struct sigaction now{};
         require(::sigaction(SIGINT, nullptr, &now) == 0, "the handler of SIGINT");

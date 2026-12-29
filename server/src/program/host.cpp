@@ -825,8 +825,8 @@ struct Serving::Impl {
     std::unique_ptr<identity::ConsoleAdapter> console;
     std::unique_ptr<overlay::Console> links;
 
-    // #1877: before a replacement the bridge stays until the workers have ended, and its handlers
-    // stay after it, so no stop signal is lost. Any other end puts the former handlers back first.
+    // #1877: before a replacement the installed handlers stay, also after the bridge itself, and
+    // note every stop signal, so none is lost. Any other end puts the former handlers back first.
     ~Impl() {
         if (signals && replaces()) {
             signals->keep_handlers();
