@@ -2969,6 +2969,13 @@
         "text": "Vorschau der Gutschrift"
       }
     },
+    "review.preview_reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vorschau der Ablehnung"
+      }
+    },
     "review.rate": {
       "parameters": {},
       "plural": null,
@@ -3023,6 +3030,55 @@
       "plural": null,
       "forms": {
         "text": "Von vorn aktualisieren"
+      }
+    },
+    "review.reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ablehnen"
+      }
+    },
+    "review.reject_blocked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Unterstützung kann derzeit nicht abgelehnt werden."
+      }
+    },
+    "review.reject_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat diese Anfrage abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist."
+      }
+    },
+    "review.reject_reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Grund für die Ablehnung"
+      }
+    },
+    "review.reject_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Ablehnung ist unbestätigt. Versuchen Sie sie erneut, bevor Sie Unterstützung annehmen oder ablehnen, eine Gutschrift fortsetzen oder einen Versuch beenden."
+      }
+    },
+    "review.reject_warning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Ablehnung dieser Unterstützung ist endgültig. Es wird nichts gutgeschrieben."
+      }
+    },
+    "review.rejected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unterstützung abgelehnt. Es wurde nichts gutgeschrieben."
       }
     },
     "review.released": {
@@ -3086,6 +3142,13 @@
       "plural": null,
       "forms": {
         "text": "Schließen Sie zuerst die geöffnete Karte."
+      }
+    },
+    "review.retry_reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ablehnung erneut versuchen"
       }
     },
     "review.settlement": {
