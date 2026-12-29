@@ -1552,7 +1552,8 @@ class SetupTimeTests final : public QObject {
             closed_at_once);
         QCOMPARE(r.drained(), 1);
         serves(r, revision);
-        r.serving.reset(); // as main.cpp before it replaces the program
+        // This Serving ends as in main.cpp before the replacement. The rig needs one at its end.
+        r.serving = std::make_unique<pg::Serving>(r.deployment(true));
         QVERIFY(Ignored::handler() != SIG_IGN);
     }
     void B04() {
