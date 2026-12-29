@@ -1922,6 +1922,11 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="review.credit_interrupted">
+      <source>The credit was interrupted.</source>
+      <extracomment>On held support whose first automatic credit began and has no known end.</extracomment>
+      <translation>Die Gutschrift wurde unterbrochen.</translation>
+    </message>
     <message id="review.empty">
       <source>Nothing is waiting.</source>
       <extracomment>On the page of held support when there is none.</extracomment>
@@ -1957,6 +1962,11 @@
       <extracomment>Button that reads the held support again from its first page.</extracomment>
       <translation>Von vorn aktualisieren</translation>
     </message>
+    <message id="review.released">
+      <source>The server released this credit for another attempt. It has not confirmed the credit itself.</source>
+      <extracomment>On the page of held support after the server confirmed a Resume. The credit itself comes later.</extracomment>
+      <translation>Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt.</translation>
+    </message>
     <message id="review.repeated_payment_reference">
       <source>An earlier tip has the same payment reference.</source>
       <extracomment>Why a tip is held: its payment reference is not new.</extracomment>
@@ -1966,6 +1976,21 @@
       <source>Provider reports payment complete. Refund coverage is unverified.</source>
       <extracomment>Payment status of a held tip that the provider reports as complete.</extracomment>
       <translation>Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt.</translation>
+    </message>
+    <message id="review.resume">
+      <source>Resume credit</source>
+      <extracomment>Button on an interrupted automatic credit: asks first, then confirms.</extracomment>
+      <translation>Gutschrift fortsetzen</translation>
+    </message>
+    <message id="review.resume_question">
+      <source>Resume this credit? The server will try once more under its usual rules. The time and limits in effect when it tries will apply. A pause delays the credit.</source>
+      <extracomment>Asked on an interrupted automatic credit before it is resumed.</extracomment>
+      <translation>Diese Gutschrift fortsetzen? Der Server versucht es nach den üblichen Regeln noch einmal. Es gelten die Zeit und die Grenzen zum Zeitpunkt des Versuchs. Eine Pause verzögert die Gutschrift.</translation>
+    </message>
+    <message id="review.resume_unsure">
+      <source>It is not certain that this worked. The list was read again. If the support is still here, you can resume it again.</source>
+      <extracomment>Beside the list that was read after a Resume without a clear answer.</extracomment>
+      <translation>Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen.</translation>
     </message>
     <message id="review.settlement_record_only">
       <source>This server only records tips.</source>

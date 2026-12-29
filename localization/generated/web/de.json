@@ -2699,6 +2699,13 @@
         "text": "Ja"
       }
     },
+    "review.credit_interrupted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Gutschrift wurde unterbrochen."
+      }
+    },
     "review.empty": {
       "parameters": {},
       "plural": null,
@@ -2748,6 +2755,13 @@
         "text": "Von vorn aktualisieren"
       }
     },
+    "review.released": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt."
+      }
+    },
     "review.repeated_payment_reference": {
       "parameters": {},
       "plural": null,
@@ -2760,6 +2774,27 @@
       "plural": null,
       "forms": {
         "text": "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt."
+      }
+    },
+    "review.resume": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gutschrift fortsetzen"
+      }
+    },
+    "review.resume_question": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Gutschrift fortsetzen? Der Server versucht es nach den üblichen Regeln noch einmal. Es gelten die Zeit und die Grenzen zum Zeitpunkt des Versuchs. Eine Pause verzögert die Gutschrift."
+      }
+    },
+    "review.resume_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen."
       }
     },
     "review.settlement_record_only": {

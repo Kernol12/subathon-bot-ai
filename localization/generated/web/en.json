@@ -2699,6 +2699,13 @@
         "text": "Yes"
       }
     },
+    "review.credit_interrupted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The credit was interrupted."
+      }
+    },
     "review.empty": {
       "parameters": {},
       "plural": null,
@@ -2748,6 +2755,13 @@
         "text": "Refresh from start"
       }
     },
+    "review.released": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server released this credit for another attempt. It has not confirmed the credit itself."
+      }
+    },
     "review.repeated_payment_reference": {
       "parameters": {},
       "plural": null,
@@ -2760,6 +2774,27 @@
       "plural": null,
       "forms": {
         "text": "Provider reports payment complete. Refund coverage is unverified."
+      }
+    },
+    "review.resume": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Resume credit"
+      }
+    },
+    "review.resume_question": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Resume this credit? The server will try once more under its usual rules. The time and limits in effect when it tries will apply. A pause delays the credit."
+      }
+    },
+    "review.resume_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again."
       }
     },
     "review.settlement_record_only": {

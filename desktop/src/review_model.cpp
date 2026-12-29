@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QTextBoundaryFinder>
+#include <QUuid>
 
 #include <algorithm>
 #include <limits>
@@ -62,8 +63,8 @@ bool isAttempt(const QJsonValue &open, const QJsonValue &unit) {
 }
 
 // Appends what holds a tip. False if that is not as the contract says; `strange` tells of a reason
-// that this program does not know.
-bool addReasons(const QJsonObject &tip, QVariantList &lines, bool &strange) {
+// that this program does not know. The tip of an automatic credit has none and is reported as paid.
+bool addReasons(const QJsonObject &tip, bool automatic, QVariantList &lines, bool &strange) {
     static const QStringList known{"evidence_review_required",  "settlement_review_required",
                                    "settlement_record_only",    "missing_rate",
                                    "valuation_unresolved",      "paused",
@@ -71,12 +72,13 @@ bool addReasons(const QJsonObject &tip, QVariantList &lines, bool &strange) {
     const auto settlement = tip["settlement_reason"].toString();
     if (settlement == u"refund_coverage_unverified")
         lines << line({}, "review.reported");
-    else if (settlement == u"unclassified")
+    else if (settlement == u"unclassified" && !automatic)
         lines << line("rules.payment_evidence", "provider.unknown");
     else
         return false;
     qsizetype last = -1;
-    for (const auto &reason : tip["reasons"].toArray()) {
+    const auto reasons = tip["reasons"].toArray();
+    for (const auto &reason : reasons) {
         const auto at = known.indexOf(reason.toString());
         if (!reason.isString() || (at >= 0 && at <= last))
             return false;
@@ -84,7 +86,7 @@ bool addReasons(const QJsonObject &tip, QVariantList &lines, bool &strange) {
         last = std::max(last, at);
         lines << line({}, "review." + reason.toString());
     }
-    return !tip["reasons"].toArray().isEmpty();
+    return tip["reasons"].isArray() && reasons.isEmpty() == automatic;
 }
 
 // The lines of one contribution, or none if it is not as the contract says.
@@ -100,9 +102,11 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
         {"reported_resub", {"rules.resub", nullptr}}};
     QStringList members{"contribution_id", "receipt_id",     "kind",         "amount",
                         "arrival_utc_ms",  "supporter_name", "needs_resume", "resume_unit"};
-    const bool isTip = row["kind"].toString() == u"tip";
+    const bool isTip = row["kind"].toString() == u"tip", automatic = row.contains("automatic");
     if (isTip)
         members << "tip";
+    if (automatic)
+        members << "automatic";
     const auto kind = kinds.value(row["kind"].toString());
     const auto name = row["supporter_name"], amount = row["amount"];
     const auto arrival = row["arrival_utc_ms"].toString();
@@ -112,7 +116,8 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
         return {};
     if (kind.counted ? !number(amount) : !amount.isNull())
         return {};
-    if (!isAttempt(row["needs_resume"], row["resume_unit"]))
+    if (!isAttempt(row["needs_resume"], row["resume_unit"]) ||
+        (automatic && !(row["automatic"].toBool() && row["needs_resume"].toBool())))
         return {};
 
     QVariantList lines;
@@ -136,12 +141,12 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
     lines << line("rules.name", shown.isEmpty() ? "provider.unknown" : "", shown)
           << (moment.isEmpty() ? line("rules.arrival_utc_ms_number", {}, arrival)
                                : line("rules.arrival_utc_ms", {}, moment));
-    if (!isTip)
-        lines << line({}, "review.unknown"); // The list does not say why Twitch support is held.
-    else if (!addReasons(tip, lines, strange))
+    if (isTip && !addReasons(tip, automatic, lines, strange))
         return {};
+    if (!isTip && !automatic)
+        lines << line({}, "review.unknown"); // The list does not say why Twitch support is held.
     if (row["needs_resume"].toBool())
-        lines << line({}, "review.interrupted");
+        lines << line({}, automatic ? "review.credit_interrupted" : "review.interrupted");
     return lines;
 }
 } // namespace
@@ -169,13 +174,17 @@ void ReviewModel::clear() {
     status_.clear();
     next_.clear();
     rows_.clear();
-    if (std::exchange(pending_, false))
+    units_.clear();
+    asked_ = -1;
+    if (!std::exchange(sent_, {}).isEmpty())
         transport_->cancelReview();
 }
 
 void ReviewModel::sessionChanged() {
     const bool connected = signedIn() && connection_->hasCapability("api.contribution-review.v1");
-    if (std::exchange(connected_, connected) && connected)
+    const quint64 session = signedIn() ? login_->session() : 0;
+    const bool renewed = std::exchange(session_, session) != session;
+    if (std::exchange(connected_, connected) && connected && !renewed)
         return;
     // Without the server the page stays as long as the same session can come back.
     const bool offered =
@@ -184,6 +193,11 @@ void ReviewModel::sessionChanged() {
                           connection_->state()));
     if (!offered && !offered_)
         return;
+    if (renewed || !offered)
+        outcome_ = Outcome::None;
+    else if (sent_.contains("unit"))
+        outcome_ = Outcome::Unsure;
+    returned_ &= !renewed;
     clear();
     const QPointer self(this);
     const auto generation = generation_;
@@ -208,68 +222,124 @@ void ReviewModel::enter() {
 void ReviewModel::leave() {
     if (!std::exchange(open_, false))
         return;
+    outcome_ = Outcome::None;
     clear();
     emit changed();
 }
 
 void ReviewModel::refresh() {
-    if (canRefresh())
-        request();
+    if (!canRefresh())
+        return;
+    outcome_ = Outcome::None;
+    request();
 }
 
 void ReviewModel::next() {
-    if (canNext())
-        request(next_);
+    if (!canNext())
+        return;
+    outcome_ = Outcome::None;
+    request(next_);
 }
 
-void ReviewModel::request(QString after) {
+// Without a list that was read since, it is not yet said that one was.
+QString ReviewModel::noticeId() const {
+    const bool listed = !rows_.isEmpty() || status_ == u"review.empty";
+    return outcome_ == Outcome::None       ? QString()
+           : outcome_ == Outcome::Released ? QStringLiteral("review.released")
+           : listed                        ? QStringLiteral("review.resume_unsure")
+                                           : QStringLiteral("twitch.link_unsure");
+}
+
+void ReviewModel::ask(int row) {
+    if (!units_.contains(row))
+        return;
+    asked_ = row;
+    emit questionChanged();
+}
+
+void ReviewModel::dismiss() {
+    if (std::exchange(asked_, -1) != -1)
+        emit questionChanged();
+}
+
+// Each press is a request of its own, which is never repeated.
+void ReviewModel::confirm() {
+    if (asked_ == -1)
+        return;
+    auto body = units_.value(asked_);
+    body["operation_id"] = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+    outcome_ = Outcome::None;
+    send(body);
+}
+
+void ReviewModel::request(const QString &after) {
+    send({{"after_receipt_id", after.isEmpty() ? QJsonValue() : QJsonValue(after)}});
+}
+
+// Sends a Resume or a read of the list. Until its answer the page shows nothing else.
+void ReviewModel::send(const QJsonObject &body) {
     clear();
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
-    after_ = std::move(after);
     session_ = login_->session();
-    pending_ = true;
+    sent_ = body;
     status_ = "overlay.running";
     const QPointer self(this);
     const auto generation = generation_;
     emit changed();
     if (!self || generation != generation_)
         return;
-    const QJsonObject body{
-        {"after_receipt_id", after_.isEmpty() ? QJsonValue() : QJsonValue(after_)}};
-    transport_->readReview(authorization, QJsonDocument(body).toJson(QJsonDocument::Compact),
-                           [self, generation](TransportResult result) {
-                               if (self && self->generation_ == generation && self->pending_)
-                                   self->complete(result);
-                           });
+    const auto post =
+        body.contains("unit") ? &ReviewTransport::resumeReview : &ReviewTransport::readReview;
+    (transport_->*post)(authorization, QJsonDocument(body).toJson(QJsonDocument::Compact),
+                        [self, generation](TransportResult result) {
+                            if (self && self->generation_ == generation && !self->sent_.isEmpty())
+                                self->complete(result);
+                        });
 }
 
 void ReviewModel::complete(const TransportResult &result) {
-    pending_ = false;
+    auto sent = std::exchange(sent_, {});
+    const bool resumed = sent.contains("unit");
+    const auto after = sent.value("after_receipt_id").toString();
     if (session_ != login_->session()) // tells nothing about the present session
-        return request(after_);
+        return request(after);
+    if (resumed)
+        outcome_ = Outcome::Unsure;
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
         return connection_->transportLost();
     returned_ = false;
     if (reply->status == 401 && login_->denied(session_))
         return;
-    status_ = reply->status == 403 ? "elements.denied" : take(*reply);
-    if (status_ == u"review.empty" && !after_.isEmpty())
+    if (reply->status == 403) {
+        outcome_ = Outcome::None;
+        status_ = "elements.denied";
+    } else if (resumed) {
+        sent["status"] = "resumed";
+        if (http_json::successObject(*reply, sent.keys()) == sent)
+            outcome_ = Outcome::Released;
+        returned_ = true; // the one read by itself
+        return request();
+    } else {
+        status_ = take(*reply, after);
+    }
+    if (status_ == u"review.empty" && !after.isEmpty())
         return request(); // The rest was decided meanwhile, but there can be older ones.
     emit changed();
 }
 
 // Shows the page of a reply. Otherwise says why not and shows nothing of it.
-QString ReviewModel::take(const HttpReply &reply) {
+QString ReviewModel::take(const HttpReply &reply, const QString &after) {
     const auto page = http_json::successObject(reply, {"items", "next_after_receipt_id"});
     const auto items = page["items"].toArray();
     if (!page["items"].isArray() || items.size() > 16 || reply.body.size() > 65536)
         return "review.unavailable";
-    auto last = number(after_).value_or(0);
+    auto last = number(after).value_or(0);
     bool strange = false;
     QVariantList rows;
+    QMap<int, QJsonObject> units;
     for (const auto &item : items) {
         const auto row = item.toObject();
         const auto receipt = number(row["receipt_id"]).value_or(0);
@@ -277,6 +347,10 @@ QString ReviewModel::take(const HttpReply &reply) {
         if (receipt <= last || lines.isEmpty())
             return "review.unavailable";
         last = receipt;
+        if (row.contains("automatic"))
+            units[int(rows.size())] = {{"contribution_id", row["contribution_id"]},
+                                       {"receipt_id", row["receipt_id"]},
+                                       {"unit", row["resume_unit"]}};
         rows << QVariant(lines);
     }
     const auto next = page["next_after_receipt_id"];
@@ -287,6 +361,7 @@ QString ReviewModel::take(const HttpReply &reply) {
     if (strange || rows.isEmpty())
         return strange ? "review.unknown" : "review.empty";
     rows_ = rows;
+    units_ = units;
     next_ = next.toString();
     return {};
 }
