@@ -14,6 +14,7 @@
 #include "overlay_transport.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
+#include "restore_routes.hpp"
 #include "rule_draft.hpp"
 #include "session_host.hpp"
 #include "setup_milestones.hpp"
@@ -23,6 +24,7 @@
 #include "setup_trial.hpp"
 #include "timer_ports.hpp"
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QScopeGuard>
@@ -188,6 +190,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     std::optional<setup_rules::Dispatcher> rules_route;
     std::optional<setup_milestones::Dispatcher> milestones_route;
     std::optional<backup_routes::Dispatcher> backups_route;
+    std::optional<restore_routes::Dispatcher> restore; // the restricted profile (#1877)
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
@@ -577,6 +580,10 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !program->configuration() ||
         !clock || !session_clock)
         return;
+    // Before the indices below, which are those of the ordinary profile. After Continue also a
+    // logout goes there, and is refused.
+    if (restore && (restore->ended() || !(logout && logout->handles(view))))
+        return restore->execute(std::move(handle), view);
     // One decoding chooses the route. A POST that it cannot read (allocation) ends here, because
     // each `handles` below would decode it again and does not wipe its copy of the body.
     auto input = protected_post::decode_input(view.bytes);
@@ -775,12 +782,17 @@ const char *refusal_name(OwnerSetup r) {
 
 struct Serving::Impl {
     Deployment deployment;
+    std::optional<Program::Waiting> waiting; // #1877: only for the restricted profile
     std::string installation;
     QString runtime;
     const ServerFileConfiguration *configuration = nullptr;
     SqliteWriter *writer = nullptr;
     std::function<void(std::function<void()>)> drain;
     bool drained = false; // the program's drain ran (by the Host's barrier or by stop())
+    // #1877: after Continue the Host stops by itself, but its teardown ends only once stop() has
+    // run. So the process always sees that end, and a stop signal until then prevents the restart.
+    bool restart = false, stopping = false;
+    std::function<void()> held;
 
     QObject lifetime;
     std::shared_ptr<Readiness> readiness = std::make_shared<Readiness>();
@@ -800,8 +812,9 @@ struct Serving::Impl {
     std::vector<std::string> advertised;
 
     std::unique_ptr<overlay::Grants> grants;
-    // Destroyed in reverse: consoles, signals, AuthHost and its parts, then the Host.
+    // Destroyed in reverse: consoles, AuthHost and its parts, then the Host. ~Impl has the signals.
     std::unique_ptr<ah::Host> host;
+    std::unique_ptr<ah::StopSignalBridge> signals;
     std::unique_ptr<session_clock::HostClock> clock; // SESSION-009: the stages' current UTC
     std::shared_ptr<identity::SqlIdentityProducers> producers;
     std::shared_ptr<identity::SetupIssuer> issuer;
@@ -809,10 +822,21 @@ struct Serving::Impl {
     std::shared_ptr<local_login::LocalLoginOwner> login;
     std::shared_ptr<auth_login::LoginIssue> issue;
     std::unique_ptr<auth::AuthHost> auth;
-    std::unique_ptr<ah::StopSignalBridge> signals;
     std::unique_ptr<identity::ConsoleAdapter> console;
     std::unique_ptr<overlay::Console> links;
 
+    // #1877: before a replacement the installed handlers stay, also after the bridge itself, and
+    // note every stop signal, so none is lost. Any other end puts the former handlers back first.
+    ~Impl() {
+        if (signals && replaces()) {
+            signals->keep_handlers();
+            return;
+        }
+        links.reset();
+        console.reset();
+        signals.reset();
+    }
+    bool replaces() const { return restart && drained && !ah::StopSignalBridge::signalled(); }
     std::optional<ah::ListenerEndpoints> listening() const {
         std::lock_guard lock(endpoints_mutex);
         return endpoints;
@@ -824,6 +848,21 @@ struct Serving::Impl {
         if (checker)
             checker->stop();
         drain(std::move(done));
+    }
+    void restart_once() {
+        if (std::exchange(restart, true))
+            return;
+        login->shutdown(); // No sign-in changes the store from here on, also one that runs.
+        end_service(QDeadlineTimer(qint64(deployment.host.limits.handoff_ms)));
+    }
+    // On a later turn, once the connections have the replies of the running commands: the transport
+    // writes none after a stop. Other clients delay it by no more than a reply may take.
+    void end_service(QDeadlineTimer until) {
+        QTimer::singleShot(1, &lifetime, [this, until] {
+            if (host->inspect().associations && !until.hasExpired())
+                return end_service(until);
+            host->request_stop();
+        });
     }
     // Q3: one grant work on the writer for a published owner-login token.
     void grant(std::string_view token_hex);
@@ -927,6 +966,13 @@ Serving::Serving(Deployment d) : impl_(std::make_unique<Impl>()) {
 }
 Serving::~Serving() = default;
 
+void Serving::start(const Program::Waiting &copy, Program &program,
+                    std::function<void(Serve, std::string)> done) {
+    start(impl_->waiting.emplace(copy).bound(program), std::move(done));
+}
+
+bool Serving::replaces() const { return impl_->replaces(); }
+
 void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::string)> done) {
     auto &i = *impl_;
     const auto &d = i.deployment;
@@ -939,8 +985,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         i.discard();
         done(s, reason);
     };
+    const bool restricted = i.waiting.has_value();
     // Q2 (1467.3): network AUTH needs the edge facts; the listener stays loopback.
-    if (d.network_auth && !d.edge)
+    if ((d.network_auth || restricted) && !d.edge)
         return refuse(Serve::refused, "auth.unavailable");
     // IE C1 and the listener scratch parent: both need a folder that is the server user's only.
     // The runtime directory is tightened to owner-only when that user owns it; otherwise the
@@ -950,7 +997,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         (void)::chmod(QFile::encodeName(i.runtime).constData(), st.st_mode & 0700);
 
     std::vector<std::string_view> enabled;
-    if (d.edge)
+    if (restricted)
+        enabled = {login_capability, restore_routes::capability};
+    else if (d.edge)
         enabled = {progress_capability,
                    tl::capability,
                    owner_setup_capability,
@@ -978,6 +1027,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     options.installation = bound.installation;
     options.public_routes = ah::compose_public_routes(
         std::get<api_negotiation::Profile>(std::move(profile)), overlay_assets::built());
+    if (restricted) // Negotiation comes first. No page follows it.
+        options.public_routes.erase(options.public_routes.begin() + 1, options.public_routes.end());
 
     i.policy = sh::compose_policy(i.lifetime, {1, d.edge ? d.edge->facts.installation : 1},
                                   i.readiness, i.readiness);
@@ -1016,7 +1067,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             {std::string(streamelements_setup::check_target), true,
              streamelements_setup::check_request}};
         const auto logout_index =
-            static_cast<std::uint32_t>(composition.base.commands.size() + composition.posts.size());
+            restricted ? restore_routes::logout_index
+                       : static_cast<std::uint32_t>(composition.base.commands.size() +
+                                                    composition.posts.size());
         composition.posts.push_back(logout_route::route());
         const overlay_links::Routes link_routes{overlay_links_index, logout_index + 1,
                                                 logout_index + 2};
@@ -1043,6 +1096,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         composition.posts.push_back(
             {std::string(backup_routes::now_target), false, backup_routes::check_now});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
+        if (restricted) {
+            composition.base.commands = {{std::string(restore_routes::review_target), false}};
+            composition.posts = {
+                {std::string(restore_routes::continue_target), false, restore_routes::check_body},
+                logout_route::route()};
+        }
 
         session_access::Composition access;
         access.registry = d.edge->registry;
@@ -1065,6 +1124,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                                             SessionLifecycleLimits{}, i.clock.get(),
                                                             session_store});
                 const auto current = [&i, pin] { return i.policy->is_current(pin); };
+                if (i.waiting) {
+                    i.timer->restore.emplace(
+                        restore_review::Ports{*i.waiting, *i.grant_clock, current},
+                        [&i] { i.restart_once(); });
+                    return pin;
+                }
                 const auto owner = [&i, pin](SqliteWorkContext &context,
                                              const SqliteWorkSession &session,
                                              const SessionLookupRequest &lookup,
@@ -1126,7 +1191,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             return resolve_current_account_session(request, require_fresh, *i.sessions,
                                                    *i.grant_clock, SessionLimits{});
         };
-        i.bridge = std::make_shared<ar::AuthBridge>();
+        i.bridge = std::make_shared<ar::AuthBridge>(restricted);
         composition.base.access = std::move(access);
         composition.auth = i.bridge;
         transport =
@@ -1145,7 +1210,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->callback = d.twitch_callback ? d.twitch_callback
                                         : bound.configuration.twitch_installation_callback_url;
     timer->streamelements = d.streamelements;
-    i.checker = std::make_unique<streamelements_check::Checker>(d.check_io);
+    if (!restricted)
+        i.checker = std::make_unique<streamelements_check::Checker>(d.check_io);
     timer->checker = i.checker.get();
     timer->review = d.review;
     timer->backups = d.backups;
@@ -1153,38 +1219,44 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->advertised = &i.advertised;
     timer->session_clock = i.grant_clock.get();
     i.timer = timer.get();
-    i.grants = std::make_unique<overlay::Grants>(
-        bound.installation,
-        [&program = bound.program](auto work, auto complete) {
-            return program.enqueue(std::move(work), std::move(complete));
-        },
-        overlay::Sources{utc_clock(i.grant_clock)});
-    if (d.edge && d.edge->facts.origin == d.origin &&
+    if (!restricted)
+        i.grants = std::make_unique<overlay::Grants>(
+            bound.installation,
+            [&program = bound.program](auto work, auto complete) {
+                return program.enqueue(std::move(work), std::move(complete));
+            },
+            overlay::Sources{utc_clock(i.grant_clock)});
+    if (!restricted && d.edge && d.edge->facts.origin == d.origin &&
         !overlay_transport::install(*std::get<std::unique_ptr<ah::Transport>>(transport),
                                     overlay_ports(bound.program, *i.reader, *i.grants)))
         return refuse(Serve::refused, "host.refused");
     i.host = std::make_unique<ah::Host>(
         std::move(options), std::move(std::get<std::unique_ptr<ah::Transport>>(transport)),
         std::move(timer), ah::ProductionStore{bound.writer, [&i](std::function<void()> drained) {
-                                                  i.drain_once(drained);
+                                                  if (i.restart && !i.stopping)
+                                                      i.held = std::move(drained);
+                                                  else
+                                                      i.drain_once(std::move(drained));
                                               }});
 
     i.clock = std::make_unique<session_clock::HostClock>(*i.host);
     i.timer->clock = i.clock.get();
     // AUTH (#1280) and M4 (IE): one AuthHost on the Host; its elapsed source is the Host's.
     i.producers = std::make_shared<identity::SqlIdentityProducers>();
-    i.issuer = std::make_shared<identity::SetupIssuer>();
-    identity::InitialOwner::Seams seams;
-    if (i.bridge)
-        seams.output = i.bridge->secret_output();
-    i.owner_setup = std::make_shared<identity::InitialOwner>(std::move(seams));
     auth::AuthPorts ports{{}, i.producers};
     auth::GuardedPorts guarded;
-    guarded.dispatchers[auth::GuardedPurpose::initial_owner] = i.owner_setup;
-    guarded.dispatchers[auth::GuardedPurpose::issue_setup] = i.issuer;
-    guarded.producers[auth::GuardedPurpose::initial_owner] = i.producers;
-    guarded.producers[auth::GuardedPurpose::issue_setup] = i.producers;
-    guarded.candidate_keys = identity::random_candidate_keys();
+    if (!restricted) {
+        i.issuer = std::make_shared<identity::SetupIssuer>();
+        identity::InitialOwner::Seams seams;
+        if (i.bridge)
+            seams.output = i.bridge->secret_output();
+        i.owner_setup = std::make_shared<identity::InitialOwner>(std::move(seams));
+        guarded.dispatchers[auth::GuardedPurpose::initial_owner] = i.owner_setup;
+        guarded.dispatchers[auth::GuardedPurpose::issue_setup] = i.issuer;
+        guarded.producers[auth::GuardedPurpose::initial_owner] = i.producers;
+        guarded.producers[auth::GuardedPurpose::issue_setup] = i.producers;
+        guarded.candidate_keys = identity::random_candidate_keys();
+    }
     if (d.edge) {
         i.login = std::make_shared<local_login::LocalLoginOwner>();
         auth_login::IssuePorts issue_ports;
@@ -1215,22 +1287,24 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             *i.auth, [&i](auth::AuthRequestHandle q) { i.issue->start_original(std::move(q)); },
             [&i](auth::AuthRequestHandle q) { (void)i.owner_setup->start(std::move(q)); });
     }
-    i.console = std::make_unique<identity::ConsoleAdapter>(
-        *i.auth, *i.issuer,
-        identity::ConsoleOptions{QDir(i.runtime).filePath(console_socket_name), geteuid()});
-    i.links = std::make_unique<overlay::Console>(
-        QDir(i.runtime).filePath(overlay::socket_name), geteuid(),
-        d.edge && d.edge->facts.origin == d.origin ? d.origin : std::string{},
-        [&i](overlay::Projection p, overlay::Deliver deliver) {
-            if (i.host->inspect().state != ah::State::serving)
-                return deliver({});
-            i.grants->issue(p, [&i, deliver = std::move(deliver)](std::string_view token) {
-                if (i.links && i.host->inspect().state == ah::State::serving)
-                    deliver(token);
+    if (!restricted) {
+        i.console = std::make_unique<identity::ConsoleAdapter>(
+            *i.auth, *i.issuer,
+            identity::ConsoleOptions{QDir(i.runtime).filePath(console_socket_name), geteuid()});
+        i.links = std::make_unique<overlay::Console>(
+            QDir(i.runtime).filePath(overlay::socket_name), geteuid(),
+            d.edge && d.edge->facts.origin == d.origin ? d.origin : std::string{},
+            [&i](overlay::Projection p, overlay::Deliver deliver) {
+                if (i.host->inspect().state != ah::State::serving)
+                    return deliver({});
+                i.grants->issue(p, [&i, deliver = std::move(deliver)](std::string_view token) {
+                    if (i.links && i.host->inspect().state == ah::State::serving)
+                        deliver(token);
+                });
             });
-        });
-    if (!i.console->listen() || !i.links->listen())
-        return refuse(Serve::console_unavailable, "console.unavailable");
+        if (!i.console->listen() || !i.links->listen())
+            return refuse(Serve::console_unavailable, "console.unavailable");
+    }
     if (d.stop_on_signal) { // 1464.4: on the Qt main thread before any framework thread
         i.signals = std::make_unique<ah::StopSignalBridge>(*i.host);
         if (!std::holds_alternative<ah::StartAccepted>(i.signals->install()))
@@ -1247,6 +1321,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
 void Serving::stop(std::function<void()> drained) {
     auto &i = *impl_;
+    i.stopping = true;
     i.links.reset();
     i.console.reset();
     if (i.checker)
@@ -1257,6 +1332,8 @@ void Serving::stop(std::function<void()> drained) {
         return drained();
     }
     i.host->request_stop();
+    if (auto held = std::exchange(i.held, {}))
+        i.drain_once(std::move(held));
     i.await_stop(std::move(drained));
 }
 

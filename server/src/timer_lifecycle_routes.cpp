@@ -49,6 +49,7 @@ constexpr std::array<std::pair<core::PauseReason, std::string_view>, 6> reason_o
     {core::PauseReason::RecoveryReview, "recovery_review"},
     {core::PauseReason::StreamStatusUnknown, "stream_status_unknown"},
 }};
+} // namespace
 
 std::string reasons_json(const core::PauseReasons &reasons) {
     std::string out = "[";
@@ -61,8 +62,6 @@ std::string reasons_json(const core::PauseReasons &reasons) {
     }
     return out + ']';
 }
-
-} // namespace
 
 // TL §2 step 4: the head advanced to the heartbeat when one exists; a core exception and a head
 // that is not Active or Finished answer 503.

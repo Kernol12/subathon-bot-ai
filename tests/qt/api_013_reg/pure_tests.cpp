@@ -239,7 +239,8 @@ class Api013RegPureTests final : public QObject {
                                                      "api.setup-milestones.v1",
                                                      "api.backup-status.v1",
                                                      "api.backup-settings.v1",
-                                                     "api.backup-now.v1"};
+                                                     "api.backup-now.v1",
+                                                     "api.restore-review.v1"};
         const std::vector<std::string_view> actual(api_negotiation::registry.begin(),
                                                    api_negotiation::registry.end());
         QCOMPARE(actual.size(), expected.size());

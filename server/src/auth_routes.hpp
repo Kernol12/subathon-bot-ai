@@ -37,7 +37,8 @@ using StartOriginal = std::function<void(api_host::auth::AuthRequestHandle)>;
 // The auth side of the transport, shared with the parts that answer AUTH originals.
 class AuthBridge final {
   public:
-    AuthBridge();
+    // `login_only` (#1877): the transport gets the login route alone, and owner setup never starts.
+    explicit AuthBridge(bool login_only = false);
     ~AuthBridge();
     AuthBridge(const AuthBridge &) = delete;
     AuthBridge &operator=(const AuthBridge &) = delete;

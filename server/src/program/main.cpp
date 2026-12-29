@@ -12,8 +12,13 @@
 #include "rate_runner.hpp"
 #include "writer_profile.hpp"
 #include <QDir>
+#include <QFile>
+#include <csignal>
 #include <cstdio>
 #include <iostream>
+#include <linux/close_range.h>
+#include <subathon/server/api_host_signal.hpp>
+#include <unistd.h>
 #endif
 
 #ifdef SUBATHON_SERVER_PROVIDERS
@@ -59,6 +64,38 @@ program::ProviderIO provider_io(twitch::HttpPort &http) {
 } // namespace
 #endif
 
+#ifdef SUBATHON_SERVER_HOST
+namespace {
+// #1877: after Continue this image replaces itself once, in the same process, with the same
+// arguments and environment. The writer of a lost commit cannot open its store again, and the new
+// image proves the decision from that store. It returns only without a replacement.
+int start_again(const std::vector<std::string> &original) {
+    std::vector<char *> arguments;
+    for (const auto &argument : original)
+        arguments.push_back(const_cast<char *>(argument.c_str()));
+    arguments.push_back(nullptr);
+    const auto image = QFile::encodeName(QCoreApplication::applicationFilePath());
+    // From here on a stop signal ends the process. One that came before ends it below.
+    sigset_t stops;
+    sigemptyset(&stops);
+    for (const int number : {SIGINT, SIGTERM}) {
+        sigaddset(&stops, number);
+        if (std::signal(number, SIG_DFL) == SIG_ERR) {
+            qCritical("restart.failed");
+            return EXIT_FAILURE;
+        }
+    }
+    if (api_host::StopSignalBridge::signalled())
+        return EXIT_SUCCESS;
+    if (::pthread_sigmask(SIG_UNBLOCK, &stops, nullptr) == 0 &&
+        ::close_range(3, ~0U, CLOSE_RANGE_CLOEXEC) == 0)
+        ::execv(image.constData(), arguments.data());
+    qCritical("restart.failed");
+    return EXIT_FAILURE;
+}
+} // namespace
+#endif
+
 int main(int argc, char **argv) {
     // Offline and before Qt, which would take its own options out of the arguments (#1609).
     if (argc > 1 && std::string_view(argv[1]) == "make-backup-key")
@@ -69,6 +106,9 @@ int main(int argc, char **argv) {
         return program::run_make_backup(argc, argv);
     if (argc > 1 && std::string_view(argv[1]) == "check-backup")
         return program::run_check_backup(argc, argv);
+#ifdef SUBATHON_SERVER_HOST
+    const std::vector<std::string> original(argv, argv + argc); // before Qt takes its options out
+#endif
     // The operator reads the startup lines (listening address, unavailable capabilities) on
     // stderr, also when it is a pipe; Qt would otherwise send them to the system journal.
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
@@ -126,6 +166,33 @@ int main(int argc, char **argv) {
     std::unique_ptr<program::BackupSchedule> backups; // #1873, from ready on.
     detail::QtLiveScheduler rate_wake;
     std::unique_ptr<program::RateRunner> rates; // #1815, from the activation on.
+    // Whether the listener serves as the deployment says. Otherwise its fixed line is out.
+    const auto serves = [&](program::Serve s, const std::string &reason) {
+        if (!reason.empty() && s != program::Serve::serving)
+            qCritical("%s", reason.c_str());
+        if (s == program::Serve::serving && !launch.matches(serving->endpoints())) {
+            qCritical("host.refused");
+            return false;
+        }
+        return s == program::Serve::serving;
+    };
+    // #1877: a restored copy that waits. Nothing but the restricted profile starts, and without a
+    // checked deployment not even that.
+    program::ProductionRestricted waits;
+    if (launch.deployment.edge)
+        waits = [&](const program::Program::Waiting &copy, StorageLimits host,
+                    std::function<void(bool)> proceed) {
+            auto deployment = program::bind_deployment(copy.bound(server), launch);
+            if (!deployment) {
+                qCritical("deployment.unavailable");
+                return proceed(false);
+            }
+            deployment->host.writer_limits = host;
+            serving = std::make_unique<program::Serving>(std::move(*deployment));
+            serving->start(copy, server, [&, proceed](program::Serve s, std::string reason) {
+                proceed(serves(s, reason));
+            });
+        };
 #endif
     QTimer::singleShot(0, &app, [&] {
         auto done = [&](program::Startup result) {
@@ -156,6 +223,10 @@ int main(int argc, char **argv) {
                         server.backup_settings());
                     rates->ready();
                 }
+                [[fallthrough]];
+            case Status::restricted:
+                if (result.status == Status::restricted)
+                    qInfo("server.restricted");
                 // Serving until a stop signal: the Host stops, then the program's drain.
                 {
                     auto *watch = new QTimer(&app);
@@ -166,7 +237,8 @@ int main(int argc, char **argv) {
                         watch->stop();
                         if (backups)
                             backups->stop();
-                        rates->stop();
+                        if (rates)
+                            rates->stop();
                         serving->stop([&app] { app.exit(EXIT_SUCCESS); });
                     });
                     watch->start(10);
@@ -174,6 +246,7 @@ int main(int argc, char **argv) {
                 return;
 #else
                 // Serving requires the native Host and edge profile (#1467).
+            case Status::restricted:
                 qCritical("host.unavailable");
                 break;
 #endif
@@ -214,7 +287,6 @@ int main(int argc, char **argv) {
 #else
                 return app.exit(EXIT_FAILURE);
 #endif
-            case Status::restricted: // Nobody offers it yet (#1877).
             case Status::unavailable:
                 qCritical("startup.unavailable");
                 break;
@@ -313,29 +385,31 @@ int main(int argc, char **argv) {
                     program::production_rate_ports(server));
                 active.drain = program::RateRunner::drain(rates, std::move(active.drain));
                 serving->start(active, [&, bound, proceed](program::Serve s, std::string reason) {
-                    if (!reason.empty() && s != program::Serve::serving)
-                        qCritical("%s", reason.c_str());
-                    if (s == program::Serve::serving && !launch.matches(serving->endpoints())) {
-                        qCritical("host.refused");
+                    if (!serves(s, reason))
                         return proceed(false);
-                    }
 #ifdef SUBATHON_SERVER_PROVIDERS
                     // Start the adapter only after Host signal handling is installed.
-                    if (s == program::Serve::serving &&
-                        (callback || bound.configuration.streamelements_channel_id)) {
+                    if (callback || bound.configuration.streamelements_channel_id) {
                         http = std::make_unique<twitch::TwitchHttpAdapter>();
                         consoles = std::make_unique<program::ProviderConsoles>(
                             bound, provider_io(*http),
                             program::production_chain_limits(bound.writer), callback);
                     }
 #endif
-                    proceed(s == program::Serve::serving);
+                    proceed(true);
                 });
             },
-            done);
+            done, std::move(waits));
 #else
         server.start(app.arguments().mid(1), done);
 #endif
     });
-    return app.exec();
+    const int code = app.exec();
+#ifdef SUBATHON_SERVER_HOST
+    if (serving && serving->replaces()) {
+        serving.reset(); // the last threads; a stop signal is still noted
+        return start_again(original);
+    }
+#endif
+    return code;
 }

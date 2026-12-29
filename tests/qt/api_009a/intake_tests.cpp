@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/credential_key_fixture.hpp"
+#include "program/restore.hpp"
+#include "program/restore_review.hpp"
 #include "program/review_routes.hpp"
 #include "program/review_service.hpp"
 #include "program/writer_profile.hpp"
@@ -363,6 +365,68 @@ void stopAfter(Providers &p, int steps, const std::string &frame = paid()) {
     p.detach();
     for (int i = 0; phase(p.c) == i && i < steps; ++i)
         owner.advance();
+}
+// #1877: the stopped store with one saved receipt becomes a restored copy. Its owner continues it,
+// and the next ordinary start has the saved credit in phase 4 before its first connection.
+void continueRestored(Providers &p) {
+    auto &r = p.c.r;
+    const auto uncredited = [&] {
+        return phase(p.c) == 0 && r.count("subathon_receipts") == 1 &&
+               !r.count("subathon_contributions") && !r.count("subathon_app_effects");
+    };
+    require(uncredited(), "one saved receipt without a credit");
+    p.c.rules.reset();
+    r.stop();
+    const QByteArray id(32, 'r');
+    auto session = epoch::record('A');
+    session.installation_epoch_ref = "F";
+    session.session_ref = "FA";
+    session.digest.fill(std::uint8_t('F'));
+    std::optional<RestoreFacts> facts;
+    seed::commit(r.db, [&](const auto &s) { facts = restore_facts(s, "I"); });
+    {
+        SqliteWriter w;
+        require(facts && w.open(r.db, production_profile.writer) == StorageError::none &&
+                    mark_restored(w, *facts, {id, "F", "NF", 2000}),
+                "PREREQUISITE: the restore is committed");
+    }
+    seed::commit(r.db, [&](const auto &s) {
+        (void)s.execute({"INSERT INTO main.subathon_account_sessions "
+                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         epoch::session_row(session)});
+    });
+    const auto folder = r.dir.filePath("restored-" + QString::fromLatin1(id.toHex()));
+    require(!QFile::exists(r.db + "-wal") && QDir().mkdir(folder) &&
+                QFile::rename(r.db, folder + "/store"),
+            "PREREQUISITE: the copy is published");
+    r.db = folder + "/store";
+    p.opens = p.tipOpens = p.tipCloses = 0;
+    r.session_clock.now = 3000;
+    std::optional<Program::Waiting> waiting;
+    const auto started = r.launch(production_profile.writer,
+                                  Program::Restricted([&](const auto &copy, auto proceed) {
+                                      waiting.emplace(copy);
+                                      r.writer = &copy.writer;
+                                      proceed(true);
+                                  }));
+    const auto quiet = [&] { return !r.wake && !r.connects && !p.opens && uncredited(); };
+    require(waiting && started.status == Status::restricted && quiet(), "the copy only waits");
+    const restore_review::Ports ports{*waiting, r.session_clock, [] { return true; }};
+    const auto seen = restore_review::read(ports, epoch::lookup(session));
+    const auto *review = std::get_if<restore_review::Review>(&seen);
+    require(review && !review->continued && quiet(), "the owner reads and nothing runs");
+    require(!restore_review::proceed(ports, epoch::lookup(session), review->revision) && quiet(),
+            "Continue itself credits nothing");
+    r.stop();
+    p.c.launch();
+    auto before = std::make_shared<std::optional<int>>();
+    p.opening = [&p, before] {
+        if (!*before)
+            *before = phase(p.c);
+    };
+    p.attach();
+    require(p.activate() && *before == 4, "the credit comes before the first connection");
+    p.opening = {};
 }
 // The shipped rule host beside the stopped intake, for steps that no route offers yet.
 struct Host {
@@ -3978,6 +4042,49 @@ class IntakeTests final : public QObject {
             review.lists({tipRow(firstTip, "repeated_payment_reference")});
             review.previews(firstTip, reject, "held", names("repeated_payment"));
             unpaid(p.c, 0);
+        });
+    }
+    // #1877: a saved receipt of a backup is credited once after Continue, and never before.
+    void B05_restored_cheer() {
+        row([] {
+            Providers p(providerFile(true, false));
+            QVERIFY(p.activate());
+            const auto lane = p.intake->status().lanes->twitch.value();
+            bool drained = false;
+            p.intake->receive(lane.active, cheer(),
+                              {1000, "connection", lane.configuration, lane.modifier_context},
+                              [&](auto) { p.intake->stop([&] { drained = true; }); });
+            QVERIFY(QTest::qWaitFor([&] { return drained; }, 10000));
+            p.intake.reset();
+            continueRestored(p);
+            const auto once = [&p] {
+                return p.c.follows(85000) && p.c.r.count("subathon_receipts") == 1 &&
+                       p.c.r.count("subathon_contributions") == 1 &&
+                       p.c.r.count("subathon_app_effects") == 1;
+            };
+            QVERIFY(once());
+            const auto before = p.c.r.image();
+            const auto again = receive(p, p.intake->status().lanes->twitch->active, cheer());
+            QVERIFY(again.intake && again.intake->result);
+            QCOMPARE(again.intake->result->status, ci::IntakeStatus::exact_replay);
+            p.drive();
+            QVERIFY(p.c.r.image() == before && once());
+        });
+    }
+    void B06_restored_tip() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            stopAfter(p, 0);
+            continueRestored(p);
+            earned(p.c);
+            QVERIFY(p.ack());
+            const auto before = p.c.r.image();
+            QVERIFY(p.final(paid(), 1, Verdict::retry));
+            QVERIFY(p.c.r.image() == before);
+            earned(p.c);
+            QCOMPARE(p.c.r.count("subathon_receipts"), 1);
+            QCOMPARE(p.c.r.count("subathon_contributions"), 1);
         });
     }
     // #1847: B01 to B41 of the same section. The owner accepts a held tip.

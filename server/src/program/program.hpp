@@ -92,6 +92,12 @@ class Program final {
         const ServerFileConfiguration &configuration;
         SqliteWriter &writer;
         std::function<void(std::function<void()> drained)> drain;
+        QString runtime_directory, database;
+        // The same loans in the form of an ordinary activation of `program`.
+        Bound bound(Program &program) const {
+            return {installation, runtime_directory, configuration, writer,
+                    drain,        program,           database};
+        }
     };
     using Restricted = std::function<void(const Waiting &, std::function<void(bool)> proceed)>;
     void start(QStringList arguments, StorageLimits writer_limits, Activate activate,
