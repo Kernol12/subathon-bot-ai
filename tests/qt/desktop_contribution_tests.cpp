@@ -366,6 +366,17 @@ const QString kAsking = " | overlay.running", kUseless = ", calculate | review.n
                        " / guided.limited 0:00:03 / guided.score +2.5 / review.crossings 1\n2",
               kPaused = "review.count_paused", kReported = "review.count_reported";
 
+// What both choices ask for, what the ready card of the tip says before a reason is typed, and what
+// became of its Accept: credited, or unclear with the tip itself. Then what can be pressed.
+const QString kSettled = "paused,accept_labelled_completion",
+              kReadyTip = "card 0 P- S-, calculate | \ncard 0 P+ S+" + kAsking +
+                          "\ncard 0 P+ S+, calculate | " + kReady + " | reason",
+              kWon = "review.accepted / guided.change +0:00:02 / review.repaid 0:00:00"
+                     " / guided.limited 0:00:03 / guided.score +2.5",
+              kUnclear = "review.accept_unsure / " + kHeldTip.section(" / ", 0, 3),
+              kDeciding = " || " + kWaiting, kRetry = " ||  | refresh, retry",
+              kNone = " || review.empty | refresh", kGone = " ||  | ";
+
 // Each read of the list as it is sent: from the start, and after a receipt.
 const QByteArray kN = R"({"after_receipt_id":null})";
 QByteArray after(const QByteArray &receipt) { return "{\"after_receipt_id\":\"" + receipt + "\"}"; }
@@ -522,12 +533,69 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
             text += QString(", preview %1").arg(row);
         return text;
     }
-    // How many reads from the start, Resumes and previews were sent, or nothing if one is wrong.
+    // What the open card takes for its Accept: whether a reason can be typed, that reason, and
+    // whether it is wrong or can be sent.
+    QString gate() const {
+        const auto typed = model.reason().isEmpty() ? QString() : ' ' + model.reason();
+        return (model.canReason() ? "reason" : "locked") + typed +
+               (model.badReason() ? " wrong" : "") + (model.canAccept() ? " accept" : "");
+    }
+    // What became of an Accept, all that can be pressed, and whether that Accept is unclear.
+    QString seen() const {
+        return linesOf({}, {QVariant(model.result())}) + " || " + whole() +
+               (model.canRetry()      ? ", retry"
+                : model.unconfirmed() ? ", unconfirmed"
+                                      : "");
+    }
+    // Opens the held tip and calculates it with both choices. The card each time, then its gate.
+    QString readyTip() {
+        const auto opened = openCard(test::heldTip(), 0) + '\n';
+        const auto asking = calculate("SP", "0 1 accept " + kSettled) + '\n';
+        const auto card = answerCard(test::previewReady());
+        return opened + asking + card + " | " + gate();
+    }
+    // Types the reason, accepts twice and presses everything else. That sends exactly this
+    // decision, once and with a new ID. Then what is seen until its answer.
+    QString accept(const QJsonObject &decision = test::decisionOf("0 1", kSettled, "checked")) {
+        model.setReason(decision["reason"].toString());
+        if (!model.canAccept())
+            return "no Accept: " + gate();
+        const auto sent = writesOnly(&ReviewModel::accept);
+        ids << test::decisionId(sent, decision);
+        return !ids.last().isEmpty() && ids.count(ids.last()) == 1 ? seen() : "not this decision";
+    }
+    // Sends the last decision again, by hand and once, byte for byte.
+    QString retry() {
+        const auto last = decisions.value(decisions.size() - 1);
+        if (!model.canRetry())
+            return "no retry";
+        return writesOnly(&ReviewModel::retry) == last ? seen() : "not the same decision";
+    }
+    // Presses this twice and then all others. The only decision that is sent, or nothing.
+    QByteArray writesOnly(void (ReviewModel::*press)()) {
+        const auto sent = decisions.size(), writes = reviewWrites.size();
+        const auto reads = reviewReads.size(), asked = previews.size();
+        for (const auto each : {press, press, &ReviewModel::refresh, &ReviewModel::next,
+                                &ReviewModel::retry, &ReviewModel::accept})
+            (model.*each)();
+        const bool once = decisions.size() == sent + 1 && reviewWrites.size() == writes + 1;
+        const bool alone = reviewReads.size() == reads && previews.size() == asked;
+        return once && alone && decisionPending && reviewValid ? decisions.last() : QByteArray();
+    }
+    QString decided(TransportResult result) {
+        return decisionAnswer(std::move(result)) ? seen() : "no valid decision";
+    }
+    // Credits the decision that waits.
+    QString credit(const QString &totals = "2000 0 3000 2500000") {
+        const auto request = decisions.value(decisions.size() - 1);
+        return decided(test::reply(200, test::credited(request, totals).toUtf8()));
+    }
+    // How many reads from the start, writes and previews were sent, or nothing if one is wrong.
     Tally tally() const {
         const bool valid = reviewValid && reviewReads.count(kN) == reviewReads.size();
         return valid ? Tally{reviewReads.size(), reviewWrites.size(), previews.size()} : Tally{};
     }
-    QStringList ids; // of every Resume
+    QStringList ids; // of every write
     // The state or each contribution with its lines.
     QString shown() const { return linesOf(model.statusId(), model.rows()); }
     static QString linesOf(const QString &status, const QVariantList &list) {
@@ -546,6 +614,7 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     }
 };
 using Way = std::function<void(ReviewRig &)>;
+using Reply = std::function<HttpReply(const QByteArray &request)>;
 
 class DesktopContributionTests : public QObject {
     Q_OBJECT
@@ -1399,6 +1468,343 @@ class DesktopContributionTests : public QObject {
         }
         QVERIFY(r.reviewReads == reads && r.reviewWrites.isEmpty());
         QVERIFY(r.previews.size() == 1 && r.reviewValid);
+    }
+
+    // Accept: rows A0-A7 are the table of its brief. A0: there is none without a ready preview.
+    void ReviewAcceptA0_none() {
+        ReviewRig r;
+        const auto none = [&r] {
+            r.model.setReason("checked");
+            r.model.accept();
+            r.model.retry();
+            return r.gate() == u"locked" && r.model.result().isEmpty() && !r.model.canRetry();
+        };
+        QCOMPARE(r.openP(), kShownP + kPressP);
+        QVERIFY(none());
+        r.model.refresh();
+        r.page(test::heldTip());
+        r.model.openPreview(0);
+        QVERIFY(none());
+        QCOMPARE(r.calculate("P", "0 1 accept paused"), "card 0 P+ S-" + kAsking);
+        QVERIFY(none());
+        QCOMPARE(r.answerCard(test::previewRefused("0 1", "held", "settlement")),
+                 "card 0 P+ S-, calculate | review.blocked / review.settlement");
+        QVERIFY(none());
+        QCOMPARE(r.tally(), (Tally{2, 0, 1}));
+    }
+
+    // A1: each combination of the choices, once. The reason is sent as it was typed.
+    void ReviewAcceptA1_accepted_data() {
+        QTest::addColumn<QString>("tip");
+        QTest::addColumn<QString>("presses");
+        QTest::addColumn<QString>("settle");
+        QTest::addColumn<QString>("reason");
+        const QString paid = "4.20 EUR refund_coverage_unverified ";
+        QTest::newRow("B30") << "" << "" << "" << " ";
+        QTest::newRow("B01") << paid + "paused" << "P" << "paused" << QString(128, QChar(0xE9));
+        QTest::newRow("B02") << paid + "settlement_review_required" << "S"
+                             << "accept_labelled_completion" << " \":\\ "; // moc cannot read it raw
+        QTest::newRow("B03") << test::kBoth << "SP" << kSettled << "checked";
+    }
+    void ReviewAcceptA1_accepted() {
+        QFETCH(QString, tip);
+        QFETCH(QString, presses);
+        QFETCH(QString, settle);
+        QFETCH(QString, reason);
+        const bool cheer = tip.isEmpty();
+        const QString pair = cheer ? "0 1" : "1 2", revision(64, presses == u"S" ? 'a' : '0');
+        ReviewRig r;
+        const auto offered = QString(presses.contains('P') ? " P-" : "") +
+                             QString(presses.contains('S') ? " S-" : "");
+        QCOMPARE(r.openCard(test::previewPage(tip), cheer ? 0 : 1),
+                 (cheer ? "card 0" : "card 1") + offered + ", calculate | ");
+        QVERIFY(r.calculate(presses, (pair + " accept " + settle).trimmed()).endsWith(kAsking));
+        auto ready = cheer ? test::previewReady(pair, "0 0 0 0", {}) : test::previewReady(pair);
+        ready.replace(QString(64, '0'), revision);
+        const auto card = r.answerCard(ready);
+        QVERIFY(card.contains("review.estimate / guided.change "));
+        QCOMPARE(r.gate(), "reason");
+        for (const auto &wrong : {QString(128, QChar(0xE9)) + 'x', QString(QChar(0xD800))}) {
+            r.model.setReason(wrong);
+            QCOMPARE(r.gate(), "reason " + wrong + " wrong");
+            r.model.accept();
+        }
+        r.model.setReason(reason);
+        QVERIFY(r.card() == card && r.reviewWrites.isEmpty());
+        QCOMPARE(r.accept(test::decisionOf(pair, settle, reason, revision)), kDeciding);
+        const QString nothing = "review.accepted / guided.change 0:00:00 / review.repaid 0:00:00"
+                                " / guided.limited 0:00:00 / guided.score 0";
+        const auto won = cheer ? nothing : kWon;
+        QCOMPARE(r.credit(cheer ? "0 0 0 0" : "2000 0 3000 2500000"), won + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), won + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 1, 1}));
+    }
+
+    // A2: what withdraws the consent. Only another ready preview could give it back.
+    void ReviewAcceptA2_withdrawn_data() {
+        QTest::addColumn<int>("row");
+        QTest::addColumn<Way>("way");
+        QTest::addColumn<QString>("last");
+        QTest::newRow("unchecked") << 0 << Way([](ReviewRig &r) {
+            r.model.choose(kPaused);
+            r.model.choose(kPaused);
+        }) << "card 0 P+ S+, calculate |  | locked checked";
+        QTest::newRow("another card") << 1 << Way([](ReviewRig &r) {
+            r.model.openPreview(0);
+            r.model.openPreview(1);
+        }) << "card 1 P- S-, calculate |  | locked";
+        QTest::newRow("calculated") << 0 << Way([](ReviewRig &r) {
+            r.calculate("", "0 1 accept " + kSettled);
+            r.answerCard(test::previewRefused("0 1", "held", "ordinary"));
+        }) << "card 0 P+ S+, calculate | review.blocked / review.ordinary | locked checked";
+    }
+    void ReviewAcceptA2_withdrawn() {
+        QFETCH(int, row);
+        QFETCH(Way, way);
+        QFETCH(QString, last);
+        const QString pair = row ? "1 2" : "0 1", tag = QTest::currentDataTag();
+        ReviewRig r;
+        r.openCard(row ? test::previewPage(test::kBoth) : test::heldTip(), row);
+        QCOMPARE(r.calculate("SP", pair + " accept " + kSettled),
+                 QString("card %1 P+ S+").arg(row) + kAsking);
+        r.answerCard(test::previewReady(pair));
+        r.model.setReason("checked");
+        QCOMPARE(r.gate(), "reason checked accept");
+        way(r);
+        QCOMPARE(r.card() + " | " + r.gate(), last);
+        r.model.setReason("checked");
+        r.model.accept();
+        QVERIFY(!r.model.canAccept());
+        QCOMPARE(r.tally(), (Tally{1, 0, tag == u"calculated" ? 2 : 1}));
+    }
+
+    // A3: the clear answers, at once and to a retry, and the list that is read after them if any.
+    void ReviewAcceptA3_answer_data() {
+        QTest::addColumn<bool>("again");
+        QTest::addColumn<HttpReply>("answer");
+        QTest::addColumn<QString>("result");
+        QTest::addColumn<QString>("list");
+        QTest::addColumn<QString>("last");
+        const auto refused = [](const QString &status, const QString &blockers = {}) {
+            return test::reply(200, test::undecided(status, blockers).toUtf8());
+        };
+        const QString none = test::heldPage({}), empty = "review.empty | refresh";
+        for (const bool again : {false, true}) {
+            const auto row = [again](const QByteArray &tag) -> QTestData & {
+                return QTest::newRow((again ? "retried " + tag : tag).constData()) << again;
+            };
+            row("held") << refused("held", "ordinary") << "review.blocked / review.ordinary" << none
+                        << empty;
+            row("403") << test::reply(403, {}, {}) << "" << "" << "elements.denied | refresh";
+            row("409") << test::reply(409, test::example("failure-conflict.json"))
+                       << "review.conflict" << test::heldTip()
+                       << kHeldTip + " | refresh, preview 0";
+            if (again)
+                continue;
+            row("finished") << refused("finished", "finished")
+                            << "review.blocked / timer.command.finished" << none << empty;
+            row("needs_resume") << refused("needs_resume") << "review.interrupted"
+                                << test::heldTip("U1") << kOpenTip + "refresh, end 0";
+            row("unsupported") << refused("unsupported") << "review.unsupported" << none << empty;
+            row("401") << test::reply(401, {}, {}) << "" << "" << " | ";
+        }
+    }
+    void ReviewAcceptA3_answer() {
+        QFETCH(bool, again);
+        QFETCH(HttpReply, answer);
+        QFETCH(QString, result);
+        QFETCH(QString, list);
+        QFETCH(QString, last);
+        const bool denied = list.isEmpty();
+        ReviewRig r;
+        QCOMPARE(r.readyTip(), kReadyTip);
+        QCOMPARE(r.accept(), kDeciding);
+        if (again) {
+            QCOMPARE(r.decided(test::unknownOutcome()), kUnclear + kRetry);
+            QCOMPARE(r.tally(), (Tally{1, 1, 1}));
+            QCOMPARE(r.retry(), kDeciding);
+        }
+        QCOMPARE(r.decided(answer), result + " || " + (denied ? last : kWaiting));
+        QCOMPARE(r.login.state() == LoginModel::State::SignedIn, answer.status != 401);
+        if (!denied)
+            r.page(list);
+        QCOMPARE(r.seen(), result + " || " + last);
+        r.model.setReason("checked");
+        r.model.accept();
+        r.model.retry();
+        QCOMPARE(r.gate(), "locked");
+        QCOMPARE(r.tally(), (Tally{denied ? 1 : 2, again ? 2 : 1, 1}));
+    }
+
+    // A4: the answers that say nothing. The retry by hand then credits it (B21).
+    void ReviewAcceptA4_unclear_data() {
+        QTest::addColumn<Reply>("answer");
+        const auto fixed = [](const char *tag, const HttpReply &answer) {
+            QTest::newRow(tag) << Reply([answer](const QByteArray &) { return answer; });
+        };
+        const auto changed = [](const char *tag, const QString &piece, const QString &other) {
+            QTest::newRow(tag) << Reply([piece, other](const QByteArray &request) {
+                return test::reply(200, with(test::credited(request), piece, other).toUtf8());
+            });
+        };
+        const QString operation = "\"operation_id\":\"", debt = "\"debt_repaid_ms\":\"";
+        fixed("unavailable", test::unavailable());
+        fixed("outcome_unknown", test::unknownOutcome());
+        changed("contribution", R"("contribution_id":"0")", R"("contribution_id":"1")");
+        changed("operation", operation, operation + "00");
+        changed("rejected", "applied", "rejected");
+        changed("no actual",
+                R"({"cap_loss_ms":"3000","debt_repaid_ms":"0","main_added_ms":"2000",)"
+                R"("micro_points":"2500000"})",
+                "null");
+        changed("debt above 64 bits", debt + "0", debt + "9223372036854775808");
+        fixed("not finished", test::reply(200, test::undecided("finished", "ordinary").toUtf8()));
+        fixed("409 cut off",
+              test::reply(409, test::example("failure-conflict.json").trimmed().chopped(1)));
+    }
+    void ReviewAcceptA4_unclear() {
+        QFETCH(Reply, answer);
+        const int more = QString(QTest::currentDataTag()) == u"unavailable" ? 1 : 0;
+        ReviewRig r;
+        QCOMPARE(r.readyTip(), kReadyTip);
+        QCOMPARE(r.accept(), kDeciding);
+        for (int again = 0; again <= more; ++again) {
+            QCOMPARE(r.decided(answer(r.decisions.last())), kUnclear + kRetry);
+            QCOMPARE(r.tally(), (Tally{1, 1 + again, 1}));
+            QCOMPARE(r.retry(), kDeciding);
+        }
+        QCOMPARE(r.credit(), kWon + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kWon + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 2 + more, 1}));
+    }
+
+    // A5: other support can be read and calculated meanwhile, and nothing else can be sent. The
+    // retry then finds an open attempt, which is ended before a new Accept (B24).
+    void ReviewAcceptA5_browse() {
+        const QString ones(64, '1');
+        ReviewRig r;
+        QCOMPARE(r.readyTip(), kReadyTip);
+        QCOMPARE(r.accept(), kDeciding);
+        QCOMPARE(r.decided(test::unavailable()), kUnclear + kRetry);
+        r.model.refresh();
+        QCOMPARE(r.seen(), kUnclear + kDeciding + ", unconfirmed");
+        r.page(test::heldPage({test::held("1 2", "cheer", "250", "Ada", "U1", true),
+                               test::held("2 3", "gift_bundle", "3", "Ada", "U1"),
+                               test::held("3 4", "cheer", "250")}));
+        const auto listed = kUnclear + " || " + kAutoCheer + "\n" + kShownP.section('\n', 0, 0) +
+                            "\n" + kCheer + " | refresh, resume 0, end 1, preview 2, retry";
+        QCOMPARE(r.seen(), listed);
+        r.model.ask(0);
+        r.model.confirm();
+        r.model.askRelease(1);
+        r.model.confirm();
+        QCOMPARE(r.seen(), listed);
+        r.model.openPreview(2);
+        QCOMPARE(r.calculate("", "3 4 accept", 1), "card 2" + kAsking);
+        QCOMPARE(r.answerCard(test::previewReady("3 4")), "card 2, calculate | " + kReady);
+        r.model.setReason("checked");
+        r.model.accept();
+        QCOMPARE(r.gate(), "reason checked");
+        QCOMPARE(r.tally(), (Tally{2, 1, 2}));
+        QCOMPARE(r.retry(), kDeciding);
+        QCOMPARE(r.decided(test::reply(200, test::undecided("needs_resume").toUtf8())),
+                 "review.interrupted" + kDeciding);
+        r.answer(test::unavailable());
+        QCOMPARE(r.seen(), "review.interrupted || review.unavailable | refresh");
+        r.model.refresh();
+        r.page(test::heldTip("U1"));
+        QCOMPARE(r.seen(), " || " + kOpenTip + "refresh, end 0");
+        QVERIFY(r.resume(0, "0 1 U1", true));
+        r.answerResume(test::reply(200, test::released("0 1 U1", r.ids.last())));
+        r.page(test::heldTip());
+        QCOMPARE(r.seen(), " || " + kHeldTip + " | review.ended, refresh, preview 0");
+        r.model.openPreview(0);
+        QCOMPARE(r.card() + r.gate(), "card 0 P- S-, calculate | locked");
+        QCOMPARE(r.calculate("SP", "0 1 accept " + kSettled, 3), "card 0 P+ S+" + kAsking);
+        r.answerCard(test::previewReady().replace(QString(64, '0'), ones));
+        QCOMPARE(r.accept(test::decisionOf("0 1", kSettled, "checked", ones)), kDeciding);
+        QCOMPARE(r.credit(), kWon + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kWon + kNone);
+        QVERIFY(r.tally() == (Tally{6, 4, 3}) && r.decisions.size() == 3);
+    }
+
+    // A6: the Accept is lost and the page withdrawn, or its retry is lost and the page comes back.
+    void ReviewAcceptA6_lost_data() { ReviewA6_loss_data(); }
+    void ReviewAcceptA6_lost() {
+        QFETCH(bool, again);
+        ReviewRig r;
+        QCOMPARE(r.readyTip(), kReadyTip);
+        QCOMPARE(r.accept(), kDeciding);
+        if (again) {
+            QCOMPARE(r.decided(test::unavailable()), kUnclear + kRetry);
+            QCOMPARE(r.retry(), kDeciding);
+        }
+        r.server.replies.clear();
+        QCOMPARE(r.decided(TransportFailure{}), kUnclear + " ||  | , unconfirmed");
+        r.model.retry();
+        r.server.replies = {
+            test::negotiatedWith({"api.login.v1", again ? test::kReview : QString("x")})};
+        r.reconnect.advance(std::chrono::milliseconds(2000));
+        QCOMPARE(r.connection.state(), ConnectionState::Connected);
+        QCOMPARE(r.model.offered(), again);
+        QCOMPARE(r.seen(), again ? kUnclear + kDeciding + ", unconfirmed" : kGone);
+        r.model.retry();
+        QCOMPARE(r.tally(), again ? (Tally{2, 2, 1}) : (Tally{1, 1, 1}));
+        if (!again)
+            return;
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kUnclear + kNone + ", retry");
+        QCOMPARE(r.retry(), kDeciding);
+        QCOMPARE(r.credit(), kWon + kDeciding);
+        r.answer(test::unavailable());
+        QCOMPARE(r.seen(), kWon + " || review.unavailable | refresh");
+        QCOMPARE(r.tally(), (Tally{3, 3, 1}));
+    }
+
+    // A7: the answer to an Accept that was left is not heard. Only the same session can retry it.
+    void ReviewAcceptA7_late_data() {
+        QTest::addColumn<Way>("way");
+        QTest::newRow("left") << Way([](ReviewRig &r) { r.model.leave(); });
+        QTest::newRow("renewed") << Way([](ReviewRig &r) {
+            r.server.loginReplies = {test::loginAgain()};
+            r.reviewBearer = test::bearerAgain();
+            r.login.renew(QString(8, 'p'));
+        });
+        QTest::newRow("detached") << Way([](ReviewRig &r) { r.model.detach(); });
+    }
+    void ReviewAcceptA7_late() {
+        QFETCH(Way, way);
+        const QString tag = QTest::currentDataTag();
+        const bool left = tag == u"left", read = tag != u"detached";
+        ReviewRig r;
+        QCOMPARE(r.readyTip(), kReadyTip);
+        QCOMPARE(r.accept(), kDeciding);
+        way(r);
+        const auto cancelled = r.decisionLate;
+        QVERIFY(cancelled && !r.decisionPending);
+        if (left) {
+            QCOMPARE(r.seen(), kGone);
+            r.model.enter();
+        }
+        const auto after = left ? kUnclear + kDeciding + ", unconfirmed" : read ? kDeciding : kGone;
+        QCOMPARE(r.seen(), after);
+        cancelled(left ? test::reply(200, test::credited(r.decisions.last()).toUtf8())
+                       : test::reply(401, {}, {}));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QCOMPARE(r.seen(), after);
+        if (read)
+            r.page(test::heldPage({}));
+        if (left) {
+            QCOMPARE(r.retry(), kDeciding);
+            QCOMPARE(r.credit(), kWon + kDeciding);
+            r.page(test::heldPage({}));
+        }
+        r.model.retry();
+        QCOMPARE(r.seen(), (left ? kWon : QString()) + (read ? kNone : kGone));
+        QCOMPARE(r.tally(), (Tally{left ? 3 : read ? 2 : 1, left ? 2 : 1, 1}));
     }
 
     void listProjection() {

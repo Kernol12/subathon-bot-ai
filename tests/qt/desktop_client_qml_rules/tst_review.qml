@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The page of held support (#416): rows AU1, AU2, U1, U2, PU1, PU2 and DU1-DU3 are the tables of its briefs.
+// The page of held support (#416): rows AU1-AU4, U1, U2, PU1, PU2 and DU1-DU3 are the tables of its briefs.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -22,7 +22,10 @@ PageCase {
              end: "End attempt", endQuestion: "End this interrupted acceptance? This adds no credit. The support stays on hold for a new decision.", ended: "Attempt ended. Nothing was credited. Preview the support again before deciding.", endUnsure: "The server did not confirm the end of the attempt. Check the new list before trying again.",
              preview: "Preview credit", calculate: "Calculate", close: "Close", blocked: ["This support cannot be accepted now.", "Payment has not been cleared."],
              estimate: ["If accepted now", "Time change after the cap", "Time debt repaid", "Time limited by the cap", "Score change (points)", "Milestones reached (points)"],
-             count: ["Count this tip despite the pause.", "Accept the reported payment even though refund coverage is unverified."]},
+             count: ["Count this tip despite the pause.", "Accept the reported payment even though refund coverage is unverified."],
+             why: "Reason for accepting", wrong: "Check the reason or shorten it.", accept: "Accept", accepted: "Support accepted", again: "Retry acceptance",
+             conflict: "The server declined this acceptance. Preview the support again if it is still listed.",
+             unclear: "Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt."},
         de: {title: "Zur Prüfung", refresh: "Von vorn aktualisieren", next: "Nächste Seite", unknown: "Unbekannt", reason: "Grund unbekannt", empty: "Nichts wartet.", wait: "Bitte warten…",
              tip: "StreamElements-Tip · Jeder kann einen Namen angeben.", bundle: "Geschenkpaket", sub: "Neues Abonnement", resub: "Im Chat geteilte Verlängerung", gifts: "Geschenke", amount: "Betrag",
              arrival: "Eingangszeit", payment: "Zahlungsstatus", interrupted: "Die Annahme wurde unterbrochen.", reported: "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt.",
@@ -34,7 +37,10 @@ PageCase {
              end: "Versuch beenden", endQuestion: "Diese unterbrochene Annahme beenden? Dabei wird nichts gutgeschrieben. Die Unterstützung wartet weiter auf eine neue Entscheidung.", ended: "Versuch beendet. Es wurde nichts gutgeschrieben. Prüfen Sie vor der Entscheidung die Vorschau erneut.", endUnsure: "Der Server hat das Ende des Versuchs nicht bestätigt. Prüfen Sie vor einem neuen Versuch die aktualisierte Liste.",
              preview: "Vorschau der Gutschrift", calculate: "Berechnen", close: "Schließen", blocked: ["Diese Unterstützung kann derzeit nicht angenommen werden.", "Die Zahlung ist nicht freigegeben."],
              estimate: ["Bei jetziger Annahme", "Zeitänderung nach Begrenzung", "Getilgte Zeitschuld", "Zeit durch Höchstzeit begrenzt", "Änderung des Punktestands (Punkte)", "Erreichte Meilensteine (Punkte)"],
-             count: ["Diesen Tip trotz der Pause zählen.", "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."]}})
+             count: ["Diesen Tip trotz der Pause zählen.", "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."],
+             why: "Grund für die Annahme", wrong: "Prüfen oder kürzen Sie die Begründung.", accept: "Annehmen", accepted: "Unterstützung angenommen", again: "Annahme erneut versuchen",
+             conflict: "Der Server hat diese Annahme abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist.",
+             unclear: "Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden."}})
     // Numbers and dates follow the machine, not the language of the program (#1991).
     property string machine
     function initTestCase() { machine = orbit.fixLocale(true) }
@@ -161,7 +167,7 @@ PageCase {
         for (const [language, dark, ink] of [["de", true, "#52bfe0"], ["en", false, "#0b6685"]]) {
             choose(language, dark)
             const w = words[language], panel = shown("reviewPanel"), button = shown(stop)
-            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, button.text])
+            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, stop === "reviewReason" ? w.why : button.text])
             verify(orbit.inView(button) && orbit.framePixels(button, ink) > 2 * button.width, "focus mark")
             const spots = labels(panel).map(part => part.mapToItem(panel, 0, 0, part.width, part.height))
             verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
@@ -352,10 +358,13 @@ PageCase {
         check(picture, "en", false, said(words.en), stop)
         view().contentY = before
     }
-    function ready(w) {
+    function figures(w) {
         const [title, change, repaid, limited, score, crossings] = w.estimate
         return [title, change, "+0:00:02", repaid, "0:00:00", limited, "0:00:03", score, "+2.5", crossings, "1\n2"]
     }
+    function ready(w) { return [...figures(w), w.why, w.accept] }
+    // An Accept that was credited: only what the server says, without the milestones of the estimate.
+    function won(w) { return [w.accepted, ...figures(w).slice(1, 9)] }
     // Both choices are checkboxes with these states and the names of their texts.
     function boxes(...on) {
         const found = ["reviewPaused", "reviewReported"].map(shown)
@@ -373,7 +382,7 @@ PageCase {
         verify(["reviewRefresh", "reviewNext", "reviewCalculate"].every(name => !shown(name).enabled), "one request at a time")
         verify(orbit.previewAnswer(), "one preview waits")
         checkB("ready", "reviewClose", 0, ready)
-        for (const [code, stop] of [[Qt.Key_Backtab, "reviewCalculate"], [Qt.Key_Backtab, "reviewNext"], [Qt.Key_Tab, "reviewCalculate"],
+        for (const [code, stop] of [[Qt.Key_Backtab, "reviewCalculate"], [Qt.Key_Backtab, "reviewReason"], [Qt.Key_Backtab, "reviewNext"], [Qt.Key_Tab, "reviewReason"], [Qt.Key_Tab, "reviewCalculate"],
                                     [Qt.Key_Tab, "reviewClose"], [Qt.Key_Tab, "reviewPreview1"], [Qt.Key_Backtab, "reviewClose"], [Qt.Key_Space, "reviewPreview0"]])
             key(code, stop)
         checkB("closed", "reviewPreview0")
@@ -407,5 +416,135 @@ PageCase {
         boxes(false, false)
         reads(null)
         compare([orbit.previews(), orbit.resumes()], [[both, "1 2 accept paused"], []])
+    }
+
+    // The page without a card says exactly this, in both languages.
+    function checkBoth(picture, said) {
+        check(picture, "en", false, said(words.en))
+        check(picture, "de", true, said(words.de))
+    }
+    // What was typed as the reason, and whether it can be sent.
+    function typed(text, sends) { compare([shown("reviewReason").text, shown("reviewAccept").enabled], [text, sends]) }
+
+    function test_ReviewAU3_keyboard() {
+        enterB(press, "en")
+        tabTo("reviewPreview0")
+        key(Qt.Key_Space, "reviewCalculate")
+        key(Qt.Key_Space, "reviewClose")
+        verify(orbit.previewAnswer(), "one preview waits")
+        settle()
+        key(Qt.Key_Backtab, "reviewCalculate")
+        key(Qt.Key_Backtab, "reviewReason")
+        typed("", false)
+        type("reviewReason", "é".repeat(128) + "x")
+        typed("é".repeat(128) + "x", false)
+        compare(orbit.describe(item("reviewReason")), words.en.wrong)
+        checkB("invalid", "reviewReason", 0, w => [...figures(w), w.why, w.wrong, w.accept])
+        type("reviewReason", "checked")
+        key(Qt.Key_Return, "reviewReason")
+        typed("checked", true)
+        key(Qt.Key_Tab, "reviewAccept")
+        checkB("enabled", "reviewAccept", 0, ready)
+        compare(orbit.decisions(), [])
+        key(Qt.Key_Space, "menuReview")
+        checkBoth("deciding", w => [w.refresh, w.wait])
+        verify(!item("reviewRefresh").enabled && orbit.decisionAnswer(200), "one decision waits")
+        answer([])
+        checkBoth("credited", w => [w.refresh, ...won(w), w.empty])
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(qsTrId("review.conflict"), words[language].conflict) // The models show when it is said.
+        }
+        reads(null, null)
+        compare([orbit.previews(), orbit.decisions()], [["0 1 accept"], ["0 1 : checked"]])
+    }
+
+    function test_ReviewAU4_mouse() {
+        const both = "paused,accept_labelled_completion"
+        const unclear = w => [w.unclear, w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.again]
+        enterB(click, "en")
+        for (const button of ["reviewPreview1", "reviewReported", "reviewPaused", "reviewCalculate"])
+            click(button)
+        verify(orbit.previewAnswer(), "one preview waits")
+        settle()
+        type("reviewReason", "checked")
+        typed("checked", true)
+        click("reviewPaused")
+        typed("checked", false)
+        click("reviewPaused")
+        boxes(true, true)
+        typed("checked", false)
+        click("reviewCalculate")
+        typed("checked", false)
+        verify(orbit.previewAnswer(), "one preview waits")
+        settle()
+        typed("checked", true)
+        checkB("again", "reviewClose", 1, ready)
+        // No place of Accept is one of a choice, of a button that opens or of one at the right, also after a scroll.
+        for (const language of ["de", "en"]) {
+            choose(language)
+            const strip = name => shown(name).mapToItem(win.contentItem, 0, 0, shown(name).width, 1), accept = strip("reviewAccept")
+            const near = ["reviewPaused", "reviewReported", "reviewPreview0", "reviewReason", "reviewCalculate", "reviewClose"].map(strip)
+            compare(near.map(part => part.right <= accept.x || part.x >= accept.right), near.map(() => true))
+        }
+        clickTwice("reviewAccept", "reviewRefresh")
+        check("sending-accept", "en", false, [words.en.refresh, words.en.wait])
+        compare(orbit.decisions(), ["1 2 " + both + ": checked"])
+        verify(orbit.decisionAnswer(503), "one decision waits")
+        settle()
+        checkBoth("unclear", w => [w.refresh, ...unclear(w)])
+        click("menuServer")
+        click("menuReview")
+        reads(null, null)
+        answer([])
+        checkBoth("unclear-empty", w => [w.refresh, ...unclear(w), w.empty])
+        click("reviewRetry")
+        check("retrying", "en", false, [words.en.refresh, words.en.wait])
+        verify(orbit.decisionAnswer(200), "the same decision waits")
+        answer([])
+        checkBoth("retried", w => [w.refresh, ...won(w), w.empty])
+        reads(null, null, null)
+        const asked = "1 2 accept " + both
+        compare([orbit.previews(), orbit.decisions()], [[asked, asked], ["1 2 " + both + ": checked", "again"]])
+
+        // R416D2-1: without its estimate the page gets shorter, and Retry can come to rest where a choice of another card was
+        // clicked. A second click there sends nothing, because an open card locks Retry.
+        const sent = orbit.decisions().concat("0 1 : checked"), where = name => shown(name).mapToItem(win.contentItem, 0, 0, shown(name).width, shown(name).height)
+        const calculated = (...buttons) => {
+            buttons.concat("reviewCalculate").forEach(click)
+            verify(orbit.previewAnswer(), "one preview waits")
+            settle()
+        }
+        choose("en")
+        click("reviewRefresh")
+        answer([row(0, "cheer", "250", "Ada")])
+        calculated("reviewPreview0")
+        type("reviewReason", "checked")
+        click("reviewAccept")
+        verify(orbit.decisionAnswer(503), "one decision waits")
+        settle()
+        click("reviewRefresh")
+        answer([tip(1, "4.20", "EUR", "Ada", reported, "paused")])
+        calculated("reviewPreview0", "reviewPaused")
+        view().contentY = view().contentHeight - view().height
+        settle()
+        const choice = where("reviewPaused"), spot = Qt.point(choice.x + 24, choice.y + 12)
+        mouseClick(win.contentItem, spot.x, spot.y)
+        settle()
+        const retry = where("reviewRetry")
+        console.info("clicked", spot, "in the choice", choice, "which leaves its place to Retry", retry)
+        verify(spot.x > retry.x && spot.x < retry.right && spot.y > retry.y && spot.y < retry.bottom, "Retry is under the pointer")
+        mouseClick(win.contentItem, spot.x, spot.y)
+        settle()
+        compare(orbit.decisions(), sent, "a second click sends nothing")
+        verify(!shown("reviewRetry").enabled && !shown("reviewPaused").checked && orbit.capture("review-retry-locked"), "an open card locks Retry")
+        clickTwice("reviewClose", "reviewRetry")
+        compare([orbit.decisions(), shown("reviewRetry").enabled], [sent, true], "Close sends nothing and frees Retry")
+        click("reviewRetry")
+        verify(orbit.decisionAnswer(200), "the same decision waits")
+        answer([])
+        check("retried-cheer", "en", false, [words.en.refresh, ...won(words.en), words.en.empty])
+        reads(null, null, null, null, null, null)
+        compare([orbit.previews(), orbit.decisions()], [[asked, asked, "0 1 accept", "1 2 accept paused"], sent.concat("again")])
     }
 }

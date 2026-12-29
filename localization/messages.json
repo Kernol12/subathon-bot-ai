@@ -3845,6 +3845,36 @@
       }
     },
     {
+      "id": "review.accept",
+      "description": "Button on the preview of held support: accepts it as calculated.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Accept"},
+        "de": {"text": "Annehmen"}
+      }
+    },
+    {
+      "id": "review.accept_unsure",
+      "description": "Above the held support: an acceptance without a clear answer, and why other buttons are locked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt."},
+        "de": {"text": "Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden."}
+      }
+    },
+    {
+      "id": "review.accepted",
+      "description": "Before what the server credited for held support.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Support accepted"},
+        "de": {"text": "Unterstützung angenommen"}
+      }
+    },
+    {
       "id": "review.author_grant",
       "description": "On a preview of held support: the author of a rule may not give a right that the rule gives.",
       "parameters": {},
@@ -3902,6 +3932,16 @@
       "translations": {
         "en": {"text": "A server limit was reached."},
         "de": {"text": "Eine Servergrenze wurde erreicht."}
+      }
+    },
+    {
+      "id": "review.conflict",
+      "description": "Above the held support after an acceptance that came too late.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server declined this acceptance. Preview the support again if it is still listed."},
+        "de": {"text": "Der Server hat diese Annahme abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist."}
       }
     },
     {
@@ -4125,6 +4165,26 @@
       }
     },
     {
+      "id": "review.reason",
+      "description": "Label of the text that the owner enters for an acceptance.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reason for accepting"},
+        "de": {"text": "Grund für die Annahme"}
+      }
+    },
+    {
+      "id": "review.reason_invalid",
+      "description": "Below a reason that is too long or not valid text.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check the reason or shorten it."},
+        "de": {"text": "Prüfen oder kürzen Sie die Begründung."}
+      }
+    },
+    {
       "id": "review.refresh",
       "description": "Button that reads the held support again from its first page.",
       "parameters": {},
@@ -4202,6 +4262,16 @@
       "translations": {
         "en": {"text": "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again."},
         "de": {"text": "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen."}
+      }
+    },
+    {
+      "id": "review.retry_accept",
+      "description": "Button that sends an acceptance without a clear answer again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Retry acceptance"},
+        "de": {"text": "Annahme erneut versuchen"}
       }
     },
     {

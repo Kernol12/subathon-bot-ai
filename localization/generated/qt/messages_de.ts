@@ -1922,6 +1922,21 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="review.accept">
+      <source>Accept</source>
+      <extracomment>Button on the preview of held support: accepts it as calculated.</extracomment>
+      <translation>Annehmen</translation>
+    </message>
+    <message id="review.accept_unsure">
+      <source>Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt.</source>
+      <extracomment>Above the held support: an acceptance without a clear answer, and why other buttons are locked.</extracomment>
+      <translation>Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden.</translation>
+    </message>
+    <message id="review.accepted">
+      <source>Support accepted</source>
+      <extracomment>Before what the server credited for held support.</extracomment>
+      <translation>Unterstützung angenommen</translation>
+    </message>
     <message id="review.author_grant">
       <source>The rule author cannot grant this right.</source>
       <extracomment>On a preview of held support: the author of a rule may not give a right that the rule gives.</extracomment>
@@ -1951,6 +1966,11 @@
       <source>A server limit was reached.</source>
       <extracomment>On a preview of held support: a limit of the server.</extracomment>
       <translation>Eine Servergrenze wurde erreicht.</translation>
+    </message>
+    <message id="review.conflict">
+      <source>The server declined this acceptance. Preview the support again if it is still listed.</source>
+      <extracomment>Above the held support after an acceptance that came too late.</extracomment>
+      <translation>Der Server hat diese Annahme abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist.</translation>
     </message>
     <message id="review.count_paused">
       <source>Count this tip despite the pause.</source>
@@ -2062,6 +2082,16 @@
       <extracomment>Button on held support: opens what an acceptance would credit.</extracomment>
       <translation>Vorschau der Gutschrift</translation>
     </message>
+    <message id="review.reason">
+      <source>Reason for accepting</source>
+      <extracomment>Label of the text that the owner enters for an acceptance.</extracomment>
+      <translation>Grund für die Annahme</translation>
+    </message>
+    <message id="review.reason_invalid">
+      <source>Check the reason or shorten it.</source>
+      <extracomment>Below a reason that is too long or not valid text.</extracomment>
+      <translation>Prüfen oder kürzen Sie die Begründung.</translation>
+    </message>
     <message id="review.refresh">
       <source>Refresh from start</source>
       <extracomment>Button that reads the held support again from its first page.</extracomment>
@@ -2101,6 +2131,11 @@
       <source>It is not certain that this worked. The list was read again. If the support is still here, you can resume it again.</source>
       <extracomment>Beside the list that was read after a Resume without a clear answer.</extracomment>
       <translation>Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen.</translation>
+    </message>
+    <message id="review.retry_accept">
+      <source>Retry acceptance</source>
+      <extracomment>Button that sends an acceptance without a clear answer again.</extracomment>
+      <translation>Annahme erneut versuchen</translation>
     </message>
     <message id="review.settlement">
       <source>Payment has not been cleared.</source>
