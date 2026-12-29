@@ -87,7 +87,7 @@ Keep all producers stopped until ordinary startup after Continue. Neither a mark
 | --- | --- |
 | Twitch EventSub and StreamElements Astro receive support. | Keep both providers offline until ordinary restart, then recheck grants and scopes and require reauthorization after uncertain Twitch refresh. |
 | Live intake, history and review can credit support. | Say before Continue that the providers were offline and that support missed since the backup needs manual entry. Process eligible saved support once as on restart and new support normally, suppress repeats, hold conflicts and reconcile any future history import separately. |
-| Heartbeats, Start, manual pause and manual corrections change time. | Block ordinary writes and wakes until continuation. Require separate authority for correction and prove that route reaches the server before S11. |
+| Heartbeats, Start, manual pause and manual corrections change time. | Block ordinary writes and wakes until continuation. Require separate authority for correction and prove that route reaches the server before the restore command ships. |
 | Deadlines and real-time effects advance. | Compare the deadline on read and at decision. Ordinary entry enforces it. #225 owns modifier recovery including restores. |
 | Resume can release deferred credit. | Hold the callback and first credit until all applicable holds and eligibility checks clear. |
 | Milestones, rule children, presentations, chat and delivery produce work. | Hold generation and dispatch through review. #942 must protect archived outbound work after continuation before any sender ships. |
