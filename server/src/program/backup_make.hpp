@@ -2,12 +2,13 @@
 #pragma once
 
 #include <QByteArray>
+#include <QSet>
 #include <vector>
 
 class QDateTime;
 
-// One encrypted backup (#1831, #1872, OPS-01, contract revision 2, decisions 322.10, 322.11 and
-// 1872.1, with correction 1 of #1873, decision 1873.1). Linux. The server may run or be stopped.
+// One encrypted backup (#1831, #1872, OPS-01, contract revision 3, decisions 322.10, 322.11,
+// 1872.1, 1873.1 and 1959.1). Linux. The server may run or be stopped.
 //
 //   subathon-server make-backup --configuration FILE --database DB [--credential-key FILE]
 //       [--kind manual|automatic|pre-upgrade --request ID [--keep K] [--every HOURS]]
@@ -30,6 +31,13 @@ class QDateTime;
 // unknown if the lock or the list fails. They do not say that a file is still there or readable.
 // Every call reads the UTC once, directly after it has the lock and before the capture. Decision,
 // names, records and facts all use it.
+//
+// Revision 3 (#1959): for timing and all three facts, count automatic records for the same database
+// file name and configuration and credential paths across every valid keep count. The exact request
+// comparison for an ID still includes the count. A smaller limit removes nothing until a new
+// complete automatic backup is safely recorded under that limit. Here K is the keep count at
+// launch. Keep the newest K proven complete automatic archives of this store by record number.
+// Leave all other kinds and every record.
 //
 // main.cpp calls it before Qt sees the arguments. It runs as the user of the service, never as
 // root, in one thread. DB alone names the store. Its folder and every folder above must belong to
@@ -92,14 +100,18 @@ namespace subathon::server::program {
 [[nodiscard]] bool safe_parents(QByteArray path);
 
 // The decision of --every on the records of backups/requests, the largest number first. Only
-// automatic ones with the same request hash count. The newest complete or incomplete one is due
-// again after `hours`, and five minutes early is due too. Without one, or if it lies after `now`,
-// a backup is due now.
+// automatic ones with one of the request hashes count, in make-backup those of every keep count.
+// The newest complete or incomplete one is due again after `hours`, and five minutes early is due
+// too. Without one, or if it lies after `now`, a backup is due now.
 struct BackupRecord;
 struct BackupDue {
     bool due = false;
     QByteArray lines; // The three facts.
 };
+[[nodiscard]] BackupDue backup_due(const std::vector<BackupRecord> &newest_first,
+                                   const QSet<QByteArray> &requests, int hours,
+                                   const QDateTime &now);
+// The same with one request hash.
 [[nodiscard]] BackupDue backup_due(const std::vector<BackupRecord> &newest_first,
                                    const QByteArray &request, int hours, const QDateTime &now);
 } // namespace subathon::server::program

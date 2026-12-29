@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1682, #1774, #1761, #1834 and #1817, sqlite-setup-sections-v1.md §4: the saved setup sections
-// `timer`, `rules`, `milestones` and `streamelements` on the caller's active session.
+// `timer`, `rules`, `milestones` and `streamelements` on the caller's active session. #1959 adds
+// `backups` (§3), which is no value of the server file.
 #include <subathon/server/server_file_configuration.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 
@@ -18,8 +19,19 @@ struct SavedSection {
     std::int64_t revision{0}; // 0: the section was never saved, and the document is empty
     QByteArray document;      // the exact stored UTF-8 bytes, not yet decoded
 };
+// #1959: the pair of the automatic backups, here as it is without a saved row.
+struct BackupSettings {
+    int interval_hours = 24, keep = 14;
+    std::int64_t revision = 0;
+    bool operator==(const BackupSettings &) const = default;
+    [[nodiscard]] bool in_range() const {
+        return interval_hours >= 1 && interval_hours <= 8760 && keep >= 1 && keep <= 365;
+    }
+};
+inline constexpr BackupSettings default_backup_settings;
 struct SavedSections {
     SavedSection timer, rules, milestones, streamelements;
+    BackupSettings backups;
 };
 
 // The newest saved sections of the bound installation. nullopt: the store is not served, because
@@ -54,6 +66,28 @@ enum class TimerSave { unavailable, conflict, staged };
                                    const ServerFileConfiguration &current,
                                    const TimerChange &change,
                                    std::unique_ptr<const ServerFileConfiguration> &next);
+
+// #1959: the saved pair for the read and the save of the backup settings. nullopt: as in
+// read_saved_sections, or the newest document of a file section is damaged. `file` holds the
+// settings in force. A sound section that differs from them or does not fit is no damage.
+[[nodiscard]] std::optional<BackupSettings> read_saved_backups(const SqliteWorkSession &session,
+                                                               const std::string &installation,
+                                                               const ServerFileConfiguration &file);
+
+// #1959, http-api-backups-v1.md §4: like save_timer, for the pair of the automatic backups, also
+// after the Start. `file` as above, and `current` is the pair in force. Only with `staged` it sets
+// `next`, for Program::publish_backups.
+struct BackupsChange {
+    BackupSettings settings; // its revision is not read
+    std::int64_t expected_revision{0};
+    std::string account_ref;
+    std::optional<std::int64_t> utc_ms; // absent: there is no current time
+};
+[[nodiscard]] TimerSave save_backups(const SqliteWorkSession &session,
+                                     const std::string &installation,
+                                     const ServerFileConfiguration &file,
+                                     const BackupSettings &current, const BackupsChange &change,
+                                     std::optional<BackupSettings> &next);
 
 // #1761, http-api-setup-rules-v1.md §7, and #1834, http-api-setup-milestones-v1.md §3: one change
 // of the rules or of the milestones by an owner that the caller has checked.

@@ -1,7 +1,8 @@
-# HTTP API — backup status v1
+# HTTP API — backups v1, revision 2
 
-[#1874](https://github.com/Kernol12/subathon-bot-ai/issues/1874), specification v0.45 §§2, 10 and
-16, decisions 1874.1 and 1874.2. Identity `subathon.http-api.backups.v1` in the
+[#1874](https://github.com/Kernol12/subathon-bot-ai/issues/1874) and, for §4 in revision 2,
+[#1959](https://github.com/Kernol12/subathon-bot-ai/issues/1959), specification v0.45 §§2, 10 and
+16, decisions 1874.1, 1874.2 and 1959.1. Identity `subathon.http-api.backups.v1` in the
 [api.v1 package](../../schemas/http/api-v1/manifest.json).
 
 ## 1. Route and access
@@ -10,8 +11,9 @@ GET `/api/v1/backups/status` imports [HTTP API v1](http-api-v1.md) §§1–6 and
 [setup status](http-api-setup-status-v1.md) §1: representation, security schemes, listener
 limitations, and only the current enrolled owner, without fresh authentication or a permission key.
 No body, Content-Type, query, conditional header or Range. A request has at most 4,096 bytes, a 200
-at most 65,536 and a CommonFailure at most 1,024. Append `api.backup-status.v1` last to the
-implemented registry and advertise it only with the verified edge. No older client needs it.
+at most 65,536 and a CommonFailure at most 1,024. `api.backup-status.v1` was last in
+the registry of #1874, and that order stays the prefix of every later one. Advertise it only with the
+verified edge. No older client needs it.
 
 Every request is one forwarded writer unit that checks the policy pin, the session and the combined
 graph owner again, and reads the public key only for that owner. It writes nothing. On Qt the known
@@ -59,9 +61,55 @@ of the command.
 
 | ID | Condition | Result |
 | --- | --- | --- |
-| W01 | Offer with and without the capability, with the edge; then without the edge | Selected with it last; then `[]`, and 422 `unsupported_capability` with the upgrade header when required |
+| W01 | Offer with and without the capability, with the edge; then without the edge | Selected with it last in the order of #1874; then `[]`, and 422 `unsupported_capability` with the upgrade header when required |
 | W02 | Before the first check with each key state, then the package example | 200 with `unknown` facts and `last_check`, then exactly the example |
 | W02 | No schedule or no key reader, unreadable authority, stale pin, output unavailable | 503 `unavailable` |
 | W03 | Session missing, expired or revoked | 401 `not_authorized` with the Bearer challenge |
 | W03 | Another account or a refused Origin | 403 `not_authorized` |
 | W04 | The writer refuses the unit; its commit outcome is unknown | 503 at once; closed at once without a reply |
+
+## 4. Backup settings
+
+[BackupSettings](../../schemas/http/api-v1/examples/backup-settings.json),
+[BackupSettingsSave](../../schemas/http/api-v1/examples/backup-settings-save.json) and
+[BackupSettingsSaved](../../schemas/http/api-v1/examples/backup-settings-saved.json) are the three bodies.
+
+Append `api.backup-settings.v1` after `api.backup-status.v1` and advertise it only with the verified
+edge. Import §§1–6 of [HTTP API v1](http-api-v1.md), the protected POST envelope and
+[setup time](http-api-setup-time-v1.md) §1, including the listener limits. GET has the restrictions of
+§1 here. Each settings request uses one writer transaction. Check the current policy pin, session and
+enrolled owner again in it, including on retries. No fresh sign-in or permission key is required. Both
+routes work before and after Start, also while paused, independently of the public key and of a
+running check.
+
+GET `/api/v1/backups/settings` writes nothing and returns 200 with `interval_hours` from 1 to 8760,
+`keep` from 1 to 365 and `revision` from 0 to 9223372036854775807. The defaults are 24, 14 and 0. All
+numbers are canonical unsigned decimal strings. Every object is closed and every member is required.
+
+POST `/api/v1/backups/settings/save` takes `interval_hours`, `keep`, `expected_revision` in the
+revision range and `operation_id` as in setup time §3: 1 to 256 bytes as lowercase hex, checked, but
+neither stored nor recognised again. The revision alone refuses an outdated retry.
+
+Apply setup time §4 in order with these changes. Check the four fields and ranges before access. A
+wrong shape gives 400 `invalid_primitive` and a string above the scan limit gives 413
+`resource_limit`. Missing, expired or revoked sessions give 401 `not_authorized` with the Bearer
+challenge. A refused Origin, marker or other account gives 403 `not_authorized`. Unavailable
+authority, a changed pin, damage or disagreement with the settings in force gives 503 `unavailable`.
+
+Only a stale revision gives 409 `conflict` without detail, also for an exact repeat of a stored save.
+At the current maximum revision or without a valid save time the save gives 503 `unavailable`. A
+refused unit or known write failure gives 503 `unavailable`. No refusal before commit changes
+anything. An unknown outcome closes without a reply and publishes nothing. A lost reply or 503 never
+proves rollback. Read first and never retry automatically.
+
+Each accepted save appends one revision even for identical values. The pair takes effect together on
+known commit, before later work or reply, without a restart. Only then can 200 return just the
+positive `revision`. Neither settings request reads a backup key, starts a check, changes a folder or
+removes a file. No reply or request log contains a key, path, command output, request body, operation
+ID or account or session reference.
+
+GET `/api/v1/backups/status` is unchanged. A save leaves the last observation intact. Its `next_due`
+belongs to the check dated by `observed_at` and may reflect earlier settings. A running check finishes
+with both values it started with, including its deletion limit. The next scheduled check uses the
+latest committed pair. The five-minute first wake, hourly checks, timeout and shutdown rules stay the
+same.

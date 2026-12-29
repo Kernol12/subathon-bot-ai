@@ -3053,7 +3053,7 @@ jobs:
           count="$(run_setup_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 13 || { echo "Expected 13 setup status tests, found $count"; exit 1; }
           run_setup_status --no-tests=error --output-on-failure
-      - name: Run owner time settings (#1716, #1678)
+      - name: Run owner time settings and backups (#1716, #1678, #1874, #1959)
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_setup_time() {
@@ -3062,7 +3062,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1678-host$' "$@"
           }
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 24 || { echo "Expected 24 time settings and backup status tests, found $count"; exit 1; }
+          test "$count" = 32 || { echo "Expected 32 time settings and backup tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
       - name: Run owner setup rules and milestones (#1729, #1761, #1834)
         run: |

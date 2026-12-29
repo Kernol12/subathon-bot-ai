@@ -45,8 +45,8 @@ std::optional<BackupStatus::Facts> read_facts(const QByteArray &out, const QByte
 } // namespace
 
 BackupSchedule::BackupSchedule(detail::LiveScheduler &wake, const QString &program,
-                               const QStringList &launch)
-    : wake_(wake), paths_("make-backup") {
+                               const QStringList &launch, const BackupSettings &settings)
+    : wake_(wake), paths_("make-backup"), settings_(settings) {
     for (const auto *name : {"--configuration", "--database", "--credential-key"})
         if (const auto at = launch.indexOf(QLatin1StringView(name)); at >= 0)
             paths_ << launch[at] << launch.value(at + 1);
@@ -90,7 +90,9 @@ void BackupSchedule::arm(std::int64_t delay_ms) {
             return end({"Backup stopped after one hour.", BackupStatus::Result::timed_out});
         process_.setArguments(paths_ + QStringList{"--kind", "automatic", "--request",
                                                    QUuid::createUuid().toString(QUuid::Id128),
-                                                   "--keep", "14", "--every", "24"});
+                                                   "--keep", QString::number(settings_.keep),
+                                                   "--every",
+                                                   QString::number(settings_.interval_hours)});
         status_.running = true; // First, because a failed start may settle at once.
         process_.start(QIODevice::ReadOnly);
     });

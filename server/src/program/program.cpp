@@ -72,6 +72,12 @@ void Program::publish(const SqliteWorkResult &work,
         saved_ = std::move(next);
 }
 
+void Program::publish_backups(const SqliteWorkResult &work,
+                              const std::optional<BackupSettings> &next) noexcept {
+    if (next && work.transaction == TransactionOutcome::committed)
+        backups_ = *next;
+}
+
 std::optional<detail::LiveUnavailable> Program::unavailable() const {
     if (!clock_)
         return detail::LiveUnavailable::stopped;
