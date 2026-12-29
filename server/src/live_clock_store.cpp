@@ -709,4 +709,21 @@ bool LiveClockStore::sound(const SqliteWorkSession &s, const std::string &instal
                                      bytes(cut.slot.lineage));
 }
 
+std::optional<LiveSaved> LiveClockStore::saved(const SqliteWorkSession &s,
+                                               const std::string &installation,
+                                               const std::string &timer_ref,
+                                               const LiveConfig &config) {
+    if (empty_pair(s))
+        return {};
+    const auto cut = read_cut(s, nullptr);
+    if (cut.pending ||
+        !sound(s, installation, timer_ref, &config, read_snapshot(s, cut.o.token).balances))
+        CatalogWriterAccess::refuse_closure(s);
+    LiveShared st;
+    const auto p = project(st, cut, config.config); // sound() has made both of them once
+    const auto state = clock_head::read_sas1(s, st, cut.o);
+    return LiveSaved{text(cut.o.token), p.p, cut.slot.pause,
+                     p.step ? p.step->utc_now_ms : state.clock.observed_utc_ms};
+}
+
 } // namespace subathon::server::detail

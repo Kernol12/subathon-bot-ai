@@ -24,7 +24,8 @@ enum class Status {
     installation_missing,
     configuration_changed,
     clock_unavailable,
-    stopped, // Program stop during clock entry or before a successful activation reply.
+    stopped,    // Program stop during clock entry or before a successful activation reply.
+    restricted, // #1877: a restored copy waits, and its restricted activation has succeeded.
     ready
 };
 struct Startup {
@@ -81,8 +82,20 @@ class Program final {
         QString database;
     };
     using Activate = std::function<void(const Bound &, std::function<void(bool)> proceed)>;
+    // #1877: what a restored copy that waits lends to `restricted`, after the same checks and one
+    // sound read of its saved clock. The answer is then `restricted`: no clock, no wake, and the
+    // provider gate stays closed. This program never becomes an ordinary one. Without `restricted`
+    // such a copy refuses. A proved decision takes the ordinary path.
+    struct Waiting {
+        std::string installation;
+        QByteArray restore_ref;
+        const ServerFileConfiguration &configuration;
+        SqliteWriter &writer;
+        std::function<void(std::function<void()> drained)> drain;
+    };
+    using Restricted = std::function<void(const Waiting &, std::function<void(bool)> proceed)>;
     void start(QStringList arguments, StorageLimits writer_limits, Activate activate,
-               std::function<void(Startup)> done);
+               std::function<void(Startup)> done, Restricted restricted = {});
     // The settings in force now, on Qt. Ask at the moment of use and keep no reference beyond that
     // turn of the loop (#1716).
     const ServerFileConfiguration *configuration() const;
@@ -134,6 +147,7 @@ class Program final {
     QString runtime_;
     StorageLimits limits_{}; // the production entry's writer limits; start() opens with {}
     Activate activate_;      // the production entry's activation, called once from bind()
+    Restricted restricted_;  // #1877, instead of activate_ for a restored copy that waits
     std::optional<ServerFileConfiguration> file_; // from bind() on: the one of the start (#1682)
     // In force instead of file_ after a save of this run (#1678). file_ stays, because the
     // activation lent it (Bound).

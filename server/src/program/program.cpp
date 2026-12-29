@@ -121,11 +121,12 @@ void Program::stop(std::function<void()> drained) {
 
 // #1467: the production entry (program.hpp). bind() calls `activate` before clock entry.
 void Program::start(QStringList arguments, StorageLimits writer_limits, Activate activate,
-                    std::function<void(Startup)> done) {
+                    std::function<void(Startup)> done, Restricted restricted) {
     if (started_ || stopping_)
         return done({});
     limits_ = writer_limits;
     activate_ = std::move(activate);
+    restricted_ = std::move(restricted);
     start(std::move(arguments), std::move(done));
 }
 } // namespace subathon::server::program
