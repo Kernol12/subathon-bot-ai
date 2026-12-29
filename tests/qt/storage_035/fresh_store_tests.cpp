@@ -284,7 +284,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([this] { snapshots::installed(&empty_v23_); });
     }
 
-    void snapshotC_data() { snapshotRows({"rules", "file", "installation", "history"}); }
+    void snapshotC_data() { snapshotRows({"rules", "file", "installation", "history", "check"}); }
     void snapshotC() {
         QFETCH(QString, kind);
         row([&] { snapshots::invalid_source(kind); });
@@ -294,7 +294,7 @@ class Storage035FreshStoreTests final : public QObject {
         QFETCH(QString, kind);
         row([&] { snapshots::credentials(kind); });
     }
-    void snapshotE_data() { snapshotRows({"equal", "source", "output"}); }
+    void snapshotE_data() { snapshotRows({"equal", "source", "output", "output-equal"}); }
     void snapshotE() {
         QFETCH(QString, kind);
         row([&] { snapshots::extent(kind); });
@@ -312,7 +312,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([] { snapshots::unsafe_path(true); });
     }
     void snapshotH_overlap() { row(snapshots::overlap); }
-    void snapshotJ_data() { snapshotRows({"orphan", "begin", "end", "prior"}); }
+    void snapshotJ_data() { snapshotRows({"orphan", "begin", "end", "prior", "foreign"}); }
     void snapshotJ() {
         QFETCH(QString, kind);
         row([&] { snapshots::cleanup(kind); });

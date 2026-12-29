@@ -251,7 +251,33 @@ void installed(const s3::DisposableFile *donor) {
     require(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "Image destruction closes the file");
 }
 
+// #1907: SQLite reports a broken CHECK rule only on a writable connection. The export itself gets
+// the row, because an ordinary writer cannot store it.
+void broken_check() {
+    Rig rig;
+    bool damaged = false;
+    rig.controls.after_exec = [&](const QString &path) {
+        {
+            Raw image(path);
+            image.run("PRAGMA ignore_check_constraints=ON");
+            image.run("INSERT INTO subathon_retained_configurations VALUES(X'',X'01')");
+            image.run("PRAGMA ignore_check_constraints=OFF");
+            require(image.run("PRAGMA integrity_check") ==
+                            SqlRows{{"CHECK constraint failed in "
+                                     "subathon_retained_configurations"}} &&
+                        image.run("PRAGMA foreign_key_check").isEmpty(),
+                    "Only the CHECK rule of the image is broken");
+        }
+        require(entries(QFileInfo(path).path()) == QStringList{"image.sqlite"}, "No side files");
+        damaged = true;
+    };
+    rig.reject(Error::invalid);
+    require(damaged, "The finished export was damaged");
+}
+
 void invalid_source(const QString &fault) {
+    if (fault == "check")
+        return broken_check();
     Rig rig;
     if (fault == "installation")
         rig.commit({{"DELETE FROM subathon_account_installation", {}}});
@@ -288,6 +314,9 @@ void credentials(const QString &kind) {
 
 void extent(const QString &kind) {
     Rig rig;
+    const bool output_equal = kind == "output-equal";
+    if (output_equal) // The export then has as many pages as its source.
+        Raw(rig.store.path()).run("VACUUM");
     const auto extent_row =
         Raw(rig.store.path())
             .run("SELECT page_count,page_size FROM pragma_page_count(),pragma_page_size()")
@@ -295,6 +324,7 @@ void extent(const QString &kind) {
     rig.maximum = extent_row[0].toLongLong() * extent_row[1].toLongLong();
     require(rig.maximum > 0, "Source extent");
     bool dispatched = false, completed = false;
+    qint64 exported = 0;
     rig.controls.dispatch = [&](const QString &path) {
         dispatched = true;
         struct stat file{}, dir{};
@@ -309,13 +339,16 @@ void extent(const QString &kind) {
     };
     rig.controls.after_exec = [&](const QString &path) {
         completed = true;
+        exported = QFileInfo(path).size();
         if (kind == "output")
             require(QFileInfo(path).size() <= rig.maximum && QFile::resize(path, rig.maximum + 1),
                     "Extend exported file");
     };
-    if (kind == "equal") {
-        rig.success(rig.run(true));
+    if (kind == "equal" || output_equal) {
+        const auto image = rig.success(rig.run(true));
         require(dispatched && completed, "Equality admits real export");
+        require(!output_equal || (exported == rig.maximum && image.bytes == rig.maximum),
+                "The finished image is exactly as large as the limit");
     } else {
         if (kind == "source")
             --rig.maximum;
@@ -392,7 +425,46 @@ void overlap() {
             "First image still held after another capture");
 }
 
+// #1907: an unknown name and a file that others may read each keep a folder named like an attempt.
+void foreign_attempts() {
+    Rig rig;
+    const auto mixed = rig.staging + "/snapshot-AAAAAA", open = rig.staging + "/snapshot-BBBBBB";
+    const std::tuple<QString, QByteArray, mode_t> seeds[]{
+        {mixed + "/image.sqlite", "private image", 0600},
+        {mixed + "/unknown", "unknown file", 0600},
+        {open + "/image.sqlite", "readable image", 0644}};
+    for (const auto &folder : {mixed, open})
+        require(::mkdir(QFile::encodeName(folder).constData(), 0700) == 0, "Seed a folder");
+    for (const auto &[path, bytes, mode] : seeds) {
+        write_file(path, bytes);
+        require(::chmod(QFile::encodeName(path).constData(), mode) == 0, "Seed mode");
+    }
+    auto result = rig.run();
+    rig.preserved();
+    require(entries(rig.staging) == QStringList{"keep", "snapshot-AAAAAA", "snapshot-BBBBBB"} &&
+                entries(mixed) == QStringList{"image.sqlite", "unknown"} &&
+                entries(open) == QStringList{"image.sqlite"},
+            "Every foreign entry stays and no other remains");
+    struct stat info{};
+    for (const auto &folder : {mixed, open})
+        require(lstat(QFile::encodeName(folder).constData(), &info) == 0 &&
+                    info.st_mode == (S_IFDIR | 0700),
+                "The mode of a foreign folder stays");
+    for (const auto &[path, bytes, mode] : seeds) {
+        QFile file(path);
+        require(lstat(QFile::encodeName(path).constData(), &info) == 0 &&
+                    info.st_mode == (S_IFREG | mode) && file.open(QIODevice::ReadOnly) &&
+                    file.readAll() == bytes && file.remove(),
+                "The mode and the bytes of a foreign file stay");
+    }
+    for (const auto &folder : {mixed, open})
+        require(QDir().rmdir(folder), "Remove the seeds");
+    rig.success(std::move(result));
+}
+
 void cleanup(const QString &kind) {
+    if (kind == "foreign")
+        return foreign_attempts();
     Rig rig;
     const QString orphan = rig.staging + "/snapshot-AAAAAA";
     const auto file = orphan + "/image.sqlite";
