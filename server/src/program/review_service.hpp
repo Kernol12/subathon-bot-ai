@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1681, contract revision 2: the owner's list, preview, decision and Resume of held Twitch
-// contributions, and the list and Reject of held StreamElements tips (#1847), over
-// reviewed_credit.hpp. Typed results only. review_reply.cpp maps
-// them to HTTP (#1330).
+// #1681, contract revision 3: the owner's list, preview, decision and Resume of held Twitch
+// contributions and StreamElements tips (#1847), over reviewed_credit.hpp. Typed results only.
+// review_reply.cpp maps them to HTTP (#1330).
 //
 // Every call runs on the Qt owner, in this order. The first refusal ends it.
 // 1. Input. operation_id is 1 to 113 bytes, a reason 1 to 256 bytes of complete UTF-8, a unit "U"
@@ -32,7 +31,7 @@
 // selected and fails its check. The stored record of a Reject is not read here, but whenever its
 // decision is used again.
 // preview: ready, held, finished, needs_resume or unsupported, with the details and basis of
-// reviewed_credit.hpp. No write.
+// reviewed_credit.hpp. No write. The Accept of a tip carries the owner's choices (credit::Settle).
 // decide: the operation ID in lowercase hex is both the work key and the decision ref. Applied and
 // rejected also stand for the exact repeat, with the effects stored then. conflict: the consent is
 // stale, the operation belongs to another request, or another operation decided this exact pair and
@@ -114,6 +113,7 @@ struct Decide {
     std::string operation_id; // decoded bytes
     credit::Basis expected_revision;
     std::string reason;
+    credit::Settle settle{};
 };
 struct Resumed {};
 
@@ -129,7 +129,8 @@ class Service final {
   public:
     explicit Service(Ports ports) : ports_(std::move(ports)) {}
     Result<Page> list(const SessionLookupRequest &, std::optional<std::uint64_t> after = {});
-    Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent);
+    Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
+                                    credit::Settle = {});
     void decide(const Decide &, std::function<void(Result<Decided>)> done);
     Result<Resumed> resume(const SessionLookupRequest &, credit::Selector, const std::string &unit,
                            const std::string &operation_id);

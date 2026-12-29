@@ -136,9 +136,28 @@ void block(Details &d, Reason reason) {
         d.blockers.push_back(reason);
 }
 
-// Only the ordinary review dimension changes in this projection.
-void eligibility(Details &d, core::ContributionState state) {
+// The choices that the Accept of this original needs (#1847).
+rc::Settle needed(const Paused &source) {
+    using rule_intake::Arrivals;
+    if (source.reasons.empty())
+        return {};
+    const auto &state = source.inputs.current_contribution->contribution.state;
+    const auto &gate = state.conditions.settlement_admission;
+    return {std::ranges::find(source.reasons, Arrivals::TipReason::paused) != source.reasons.end(),
+            state.payment_evidence == core::PaymentEvidence::confirmed &&
+                state.conditions.settlement == core::SettlementGate::unresolved &&
+                gate.policy == core::SettlementPolicy::require_settlement_review &&
+                !gate.policy_ref.empty() && !gate.review_decision &&
+                gate.reason == core::UnresolvedSettlementReason::refund_coverage_unverified};
+}
+
+// Only the ordinary review changes in this projection, and the settlement if its completion is
+// accepted.
+void eligibility(Details &d, core::ContributionState state, bool completion) {
     state.conditions.review = core::ContributionReview::accepted;
+    if (completion)
+        state.conditions.settlement_admission.review_decision = {
+            core::SettlementReviewChoice::accept_labelled_completion, {}, {}};
     for (auto reason : core::assess_contribution_eligibility(state).blockers) {
         using enum core::ContributionBlocker;
         switch (reason) {
@@ -254,7 +273,8 @@ bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfi
 // capture fix every action payload. Record ordered outcomes and deltas, never
 // the clock envelope, elapsed segments, head token or absolute Main balance.
 // The reasons of a tip follow from the bound state, holds and arrival facts, and the rates of its
-// receipt are in the valuation of the plan.
+// receipt are in the valuation of the plan. The bound state and arrival facts also fix the choices
+// of an Accept, and every other list is refused before this comparison.
 rc::Basis basis(const rc::Request &request, const std::string &revision, const Paused &source,
                 const ServerFileConfiguration &file, const rs::FirstTrial &trial, const Details &d,
                 const ApplicationHoldActiveSet &holds, const std::optional<std::string> &ordinary,
@@ -421,6 +441,7 @@ struct RulePorts::Deciding {
     // The review that the check has verified: open for Twitch and for a tip that was paused, not
     // required for a tip that only another reason holds (#1847).
     core::ContributionReview prior{core::ContributionReview::pending};
+    std::string policy{}; // The settlement policy that the check has verified.
 
     // Reauthorize a stored decision under its own facts. The rule host replays the chain of an
     // Applied first. Without the permission `known` has the refusal.
@@ -441,7 +462,7 @@ struct RulePorts::Deciding {
         }
         return true;
     }
-    // A used key: compare the request with the stored one.
+    // A used key: compare the request and its choices with the stored ones.
     bool find(const SqliteWorkSession &s, const rs::RuleChainHost &host,
               const SessionLookupRequest &proof, rc::Reviewer &reviewer,
               const std::string &revision) {
@@ -450,7 +471,7 @@ struct RulePorts::Deciding {
             return rivals && taken(s, host, proof, reviewer, revision);
         if (!visible(s, host, proof, reviewer, revision, record->decision))
             return true;
-        if (record->request == request)
+        if (record->request == request && record->settle == asked.settle)
             known = {rc::DecisionStatus::repeated, record->decision};
         else
             known.status = rc::DecisionStatus::conflict;
@@ -505,6 +526,15 @@ struct RulePorts::Deciding {
              {int(accept ? core::ContributionReview::accepted : core::ContributionReview::rejected),
               review_detail::id(asked.subject.cid.value),
               review_detail::id(asked.subject.receipt.value), int(prior)}});
+        if (asked.settle.completion)
+            review_detail::one_change(
+                s, {"UPDATE main.subathon_contribution_settlements SET decision_choice=1,"
+                    "decision_ref=?,decision_actor_ref=? WHERE contribution_id=? AND policy=0 "
+                    "AND policy_ref=? AND reason=1 AND decision_choice IS NULL AND decision_ref "
+                    "IS NULL AND decision_actor_ref IS NULL RETURNING 1",
+                    {review_detail::bytes(asked.decision_ref),
+                     review_detail::bytes(asked.account.principal_ref),
+                     review_detail::id(asked.subject.cid.value), review_detail::bytes(policy)}});
         after(TrialInputs::Step::patch);
     }
     // Work, entry and cursor. Status and kind are 1/1 with the link of an Accept, else 2/2.
@@ -546,7 +576,8 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
     using enum PreviewStatus;
     const auto &who = request.account;
     if (!reviewer || !addressed(who, proof) ||
-        (request.intent != rc::Intent::accept && request.intent != rc::Intent::reject))
+        (request.intent != rc::Intent::accept &&
+         (request.intent != rc::Intent::reject || request.settle != rc::Settle{})))
         return {};
     return [this, &request, &proof, &who, reviewer,
             deciding](const SqliteWorkSession &s) -> Preview {
@@ -561,8 +592,12 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         const auto [cid, id] = request.subject;
         const auto source = state_->arrivals.reviewed(s, who.installation_ref, cid, id);
         const auto &state = source.inputs.current_contribution->contribution.state;
-        if (deciding)
+        if (deciding) {
             deciding->prior = state.conditions.review;
+            deciding->policy = state.conditions.settlement_admission.policy_ref;
+        }
+        const auto choices = needed(source);
+        const bool fits = request.intent == rc::Intent::reject || request.settle == choices;
         const auto &head = source.inputs.current_state;
         const auto cut = state_->cut(s, head);
         if (!cut || head.token.empty() ||
@@ -570,7 +605,7 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             return {unavailable};
         const auto pause = pause_reasons(s, head, cut->paused);
         Details d{request.subject, request.intent, {}, {}, {}};
-        eligibility(d, state);
+        eligibility(d, state, request.settle.completion && choices.completion);
         const auto holds = SqliteApplicationHoldStore(s).active({cid});
         if (!holds.holds.empty() || extra_.ordinary_version)
             block(d, Reason::ordinary);
@@ -600,16 +635,13 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (trial.result == Result::numeric)
             block(d, Reason::numeric);
         const auto groups = state_->milestones.planned();
-        // No revision offers the Accept of a tip yet (#1847).
-        const bool offered = source.reasons.empty() || request.intent == rc::Intent::reject;
-        bool supported = offered && groups && groups->empty() &&
-                         extra_.proposal == TrialInputs::Proposal::none &&
-                         trial.result != Result::unsupported &&
-                         read_stops(d, trial, source.capture);
+        bool supported =
+            groups && groups->empty() && extra_.proposal == TrialInputs::Proposal::none &&
+            trial.result != Result::unsupported && read_stops(d, trial, source.capture);
         auto unit = actions->unit_effects(s);
         if (unit.hold || unit.base_token != head.token)
             return {unavailable};
-        if (supported && d.blockers.empty() && trial.result == Result::prepared)
+        if (supported && fits && d.blockers.empty() && trial.result == Result::prepared)
             supported = project_award(s, d, state_->file, unit);
 
         for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
@@ -627,6 +659,8 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             return {finished, std::move(d)};
         if (financial || repeated || (request.intent == rc::Intent::accept && !d.blockers.empty()))
             return {held, std::move(d)};
+        if (!fits)
+            return {unsupported};
         const auto value = basis(request, admission.revision, source, state_->file, trial, d, holds,
                                  extra_.ordinary_version, pause, unit);
         if (request.previous && *request.previous != value)
@@ -701,7 +735,8 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
         return reply; // Malformed or oversize.
     }
     deciding.rivals = credited != nullptr;
-    const rc::Request consent{request.account, request.subject, request.intent, request.basis};
+    const rc::Request consent{request.account, request.subject, request.intent, request.basis,
+                              request.settle};
     const auto read = evaluation(consent, proof, reviewer, &deciding);
     if (!read || state_->stopped)
         return reply;
@@ -781,7 +816,8 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         return out; // Oversize as a whole.
     }
     deciding.rivals = rivals;
-    rc::Request consent{request.account, request.subject, request.intent, request.basis};
+    rc::Request consent{request.account, request.subject, request.intent, request.basis,
+                        request.settle};
     const auto read = evaluation(consent, proof, reviewer, &deciding);
     if (!read || state_->stopped)
         return out;

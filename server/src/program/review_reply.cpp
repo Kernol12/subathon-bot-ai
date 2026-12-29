@@ -88,18 +88,19 @@ Reply answer(const Call &call, std::function<RulePorts *()> rules) {
         return either(service.list(call.session, r->after),
                       [](const Page &page) { return reply(page); });
     if (const auto *r = std::get_if<PreviewRequest>(&call.request))
-        return either(service.preview(call.session, r->subject, r->intent),
+        return either(service.preview(call.session, r->subject, r->intent, r->settle),
                       [&](const credit::Preview &view) { return reply(*r, view); });
     if (const auto *r = std::get_if<ResumeRequest>(&call.request))
         return either(service.resume(call.session, r->subject, r->unit, r->operation_id),
                       [&](Resumed) { return reply(*r); });
     const auto &r = std::get<DecisionRequest>(call.request);
     auto out = reply(Failure::unavailable);
-    service.decide(
-        {call.session, r.subject, r.intent, r.operation_id, r.expected_revision, r.reason},
-        [&](const Result<Decided> &result) { // before decide returns
-            out = either(result, [&](const Decided &decided) { return reply(r, decided); });
-        });
+    service.decide({call.session, r.subject, r.intent, r.operation_id, r.expected_revision,
+                    r.reason, r.settle},
+                   [&](const Result<Decided> &result) { // before decide returns
+                       out = either(result,
+                                    [&](const Decided &decided) { return reply(r, decided); });
+                   });
     return out;
 }
 

@@ -1,6 +1,7 @@
 # StreamElements live tips v1 (#1587, #1577)
 
 Revision 8: #1977 compares the value of a receipt with its own evidence policy at the first credit.
+Revision 7: #1847 lets the owner accept a held tip.
 Revision 6: #1957 compares a tip in the server file currency with a rule amount in another currency
 through the rates saved at its receipt.
 Revision 5: #1971 also compares the columns of the plan of a reopened converted chain, and refuses
@@ -133,8 +134,10 @@ statements replace line 39 and section 3.2 of `rule-chain-state-v1`:
 ## 6. Why a tip is held
 
 Every reason that applies is stored. The review list shows a held tip with all of them, and the
-owner can reject it ([contribution review](http-api-contribution-review-v1.md)). There is no way to
-accept a held tip yet.
+owner can accept or reject it. The owner may accept a held tip with each choice in the
+[contribution review contract](http-api-contribution-review-v1.md). The payment remains
+provider-reported completion, refund coverage unverified. Unknown status, record-only, missing or
+unresolved valuation and repeated payment stay blocked.
 
 | Stored reason | Cause |
 |---|---|
@@ -149,11 +152,14 @@ accept a held tip yet.
 
 With `accept_provider_settlement` a confirmed tip passes the settlement check automatically. It stays
 labelled as provider-reported completion with unverified refund coverage. Nothing here calls it
-settled, and no settlement decision is made. Phase 3 is never released automatically.
+settled, and without the owner no settlement decision is made. Phase 3 is never released
+automatically.
 
 A first pass that was interrupted after its attempt is credited only after an audited Resume, because
-nobody can know whether it was written (`rule-chain-state-v1`, C24 and C28). No shipped route offers
-that Resume yet. The test of it calls the rule host directly and is no route for a tip.
+nobody can know whether it was written (`rule-chain-state-v1`, C24 and C28). The interrupted
+automatic pass still has no route. The test of it calls the rule host directly and is no route for a
+tip. An Accept that was cut off is closed by the Resume of the contribution review. Closing a
+reviewed attempt awards nothing.
 
 Old rates hold no tip. The server log warns with one line when a threshold of the settings is
 reached, and again only after that warning has ended or the server has started again:
@@ -176,7 +182,8 @@ reached, and again only after that warning has ended or the server has started a
 - A foreign threshold for a file-currency tip uses the rates saved at receipt. A later update cannot
   make it match.
 - A tip with an unknown status or received during a manual pause waits. The review list names every
-  reason. A tip can be rejected there, but not accepted yet. One with a repeated transaction stays held.
+  reason. The owner accepts the paused tip there with its choice or rejects either one. A tip with an
+  unknown status cannot be accepted, and one with a repeated transaction stays held.
 - Old rates stay in use. Watch the server log for the two lines of section 6.
 - A refund after the credit changes nothing here (#372, #1050).
 
@@ -205,7 +212,7 @@ File M: 80,000 ms, cap 82,000 ms, goals m1, m2 and m3 at 1, 2 and 4 points, curr
 | T17 | The commit of the credit is not acknowledged | The host stops, the next start finds T01, no second pass |
 | T18 | A repeated payment stopped after its receipt loses its stored hold, then a tip with its own payment | The first tip is credited once, the damaged one held with `no_root_capture`, the new one credited: 82,000 ms, 5 points |
 | T19 | A tip paused at its receipt, its stored review changed to not required, pause ended | Held with `no_root_capture`, no credit |
-| K01 | A held Cheer and a held tip | The review list shows both, both stay held. K02 to K15 are in the contribution review contract |
+| K01 | A held Cheer and a held tip | The review list shows both, both stay held. K02 to K15 and B01 to B41 are in the contribution review contract |
 
 Rates F: 1 EUR = 1.20 USD = 0.80 GBP, for 1 December 2026, fetched at 08:00 UTC. G is a later sync with
 1.40 USD. P pins 1 EUR = 1.50 USD. "Counts" means the totals of T01. The rule asks for at least 4.20 in

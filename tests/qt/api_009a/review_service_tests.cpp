@@ -391,7 +391,7 @@ void manyRejects() {
     x.restart(few);
     require(x.receipts() == Ids{rejects + 1}, "behind the Rejects");
 }
-// No StreamElements tip is held today. A stored one belongs to another list.
+// These are Twitch facts with forged provider labels.
 void otherProvider() {
     Desk x;
     x.lane->ready(2, 250, 3);
