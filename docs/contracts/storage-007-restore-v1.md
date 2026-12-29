@@ -1,4 +1,4 @@
-# STORAGE-007 · A restored copy starts in Recovery review · revision 3
+# STORAGE-007 · A restored copy starts in Recovery review · revision 4
 
 This contract joins the stopped restore command, SQLite, startup and the review service. It follows specification v0.45 §§4 and 16, board.383 §5, board.386 and decision 1875.1.
 The cited storage and session contracts supply requirements. Source observations are from inspection at 90d1dd53. The examples below are required results. Live provider coverage and crash durability remain unproved.
@@ -48,7 +48,7 @@ Let H be the newest row's highest receipt. An action with a receipt is archived 
 A delivery job or application milestone group names its application operation by scope and reference. For independent work use that operation's receipt. For chain work follow the unit to its installation and root, then take the event at ordinal zero. An interrupted first attempt before chain publication carries its own receipt (rule-chain-state-v1 §§3, 6).
 A descendant inherits its root even when its receipt was allocated after the restore. Missing or contradictory required facts never establish new work. Being above H alone never authorizes execution.
 A target edit also creates milestone groups and jobs. They have no receipt, and none is invented. Such a group is archived exactly when the queue position of its occurrence is at most `highest_group` of the newest row, and its jobs follow it.
-Keep queued, failed, uncertain and in-flight archived work held across restart and continuation. Treat a send interrupted in flight as uncertain. Preserve terminal deliveries. Never automatically resend, retry, replay or award from the saved queue.
+Keep queued, failed, uncertain and in-flight archived work held across restart and continuation. Treat a send interrupted in flight as uncertain. Preserve terminal deliveries. Hold archived outbound jobs and automation, including descendants and uncertain sends, across continuation. This hold never prevents ordinary processing of received support. #942 implements this classification before the first sender.
 For H = 8, a job rooted at 6, a group rooted at 7 and a chain rooted at 8 stay held. Child 10 of root 8 stays held too. Independent root 9 falls outside this hold. With `highest_group` 5, an edit group at position 5 stays held and one at 6 falls outside.
 
 ## 5. Sessions, links and requests
@@ -62,9 +62,9 @@ With one normal and two remembered sessions at E and a link at generation 7, rot
 
 ## 6. Stop points and startup
 
-#1875 checks once in Program before activation and clock entry. The ordinary timer review latch can already reach ready, so it cannot enforce this refusal (server/src/program/startup.cpp:203–225 and program.cpp:26–40).
-For a restore refusal, return `store_refused` and exit nonzero. Print one fixed reason before `store.refused` without a path. Use “Restored copy unfinished.” for unfinished folders, “Restored copy in wrong folder.” for absent or mismatched restored evidence, and “Restored copy requires Recovery review.” for a verified wait. A matching newest row that already holds a decision also refuses with “Restored copy requires Recovery review.”, because this build cannot use a decision. A damaged store or another schema in a `restored-<R>` folder refuses with “Restored copy in wrong folder.” A refused lock keeps its own line.
-There is no listener, console, sign-in, review screen or useful action on that copy in S7. No released command may lead there until #1876 and #1877 work. An offline `check-backup` that passes all checks on a waiting image also reports “Restored copy requires Recovery review.” An image whose newest row holds a decision gets no line. It grants no access. An incomplete or failed check must never claim a verified wait.
+Check every start before activation. Refuse an unproved decision. A verified wait admits only a restricted activation, otherwise retain the S7 refusal. No restore command ships until #1877 and #1878 work. The ordinary timer review latch can already reach ready, so it cannot enforce this refusal (server/src/program/startup.cpp:203–225 and program.cpp:26–40).
+For a restore refusal, return `store_refused` and exit nonzero. Print one fixed reason before `store.refused` without a path. Use “Restored copy unfinished.” for unfinished folders, “Restored copy in wrong folder.” for absent or mismatched restored evidence, and “Restored copy requires Recovery review.” for a verified wait. A matching newest row with an unproved decision also refuses with “Restored copy requires Recovery review.” A damaged store or another schema in a `restored-<R>` folder refuses with “Restored copy in wrong folder.” A refused lock keeps its own line.
+An offline `check-backup` that passes all checks on a waiting image also reports “Restored copy requires Recovery review.” An image whose newest row holds a decision gets no line. It grants no access. An incomplete or failed check must never claim a verified wait.
 These results apply on both the first and second start. A v35 binary does not recognize the reserved names. Its guarantee covers a complete v36 database only. Never point it at staging or a missing file.
 
 | Where work stopped | What remains | What this program does | What v35 does |
@@ -74,29 +74,42 @@ These results apply on both the first and second start. A v35 binary does not re
 | The transaction stopped before commit or rolled back. | The unfinished copy contains v36. | It refuses even after rollback. | It refuses v36. |
 | Commit landed without an answer. | The waiting row may be visible in staging. | It refuses and never retries there. | It refuses v36. |
 | Acknowledgment arrived before the rename. | The verified copy still has the unfinished name. | It refuses. | It refuses v36. |
-| The rename or final sync was interrupted. | Either name may survive. | It refuses staging, a missing target or a surviving wait. | It refuses any complete v36 copy. |
-| Publication finished or the copy was moved. | The newest R matches or disagrees. | It reports the wait or the wrong folder without rotating again. | It refuses v36. |
-| The decision was interrupted. | The review or a decision survives. | S7 refuses. #1877 must reconcile before service. | It refuses v36. |
+| The rename or final sync was interrupted. | Either name may survive. | Refuse staging and missing targets. Keep any surviving published wait restricted or refused. | It refuses any complete v36 copy. |
+| Publication finished or the copy was moved. | The newest R matches or disagrees. | Require the matching R on every start. Refuse a moved copy and never rotate again. | It refuses v36. |
+| The decision was interrupted. | The review or a decision survives. | Keep an undecided copy restricted or refused. Only a proved decision permits ordinary startup. | It refuses v36. |
 | The decision is proved. | The same R and the recorded decision remain. | Only a decision-aware build permits normal service. | It refuses v36. |
 
-## 7. Producers and the next three tasks
+## 7. Producers and continuation
 
-The S7 refusal blocks every producer below. The table gives the earliest time each activity may resume. A hold preserves evidence without execution.
-A marker alone allows first credit and its clearance can request redispatch (rule-chain-state-v1:216–218 and server/src/rule_chain_host.cpp:2712–2714). A pending clock alone arms no deadline wake (server/src/live_clock.hpp:135).
+Keep all producers stopped until ordinary startup after Continue. Neither a marker nor a clock latch alone enforces this.
 
 | Producer | What later builds may do |
 | --- | --- |
-| Twitch EventSub and StreamElements Astro receive support. | Keep saved access offline through #1876. Only #1877 may validate grants and scopes with holds in place, then connect for held intake. Require reauthorization after an uncertain Twitch refresh (twitch-authorization-state-v1:243). |
-| Live intake, history and review can credit support. | Record actual arrivals with their evidence and defer eligibility until reconciliation and the clock decision. Suppress exact repeats on both paths, hold conflicts and show unknown gaps. Reconcile post-backup awards against independent evidence before credit. Never infer a duplicate from time and amount or assume an arrival absent from the copy was unpaid. |
+| Twitch EventSub and StreamElements Astro receive support. | Keep both providers offline until ordinary restart, then recheck grants and scopes and require reauthorization after uncertain Twitch refresh. |
+| Live intake, history and review can credit support. | Say before Continue that the providers were offline and that support missed since the backup needs manual entry. Process eligible saved support once as on restart and new support normally, suppress repeats, hold conflicts and reconcile any future history import separately. |
 | Heartbeats, Start, manual pause and manual corrections change time. | Block ordinary writes and wakes until continuation. Require separate authority for correction and prove that route reaches the server before S11. |
-| Deadlines and real-time effects advance. | #1876 must enforce these throughout review, including entry, decision and every restart. Hold resulting actions. |
+| Deadlines and real-time effects advance. | Compare the deadline on read and at decision. Ordinary entry enforces it. #225 owns modifier recovery including restores. |
 | Resume can release deferred credit. | Hold the callback and first credit until all applicable holds and eligibility checks clear. |
-| Milestones, rule children, presentations, chat and delivery produce work. | Hold generation and dispatch through review. Enforce §4 after continuation, including on redispatch when the last marker clears. |
+| Milestones, rule children, presentations, chat and delivery produce work. | Hold generation and dispatch through review. #942 must protect archived outbound work after continuation before any sender ships. |
 | Viewer and overlay links serve projections. | Block reads, issue and replacement through review. Valid saved links then resume without rotation. |
 | Automatic backups run as child processes. | Schedule them only after normal service resumes, using this site's records. |
 | Rate synchronization wakes and sends requests. | Preserve valuations and provider waits. Resolve interrupted attempts as uncertain before normal scheduling. |
 | Trial events and rule previews execute simulations. | Block them through review and keep them isolated thereafter. |
 
 * **#326** owns validation and publication under §§1–3. It may rely on the internal transaction and startup refusal. End a child process at each restore step and force failures of writes, flushes and rename. Test both sides of the transaction and its rollback without pausing inside it. Check missing and wrong folders at both starts. Rehearse an unmounted or wrong disk with Docker before offering the command. These tests do not prove survival of power loss.
-* **#1876** gets a durable wait even before first Start. Invent no timer then. Otherwise require the matching slot, freeze Main or Grace and active-time effects, retain independent pauses and enforce the hard end. With 90 seconds saved and 45 seconds waiting, 90 remain unless the hard end wins.
-* **#1877** builds the classification of §4 and proves each path to the root. It owns restricted review access and one authorized, revision-checked decision to continue from saved time. Record the decision and clear every open marker together, with archived exclusions already effective. Clear only the review pause after acknowledged commit. Counting elapsed time and deciding individual jobs remain later work.
+* The newest open restore holds the copy even before Start. Show no timer then. Otherwise preserve Main or Grace and independent pauses. Waiting 45 seconds leaves 90 saved seconds unless the fixed end wins.
+* #1877 owns restricted desktop review and one authorized, revision-checked Continue that records the decision and clears every open marker atomically. Restart normally after commit. Elapsed counting and individual jobs remain later work.
+
+## 8. Reading and continuing a published copy
+
+Only the current protected owner may read or continue. These are recovery operations under AUTH-03 and need neither a timer grant nor a second fresh sign-in. Check the policy pin, installation, session, account and ownership inside each writer transaction. Missing, revoked or expired sessions are unauthorized, another account is denied and unproved facts are unavailable. Signing in works as on every start, with the ordinary grants of the owner.
+
+Read without writing. Show whether the copy waits or has been continued, and the restore UTC. After Start also show the saved lifecycle and phase, Main and Grace milliseconds, whether Main or Grace awaits confirmation, the independent pause reasons, the UTC of the saved clock (the heartbeat if present, otherwise the observation of the head), the fixed end if configured, and whether the current UTC has reached it. Before Start there is no timer and no such date. What is the same for every restore is text of the page and not part of the answer: accounts, roles and passwords are those of the backup, a replaced link may work again, the providers were offline, missed support is added by hand, and old messages are not sent again.
+
+The revision is 32 bytes over R, the head token or its absence, and everything the read shows. It leaves out the moving UTC. So when the fixed end passes after the read, Continue asks for a new read. Damaged clock evidence, a pending keyed review and an unavailable time never permit continuation.
+
+Continue takes the expected revision and no operation ID, because a restored copy has only this one decision. In one transaction it writes to the newest row a decision_ref of the three ASCII bytes RC1, the 32 bytes of R and the revision, actor_ref from the authorized account and decided_utc_ms from the trusted current time, and it clears every open marker with that decision_ref. Earlier rows and clearances, sessions, epoch and clock stay as they are.
+
+A stale revision is a conflict and writes nothing. Once the copy is continued, every further Continue of the owner answers continued and writes nothing. Only a clean commit confirms the decision. After an unknown commit give no success and stop. The next start finds the decision or the wait in the store. Never use this rule for an unfinished restore.
+
+Ordinary service on a restored copy requires in its newest row a decision_ref of this form for this R, the identical clearance on its marker and no open marker anywhere. An older row may be undecided. A running restricted server never becomes an ordinary one.
