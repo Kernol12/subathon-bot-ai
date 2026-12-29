@@ -960,6 +960,34 @@ class SetupTimeTests final : public QObject {
                  R"({"interval_hours":"6", "keep":"2"})", R"({"interval_hours":"06","keep":"2"})",
                  R"({"interval_hours":"8761","keep":"2"})", R"({"interval_hours":"6","keep":"0"})",
                  R"({"interval_hours":"6","keep":"2","folder":"f"})"});
+        // A damaged newest file section, which the next start refuses, comes before the revision.
+        for (const auto *section : {"timer", "rules", "milestones", "streamelements"}) {
+            QSqlDatabase::removeDatabase("api009ahost");
+            SettingsRig r;
+            r.first(sample);
+            REPLY(r.time(), ok_reply(unsaved));
+            r.row(section, 1, "{}");
+            const auto name = "damaged "s + section;
+            r.same(name + ", read", r.settings(), unavailable);
+            for (const auto *seen : {"1", "0"}) // first the stale one
+                r.same(name + ", save at " + seen, r.set(schedule("6", "2", seen)), unavailable);
+            r.that(name + ", only its own row", r.rows() == 1);
+            wrong += r.wrong;
+        }
+        // Only damage counts: the sound timer of V06, which is not in force, refuses neither.
+        {
+            QSqlDatabase::removeDatabase("api009ahost");
+            SettingsRig r;
+            r.first(sample);
+            r.row("timer", 1,
+                  R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
+                  R"("end_mode":"immediate","grace_duration_ms":1,"grace_reuse":"fresh",)"
+                  R"("hard_end_utc_ms":null})");
+            REPLY(r.time(), unavailable);
+            r.same("a sound timer, read", r.settings(), in_force("24", "14", "0"));
+            r.saves(schedule("6", "2", "0"), "6", "2", 1);
+            wrong += r.wrong;
+        }
         QSqlDatabase::removeDatabase("api009ahost");
         SettingsRig r;
         r.first(sample);
