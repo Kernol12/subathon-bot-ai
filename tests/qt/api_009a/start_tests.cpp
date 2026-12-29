@@ -1812,6 +1812,14 @@ class StartTests final : public QObject {
                          *lost.r.writer, faults::WorkControlFault::lose_next_commit_ack),
                      StorageError::none);
             QCOMPARE(lost.proceed(revision), QString("unknown"));
+            lost.r.stop();
+            // As in S13, on a copy, because this process keeps the path locked.
+            const auto next = lost.r.dir.filePath("next/" + QFileInfo(lost.r.db).dir().dirName());
+            QVERIFY(QDir().mkpath(next));
+            for (const auto *side : {"", "-wal", "-shm"})
+                if (QFile::exists(lost.r.db + side))
+                    QVERIFY(QFile::copy(lost.r.db + side, next + "/store" + side));
+            lost.r.db = next + "/store";
             lost.ordinary(4000);
             lost.r.stop();
 
