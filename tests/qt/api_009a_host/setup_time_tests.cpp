@@ -2,10 +2,16 @@
 // http-api-setup-time-v1, examples V01–V09 of the read (#1716) and V10–V20 of the save (#1678).
 // http-api-backups-v1, examples W01–W04 of the backup status (#1874) and E01–E08 of the backup
 // settings in its §4 (#1959). N01–N06 are the manual backup in its §5 (#1960).
+// http-api-restore-v1: B01–B04 are the review and Continue of a restored copy (#1877).
 // Expected bytes come from the contract, never from the program.
+#include "../api_009a/start_seed.hpp"
 #include "assembly_fixture.hpp"
+#include "program/restore.hpp"
 
+#include <csignal>
 #include <iostream>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+#include <unistd.h>
 
 using namespace assembly;
 namespace {
@@ -70,6 +76,9 @@ struct TimeRig : AssemblyRig {
     // The scripted clock with a server file of the row.
     void custom(const QByteArray &bytes) {
         writeOnce(file, bytes);
+        require(scripted() && ready() && owner(), "signed-in owner with custom file");
+    }
+    bool scripted() {
         auto d = deployment(true);
         auto limits = d.host.writer_limits;
         limits.pending_batches += 8;
@@ -85,9 +94,7 @@ struct TimeRig : AssemblyRig {
                 });
             },
             [this](pg::Startup s) { startup = std::move(s); });
-        require(QTest::qWaitFor([this] { return startup.has_value(); }, 60000) && ready() &&
-                    owner(),
-                "signed-in owner with custom file");
+        return QTest::qWaitFor([this] { return startup.has_value(); }, 60000);
     }
     std::string time(std::string_view lines) { return wire(request("GET", timePath, lines)).bytes; }
     std::string time() { return time(auth()); }
@@ -283,6 +290,164 @@ struct SettingsRig : BackupRig {
         that("one more row", rows() == old + 1);
         row_of(hours, keep, revision, before);
         same("read " + next, settings(), in_force(hours, keep, next));
+    }
+};
+
+// #1877: a stopped store of the owner that the restore of #1875 marked at UTC 2000.
+constexpr auto reviewPath = "/api/v1/restore/review"sv, continuePath = "/api/v1/restore/continue"sv;
+constexpr auto waiting_line = "server.restricted";
+const std::string continued = ok_reply(R"({"state":"continued"})");
+const std::string unmatched =
+    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const std::string ordinary_offer = ok_reply(
+    R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+    R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1",)"
+    R"("api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1",)"
+    R"("api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1",)"
+    R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
+    R"("api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1",)"
+    R"("api.backup-now.v1"]})");
+std::string offer(const std::string &required = {}) {
+    return post("/api/v1/negotiate",
+                R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required + "]}",
+                false);
+}
+struct RestoredRig : TimeRig {
+    const QByteArray id = QByteArray(32, 'r');
+    SqliteWriter *lent = nullptr;
+
+    void use(const QByteArray &bytes) {
+        config = bytes;
+        writeOnce(file, config);
+    }
+    // The stopped store of another rig. One rig runs either the shipped server or its own.
+    void adopt(TimeRig &from) {
+        from.closeReader();
+        QSqlDatabase::removeDatabase("api009ahost");
+        for (const auto *end : {"", "-wal"})
+            require(!QFile::exists(from.db + end) || QFile::copy(from.db + end, db + end),
+                    "the stopped store");
+    }
+    // The store of a shipped server on `bytes`. Its owner is enrolled and never signed in.
+    void enrolled(const QByteArray &bytes = readFile(API_009A_SAMPLE)) {
+        RestoredRig first;
+        use(bytes);
+        first.use(config);
+        require(first.bootFile() && first.libraryOwner() && first.shutdown(), "an enrolled owner");
+        adopt(first);
+    }
+    void restore() {
+        closeReader();
+        std::optional<pg::RestoreFacts> facts;
+        api009a_seed::commit(db, [&](const auto &s) { facts = pg::restore_facts(s, "I"); });
+        {
+            SqliteWriter w;
+            require(facts && w.open(db) == StorageError::none &&
+                        pg::mark_restored(w, *facts, {id, "F", "NF", 2000}),
+                    "the restore is committed");
+        }
+        const auto folder = dir.filePath("restored-" + QString::fromLatin1(id.toHex()));
+        require(!QFile::exists(db + "-wal") && QDir().mkdir(folder) &&
+                    QFile::rename(db, folder + "/store"),
+                "the copy is published");
+        db = folder + "/store";
+    }
+    // What the shipped server said until now, and how often it said `line`.
+    qsizetype said(const QByteArray &line) {
+        diagnostics += server.process.readAllStandardError();
+        return diagnostics.split('\n').count(line);
+    }
+    // The end of a start on the marked store: the restricted line or the refusal.
+    QString waits() {
+        (void)boot(true, {}, [this] {
+            return diagnostics.contains(waiting_line) ||
+                   server.process.state() == QProcess::NotRunning;
+        });
+        if (said(waiting_line) == 1 && server.process.state() == QProcess::Running)
+            return waiting_line;
+        return refusal(said(pg::restore_waiting) == 1 && said("store.refused") == 1 &&
+                       server.process.state() == QProcess::NotRunning &&
+                       server.process.exitStatus() == QProcess::NormalExit &&
+                       server.process.exitCode() != 0);
+    }
+    static QString refusal(bool s7) { return s7 ? pg::restore_waiting : "another end"; }
+
+    // The real Program and Serving on the marked store, in this process.
+    // TESTS-ONLY ADAPTER, removed with the code of #1877: Serving has no restricted entry yet, so
+    // this is the existing start, without its fifth argument, and nobody decides on a restart.
+    QString restricted(bool stop_on_signal) {
+        auto d = deployment(true);
+        d.stop_on_signal = stop_on_signal;
+        auto limits = d.host.writer_limits;
+        limits.pending_batches += 8;
+        program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(*this),
+                                                entropy, static_cast<sd::LiveScheduler &>(*this));
+        serving = std::make_unique<pg::Serving>(std::move(d));
+        program->start(
+            launchArgs(), limits, [](const pg::Program::Bound &, auto proceed) { proceed(false); },
+            [this](pg::Startup s) { startup = std::move(s); });
+        require(QTest::qWaitFor([this] { return startup.has_value(); }, 60000), "a startup result");
+        if (startup->status == pg::Status::restricted)
+            return waiting_line;
+        return refusal(startup->status == pg::Status::store_refused &&
+                       startup->operator_reason == pg::restore_waiting);
+    }
+    static int replacements() {
+        require(false, "Serving has no restart decision yet");
+        return -1;
+    }
+    // Serving stops by itself after a decision. How many replacements it wants after the drain.
+    int drained() {
+        require(QTest::qWaitFor(
+                    [this] {
+                        const auto *host = serving->host();
+                        return !host || host->inspect().state != api_host::State::serving;
+                    },
+                    10000),
+                "the server ends its service");
+        bool done = false;
+        serving->stop([&] { done = true; });
+        require(QTest::qWaitFor([&] { return done; }, 30000), "the drain");
+        return replacements();
+    }
+
+    std::string review(std::string_view lines) {
+        return wire(request("GET", reviewPath, lines)).bytes;
+    }
+    std::string review() { return review(auth()); }
+    static std::string expecting(const std::string &revision) {
+        return R"({"expected_revision":")" + revision + "\"}";
+    }
+    std::string proceed(const std::string &text, std::string_view lines) {
+        return wire(post_json(continuePath, text, lines)).bytes;
+    }
+    std::string proceed(const std::string &revision) {
+        return proceed(expecting(revision), auth());
+    }
+    // The revision of a copy that waits, with `timer`.
+    std::string seen(const std::string &reply, const std::string &timer) {
+        const auto revision = json(reply)["revision"].toString();
+        require(QRegularExpression("\\A[0-9a-f]{64}\\z").match(revision).hasMatch(), "a revision");
+        require(reply == ok_reply(R"({"state":"waiting","restored_utc_ms":"2000","revision":")" +
+                                  revision.toStdString() + R"(","timer":)" + timer + '}'),
+                "the waiting copy");
+        return revision.toStdString();
+    }
+    // The one restore holds the owner's decision for `revision`, or none, and its marker fits.
+    bool decided(const std::string &revision) {
+        const auto rows = image("subathon_restores");
+        const auto open = value("SELECT count(*) FROM subathon_restore_markers h WHERE NOT EXISTS("
+                                "SELECT 1 FROM subathon_rule_chain_clearances c WHERE "
+                                "c.marker_ref=h.marker_ref)");
+        const auto decision =
+            value("SELECT (SELECT decision_ref FROM subathon_restores WHERE actor_ref=(SELECT "
+                  "account_ref FROM subathon_accounts WHERE account_ref<>X'42') AND "
+                  "decided_utc_ms>2000)");
+        if (revision.empty())
+            return rows.size() == 1 && open.toInt() == 1 && decision.isNull();
+        return rows.size() == 1 && !open.toInt() &&
+               decision.toByteArray() ==
+                   "RC1" + id + QByteArray::fromHex(QByteArray::fromStdString(revision));
     }
 };
 } // namespace
@@ -1213,6 +1378,169 @@ class SetupTimeTests final : public QObject {
         r.that("a lost acknowledgement", r.ending(text) == closed_at_once);
         r.that("no start", r.calls.empty());
         BRANCHES(r);
+    }
+    // #1877, http-api-restore-v1. Main and Grace of the sample are 3600000 and 120000.
+    void B01() {
+        RestoredRig r;
+        r.enrolled();
+        const auto head = [&] {
+            return r.value("SELECT hex(revision) FROM subathon_permission_head").toString();
+        };
+        const auto provisioned = [&] {
+            return r.count("subathon_identity_security_audit WHERE "
+                           "category='owner_permissions_provisioned'");
+        };
+        QCOMPARE(head(), "0000000000000001");
+        QCOMPARE(provisioned(), 0);
+        r.restore();
+        QCOMPARE(r.waits(), waiting_line);
+        const auto offered = ok_reply(R"({"selected_version":"api.v1","capabilities":)"
+                                      R"(["api.login.v1","api.restore-review.v1"]})");
+        REPLY(r.wire(offer()).bytes, offered);
+        REPLY(r.wire(offer(R"("api.restore-review.v1")")).bytes, offered);
+        REPLY(r.wire(offer(R"("api.timer-lifecycle.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        const auto excluded = [&](std::string_view lines) {
+            for (const auto path :
+                 {"/api/v1/setup/status"sv, timePath, "/api/v1/timer"sv, "/api/v1/backups/status"sv,
+                  "/api/v1/overlay-links"sv, "/api/v1/overlay/timer"sv, "/overlay/timer"sv,
+                  "/overlay/progress"sv, "/api-host/ws"sv, "/api/v1/events"sv, "/"sv})
+                REPLY(r.wire(request("GET", path, lines)).bytes, unmatched);
+            for (const auto path : {"/api/v1/owner-setup"sv, savePath, "/api/v1/timer/start"sv,
+                                    "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv})
+                REPLY(r.wire(TimeRig::post_json(path, "{}", lines)).bytes, unmatched);
+        };
+        excluded("");
+        QVERIFY(r.signIn());
+        const auto reply = r.review();
+        const auto revision = r.seen(reply, "null");
+        REPLY(r.review(), reply);
+        QCOMPARE(head(), "0000000000000004");
+        QCOMPARE(provisioned(), 1);
+        excluded(r.auth());
+        const std::string token(64, 'b');
+        r.other(token);
+        const auto both = [&](const std::string &lines, const std::string &expected) {
+            REPLY(r.review(lines), expected);
+            REPLY(r.proceed(RestoredRig::expecting(revision), lines), expected);
+        };
+        both("", unauthorized);
+        both(bearer(token), forbidden);
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        both(r.auth(), unauthorized);
+        QVERIFY(r.decided(""));
+        QVERIFY(r.shutdown());
+        QCOMPARE(r.server.process.exitCode(), 0);
+        QCOMPARE(r.said(waiting_line), 1);
+        QCOMPARE(r.said("server.ready"), 0);
+        r.closeReader();
+        QCOMPARE(r.waits(), waiting_line);
+        QVERIFY(r.shutdown());
+    }
+    void B02() {
+        const auto file = edit(readFile(API_009A_SAMPLE), "3600000", "90000");
+        RestoredRig r;
+        {
+            RestoredRig before;
+            before.enrolled(file);
+            before.now = {0, 1000};
+            QVERIFY(before.scripted() && before.signIn());
+            QVERIFY(before.startTimer() && before.manual(true, "02"));
+            bool drained = false;
+            before.serving->stop([&] { drained = true; });
+            QVERIFY(QTest::qWaitFor([&] { return drained; }, 30000));
+            r.adopt(before);
+        }
+        r.use(file);
+        r.restore();
+        QCOMPARE(r.waits(), waiting_line);
+        QVERIFY(r.signIn());
+        const auto revision =
+            r.seen(r.review(), R"({"lifecycle":"active","phase":"main","main_ms":"90000",)"
+                               R"("grace_ms":"120000","awaiting_confirmation":false,)"
+                               R"("pause_reasons":["manual"],"saved_utc_ms":"1000",)"
+                               R"("hard_end_utc_ms":null,"hard_end_reached":false})");
+        REPLY(r.proceed(R"({"expected_revision":")" + revision + R"(","operation_id":"01"})", ""),
+              invalid);
+        REPLY(r.proceed(RestoredRig::expecting(std::string(64, 'A')), ""), invalid);
+        REPLY(r.proceed(RestoredRig::expecting(std::string(513, 'a')), ""),
+              failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
+        auto changed = revision;
+        changed.back() = changed.back() == '0' ? '1' : '0';
+        REPLY(r.proceed(changed), conflict);
+        QVERIFY(r.decided(""));
+        const auto process = r.server.process.processId();
+        const auto listening = [&] {
+            (void)r.said(waiting_line);
+            QByteArrayList lines;
+            for (const auto &line : r.diagnostics.split('\n'))
+                if (line.startsWith("listening "))
+                    lines << line;
+            return lines;
+        };
+        const auto address = listening();
+        QCOMPARE(address.size(), 1);
+        REPLY(r.proceed(revision), continued);
+        QVERIFY(QTest::qWaitFor([&] { return r.said("server.ready") > 0; }, 60000));
+        QCOMPARE(r.server.process.processId(), process);
+        QCOMPARE(listening(), address + address);
+        REPLY(r.wire(offer()).bytes, ordinary_offer);
+        REPLY(r.review(), unmatched);
+        REPLY(r.proceed(revision), unmatched);
+        const auto timer = json(r.wire(TimeRig::get(r.auth())).bytes);
+        QCOMPARE(timer["lifecycle"], "active");
+        QCOMPARE(timer["main_ms"], "90000");
+        QCOMPARE(timer["grace_ms"], "120000");
+        QCOMPARE(timer["pause_reasons"].toArray(), QJsonArray{"manual"});
+        QVERIFY(r.decided(revision));
+        QVERIFY(r.shutdown());
+        QCOMPARE(r.said("server.ready"), 1);
+        QCOMPARE(r.said(waiting_line), 1);
+    }
+    // The next start of the shipped server on the path of `r` is ordinary, after one decision.
+    void serves(RestoredRig &r, const std::string &revision) {
+        r.closeReader();
+        QSqlDatabase::removeDatabase("api009ahost");
+        RestoredRig next;
+        next.use(r.config);
+        next.db = r.db;
+        QVERIFY(next.bootFile());
+        QCOMPARE(next.said("server.ready"), 1);
+        QCOMPARE(next.said(waiting_line), 0);
+        REPLY(next.wire(offer()).bytes, ordinary_offer);
+        QVERIFY(next.decided(revision));
+        QVERIFY(next.shutdown());
+    }
+    void B03() {
+        RestoredRig r;
+        r.enrolled();
+        r.restore();
+        QCOMPARE(r.restricted(false), waiting_line);
+        QVERIFY(r.signIn());
+        const auto revision = r.seen(r.review(), "null");
+        using subathon::server::testing::SqliteWriterWorkAccess;
+        using subathon::server::testing::WorkControlFault;
+        QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                     *r.lent, WorkControlFault::lose_next_commit_ack),
+                 StorageError::none);
+        QCOMPARE(
+            r.ending(TimeRig::post_json(continuePath, RestoredRig::expecting(revision), r.auth())),
+            closed_at_once);
+        QCOMPARE(r.drained(), 1);
+        serves(r, revision);
+    }
+    void B04() {
+        RestoredRig r;
+        r.enrolled();
+        r.restore();
+        QCOMPARE(r.restricted(true), waiting_line);
+        QVERIFY(r.signIn());
+        const auto revision = r.seen(r.review(), "null");
+        REPLY(r.proceed(revision), continued);
+        QCOMPARE(::kill(::getpid(), SIGINT), 0); // before drained() ends the teardown
+        QCOMPARE(r.drained(), 0);
+        serves(r, revision);
     }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)
