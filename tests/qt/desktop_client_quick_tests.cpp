@@ -824,6 +824,34 @@ class OrbitScenario final : public MilestoneScenario {
                                              : test::previewRefused(pair, "held", blockers);
         return shell->server.previewAnswer(test::reply(200, body.toUtf8()));
     }
+    // What every decision sent, as "1 2 paused: checked", or "again" for the same bytes as the one
+    // before. No Resume was sent beside them.
+    Q_INVOKABLE QStringList decisions() const {
+        const auto &peer = shell->server;
+        QStringList sent;
+        QByteArray last;
+        for (const auto &body : peer.decisions) {
+            const auto request = QJsonDocument::fromJson(body);
+            const auto pair =
+                request["contribution_id"].toString() + ' ' + request["receipt_id"].toString();
+            const auto settle = request["settle"].toVariant().toStringList().join(',');
+            const auto reason = request["reason"].toString();
+            const auto id = test::decisionId(body, test::decisionOf(pair, settle, reason));
+            sent << (id.isEmpty()   ? QString("invalid")
+                     : body == last ? QString("again")
+                                    : pair + ' ' + settle + ": " + reason);
+            last = body;
+        }
+        return peer.reviewValid && peer.reviewWrites == peer.decisions ? sent
+                                                                       : QStringList{"invalid"};
+    }
+    // Answers the decision that waits: 200 credits it.
+    Q_INVOKABLE bool decisionAnswer(int status) {
+        auto &peer = shell->server;
+        const auto request = peer.decisions.value(peer.decisions.size() - 1);
+        const auto applied = test::reply(200, test::credited(request).toUtf8());
+        return peer.decisionAnswer(status == 200 ? applied : test::unavailable());
+    }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
     Q_INVOKABLE QString fixLocale(bool fixed) {

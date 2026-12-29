@@ -112,15 +112,19 @@ inline QJsonObject resumeOf(const QString &attempt, const QString &id) {
             {"unit", parts.value(2)},
             {"operation_id", id}};
 }
+// 1 to 113 bytes.
+inline bool isOperation(const QString &id) {
+    static const QRegularExpression hex(
+        QRegularExpression::anchoredPattern("([0-9a-f]{2}){1,113}"));
+    return hex.match(id).hasMatch();
+}
 // The ID in a request that is exactly that, or nothing. No value holds a colon, so that a repeated
 // member is counted.
 inline QString resumeId(const QByteArray &body, const QString &attempt) {
-    static const QRegularExpression hex(
-        QRegularExpression::anchoredPattern("([0-9a-f]{2}){1,113}"));
     const auto object = QJsonDocument::fromJson(body).object();
     const auto id = object["operation_id"].toString();
     const bool exact = body.count(':') == 4 && object == resumeOf(attempt, id);
-    return exact && hex.match(id).hasMatch() ? id : QString();
+    return exact && isOperation(id) ? id : QString();
 }
 // The 200 that releases it.
 inline QByteArray released(const QString &attempt, const QString &id) {
@@ -129,13 +133,57 @@ inline QByteArray released(const QString &attempt, const QString &id) {
     return QJsonDocument(echo).toJson(QJsonDocument::Compact);
 }
 
+// The members of the Accept of this pair, as "0 1", but its ID. The choices are "paused" or empty.
+inline QJsonObject decisionOf(const QString &pair, const QString &settle, const QString &reason,
+                              const QString &revision = QString(64, '0')) {
+    QJsonObject body{{"contribution_id", pair.section(' ', 0, 0)},
+                     {"receipt_id", pair.section(' ', 1)},
+                     {"intent", "accept"},
+                     {"expected_revision", revision},
+                     {"reason", reason}};
+    if (!settle.isEmpty())
+        body["settle"] = QJsonArray::fromStringList(settle.split(','));
+    return body;
+}
+// The ID in a request that is exactly that, or nothing. A reason can hold a colon, so each name is
+// counted with its quotes, which no text holds without a backslash.
+inline QString decisionId(const QByteArray &body, QJsonObject decision) {
+    const auto object = QJsonDocument::fromJson(body).object();
+    const auto names = object.keys();
+    const auto id = object["operation_id"].toString();
+    decision["operation_id"] = id;
+    const bool once = std::ranges::all_of(names, [&body](const QString &name) {
+        return body.count('"' + name.toUtf8() + "\":") == 1;
+    });
+    return once && object == decision && isOperation(id) ? id : QString();
+}
+// The answer that this request was credited: the time added, repaid and lost and the points.
+inline QString credited(const QByteArray &request, const QString &totals = "2000 0 3000 2500000") {
+    auto echo = QJsonDocument::fromJson(request).object();
+    for (const char *name : {"expected_revision", "reason", "settle"})
+        echo.remove(name);
+    echo["status"] = "applied";
+    QJsonObject actual;
+    for (const char *name : {"main_added_ms", "debt_repaid_ms", "cap_loss_ms", "micro_points"})
+        actual[name] = totals.section(' ', actual.size(), actual.size());
+    echo["actual"] = actual;
+    return QString::fromUtf8(QJsonDocument(echo).toJson(QJsonDocument::Compact));
+}
+// The answer that the pair "0 1" was not, with its blockers as in previewRefused.
+inline QString undecided(const QString &status, const QString &blockers = {}) {
+    return previewRefused("0 1", status, blockers)
+        .remove(R"(,"award":null,"expected_revision":null)");
+}
+
 // Holds each request until the test answers it, and a cancelled one for a late answer.
 struct ReviewPeer : ReviewTransport {
     QByteArrayList reviewReads, reviewWrites, previews; // the bodies
+    QByteArrayList decisions;                           // each is one of the writes too
     QByteArray reviewBearer = timerAuthorization();
     bool reviewValid = true;    // every request came alone and from the session
     bool reviewWriting = false; // the last one was a Resume
     Completion reviewPending, reviewLate, previewPending, previewLate;
+    Completion decisionPending, decisionLate;
 
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
@@ -148,22 +196,36 @@ struct ReviewPeer : ReviewTransport {
     void previewReview(const QByteArray &authorization, const QByteArray &body,
                        Completion completion) override {
         previews << QByteArray(body.constData(), body.size());
-        reviewValid &= !reviewPending && !previewPending && authorization == reviewBearer;
+        reviewValid &= alone(authorization);
         previewPending = std::move(completion);
+    }
+    void decideReview(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) override {
+        decisions << QByteArray(body.constData(), body.size());
+        reviewWrites << decisions.last();
+        reviewValid &= alone(authorization);
+        decisionPending = std::move(completion);
+    }
+    bool alone(const QByteArray &authorization) const {
+        return !reviewPending && !previewPending && !decisionPending &&
+               authorization == reviewBearer;
     }
     void holdReview(bool write, const QByteArray &authorization, const QByteArray &body,
                     Completion completion) {
         (write ? reviewWrites : reviewReads) << QByteArray(body.constData(), body.size());
-        reviewValid &= !reviewPending && !previewPending && authorization == reviewBearer;
+        reviewValid &= alone(authorization);
         reviewWriting = write;
         reviewPending = std::move(completion);
     }
     void cancelReview() override {
         reviewLate = std::exchange(reviewPending, {});
         previewLate = std::exchange(previewPending, {});
+        decisionLate = std::exchange(decisionPending, {});
     }
-    bool previewAnswer(TransportResult result) {
-        const auto pending = std::exchange(previewPending, {});
+    bool previewAnswer(TransportResult result) { return deliverReview(previewPending, result); }
+    bool decisionAnswer(TransportResult result) { return deliverReview(decisionPending, result); }
+    bool deliverReview(Completion &to, TransportResult &result) {
+        const auto pending = std::exchange(to, {});
         if (pending && reviewValid)
             pending(std::move(result));
         return pending && reviewValid;

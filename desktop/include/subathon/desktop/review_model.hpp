@@ -21,6 +21,7 @@ class ReviewTransport {
                               Completion completion) = 0;
     virtual void previewReview(const QByteArray &authorization, const QByteArray &body,
                                Completion completion) = 0;
+    virtual void decideReview(const QByteArray &, const QByteArray &, Completion) {}
     virtual void cancelReview() = 0;
 };
 std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // the real port
@@ -50,6 +51,13 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(QVariantList choices READ choices NOTIFY cardChanged)
     Q_PROPERTY(QVariantList detail READ detail NOTIFY cardChanged) // lines as those of a row
     Q_PROPERTY(bool canCalculate READ canCalculate NOTIFY cardChanged)
+    Q_PROPERTY(bool canReason READ canReason NOTIFY reasonChanged)
+    Q_PROPERTY(QString reason READ reason WRITE setReason NOTIFY reasonChanged)
+    Q_PROPERTY(bool badReason READ badReason NOTIFY reasonChanged)
+    Q_PROPERTY(bool canAccept READ canAccept NOTIFY reasonChanged)
+    Q_PROPERTY(QVariantList result READ result NOTIFY changed)
+    Q_PROPERTY(bool unconfirmed READ unconfirmed NOTIFY changed)
+    Q_PROPERTY(bool canRetry READ canRetry NOTIFY cardChanged)
 
   public:
     explicit ReviewModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {
@@ -75,6 +83,14 @@ class ReviewModel final : public QObject {
     bool canCalculate() const {
         return canRefresh() && previewed_ != -1 && !offers_[previewed_].interrupted;
     }
+    bool canReason() const { return false; }
+    QString reason() const { return {}; }
+    void setReason(const QString &) {}
+    bool badReason() const { return false; }
+    bool canAccept() const { return false; }
+    QVariantList result() const { return {}; }
+    bool unconfirmed() const { return false; }
+    bool canRetry() const { return false; }
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();
@@ -89,10 +105,13 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void closePreview();
     Q_INVOKABLE void choose(const QString &word); // or takes it back
     Q_INVOKABLE void calculate();                 // the only one that asks for a preview
+    Q_INVOKABLE void accept() {}
+    Q_INVOKABLE void retry() {}
 
   signals:
     void changed();
     void cardChanged(); // alone while the page stays: a question or a preview
+    void reasonChanged();
     void offeredChanged();
 
   private:
