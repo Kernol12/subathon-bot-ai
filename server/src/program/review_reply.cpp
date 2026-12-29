@@ -64,6 +64,24 @@ std::string encode(const credit::Award &award) {
                      }));
     return object(out);
 }
+std::string encode(const credit::Fraction &value) {
+    return object(
+        {{"numerator", quote(value.numerator)}, {"denominator", quote(value.denominator)}});
+}
+std::string encode(const credit::Conversion &shown) {
+    static constexpr const char *kinds[]{"fetched", "pinned", "temporary"};
+    return object(
+        {{"currency", quote(shown.currency)},
+         {"rate", encode(shown.rate)},
+         {"value", encode(shown.value)},
+         {"sources", array(shown.sources, [](const auto &source) {
+              return object(
+                  {{"kind", quote(kinds[std::size_t(source.kind)])},
+                   {"provider_ref",
+                    source.provider_ref.empty() ? std::string("null") : hex(source.provider_ref)},
+                   {"day", source.day.empty() ? std::string("null") : quote(source.day)}});
+          })}});
+}
 // A preview and a decision name these four alike.
 template <class Status> const char *undecided(Status status) {
     return status == Status::held           ? "held"
@@ -137,7 +155,13 @@ Reply reply(const PreviewRequest &request, const credit::Preview &view) {
         "expected_revision",
         view.basis ? hex({reinterpret_cast<const char *>(view.basis->data()), view.basis->size()})
                    : "null");
-    return ok(object(out));
+    if (view.conversion)
+        out.emplace_back("conversion", encode(*view.conversion));
+    auto body = object(out);
+    // The bounds of the contract stay below this. Without a conversion nothing changes.
+    if (view.conversion && body.size() > 65536)
+        return reply(Failure::unavailable);
+    return ok(std::move(body));
 }
 Reply reply(const DecisionRequest &request, const Decided &decided) {
     using enum credit::DecisionStatus;

@@ -632,10 +632,11 @@ void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
 struct OwnerHold {};
 
 // The custody of a contribution that an operation ends: its phase before, and the root capture that
-// the pass used.
+// the pass used. `child` is only the plan revision that a reviewed rate resolution confirmed.
 struct Handover {
     int phase;
     const codec::CaptureDocument &root;
+    const core::CapturedPlanRevision *child{};
 };
 
 // #1577: whether the root was compared with the rates that value its contribution. Only a
@@ -681,6 +682,21 @@ bool same_value(const SqliteWorkSession &s, const chain::ChainKey &key,
             sd::comparison_identity(kept->support.valuation, kept->support.conditions));
 }
 
+// #1576: the stored revision 2 is exactly the confirmed one, and that is revision 1 with a value,
+// its state and an audit. The contribution has the same value. Gives revision 1.
+core::PlanCapture confirmed(const SqliteWorkSession &s, core::ReceiptId receipt,
+                            const core::CapturedPlanRevision &child,
+                            const ApplicationBundleInputs &inputs) {
+    const auto first = SqliteApplicationPlanStore(s).find_revision(rule_intake::plan(receipt), 1);
+    if (!first || !child.override_decision || inputs.selected_plan != child ||
+        rule_intake::valued(first->revision, child.captured.valuation, *child.override_decision) !=
+            child ||
+        inputs.current_contribution->contribution.state.conditions.valuation !=
+            child.captured.contribution_state.conditions.valuation)
+        refuse(ChainRefusal::conflict);
+    return first->revision.captured;
+}
+
 // Only the first pass from the durable intake owns a contribution. Read the
 // current dimensions and the original valuation in this same unit transaction.
 // The valuation of every tip must also be the one of its receipt. The root decides that it is a
@@ -698,18 +714,22 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
     const auto cid = decode_contribution_id(rows.front()[0].toByteArray());
     const SqliteApplicationBundleStore bundles(s);
     const auto selected =
-        bundles.read_inputs({rule_intake::plan(receipt), 1}, ApplicationSubjectKind::contribution);
+        bundles.read_inputs({rule_intake::plan(receipt), handover.child ? 2U : 1U},
+                            ApplicationSubjectKind::contribution);
     if (!selected.inputs || !selected.inputs->current_contribution)
         refuse(ChainRefusal::unavailable);
     const auto &record = selected.inputs->current_contribution->contribution;
     const auto &plan = selected.inputs->selected_plan.captured;
+    std::optional<core::PlanCapture> held;
+    if (handover.child)
+        held = confirmed(s, receipt, *handover.child, *selected.inputs);
     if (record.id != cid || record.original_receipt_id != receipt ||
         plan.event.receipt_id != receipt || plan.event.contribution_id != cid ||
         plan.event.identity != capture.event.identity || plan.event.facts != capture.event.facts ||
         plan.event.arrival != capture.event.arrival ||
         !same_rates(handover.root, plan, record.state) ||
         (handover.root.kind == core::RuleTriggerKind::payment_received &&
-         !same_value(s, key, plan)) ||
+         !same_value(s, key, held ? *held : plan)) ||
         bundles.lookup_original_claim({ApplicationSubjectKind::contribution, receipt, cid}))
         refuse(ChainRefusal::conflict);
     if (!core::assess_contribution_eligibility(record.state).blockers.empty())
@@ -1978,13 +1998,22 @@ void RuleChainHost::first_closed(const chain::ChainKey &key, std::uint32_t closu
 
 void RuleChainHost::publish_first(const SqliteWorkSession &s, const FirstCredit &credit,
                                   ActionOwner &actions) const {
+    publish(s, credit, actions, nullptr);
+}
+void RuleChainHost::publish_valued(const SqliteWorkSession &s, const FirstCredit &credit,
+                                   ActionOwner &actions,
+                                   const core::CapturedPlanRevision &child) const {
+    publish(s, credit, actions, &child);
+}
+void RuleChainHost::publish(const SqliteWorkSession &s, const FirstCredit &credit,
+                            ActionOwner &actions, const core::CapturedPlanRevision *child) const {
     const auto &limits = state_->limits;
     const auto &key = credit.oc.key;
     const auto &root = credit.oc.root.event;
     const auto receipt = credit.first.arrival.receipt;
     write_root(s, limits, credit.oc, credit.first, credit.unit_ref);
     write_operation(s, actions, key, credit.unit_ref, root, receipt, {},
-                    Handover{3, credit.oc.captures->at(root.capture)->document});
+                    Handover{3, credit.oc.captures->at(root.capture)->document, child});
     write_unit(s, limits, key, credit.unit_ref, chain::UnitPurpose::event_pass, root.event, receipt,
                std::get<chain::Publication>(*credit.prepared));
     (void)state_->ports.milestones.stage(s, root); // As in run_unit (#1771).

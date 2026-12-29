@@ -16,4 +16,31 @@ namespace subathon::server::rule_intake {
 inline std::string root(core::ReceiptId id) { return "rule-intake:" + std::to_string(id.value); }
 inline std::string context(core::ReceiptId id) { return root(id) + "/arrival"; }
 inline std::string plan(core::ReceiptId id) { return root(id) + "/plan"; }
+
+// #1576: the state of a tip that waits for a rate, with this value. False if it does not wait, or
+// if the value is of other money.
+inline bool resolve(core::ContributionState &state, const core::PlanValuation &value) {
+    auto &held = state.conditions.valuation;
+    if (!held.monetary || !held.original_money || held.resolution_ref || !value.exact ||
+        value.exact->data().original_money != *held.original_money)
+        return false;
+    held.missing_rate = false;
+    held.resolution_ref = value.exact->data().resolution_ref;
+    return true;
+}
+// Revision 2 of its plan: revision 1 with this value, its state and the audit of the owner. Empty
+// if revision 1 does not wait for a rate.
+inline std::optional<core::CapturedPlanRevision> valued(core::CapturedPlanRevision first,
+                                                        const core::PlanValuation &value,
+                                                        core::PlanOverrideDecision audit) {
+    auto &captured = first.captured;
+    if (first.revision != 1 || first.parent_revision || first.override_decision ||
+        captured.valuation != core::PlanValuation{} || !resolve(captured.contribution_state, value))
+        return {};
+    first.revision = 2;
+    first.parent_revision = 1;
+    first.override_decision = std::move(audit);
+    captured.valuation = value;
+    return first;
+}
 } // namespace subathon::server::rule_intake
