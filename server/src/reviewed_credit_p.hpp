@@ -232,8 +232,9 @@ inline RecordedApplicationBundle credited(const SqliteWorkSession &s, const Deci
 }
 
 // #1576: gives `state` the value of an Accept at the recorded rate. Damaged unless plan 2 is plan 1
-// with the value of the credit and the audit of this decision, and unless the contribution and the
-// credited capture have the same value and rates.
+// with the value of the credit and the audit of this decision, unless plan 1 waited for a rate as
+// the receipt observed it, and unless the contribution and the credited capture have the same value
+// and rates.
 inline void revalued(const SqliteWorkSession &s, const DecisionRequest &q,
                      const RecordedApplicationBundle &credit,
                      const core::CapturedPlanRevision &first,
@@ -255,13 +256,19 @@ inline void revalued(const SqliteWorkSession &s, const DecisionRequest &q,
         basis && rates &&
         core::encode_valuation_snapshot(basis->snapshot).document ==
             core::encode_valuation_snapshot(*rates).document &&
-        s.execute({"SELECT c.missing_rate=0 AND c.original_decimal=? AND c.currency=? AND "
-                   "c.resolution_ref=? AND h.head_revision=X'0000000000000002' FROM "
-                   "main.subathon_contributions c JOIN main.subathon_plan_headers h ON "
-                   "h.plan_ref=? WHERE c.contribution_id=?",
-                   {rd::bytes(exact.original_money.original_decimal),
-                    rd::bytes(exact.original_money.currency), rd::bytes(exact.resolution_ref),
-                    rd::bytes(ref), rd::id(q.subject.cid.value)}}) == SqlRows{{1}});
+        s.execute(
+            {"SELECT c.monetary=1 AND c.missing_rate=0 AND c.original_decimal=? AND c.currency=? "
+             "AND c.resolution_ref=? AND h.head_revision=X'0000000000000002' AND "
+             "o.support_monetary=1 AND o.support_missing_rate=? AND "
+             "o.support_original_decimal=c.original_decimal AND o.support_currency=c.currency AND "
+             "o.support_resolution_ref IS NULL FROM main.subathon_contributions c "
+             "JOIN main.subathon_contribution_observations o ON o.receipt_id=c.original_receipt_id "
+             "AND o.contribution_id=c.contribution_id "
+             "JOIN main.subathon_plan_headers h ON h.plan_ref=? WHERE c.contribution_id=?",
+             {rd::bytes(exact.original_money.original_decimal),
+              rd::bytes(exact.original_money.currency), rd::bytes(exact.resolution_ref),
+              int(first.captured.contribution_state.conditions.valuation.missing_rate),
+              rd::bytes(ref), rd::id(q.subject.cid.value)}}) == SqlRows{{1}});
 }
 
 // The choices that the Accept of a credited original had, from plan 1 of its receipt. Damaged

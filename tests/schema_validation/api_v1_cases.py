@@ -188,6 +188,7 @@ _NOT_CONVERSIONS = {
     "extra": {**_CONVERSION, "note": ""}, "currency": {**_CONVERSION, "currency": "eur"},
     **{f"no_{name}": {k: v for k, v in _CONVERSION.items() if k != name} for name in _CONVERSION},
     "rate_extra": {**_CONVERSION, "rate": {**_CONVERSION["rate"], "decimal": "0.83"}},
+    "rate_line_end": {**_CONVERSION, "rate": {**_CONVERSION["rate"], "numerator\n": "1"}},
     "rate_half": {**_CONVERSION, "rate": {"numerator": "5"}},
     "rate_zero": {**_CONVERSION, "rate": {"numerator": "5", "denominator": "0"}},
     "value_number": {**_CONVERSION, "value": {"numerator": "21", "denominator": 5}},
