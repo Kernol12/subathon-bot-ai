@@ -5,7 +5,8 @@ import QtQuick.Controls.Basic
 // One page of the held support, a card for each contribution. Names are plain text of their own,
 // apart from the words of this program. An automatic credit that was cut off can be resumed, an
 // acceptance that was cut off can be ended, and for the rest a card can be opened that calculates
-// what an acceptance would credit now and accepts it with a reason. An Accept without a clear
+// what an acceptance would credit now, for a tip without a value at a rate that is chosen or typed
+// there, and accepts it with a reason. An Accept without a clear
 // answer locks every other write until its retry has one, and an open card locks that retry.
 Column {
     id: panel
@@ -76,8 +77,8 @@ Column {
         compact: true
         checkable: true
         checked: !!choice?.on
-        enabled: !!panel.model?.canCalculate
-        text: qsTrId(word)
+        enabled: !!panel.model?.canChoose
+        text: qsTrId(word).replace("{currency}", () => choice?.currency ?? "")
         Accessible.role: Accessible.CheckBox
         contentItem: Row {
             spacing: 10
@@ -129,13 +130,26 @@ Column {
         delegate: Fact {}
     }
     // A click on the open card can make the page shorter and bring this button under the pointer.
-    // It is locked until the card is closed, so that a second click never sends the kept Accept.
-    Choice {
-        objectName: "reviewRetry"
+    // It is locked until the card is closed, so that a second click never sends the kept Accept. The
+    // text beside it says so.
+    Row {
         visible: !!panel.model?.unconfirmed
-        enabled: visible && !!panel.model?.canRetry && panel.model.previewed === -1
-        text: qsTrId("review.retry_accept")
-        onClicked: panel.model.retry()
+        spacing: 10
+        Choice {
+            id: retry
+            objectName: "reviewRetry"
+            enabled: visible && !!panel.model?.canRetry && !locked.visible
+            text: qsTrId("review.retry_accept")
+            Accessible.description: locked.visible ? locked.text : ""
+            onClicked: panel.model.retry()
+        }
+        Line {
+            id: locked
+            visible: !!panel.model?.unconfirmed && panel.model.previewed !== -1
+            width: panel.width - retry.width - parent.spacing
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTrId("review.retry_locked")
+        }
     }
     Line {
         width: parent.width
@@ -161,7 +175,7 @@ Column {
             // The left part of the open card holds what opens, chooses or is typed. Accept has a part of its
             // own between that and the two buttons at the right edge, so that no other click ever hits it.
             readonly property real strip: Math.max(preview.width, Math.floor(sheet.width - accept.width - buttons.both - 20))
-            readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, reason.input, accept, calculate, close].some(part => part.focus)
+            readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, recorded, direct, inverse, rate.input, reason.input, accept, calculate, close].some(part => part.focus)
             width: panel.width
             slim: true
             Repeater {
@@ -228,6 +242,38 @@ Column {
                     host: card
                     word: "review.count_reported"
                 }
+                Check {
+                    id: recorded
+                    objectName: visible ? "reviewRecorded" : ""
+                    host: card
+                    word: "review.recorded"
+                }
+                Check {
+                    id: direct
+                    objectName: visible ? "reviewDirect" : ""
+                    host: card
+                    word: "review.direct"
+                }
+                Check {
+                    id: inverse
+                    objectName: visible ? "reviewInverse" : ""
+                    host: card
+                    word: "review.inverse"
+                }
+                OrbitField {
+                    id: rate
+                    name: visible ? "reviewRate" : ""
+                    visible: card.previewing && panel.model.manual
+                    width: card.strip
+                    label: qsTrId("review.rate_input")
+                    readOnly: !panel.model?.canChoose
+                    problem: panel.model?.badRate ? qsTrId("review.rate_invalid") : ""
+                    onEdited: panel.model.rate = text
+                    Connections {
+                        target: panel.model
+                        function onCardChanged() { rate.text = panel.model.rate }
+                    }
+                }
                 Repeater {
                     model: card.previewing ? panel.model.detail : []
                     delegate: Fact {}
@@ -276,7 +322,7 @@ Column {
                             for (const part of [buttons, sheet, card])
                                 part.forceLayout()
                             // First the end of the card, so that all of it comes into view.
-                            for (const part of [close, [paused, reported, calculate, close].find(part => part.visible && part.enabled)])
+                            for (const part of [close, [paused, reported, recorded, calculate, close].find(part => part.visible && part.enabled)])
                                 part.forceActiveFocus(Qt.TabFocusReason)
                         }
                     }

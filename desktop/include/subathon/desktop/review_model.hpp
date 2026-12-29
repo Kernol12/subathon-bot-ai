@@ -5,6 +5,7 @@
 
 #include <QJsonObject>
 #include <QMap>
+#include <QPointer>
 #include <QTimeZone>
 #include <QVariantList>
 #include <memory>
@@ -32,9 +33,10 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 // An automatic credit that was cut off can be resumed (§5), once for each confirmation. The same
 // request ends the open attempt of an Accept that was cut off, which credits nothing.
 // For the rest a card can be opened that calculates what an acceptance would credit now. Such an
-// estimate can be accepted with a reason. Without a clear answer that request is kept until the
-// session ends, only retry() sends it again, and nothing else can be credited or ended meanwhile.
-// Detach before replacing a borrowed session or port.
+// estimate can be accepted with a reason. A tip without a value also takes one of three rates: the
+// recorded one, or one typed by hand in either direction. Without a clear answer that request is
+// kept until the session ends, only retry() sends it again, and nothing else can be credited or
+// ended meanwhile. Detach before replacing a borrowed session or port.
 class ReviewModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -50,10 +52,16 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(int asked READ asked NOTIFY cardChanged)
     Q_PROPERTY(QList<int> previewable READ previewable NOTIFY changed)
     Q_PROPERTY(int previewed READ previewed NOTIFY cardChanged)
-    // What the owner can allow for this one tip, each as {"word", "on"}.
+    // What the owner can allow for this one tip, each as {"word", "on", "currency"}: the last is
+    // the currency of the tip, which a word can name.
     Q_PROPERTY(QVariantList choices READ choices NOTIFY cardChanged)
     Q_PROPERTY(QVariantList detail READ detail NOTIFY cardChanged) // lines as those of a row
+    Q_PROPERTY(bool canChoose READ canChoose NOTIFY cardChanged)   // or type the rate
     Q_PROPERTY(bool canCalculate READ canCalculate NOTIFY cardChanged)
+    // Whether a rate is to be typed, that text, and whether it is wrong, which an empty one is not.
+    Q_PROPERTY(bool manual READ manual NOTIFY cardChanged)
+    Q_PROPERTY(QString rate READ rate WRITE setRate NOTIFY cardChanged)
+    Q_PROPERTY(bool badRate READ badRate NOTIFY cardChanged)
     // The reason of the Accept, which belongs to the open card and is typed on a ready estimate.
     Q_PROPERTY(bool canReason READ canReason NOTIFY reasonChanged)
     Q_PROPERTY(QString reason READ reason WRITE setReason NOTIFY reasonChanged)
@@ -72,7 +80,8 @@ class ReviewModel final : public QObject {
     ~ReviewModel() override { clear(); }
     void bind(ConnectionModel &connection, LoginModel &login, ReviewTransport &transport);
     void detach();
-    void setLanguageModel(class LanguageModel &) {}
+    // A rate is typed with the decimal sign of this language, or else of QLocale().
+    void setLanguageModel(class LanguageModel &language);
     bool offered() const { return offered_; }
     QString statusId() const { return status_; }
     QVariantList rows() const { return rows_; }
@@ -87,13 +96,14 @@ class ReviewModel final : public QObject {
     int previewed() const { return previewed_; }
     QVariantList choices() const;
     QVariantList detail() const { return detail_; }
-    bool canCalculate() const {
+    bool canChoose() const {
         return canRefresh() && previewed_ != -1 && !offers_[previewed_].interrupted;
     }
-    bool manual() const { return false; }
-    QString rate() const { return {}; }
-    void setRate(const QString &) {}
-    bool badRate() const { return false; }
+    bool canCalculate() const { return canChoose() && !(manual() && spelled_.isEmpty()); }
+    bool manual() const;
+    QString rate() const { return rate_; }
+    void setRate(const QString &rate); // as it is typed, which sends nothing
+    bool badRate() const { return !rate_.isEmpty() && spelled_.isEmpty(); }
     bool canReason() const { return !ready_.isEmpty(); }
     QString reason() const { return reason_; }
     void setReason(const QString &reason); // as it is typed, which sends nothing
@@ -132,6 +142,7 @@ class ReviewModel final : public QObject {
     void sessionChanged();
     void clear();
     void endPreview();
+    void withdraw();
     void forget();
     bool isReason() const;
     void askAbout(const QMap<int, QJsonObject> &attempts, int row);
@@ -141,6 +152,7 @@ class ReviewModel final : public QObject {
     QString take(const HttpReply &reply, const QString &after);
 
     std::function<QTimeZone()> zone_;
+    QPointer<class LanguageModel> language_;
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     ReviewTransport *transport_ = nullptr;
@@ -159,11 +171,13 @@ class ReviewModel final : public QObject {
     struct Offer {
         QJsonObject pair;
         QStringList choices;      // as the page names them, in the order of the contract
+        QString currency;         // of a tip
         bool interrupted = false; // the server has an open attempt, which the list did not show
     };
     QMap<int, Offer> offers_; // each row that can be previewed
     int asked_ = -1, previewed_ = -1;
     QStringList chosen_;
+    QString rate_, spelled_; // as it was typed, and as the contract spells it or empty if wrong
     QVariantList detail_;
     QJsonObject ready_; // the previewed request with its revision, while it can be accepted
     QString reason_;

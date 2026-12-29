@@ -2769,6 +2769,13 @@
         "text": "The server declined this acceptance. Preview the support again if it is still listed."
       }
     },
+    "review.converted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Converted amount"
+      }
+    },
     "review.count_paused": {
       "parameters": {},
       "plural": null,
@@ -2795,6 +2802,15 @@
       "plural": null,
       "forms": {
         "text": "Milestones reached (points)"
+      }
+    },
+    "review.direct": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Enter a rate by hand: what 1 {currency} is worth in the reporting currency."
       }
     },
     "review.empty": {
@@ -2832,6 +2848,13 @@
         "text": "Attempt ended. Nothing was credited. Preview the support again before deciding."
       }
     },
+    "review.entered": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Entered rate"
+      }
+    },
     "review.estimate": {
       "parameters": {},
       "plural": null,
@@ -2853,6 +2876,13 @@
         "text": "Payment was not confirmed."
       }
     },
+    "review.fetched": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rate provider"
+      }
+    },
     "review.financial": {
       "parameters": {},
       "plural": null,
@@ -2865,6 +2895,15 @@
       "plural": null,
       "forms": {
         "text": "Acceptance was interrupted."
+      }
+    },
+    "review.inverse": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Enter a rate by hand: what 1 unit of the reporting currency is worth in {currency}."
       }
     },
     "review.missing_rate": {
@@ -2916,11 +2955,46 @@
         "text": "The timer was paused on arrival."
       }
     },
+    "review.pinned": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fixed rate"
+      }
+    },
     "review.preview": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Preview credit"
+      }
+    },
+    "review.rate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Exchange rate"
+      }
+    },
+    "review.rate_day": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rate date"
+      }
+    },
+    "review.rate_input": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Exchange rate for this tip only"
+      }
+    },
+    "review.rate_invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators."
       }
     },
     "review.reason": {
@@ -2935,6 +3009,13 @@
       "plural": null,
       "forms": {
         "text": "Check the reason or shorten it."
+      }
+    },
+    "review.recorded": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Use the recorded rate in effect now."
       }
     },
     "review.refresh": {
@@ -3000,6 +3081,13 @@
         "text": "Retry acceptance"
       }
     },
+    "review.retry_locked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Close the open card first."
+      }
+    },
     "review.settlement": {
       "parameters": {},
       "plural": null,
@@ -3019,6 +3107,13 @@
       "plural": null,
       "forms": {
         "text": "Payment needs review."
+      }
+    },
+    "review.temporary": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Temporary rate"
       }
     },
     "review.tip": {
