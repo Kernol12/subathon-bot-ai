@@ -36,25 +36,33 @@ inline bool covers_writer(const StorageLimits &actual, const StorageLimits &requ
 
 using ProductionActivation =
     std::function<void(const Program::Bound &, StorageLimits host, std::function<void(bool)>)>;
+// #1877: the same for a restored copy that waits. Without it such a copy refuses to start.
+using ProductionRestricted =
+    std::function<void(const Program::Waiting &, StorageLimits host, std::function<void(bool)>)>;
 
 inline void start_production(Program &server, QStringList arguments,
                              std::optional<WriterProfile> profile, ProductionActivation activate,
-                             std::function<void(Startup)> done) {
+                             std::function<void(Startup)> done,
+                             ProductionRestricted restricted = {}) {
     // Reject before opening or migrating a store. Verify the writer lent after the final open.
     if (!profile || !covers_writer(profile->writer, production_profile.writer))
         return done({});
-    server.start(
-        std::move(arguments), profile->writer,
-        [expected = profile->writer, activate = std::move(activate)](
-            const Program::Bound &bound, std::function<void(bool)> proceed) {
-            auto opened = detail::IntakeRecoveryWriterAccess::limits(bound.writer);
+    const auto checked = [expected = profile->writer](auto activation) {
+        return [expected, activate = std::move(activation)](const auto &lent,
+                                                            std::function<void(bool)> proceed) {
+            auto opened = detail::IntakeRecoveryWriterAccess::limits(lent.writer);
             if (!opened || !covers_writer(*opened, expected))
                 return proceed(false);
             auto host = expected;
             host.pending_batches = host_pending;
-            activate(bound, host, std::move(proceed));
-        },
-        std::move(done));
+            activate(lent, host, std::move(proceed));
+        };
+    };
+    Program::Restricted waits;
+    if (restricted)
+        waits = checked(std::move(restricted));
+    server.start(std::move(arguments), profile->writer, checked(std::move(activate)),
+                 std::move(done), std::move(waits));
 }
 
 inline std::optional<rule_chain_state::ChainStoreLimits>

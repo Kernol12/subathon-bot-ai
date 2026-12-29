@@ -8,6 +8,9 @@ class StopSignalBridge final {
     explicit StopSignalBridge(Host &);
     ~StopSignalBridge();
     Result<StartAccepted> install();
+    // Whether SIGINT or SIGTERM has arrived since the last install(), also after the bridge has
+    // gone. An internal stop of the Host does not count (#1877).
+    static bool signalled() noexcept;
     StopSignalBridge(const StopSignalBridge &) = delete;
     StopSignalBridge &operator=(const StopSignalBridge &) = delete;
 

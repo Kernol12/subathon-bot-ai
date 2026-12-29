@@ -21,10 +21,10 @@ static_assert(std::atomic<unsigned>::is_always_lock_free);
 static_assert(std::atomic<bool>::is_always_lock_free);
 void record_signal(int) {
     const int saved = errno;
+    pending.store(true, std::memory_order_release); // also while the gate is closed (#1877)
     unsigned seen = gate.load(std::memory_order_relaxed);
     while (!(seen & closed)) {
         if (gate.compare_exchange_weak(seen, seen + 1, std::memory_order_acquire)) {
-            pending.store(true, std::memory_order_release);
             const char b = 1;
             (void)::write(wake_fd, &b, 1);
             gate.fetch_sub(1, std::memory_order_release);
@@ -35,6 +35,7 @@ void record_signal(int) {
 }
 } // namespace
 bool detail::signal_pending() noexcept { return pending.load(std::memory_order_acquire); }
+bool StopSignalBridge::signalled() noexcept { return detail::signal_pending(); }
 struct StopSignalBridge::Impl {
     Host &host;
     std::thread::id owner = std::this_thread::get_id();
@@ -49,11 +50,12 @@ StopSignalBridge::~StopSignalBridge() {
     auto &s = *impl_;
     if (!s.installed)
         return;
+    // The former handlers first: no signal finds the gate closed and this handler installed.
+    ::sigaction(SIGTERM, &s.term, nullptr);
+    ::sigaction(SIGINT, &s.interrupt, nullptr);
     gate.fetch_or(closed, std::memory_order_acq_rel);
     while ((gate.load(std::memory_order_acquire) & ~closed) != 0)
         std::this_thread::yield();
-    ::sigaction(SIGTERM, &s.term, nullptr);
-    ::sigaction(SIGINT, &s.interrupt, nullptr);
     s.notifier.reset();
     ::close(s.pipe[0]);
     ::close(s.pipe[1]);
@@ -93,6 +95,9 @@ Result<StartAccepted> StopSignalBridge::install() {
         if (pending.load(std::memory_order_acquire))
             s.host.request_stop();
     });
+    // A signal between the first handler and the open gate has not woken the notifier.
+    if (const char b = 1; pending.load(std::memory_order_acquire))
+        (void)::write(s.pipe[1], &b, 1);
     return StartAccepted{};
 }
 } // namespace subathon::server::api_host

@@ -373,9 +373,7 @@ struct RestoredRig : TimeRig {
     }
     static QString refusal(bool s7) { return s7 ? pg::restore_waiting : "another end"; }
 
-    // The real Program and Serving on the marked store, in this process.
-    // TESTS-ONLY ADAPTER, removed with the code of #1877: Serving has no restricted entry yet, so
-    // this is the existing start, without its fifth argument, and nobody decides on a restart.
+    // The real Program and Serving on the marked store, in this process, as main.cpp starts them.
     QString restricted(bool stop_on_signal) {
         auto d = deployment(true);
         d.stop_on_signal = stop_on_signal;
@@ -386,17 +384,22 @@ struct RestoredRig : TimeRig {
         serving = std::make_unique<pg::Serving>(std::move(d));
         program->start(
             launchArgs(), limits, [](const pg::Program::Bound &, auto proceed) { proceed(false); },
-            [this](pg::Startup s) { startup = std::move(s); });
+            [this](pg::Startup s) { startup = std::move(s); },
+            [this](const pg::Program::Waiting &copy, auto proceed) {
+                lent = &copy.writer;
+                serving->start(copy, *program, [this, proceed](Serve s, std::string reason) {
+                    served.emplace(s, std::move(reason));
+                    proceed(s == Serve::serving);
+                });
+            });
         require(QTest::qWaitFor([this] { return startup.has_value(); }, 60000), "a startup result");
         if (startup->status == pg::Status::restricted)
             return waiting_line;
         return refusal(startup->status == pg::Status::store_refused &&
                        startup->operator_reason == pg::restore_waiting);
     }
-    static int replacements() {
-        require(false, "Serving has no restart decision yet");
-        return -1;
-    }
+    // The restart decision that main.cpp takes.
+    int replacements() const { return serving->replaces(); }
     // Serving stops by itself after a decision. How many replacements it wants after the drain.
     int drained() {
         require(QTest::qWaitFor(

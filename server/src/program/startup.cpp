@@ -277,7 +277,8 @@ void Program::bind(bool fresh) {
     if (waits)
         return restricted_(
             Waiting{installation_, folder.restore_ref, *file_, writer_,
-                    [this](std::function<void()> drained) { stop(std::move(drained)); }},
+                    [this](std::function<void()> drained) { stop(std::move(drained)); }, runtime_,
+                    database_},
             [this](bool proceed) {
                 finish(!proceed    ? Status::unavailable
                        : stopping_ ? Status::stopped

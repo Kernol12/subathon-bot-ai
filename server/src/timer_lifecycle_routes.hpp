@@ -24,6 +24,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 
@@ -39,6 +40,9 @@ enum class Route : std::uint32_t {
     start = 1,        // POST /api/v1/timer/start
     manual_pause = 2, // POST /api/v1/timer/manual-pause
 };
+
+// The JSON array of the reasons in TL §2 order. The restore review shows it too (#1877).
+std::string reasons_json(const core::PauseReasons &reasons);
 
 // ---- Ports ----
 

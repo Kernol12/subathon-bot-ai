@@ -27,6 +27,10 @@
 //   reply is handed on; the token is borrowed only for its digest and never kept or logged.
 //   already_provisioned is silent; any other refusal logs "permissions.provision_refused" and
 //   the next owner login tries again. No retry loop, no restore after T5.
+// - Restricted profile (#1877, http-api-restore-v1): a restored copy that waits serves negotiate,
+//   login, logout, the review and Continue, and nothing else. It needs `edge` and starts no
+//   checker, console, grant or overlay part. After a decision, or an unknown commit of one, the
+//   Host stops by itself and `replaces` answers.
 // - Timer family (#1468, TL): with `edge`, GET /api/v1/timer and the two POST routes as
 //   protected command routes. The access step resolves the session over a read-only reader of
 //   the store (1468.2 Q2); each command checks the route's permission in its own forwarded unit,
@@ -96,6 +100,12 @@ class Serving final {
     // on `bound` and reports once, after storage activation or a refusal. A refusal leaves no
     // listener and no console.
     void start(const Program::Bound &bound, std::function<void(Serve, std::string reason)> done);
+    // #1877: the same inside the restricted activation of `program`, with the restricted profile.
+    void start(const Program::Waiting &copy, Program &program,
+               std::function<void(Serve, std::string reason)> done);
+    // From `drained` of stop() on: whether the process starts its server once more, because the
+    // owner's Continue ended this one. A stop signal wins, whenever it arrived.
+    bool replaces() const;
     // Host stop, its network barrier, then the program's drain; `drained` runs once after the
     // writer barrier. The Qt loop may exit from `drained`.
     void stop(std::function<void()> drained);

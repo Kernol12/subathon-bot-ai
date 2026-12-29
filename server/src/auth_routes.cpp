@@ -51,6 +51,7 @@ class CarrierEmitter final : public SessionCredentialEmitter {
 
 struct AuthBridge::Impl final : at::Extension {
     std::weak_ptr<Impl> self;
+    bool login_only = false;
     auth::AuthHost *host = nullptr; // Qt owner, bound once
     StartOriginal login, owner_setup;
     std::unique_ptr<QObject> owner; // Qt owner: the receiver of admissions
@@ -62,9 +63,12 @@ struct AuthBridge::Impl final : at::Extension {
 
     // Login (EI A, desktop_sign_in), then owner setup (ET A, public_pre_session), guarded.
     std::vector<at::Route> routes() const override {
-        return {
-            {std::string(login_target), AccountTransportPurpose::desktop_sign_in, false},
-            {std::string(owner_setup_target), AccountTransportPurpose::public_pre_session, true}};
+        std::vector<at::Route> all{
+            {std::string(login_target), AccountTransportPurpose::desktop_sign_in, false}};
+        if (!login_only)
+            all.push_back({std::string(owner_setup_target),
+                           AccountTransportPurpose::public_pre_session, true});
+        return all;
     }
     std::optional<session_ingress::AuthHook> hook() override {
         auto port = host ? host->reservation_port() : nullptr;
@@ -160,7 +164,10 @@ class CarrierOutput final : public identity::SecretOutput {
 };
 } // namespace
 
-AuthBridge::AuthBridge() : impl_(std::make_shared<Impl>()) { impl_->self = impl_; }
+AuthBridge::AuthBridge(bool login_only) : impl_(std::make_shared<Impl>()) {
+    impl_->self = impl_;
+    impl_->login_only = login_only;
+}
 AuthBridge::~AuthBridge() = default;
 
 void AuthBridge::bind(api_host::auth::AuthHost &host, StartOriginal login,
@@ -169,7 +176,8 @@ void AuthBridge::bind(api_host::auth::AuthHost &host, StartOriginal login,
         return;
     impl_->host = &host;
     impl_->login = std::move(login);
-    impl_->owner_setup = std::move(owner_setup);
+    if (!impl_->login_only)
+        impl_->owner_setup = std::move(owner_setup);
     impl_->owner = std::make_unique<QObject>();
 }
 
