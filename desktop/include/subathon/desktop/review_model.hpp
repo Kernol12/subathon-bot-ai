@@ -72,6 +72,7 @@ class ReviewModel final : public QObject {
     ~ReviewModel() override { clear(); }
     void bind(ConnectionModel &connection, LoginModel &login, ReviewTransport &transport);
     void detach();
+    void setLanguageModel(class LanguageModel &) {}
     bool offered() const { return offered_; }
     QString statusId() const { return status_; }
     QVariantList rows() const { return rows_; }
@@ -89,6 +90,10 @@ class ReviewModel final : public QObject {
     bool canCalculate() const {
         return canRefresh() && previewed_ != -1 && !offers_[previewed_].interrupted;
     }
+    bool manual() const { return false; }
+    QString rate() const { return {}; }
+    void setRate(const QString &) {}
+    bool badRate() const { return false; }
     bool canReason() const { return !ready_.isEmpty(); }
     QString reason() const { return reason_; }
     void setReason(const QString &reason); // as it is typed, which sends nothing

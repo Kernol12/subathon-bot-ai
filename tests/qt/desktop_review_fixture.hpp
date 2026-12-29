@@ -160,7 +160,8 @@ inline QString decisionId(const QByteArray &body, QJsonObject decision) {
 // The answer that this request was credited: the time added, repaid and lost and the points.
 inline QString credited(const QByteArray &request, const QString &totals = "2000 0 3000 2500000") {
     auto echo = QJsonDocument::fromJson(request).object();
-    for (const char *name : {"expected_revision", "reason", "settle"})
+    for (const char *name :
+         {"expected_revision", "reason", "settle", "manual_rate", "manual_inverse_rate"})
         echo.remove(name);
     echo["status"] = "applied";
     QJsonObject actual;
@@ -173,6 +174,56 @@ inline QString credited(const QByteArray &request, const QString &totals = "2000
 inline QString undecided(const QString &status, const QString &blockers = {}) {
     return previewRefused("0 1", status, blockers)
         .remove(R"(,"award":null,"expected_revision":null)");
+}
+
+// The same request with a rate by hand, as "manual_rate 0.75", or with none.
+inline QJsonObject withRate(QJsonObject request, const QString &rate) {
+    if (!rate.isEmpty())
+        request[rate.section(' ', 0, 0)] = rate.section(' ', 1);
+    return request;
+}
+// What a preview of the pair "0 1" with a rate asks, as "0 1 accept paused,use_recorded_rate" or by
+// hand "0 1 accept paused manual_rate 0.75", if the request is exactly that and says it once.
+inline QString rateAsked(const QByteArray &body) {
+    const auto object = QJsonDocument::fromJson(body).object();
+    const auto settle = object["settle"].toVariant().toStringList().join(',');
+    QString rate;
+    for (const QString way : {"manual_rate", "manual_inverse_rate"})
+        if (object.contains(way))
+            rate = way + ' ' + object[way].toString();
+    auto request = withRate(decisionOf("0 1", settle, {}), rate);
+    request.remove("expected_revision");
+    request.remove("reason");
+    const bool once = body.count(':') == object.size();
+    const bool chosen = !rate.isEmpty() || settle.endsWith("use_recorded_rate");
+    QStringList asked{"0 1 accept", settle, rate};
+    asked.removeAll(QString());
+    return once && chosen && object == request ? asked.join(' ') : QString("not with a rate");
+}
+// What a recorded rate is from: a provider and its day, or "pinned" or "temporary".
+inline QString rateSource(const QString &from, const QString &day = {}) {
+    const bool own = from == u"pinned" || from == u"temporary";
+    const auto quoted = [](const QString &text) { return '"' + text + '"'; };
+    return QString(R"({"kind":%1,"provider_ref":%2,"day":%3})")
+        .arg(quoted(own ? from : QString("fetched")),
+             own ? QString("null") : quoted(QString::fromLatin1(from.toUtf8().toHex())),
+             day.isEmpty() ? QString("null") : quoted(day));
+}
+// This answer with a value in EUR: the rate and the value, as "5/6 21/5", and its sources or the
+// rate by hand.
+inline QString rated(const QString &answer, const QString &numbers, const QString &from) {
+    const auto fraction = [&numbers](int at) {
+        const auto number = numbers.section(' ', at, at);
+        return QString(R"({"numerator":"%1","denominator":"%2"})")
+            .arg(number.section('/', 0, 0), number.section('/', 1));
+    };
+    const auto rest =
+        from.startsWith('{')
+            ? QString(R"("sources":[%1])").arg(from)
+            : QString(R"("%1":"%2")").arg(from.section(' ', 0, 0), from.section(' ', 1));
+    return answer.chopped(1) +
+           QString(R"(,"conversion":{"currency":"EUR","rate":%1,"value":%2,%3}})")
+               .arg(fraction(0), fraction(1), rest);
 }
 
 // Holds each request until the test answers it, and a cancelled one for a late answer.

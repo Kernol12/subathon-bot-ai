@@ -845,6 +845,42 @@ class OrbitScenario final : public MilestoneScenario {
         return peer.reviewValid && peer.reviewWrites == peer.decisions ? sent
                                                                        : QStringList{"invalid"};
     }
+    // #416 part D3: every preview of the tip "0 1" with a rate as rateAsked reads it, and the ready
+    // answer to the one that waits, from its sources or the rate by hand.
+    Q_INVOKABLE QStringList ratePreviews() const {
+        QStringList asked;
+        for (const auto &body : shell->server.previews)
+            asked << test::rateAsked(body);
+        return shell->server.reviewValid ? asked : QStringList{"invalid"};
+    }
+    Q_INVOKABLE bool rateAnswer(const QString &numbers, const QString &from) {
+        const auto body = test::rated(test::previewReady(), numbers, from);
+        return shell->server.previewAnswer(test::reply(200, body.toUtf8()));
+    }
+    Q_INVOKABLE QString rateSource(const QString &from, const QString &day = {}) const {
+        return test::rateSource(from, day);
+    }
+    // Every decision with a rate, as "0 1 accept manual_rate 0.75: checked" or "again", as in
+    // decisions().
+    Q_INVOKABLE QStringList rateDecisions() const {
+        const auto &peer = shell->server;
+        QStringList sent;
+        QByteArray last;
+        for (const auto &body : peer.decisions) {
+            auto rest = QJsonDocument::fromJson(body).object();
+            const bool exact = !test::decisionId(body, rest).isEmpty() &&
+                               rest.take("expected_revision") == QString(64, '0');
+            rest.remove("operation_id");
+            const auto reason = rest.take("reason").toString();
+            const auto asked = test::rateAsked(QJsonDocument(rest).toJson(QJsonDocument::Compact));
+            sent << (!exact         ? QString("invalid")
+                     : body == last ? QString("again")
+                                    : asked + ": " + reason);
+            last = body;
+        }
+        return peer.reviewValid && peer.reviewWrites == peer.decisions ? sent
+                                                                       : QStringList{"invalid"};
+    }
     // Answers the decision that waits: 200 credits it.
     Q_INVOKABLE bool decisionAnswer(int status) {
         auto &peer = shell->server;
