@@ -1972,6 +1972,11 @@
       <extracomment>Above the held support after an acceptance that came too late.</extracomment>
       <translation>The server declined this acceptance. Preview the support again if it is still listed.</translation>
     </message>
+    <message id="review.converted">
+      <source>Converted amount</source>
+      <extracomment>On a preview of held support: a tip in the currency of the server.</extracomment>
+      <translation>Converted amount</translation>
+    </message>
     <message id="review.count_paused">
       <source>Count this tip despite the pause.</source>
       <extracomment>Checkbox on the preview of a tip that arrived while the timer was paused.</extracomment>
@@ -1991,6 +1996,11 @@
       <source>Milestones reached (points)</source>
       <extracomment>Before the targets of the milestones that an acceptance would reach, one below the other.</extracomment>
       <translation>Milestones reached (points)</translation>
+    </message>
+    <message id="review.direct">
+      <source>Enter a rate by hand: what 1 {currency} is worth in the reporting currency.</source>
+      <extracomment>Choice on the card of a tip without a value: a rate typed by hand.</extracomment>
+      <translation>Enter a rate by hand: what 1 {currency} is worth in the reporting currency.</translation>
     </message>
     <message id="review.empty">
       <source>Nothing is waiting.</source>
@@ -2017,6 +2027,11 @@
       <extracomment>Beside the list once the server confirmed the end of a cut-off acceptance.</extracomment>
       <translation>Attempt ended. Nothing was credited. Preview the support again before deciding.</translation>
     </message>
+    <message id="review.entered">
+      <source>Entered rate</source>
+      <extracomment>On a preview of held support: a rate typed in the reverse direction.</extracomment>
+      <translation>Entered rate</translation>
+    </message>
     <message id="review.estimate">
       <source>If accepted now</source>
       <extracomment>Heading of what an acceptance of held support would credit at this moment. Nothing is credited yet.</extracomment>
@@ -2032,6 +2047,11 @@
       <extracomment>Why a tip is held: nothing confirms the payment.</extracomment>
       <translation>Payment was not confirmed.</translation>
     </message>
+    <message id="review.fetched">
+      <source>Rate provider</source>
+      <extracomment>On a preview of held support: who supplied the exchange rate.</extracomment>
+      <translation>Rate provider</translation>
+    </message>
     <message id="review.financial">
       <source>A refund is under review.</source>
       <extracomment>On a preview of held support: a refund is open.</extracomment>
@@ -2041,6 +2061,11 @@
       <source>Acceptance was interrupted.</source>
       <extracomment>On held support whose acceptance began and has no known end.</extracomment>
       <translation>Acceptance was interrupted.</translation>
+    </message>
+    <message id="review.inverse">
+      <source>Enter a rate by hand: what 1 unit of the reporting currency is worth in {currency}.</source>
+      <extracomment>Choice on the card of a tip without a value: a rate typed by hand in the reverse direction.</extracomment>
+      <translation>Enter a rate by hand: what 1 unit of the reporting currency is worth in {currency}.</translation>
     </message>
     <message id="review.missing_rate">
       <source>No exchange rate was available on arrival.</source>
@@ -2077,10 +2102,35 @@
       <extracomment>Why a tip is held: the timer was paused.</extracomment>
       <translation>The timer was paused on arrival.</translation>
     </message>
+    <message id="review.pinned">
+      <source>Fixed rate</source>
+      <extracomment>On a preview of held support: the exchange rate is one that the owner fixed.</extracomment>
+      <translation>Fixed rate</translation>
+    </message>
     <message id="review.preview">
       <source>Preview credit</source>
       <extracomment>Button on held support: opens what an acceptance would credit.</extracomment>
       <translation>Preview credit</translation>
+    </message>
+    <message id="review.rate">
+      <source>Exchange rate</source>
+      <extracomment>On a preview of held support: the exchange rate of a tip.</extracomment>
+      <translation>Exchange rate</translation>
+    </message>
+    <message id="review.rate_day">
+      <source>Rate date</source>
+      <extracomment>On a preview of held support: the day of the exchange rate above.</extracomment>
+      <translation>Rate date</translation>
+    </message>
+    <message id="review.rate_input">
+      <source>Exchange rate for this tip only</source>
+      <extracomment>Label of the input for a rate typed by hand.</extracomment>
+      <translation>Exchange rate for this tip only</translation>
+    </message>
+    <message id="review.rate_invalid">
+      <source>Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators.</source>
+      <extracomment>What is wrong with a rate typed by hand.</extracomment>
+      <translation>Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators.</translation>
     </message>
     <message id="review.reason">
       <source>Reason for accepting</source>
@@ -2091,6 +2141,11 @@
       <source>Check the reason or shorten it.</source>
       <extracomment>Below a reason that is too long or not valid text.</extracomment>
       <translation>Check the reason or shorten it.</translation>
+    </message>
+    <message id="review.recorded">
+      <source>Use the recorded rate in effect now.</source>
+      <extracomment>Choice on the card of a tip without a value.</extracomment>
+      <translation>Use the recorded rate in effect now.</translation>
     </message>
     <message id="review.refresh">
       <source>Refresh from start</source>
@@ -2137,6 +2192,11 @@
       <extracomment>Button that sends an acceptance without a clear answer again.</extracomment>
       <translation>Retry acceptance</translation>
     </message>
+    <message id="review.retry_locked">
+      <source>Close the open card first.</source>
+      <extracomment>Beside the locked button Retry acceptance while a card is open.</extracomment>
+      <translation>Close the open card first.</translation>
+    </message>
     <message id="review.settlement">
       <source>Payment has not been cleared.</source>
       <extracomment>On a preview of held support: the payment is not accepted as settled.</extracomment>
@@ -2151,6 +2211,11 @@
       <source>Payment needs review.</source>
       <extracomment>Why a tip is held: the server is set to have payments reviewed.</extracomment>
       <translation>Payment needs review.</translation>
+    </message>
+    <message id="review.temporary">
+      <source>Temporary rate</source>
+      <extracomment>On a preview of held support: the exchange rate is a temporary one of the owner.</extracomment>
+      <translation>Temporary rate</translation>
     </message>
     <message id="review.tip">
       <source>StreamElements tip · Anyone can enter a name.</source>

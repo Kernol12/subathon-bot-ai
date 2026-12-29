@@ -2769,6 +2769,13 @@
         "text": "Der Server hat diese Annahme abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist."
       }
     },
+    "review.converted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Umgerechneter Betrag"
+      }
+    },
     "review.count_paused": {
       "parameters": {},
       "plural": null,
@@ -2795,6 +2802,15 @@
       "plural": null,
       "forms": {
         "text": "Erreichte Meilensteine (Punkte)"
+      }
+    },
+    "review.direct": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Kurs von Hand eingeben: Wert von 1 {currency} in der Berichtswährung."
       }
     },
     "review.empty": {
@@ -2832,6 +2848,13 @@
         "text": "Versuch beendet. Es wurde nichts gutgeschrieben. Prüfen Sie vor der Entscheidung die Vorschau erneut."
       }
     },
+    "review.entered": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eingegebener Kurs"
+      }
+    },
     "review.estimate": {
       "parameters": {},
       "plural": null,
@@ -2853,6 +2876,13 @@
         "text": "Die Zahlung wurde nicht bestätigt."
       }
     },
+    "review.fetched": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kursanbieter"
+      }
+    },
     "review.financial": {
       "parameters": {},
       "plural": null,
@@ -2865,6 +2895,15 @@
       "plural": null,
       "forms": {
         "text": "Die Annahme wurde unterbrochen."
+      }
+    },
+    "review.inverse": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Kurs von Hand eingeben: Wert von 1 Einheit der Berichtswährung in {currency}."
       }
     },
     "review.missing_rate": {
@@ -2916,11 +2955,46 @@
         "text": "Beim Eingang war der Timer pausiert."
       }
     },
+    "review.pinned": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Festgelegter Kurs"
+      }
+    },
     "review.preview": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Vorschau der Gutschrift"
+      }
+    },
+    "review.rate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wechselkurs"
+      }
+    },
+    "review.rate_day": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kursdatum"
+      }
+    },
+    "review.rate_input": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wechselkurs nur für diesen Tip"
+      }
+    },
+    "review.rate_invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie eine positive Zahl mit höchstens 256 Ziffern ein, bei Bedarf mit Dezimalkomma und ohne Tausendertrennzeichen."
       }
     },
     "review.reason": {
@@ -2935,6 +3009,13 @@
       "plural": null,
       "forms": {
         "text": "Prüfen oder kürzen Sie die Begründung."
+      }
+    },
+    "review.recorded": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Den aktuell gespeicherten Wechselkurs verwenden."
       }
     },
     "review.refresh": {
@@ -3000,6 +3081,13 @@
         "text": "Annahme erneut versuchen"
       }
     },
+    "review.retry_locked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Schließen Sie zuerst die geöffnete Karte."
+      }
+    },
     "review.settlement": {
       "parameters": {},
       "plural": null,
@@ -3019,6 +3107,13 @@
       "plural": null,
       "forms": {
         "text": "Die Zahlung muss geprüft werden."
+      }
+    },
+    "review.temporary": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vorübergehender Kurs"
       }
     },
     "review.tip": {

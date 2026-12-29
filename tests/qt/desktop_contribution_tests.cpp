@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "desktop_review_fixture.hpp"
 #include "subathon/desktop/contribution_command_preview_model.hpp"
+#include "subathon/desktop/language_model.hpp"
 
 #include <QFile>
 #include <QJsonArray>
@@ -377,6 +378,25 @@ const QString kSettled = "paused,accept_labelled_completion",
               kDeciding = " || " + kWaiting, kRetry = " ||  | refresh, retry",
               kNone = " || review.empty | refresh", kGone = " ||  | ";
 
+// The three choices of a rate, the tip that waits only for one, and its card before a choice.
+const QString kRecorded = "review.recorded", kDirect = "review.direct", kInverse = "review.inverse",
+              kNoRate = "5.04 USD refund_coverage_unverified missing_rate",
+              kNoneChosen = "card 0 R- D- I-, calculate | ";
+// The answer F, recorded or entered in the other direction, and what the card says of both. Then
+// what is credited if no rule matches.
+const QString kF = test::rated(test::previewReady(), "5/6 21/5",
+                               test::rateSource("Frankfurter/ECB", "2026-12-01")),
+              kI = test::rated(test::previewReady(), "5/6 21/5", "manual_inverse_rate 1.2000"),
+              kValued = "review.rate 1 USD = 0.833333… EUR / review.converted 4.2 EUR / ",
+              kReadyF = kValued + "review.fetched Frankfurter/ECB" +
+                        " / review.rate_day 1 December 2026 / " + kReady,
+              kReadyI = "review.entered 1 EUR = 1.2000 USD / " + kValued + kReady,
+              kNoTotals = "guided.change 0:00:00 / review.repaid 0:00:00 / guided.limited 0:00:00"
+                          " / guided.score 0",
+              kAskR = "0 1 accept use_recorded_rate",
+              kAskI = "0 1 accept manual_inverse_rate 1.2000",
+              kAskD = "0 1 accept manual_rate 0.7500";
+
 // Each read of the list as it is sent: from the start, and after a receipt.
 const QByteArray kN = R"({"after_receipt_id":null})";
 QByteArray after(const QByteArray &receipt) { return "{\"after_receipt_id\":\"" + receipt + "\"}"; }
@@ -471,13 +491,28 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         model.openPreview(row);
         return reviewReads == QByteArrayList{kN} && previews.isEmpty() ? card() : "a request";
     }
+    // Opens this tip alone, then its card.
+    QString openRate(const QString &tip = kNoRate) {
+        return openCard(test::heldPage({test::held("0 1", "tip", tip)}), 0);
+    }
+    // Chooses this direction, which asks for a rate and can not be calculated, and types it. That
+    // sends nothing. Then what the card says.
+    QString type(const QString &direction, const QString &rate) {
+        const auto before = tally();
+        model.choose(direction);
+        const bool empty = model.manual() && model.rate().isEmpty() && !model.badRate();
+        const bool locked = !model.canCalculate();
+        model.calculate();
+        model.setRate(rate);
+        return empty && locked && tally() == before ? card() : QString("not an empty rate alone");
+    }
     // Presses these choices, as "SP", and calculates the open card. That sends exactly `asked`,
     // once, and until its answer nothing else. Then what the card says.
     QString calculate(const QString &presses, const QString &asked, int writes = 0) {
         const auto list = shown();
         const auto sent = previews.size(), reads = reviewReads.size();
         for (const QChar press : presses) {
-            model.choose(press == u'P' ? kPaused : kReported);
+            model.choose(press == u'P' ? kPaused : press == u'S' ? kReported : kRecorded);
             if (previews.size() != sent || reviewReads.size() != reads ||
                 reviewWrites.size() != writes)
                 return "a choice sent something";
@@ -487,10 +522,12 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         model.calculate();
         model.refresh();
         model.next();
-        model.choose(kPaused);
-        model.choose(kReported);
+        for (const auto &word : {kPaused, kReported, kRecorded, kDirect, kInverse})
+            model.choose(word);
+        model.setRate("9");
         const bool once = previews.size() == sent + 1 && previewPending && reviewValid &&
-                          test::previewAsked(previews.last()) == asked;
+                          (test::previewAsked(previews.last()) == asked ||
+                           test::rateAsked(previews.last()) == asked);
         const bool alone = reviewReads.size() == reads && reviewWrites.size() == writes &&
                            shown() == list && card() == waiting && !model.canRefresh();
         return once && alone ? waiting : "not this preview alone";
@@ -499,17 +536,24 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
         return previewAnswer(std::move(result)) ? card() : "no valid preview";
     }
     QString answerCard(const QString &body) { return answerCard(test::reply(200, body.toUtf8())); }
-    // The open card: its choices, as "P+" if it is on, whether it can be calculated, and what it
-    // says of its preview.
+    // The open card: its choices, as "P+" if it is on, the rate if one is typed, whether it can be
+    // calculated, and what it says of its preview.
     QString card() const {
         if (model.previewed() == -1)
             return {};
         QString text = QString("card %1").arg(model.previewed());
         for (const auto &choice : model.choices()) {
             const auto word = choice.toMap()["word"].toString();
-            text += word == kPaused ? " P" : word == kReported ? " S" : " ?";
+            text += word == kPaused     ? " P"
+                    : word == kReported ? " S"
+                    : word == kRecorded ? " R"
+                    : word == kDirect   ? " D"
+                    : word == kInverse  ? " I"
+                                        : " ?";
             text += choice.toMap()["on"].toBool() ? '+' : '-';
         }
+        if (model.manual())
+            text += " [" + model.rate() + (model.badRate() ? " wrong]" : "]");
         return text + (model.canCalculate() ? ", calculate | " : " | ") +
                linesOf({}, {QVariant(model.detail())});
     }
@@ -1260,10 +1304,10 @@ class DesktopContributionTests : public QObject {
         row("P2 Cheer", "", "", "", test::previewRefused("0 1", "unsupported"),
             "review.unsupported");
         row("P2 B02 none", review, " S-", "", held("settlement"), settlement);
-        row("P2 G", "G", " P-", "P", held("evidence,valuation,settlement"),
+        row("P2 G", "G", " P- R- D- I-", "P", held("evidence,valuation,settlement"),
             "review.blocked / review.evidence / review.valuation / review.settlement");
         const QString other = "5.04 USD refund_coverage_unverified ";
-        row("P2 valuation", other + "valuation_unresolved", "", "", held("valuation"),
+        row("P2 valuation", other + "valuation_unresolved", " R- D- I-", "", held("valuation"),
             "review.blocked / review.valuation");
         row("P2 repeated", other + "repeated_payment_reference", "", "", held("repeated_payment"),
             "review.blocked / review.repeated_payment_reference");
@@ -1805,6 +1849,326 @@ class DesktopContributionTests : public QObject {
         r.model.retry();
         QCOMPARE(r.seen(), (left ? kWon : QString()) + (read ? kNone : kGone));
         QCOMPARE(r.tally(), (Tally{left ? 3 : read ? 2 : 1, left ? 2 : 1, 1}));
+    }
+
+    // The rate of a tip: rows R0-R6 are the table of its brief. R0: no other preview takes one.
+    void ReviewRateR0_unasked() {
+        ReviewRig r;
+        QCOMPARE(r.openCard(test::previewPage(), 0), "card 0, calculate | ");
+        QCOMPARE(r.calculate("", "0 1 accept"), "card 0" + kAsking);
+        QCOMPARE(r.answerCard(kF), "card 0" + kUseless);
+        r.model.setReason("checked");
+        r.model.accept();
+        QCOMPARE(r.gate(), "locked");
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
+    }
+
+    // R1: each way once, beside other choices or alone, with the rate as it was typed.
+    void ReviewRateR1_accepted_data() {
+        QTest::addColumn<QString>("tip");
+        QTest::addColumn<QString>("offered"); // the card, and once it is chosen
+        QTest::addColumn<QString>("chosen");
+        QTest::addColumn<QString>("presses");
+        QTest::addColumn<QString>("settle");
+        QTest::addColumn<QString>("rate");
+        QTest::addColumn<QString>("answer");
+        QTest::addColumn<QString>("detail");
+        const QString paid = "5.04 USD refund_coverage_unverified settlement_review_required,",
+                      all = "card 0 P- S- R- D- I-", inverse = "manual_inverse_rate 1.2000",
+                      direct = "manual_rate 0.7500",
+                      zero = test::previewReady("0 1", "0 0 0 0", {});
+        QTest::newRow("recorded") << paid + "missing_rate,paused" << all << "card 0 P+ S+ R+ D- I-"
+                                  << "RSP" << kSettled + ",use_recorded_rate" << "" << kF
+                                  << kReadyF;
+        QTest::newRow("pinned") << "6.30 USD refund_coverage_unverified valuation_unresolved"
+                                << "card 0 R- D- I-" << "card 0 R+ D- I-" << "R"
+                                << "use_recorded_rate" << ""
+                                << test::rated(test::previewReady(), "2/3 21/5",
+                                               test::rateSource("pinned"))
+                                << "review.rate 1 USD = 0.666666… EUR / review.converted 4.2 EUR"
+                                   " / review.pinned / review.rate_day provider.unknown / " +
+                                       kReady;
+        QTest::newRow("direct") << kNoRate << "card 0 R- D- I-" << "card 0 R- D+ I- [0.7500]" << ""
+                                << "" << direct << test::rated(zero, "3/4 189/50", direct)
+                                << "review.rate 1 USD = 0.75 EUR / review.converted 3.78 EUR"
+                                   " / review.estimate / " +
+                                       kNoTotals;
+        QTest::newRow("inverse") << paid + "valuation_unresolved,paused" << all
+                                 << "card 0 P+ S+ R- D- I+ [1.2000]" << "SP" << kSettled << inverse
+                                 << kI << kReadyI;
+    }
+    void ReviewRateR1_accepted() {
+        QFETCH(QString, tip);
+        QFETCH(QString, offered);
+        QFETCH(QString, chosen);
+        QFETCH(QString, presses);
+        QFETCH(QString, settle);
+        QFETCH(QString, rate);
+        QFETCH(QString, answer);
+        QFETCH(QString, detail);
+        const bool none = detail.endsWith(kNoTotals);
+        ReviewRig r;
+        QCOMPARE(r.openRate(tip), offered + ", calculate | ");
+        if (!rate.isEmpty()) {
+            const auto typed = r.type(none ? kDirect : kInverse, rate.section(' ', 1));
+            QCOMPARE(typed.section('[', 1), rate.section(' ', 1) + "], calculate | ");
+        }
+        QStringList asked{"0 1 accept", settle, rate};
+        asked.removeAll(QString());
+        QCOMPARE(r.calculate(presses, asked.join(' ')), chosen + kAsking);
+        QCOMPARE(r.answerCard(answer), chosen + ", calculate | " + detail);
+        const auto decision = test::withRate(test::decisionOf("0 1", settle, "checked"), rate);
+        QCOMPARE(r.accept(decision), kDeciding);
+        const auto won = none ? "review.accepted / " + kNoTotals : kWon;
+        QCOMPARE(r.credit(none ? "0 0 0 0" : "2000 0 3000 2500000"), won + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), won + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 1, 1}));
+    }
+
+    // R2: a press or an edit withdraws the consent, also when it is undone. The table changed
+    // meanwhile, so that the server declines.
+    void ReviewRateR2_stale() {
+        const QString on = "card 0 R+ D- I-";
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        QCOMPARE(r.calculate("R", kAskR), on + kAsking);
+        QCOMPARE(r.answerCard(kF), on + ", calculate | " + kReadyF);
+        r.model.setReason("checked");
+        QCOMPARE(r.gate(), "reason checked accept");
+        r.model.choose(kRecorded);
+        QCOMPARE(r.card() + " | " + r.gate(), kNoneChosen + " | locked checked");
+        r.model.choose(kRecorded);
+        QCOMPARE(r.card() + " | " + r.gate(), on + ", calculate |  | locked checked");
+        QCOMPARE(r.calculate("", kAskR), on + kAsking);
+        QCOMPARE(r.answerCard(kF), on + ", calculate | " + kReadyF);
+        QCOMPARE(r.accept(test::decisionOf("0 1", "use_recorded_rate", "checked")), kDeciding);
+        QCOMPARE(r.decided(test::reply(409, test::example("failure-conflict.json"))),
+                 "review.conflict" + kDeciding);
+        r.page(test::heldPage({test::held("0 1", "tip", kNoRate)}));
+        QCOMPARE(r.seen(), "review.conflict || " + kTip +
+                               "review.reported / review.missing_rate | refresh, preview 0");
+        r.model.openPreview(0);
+        QCOMPARE(r.card() + r.gate(), kNoneChosen + "locked");
+        QCOMPARE(r.tally(), (Tally{2, 1, 2}));
+    }
+    void ReviewRateR2_unclear() {
+        const auto unclear = "review.accept_unsure / " + kTip.section(" / ", 0, 3);
+        const auto rate = kAskI.section(' ', 3);
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        QCOMPARE(r.type(kInverse, "1.2000"), "card 0 R- D- I+ [1.2000], calculate | ");
+        QCOMPARE(r.calculate("", kAskI), "card 0 R- D- I+ [1.2000]" + kAsking);
+        QCOMPARE(r.answerCard(kI), "card 0 R- D- I+ [1.2000], calculate | " + kReadyI);
+        QCOMPARE(r.accept(test::withRate(test::decisionOf("0 1", {}, "checked"), rate)), kDeciding);
+        QCOMPARE(r.decided(test::unknownOutcome()), unclear + kRetry);
+        QCOMPARE(r.tally(), (Tally{1, 1, 1}));
+        QCOMPARE(r.retry(), kDeciding);
+        QCOMPARE(r.credit(), kWon + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), kWon + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 2, 1}));
+    }
+    void ReviewRateR2_edited() {
+        const QString direct = "card 0 R- D+ I- [%1]", rate = kAskD.section(' ', 3);
+        const auto zero = test::rated(test::previewReady("0 1", "0 0 0 0", {}), "3/4 189/50", rate);
+        ReviewRig r;
+        const auto changed = [&r] { // and an Accept that sends nothing
+            r.model.accept();
+            return r.reviewWrites.isEmpty() ? r.card() + " | " + r.gate() : QString("an Accept");
+        };
+        QCOMPARE(r.openRate(), kNoneChosen);
+        QCOMPARE(r.type(kDirect, "0.7500"), direct.arg("0.7500") + ", calculate | ");
+        QCOMPARE(r.calculate("", kAskD), direct.arg("0.7500") + kAsking);
+        QVERIFY(r.answerCard(zero).endsWith(kNoTotals));
+        r.model.setReason("checked");
+        QCOMPARE(r.gate(), "reason checked accept");
+        for (const QString typed : {"0.75", "0.7500"}) {
+            r.model.setRate(typed);
+            QCOMPARE(changed(), direct.arg(typed) + ", calculate |  | locked checked");
+        }
+        r.model.choose(kInverse);
+        QCOMPARE(changed(), "card 0 R- D- I+ [] |  | locked checked");
+        r.model.choose(kRecorded);
+        QCOMPARE(changed(), "card 0 R+ D- I-, calculate |  | locked checked");
+        r.model.choose(kDirect);
+        QCOMPARE(changed(), direct.arg("") + " |  | locked checked");
+        r.model.setRate("0.7500");
+        QCOMPARE(r.calculate("", kAskD), direct.arg("0.7500") + kAsking);
+        QVERIFY(r.answerCard(zero).endsWith(kNoTotals));
+        QCOMPARE(r.accept(test::withRate(test::decisionOf("0 1", {}, "checked"), rate)), kDeciding);
+        const auto won = "review.accepted / " + kNoTotals;
+        QCOMPARE(r.credit("0 0 0 0"), won + kDeciding);
+        r.page(test::heldPage({}));
+        QCOMPARE(r.seen(), won + kNone);
+        QCOMPARE(r.tally(), (Tally{2, 1, 2}));
+    }
+
+    // R3: a rate settles nothing else, and a refusal has no conversion.
+    void ReviewRateR3_unusable() {
+        const QString on = "card 0 R+ D- I-";
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        QCOMPARE(r.calculate("R", kAskR), on + kAsking);
+        QCOMPARE(r.answerCard(test::previewRefused("0 1", "held", "valuation")),
+                 on + ", calculate | review.blocked / review.valuation");
+        QCOMPARE(r.calculate("", kAskR), on + kAsking);
+        QCOMPARE(r.answerCard(test::unavailable()), on + kUseless);
+        QCOMPARE(r.tally(), (Tally{1, 0, 2}));
+    }
+    void ReviewRateR3_others() {
+        const QString first = "card 0 P+ S- R- D+ I- [1]", second = "card 0 P- S+ R- D+ I- [1]";
+        ReviewRig r;
+        QCOMPARE(r.openRate("5.04 USD refund_coverage_unverified "
+                            "settlement_review_required,missing_rate,paused"),
+                 "card 0 P- S- R- D- I-, calculate | ");
+        QCOMPARE(r.type(kDirect, "1"), "card 0 P- S- R- D+ I- [1], calculate | ");
+        QCOMPARE(r.calculate("P", "0 1 accept paused manual_rate 1"), first + kAsking);
+        QCOMPARE(r.answerCard(test::previewRefused("0 1", "held", "settlement")),
+                 first + ", calculate | review.blocked / review.settlement");
+        QCOMPARE(r.calculate("PS", "0 1 accept accept_labelled_completion manual_rate 1"),
+                 second + kAsking);
+        QCOMPARE(r.answerCard(test::previewRefused("0 1", "unsupported")),
+                 second + ", calculate | review.pause_first");
+        QCOMPARE(r.tally(), (Tally{1, 0, 2}));
+    }
+    void ReviewRateR3_attempt() { // another Accept was cut off meanwhile
+        const QString stuck = "card 0 R- D- I+ [1.2000] | review.interrupted";
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        r.type(kInverse, "1.2000");
+        QCOMPARE(r.calculate("", kAskI), "card 0 R- D- I+ [1.2000]" + kAsking);
+        QCOMPARE(r.answerCard(test::previewRefused("0 1", "needs_resume")), stuck);
+        r.model.calculate();
+        r.model.choose(kRecorded);
+        r.model.setRate("1");
+        QCOMPARE(r.card(), stuck);
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
+    }
+
+    // R4: one change of the ready answer, after a good one on the same card. Only the decoder.
+    void ReviewRateR4_unreadable_data() {
+        QTest::addColumn<bool>("manual");
+        QTest::addColumn<QString>("answer");
+        const auto row = [](const char *tag, bool manual, const QString &answer) {
+            QTest::newRow(tag) << manual << answer;
+        };
+        const auto ready = test::previewReady(), numbers = QString("5/6 21/5");
+        const QString five = R"("numerator":"5")";
+        row("no conversion", false, ready);
+        row("held", false,
+            test::rated(test::previewRefused("0 1", "held", "valuation"), numbers,
+                        test::rateSource("Frankfurter/ECB", "2026-12-01")));
+        row("same currency", false, with(kF, "EUR", "USD"));
+        row("numerator 05", false, with(kF, five, R"("numerator":"05")"));
+        row("2468 digits", false, with(kF, five, with(five, "5", QString(2468, '1'))));
+        row("no such day", false, with(kF, "2026-12-01", "2026-02-29"));
+        row("dated pin", false,
+            test::rated(ready, numbers, test::rateSource("pinned", "2026-12-01")));
+        QStringList many;
+        for (int day = 1; day <= 19; ++day)
+            many << test::rateSource("61", QString("2026-12-%1").arg(day, 2, 10, QChar('0')));
+        row("19 sources", false, test::rated(ready, numbers, many.join(',')));
+        row("other direction", true, with(kI, "manual_inverse_rate", "manual_rate"));
+        row("other spelling", true, with(kI, "1.2000", "1.20"));
+        row("also sources", true,
+            with(kI, "\"manual_", "\"sources\":[" + test::rateSource("pinned") + "],\"manual_"));
+    }
+    void ReviewRateR4_unreadable() {
+        QFETCH(bool, manual);
+        QFETCH(QString, answer);
+        const auto asked = manual ? kAskI : kAskR;
+        const QString card = manual ? "card 0 R- D- I+ [1.2000]" : "card 0 R+ D- I-";
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        if (manual)
+            r.type(kInverse, "1.2000");
+        QCOMPARE(r.calculate(manual ? "" : "R", asked), card + kAsking);
+        QCOMPARE(r.answerCard(manual ? kI : kF),
+                 card + ", calculate | " + (manual ? kReadyI : kReadyF));
+        r.model.setReason("checked");
+        QCOMPARE(r.gate(), "reason checked accept");
+        QCOMPARE(r.calculate("", asked), card + kAsking);
+        QCOMPARE(r.answerCard(answer), card + kUseless);
+        r.model.accept();
+        QCOMPARE(r.gate(), "locked checked");
+        QCOMPARE(r.tally(), (Tally{1, 0, 2}));
+    }
+
+    // R5: what is no rate stays to be corrected and is never sent.
+    void ReviewRateR5_wrong_data() {
+        QTest::addColumn<QString>("rate");
+        for (const char *rate : {"0", "-1", "+1", "01", ".5", "1,2", " 1", "1 USD", "1e2"})
+            QTest::newRow(rate) << QString(rate);
+        QTest::newRow("257 digits") << QString(257, '1');
+    }
+    void ReviewRateR5_wrong() {
+        QFETCH(QString, rate);
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        const auto card = "card 0 R- D+ I- [" + rate + " wrong] | ";
+        QCOMPARE(r.type(kDirect, rate), card);
+        r.model.calculate();
+        r.model.setReason("checked");
+        r.model.accept();
+        QCOMPARE(r.card() + r.gate(), card + "locked");
+        QCOMPARE(r.tally(), (Tally{1, 0, 0}));
+    }
+    // Every digit is sent and shown, whatever the language is by then.
+    void ReviewRateR5_right_data() {
+        QTest::addColumn<QString>("wrong"); // before it
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QString>("sent");
+        QTest::addColumn<QString>("number");
+        QTest::addColumn<QString>("seen");
+        const QString ones(256, '1');
+        QTest::newRow("256 digits") << "" << ones << ones << ones + "/1" << ones;
+        QTest::newRow("cut off") << "" << "1.0000001" << "1.0000001" << "10000001/10000000"
+                                 << "1.000000…";
+        QTest::newRow("German") << "0.5" << "0,00012345678" << "0.00012345678"
+                                << "6172839/50000000000" << "0.000123456…";
+    }
+    void ReviewRateR5_right() {
+        QFETCH(QString, wrong);
+        QFETCH(QString, typed);
+        QFETCH(QString, sent);
+        QFETCH(QString, number);
+        QFETCH(QString, seen);
+        const auto card = "card 0 R- D+ I- [" + typed + "]", rate = "manual_rate " + sent;
+        LanguageModel language("en_US", std::nullopt);
+        ReviewRig r;
+        r.model.setLanguageModel(language);
+        QCOMPARE(r.openRate("1 USD refund_coverage_unverified missing_rate"), kNoneChosen);
+        if (!wrong.isEmpty()) {
+            QVERIFY(language.setLanguage("de"));
+            QCOMPARE(r.type(kDirect, wrong), "card 0 R- D+ I- [" + wrong + " wrong] | ");
+            r.model.choose(kDirect);
+        }
+        QCOMPARE(r.type(kDirect, typed), card + ", calculate | ");
+        QVERIFY(language.setLanguage(wrong.isEmpty() ? "de" : "en"));
+        QCOMPARE(r.calculate("", "0 1 accept " + rate), card + kAsking);
+        QCOMPARE(r.answerCard(test::rated(test::previewReady(), number + ' ' + number, rate)),
+                 card + ", calculate | review.rate 1 USD = " + seen + " EUR / review.converted " +
+                     seen + " EUR / " + kReady);
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
+    }
+
+    // R6: the answer to a card that was closed meanwhile says nothing about the next one.
+    void ReviewRateR6_late() {
+        ReviewRig r;
+        QCOMPARE(r.openRate(), kNoneChosen);
+        r.type(kInverse, "1.2000");
+        QCOMPARE(r.calculate("", kAskI), "card 0 R- D- I+ [1.2000]" + kAsking);
+        r.model.closePreview();
+        const auto cancelled = r.previewLate;
+        QVERIFY(cancelled && !r.previewPending);
+        r.model.openPreview(0);
+        QCOMPARE(r.card(), kNoneChosen);
+        cancelled(test::reply(200, kI.toUtf8()));
+        QCOMPARE(r.card() + r.gate(), kNoneChosen + "locked");
+        r.model.choose(kInverse);
+        QCOMPARE(r.card(), "card 0 R- D- I+ [] | ");
+        QCOMPARE(r.tally(), (Tally{1, 0, 1}));
     }
 
     void listProjection() {

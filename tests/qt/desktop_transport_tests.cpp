@@ -662,6 +662,65 @@ class DesktopTransportTests : public QObject {
         }
     }
 
+    // #416 RX: the same with the longest rate by hand, which both requests spell as it was typed.
+    void ReviewRX_rate() {
+        const QString rate = "1." + QString(255, '0'), entry = "manual_rate " + rate;
+        const auto tip = held("0 1", "tip", "5.04 USD refund_coverage_unverified missing_rate");
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kReview}),
+                        loginSuccess(),
+                        reply(200, heldPage({tip}).toUtf8()),
+                        reply(200, rated(previewReady(), "1/1 126/25", entry).toUtf8()),
+                        unavailable(),
+                        reply(200, heldPage({}).toUtf8())};
+        peer.beforeAnswer = [&peer] {
+            if (peer.requests.size() == 6)
+                peer.answers.prepend(reply(200, credited(peer.requests.at(4).body).toUtf8()));
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *review = desktop.review();
+        const auto text = [review](int line) {
+            return review->detail().value(line).toMap()["text"].toString();
+        };
+        review->enter();
+        QVERIFY(QTest::qWaitFor([&] { return review->rows().size() == 1; }, 2000));
+        review->openPreview(0);
+        QCOMPARE(review->choices().size(), 3);
+        review->choose("review.direct");
+        review->setRate("1" + QString(QLocale().decimalPoint()) + QString(255, '0'));
+        QVERIFY(review->canCalculate());
+        review->calculate();
+        QVERIFY(QTest::qWaitFor([&] { return review->canReason(); }, 2000));
+        QCOMPARE(text(0), "1 USD = 1 EUR");
+        QCOMPARE(text(1), "5" + QString(QLocale().decimalPoint()) + "04 EUR");
+        review->setReason("checked");
+        QVERIFY(review->canAccept());
+        review->accept();
+        QVERIFY(QTest::qWaitFor([&] { return review->canRetry(); }, 2000));
+        QCOMPARE(peer.requests.size(), 5);
+        review->retry();
+        QVERIFY(QTest::qWaitFor([&] { return review->statusId() == u"review.empty"; }, 2000));
+        QCOMPARE(review->result().value(0).toMap()["word"], "review.accepted");
+        QCOMPARE(peer.requests.size(), 7);
+        QCOMPARE(rateAsked(peer.requests.at(3).body), "0 1 accept " + entry);
+        const auto decision = peer.requests.at(4).body;
+        QVERIFY(!decisionId(decision, withRate(decisionOf("0 1", {}, "checked"), entry)).isEmpty());
+        QVERIFY(peer.requests.at(5).body == decision);
+        const QByteArrayList routes{"list", "preview", "decision", "decision", "list"};
+        for (int at = 2; at < 7; ++at) {
+            const auto &r = peer.requests.at(at);
+            QVERIFY(protectedEnvelope(r, "POST /api/v1/review/" + routes.at(at - 2) + " HTTP/1.1",
+                                      peer.serverPort()));
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+            QVERIFY(routes.at(at - 2) != "list" || r.body == R"({"after_receipt_id":null})");
+        }
+    }
+
     // #1515 BX: the save after that read, and the next read after its answer.
     void MilestonesBX_save() {
         Peer peer;

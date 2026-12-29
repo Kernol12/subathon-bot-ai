@@ -4,10 +4,10 @@
 #include "http_json.hpp"
 #include "local_moment.hpp"
 #include "milestone_progress_json.hpp"
+#include "subathon/desktop/language_model.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QPointer>
 #include <QRegularExpression>
 #include <QTextBoundaryFinder>
 #include <QUuid>
@@ -158,9 +158,12 @@ bool isPreview(const QJsonObject &request) {
 }
 
 const QString kPaused = "review.count_paused", kReported = "review.count_reported";
+// A rate for a tip without a value: the recorded one, or by hand in reporting units for one of the
+// currency of the tip, or the reverse. At most one is chosen.
+const QStringList kRates{"review.recorded", "review.direct", "review.inverse"};
 
-// What the owner can allow for this contribution: that a tip of the pause counts, and that a
-// payment is taken as reported.
+// What the owner can allow for this contribution: that a tip of the pause counts, that a payment is
+// taken as reported, and a rate.
 QStringList choicesOf(const QJsonObject &tip) {
     const auto reasons = tip["reasons"].toArray();
     QStringList choices;
@@ -171,7 +174,22 @@ QStringList choicesOf(const QJsonObject &tip) {
         !reasons.contains("settlement_record_only") &&
         !reasons.contains("evidence_review_required"))
         choices << kReported;
+    if (reasons.contains("missing_rate") || reasons.contains("valuation_unresolved"))
+        choices << kRates;
     return choices;
+}
+
+// A typed rate as the contract spells it, or empty if it is not a positive number of at most 256
+// digits with this decimal sign. It is typed like the amount of a tip on the page Rules.
+QString spelledRate(QString typed, const QString &sign) {
+    static const QRegularExpression form(
+        QRegularExpression::anchoredPattern("(0|[1-9][0-9]*)(?:([.,])([0-9]+))?")),
+        positive("[1-9]");
+    const auto parts = form.match(typed);
+    const bool right = parts.hasMatch() && (!parts.hasCaptured(2) || parts.captured(2) == sign) &&
+                       parts.capturedLength(1) + parts.capturedLength(3) <= 256 &&
+                       typed.contains(positive);
+    return right ? typed.replace(',', '.') : QString();
 }
 
 // A canonical decimal string of a signed 64-bit number.
@@ -237,6 +255,125 @@ QVariantList linesOfAward(const QJsonObject &award) {
     return lines;
 }
 
+bool isFraction(const QJsonObject &fraction, int digits) {
+    const auto valid = [&](const char *part) {
+        const auto number = fraction[part].toString();
+        return number.size() <= digits && matches(number, "[1-9][0-9]*");
+    };
+    return http_json::hasExactMembers(fraction, {"numerator", "denominator"}) &&
+           valid("numerator") && valid("denominator");
+}
+
+// This fraction as a decimal number, by long division: the whole integer part, then six decimals,
+// or below 1 six digits from the first one that is not zero. What follows is not rounded but
+// marked.
+QString decimalOf(const QJsonObject &fraction) {
+    const auto numerator = fraction["numerator"].toString().toLatin1(),
+               denominator = fraction["denominator"].toString().toLatin1();
+    QByteArray rest; // below the denominator, without zeros in front
+    const auto next = [&](char digit) {
+        if (!rest.isEmpty() || digit != '0')
+            rest += digit;
+        char quotient = '0';
+        for (; rest.size() > denominator.size() ||
+               (rest.size() == denominator.size() && rest >= denominator);
+             ++quotient) {
+            int borrowed = 0;
+            for (qsizetype at = rest.size() - 1, by = denominator.size() - 1; at >= 0; --at, --by) {
+                const int left = rest.at(at) - (by >= 0 ? denominator.at(by) : '0') - borrowed;
+                borrowed = left < 0 ? 1 : 0;
+                rest[at] = char('0' + left + 10 * borrowed);
+            }
+            qsizetype zeros = 0;
+            while (zeros < rest.size() && rest.at(zeros) == '0')
+                ++zeros;
+            rest.remove(0, zeros);
+        }
+        return quotient;
+    };
+    QString whole, decimals;
+    for (const char digit : numerator)
+        if (const char quotient = next(digit); quotient != '0' || !whole.isEmpty())
+            whole += QLatin1Char(quotient);
+    for (int figures = 0; figures < 6 && !rest.isEmpty();) {
+        const char quotient = next('0');
+        decimals += QLatin1Char(quotient);
+        figures += !whole.isEmpty() || figures > 0 || quotient != '0' ? 1 : 0;
+    }
+    return (whole.isEmpty() ? QString("0") : whole) +
+           (decimals.isEmpty() ? QString() : QLocale().decimalPoint() + decimals) +
+           (rest.isEmpty() ? QString() : QString(QChar(0x2026)));
+}
+
+// Where a recorded rate comes from, each source with its own day, or none if that is not as the
+// contract says. A pin or a temporary rate has no provider and no day.
+QVariantList linesOfSources(const QJsonArray &sources) {
+    static const QHash<QByteArray, QString> providers{
+        {"Frankfurter/ECB", "Frankfurter/ECB"},
+        {"ExchangeRate-API", "ExchangeRate-API"},
+        {"open_exchange_rates", "Open Exchange Rates"}};
+    if (sources.size() > 18)
+        return {};
+    QVariantList lines;
+    for (const auto &each : sources) {
+        const auto source = each.toObject();
+        const auto kind = source["kind"].toString(), day = source["day"].toString();
+        const auto reference = source["provider_ref"];
+        const auto date = QDate::fromString(day, u"yyyy-MM-dd");
+        const bool dated = date.isValid() && matches(day, "[0-9]{4}-[0-9]{2}-[0-9]{2}");
+        const bool fetched =
+            kind == u"fetched" && isReference(reference) && (dated || source["day"].isNull());
+        const bool own = (kind == u"pinned" || kind == u"temporary") && reference.isNull() &&
+                         source["day"].isNull();
+        if (!http_json::hasExactMembers(source, {"kind", "provider_ref", "day"}) ||
+            !(fetched || own))
+            return {};
+        const auto name = providers.value(QByteArray::fromHex(reference.toString().toLatin1()));
+        const QLocale locale;
+        const auto shown = QString("%1%2 %3 %4")
+                               .arg(QString::number(date.day()),
+                                    QString(locale.language() == QLocale::German ? "." : ""),
+                                    locale.monthName(date.month()), QString::number(date.year()));
+        lines << (own ? line({}, "review." + kind)
+                      : line("review.fetched", name.isEmpty() ? "provider.unknown" : "", name))
+              << (dated ? line("review.rate_day", {}, shown)
+                        : line("review.rate_day", "provider.unknown"));
+    }
+    return lines;
+}
+
+// Whether a preview asks for a rate, and with which member of its request or of the answer.
+QString rateOf(const QJsonObject &asked) {
+    for (const QString member : {"manual_rate", "manual_inverse_rate"})
+        if (asked.contains(member))
+            return member;
+    return asked["settle"].toArray().contains("use_recorded_rate") ? QString("sources") : QString();
+}
+
+// The value of a tip in the `listed` currency at the rate that was asked for, or none if that is
+// not as the contract says. The reverse rate is repeated, since the other lines do not show it.
+QVariantList linesOfConversion(const QJsonObject &conversion, const QJsonObject &asked,
+                               const QString &listed) {
+    const auto by = rateOf(asked), currency = conversion["currency"].toString();
+    const auto rate = conversion["rate"].toObject(), value = conversion["value"].toObject();
+    const bool recorded = by == u"sources";
+    if (!http_json::hasExactMembers(conversion, {"currency", "rate", "value", by}) ||
+        !matches(currency, "[A-Z]{3}") || currency == listed || !isFraction(rate, 2467) ||
+        !isFraction(value, 2979) || (!recorded && conversion[by] != asked[by]))
+        return {};
+    const QString equation = "1 %1 = %2 %3";
+    QVariantList lines;
+    if (by == u"manual_inverse_rate")
+        lines << line("review.entered", {},
+                      equation.arg(currency,
+                                   asked[by].toString().replace('.', QLocale().decimalPoint()),
+                                   listed));
+    lines << line("review.rate", {}, equation.arg(listed, decimalOf(rate), currency))
+          << line("review.converted", {}, decimalOf(value) + ' ' + currency);
+    const auto sources = linesOfSources(conversion["sources"].toArray());
+    return recorded && sources.isEmpty() ? QVariantList{} : lines + sources;
+}
+
 // Why it cannot be accepted, each reason once and in the order of the contract, or none if the
 // blockers are not like that.
 QVariantList linesOfBlockers(const QJsonValue &blockers) {
@@ -271,12 +408,15 @@ QVariantList linesOfRefusal(const QString &status, const QJsonValue &blockers) {
 }
 
 // What the answer to this preview says, or none if it is another one or not as the contract says.
-// Only a ready one has a revision, which an Accept repeats.
-QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, bool &interrupted,
-                            QString &ready) {
-    const auto body =
-        http_json::successObject(reply, {"contribution_id", "receipt_id", "intent", "status",
-                                         "blockers", "award", "expected_revision"});
+// Only a ready one has a revision, which an Accept repeats, and with a rate also a conversion.
+QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, const QString &listed,
+                            bool &interrupted, QString &ready) {
+    QStringList members{"contribution_id", "receipt_id", "intent",           "status",
+                        "blockers",        "award",      "expected_revision"};
+    auto body = http_json::successObject(reply, members);
+    const bool rated = !rateOf(asked).isEmpty(), converted = rated && body.isEmpty();
+    if (converted)
+        body = http_json::successObject(reply, members << "conversion");
     for (const char *member : {"contribution_id", "receipt_id", "intent"})
         if (body[member] != asked[member] || reply.body.size() > 65536)
             return {};
@@ -285,13 +425,16 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, bo
                revision = body["expected_revision"];
     if (status == u"ready") {
         const auto lines = linesOfAward(award.toObject());
+        const auto conversion =
+            converted ? linesOfConversion(body["conversion"].toObject(), asked, listed)
+                      : QVariantList{};
         if (blockers != QJsonValue(QJsonArray()) || lines.isEmpty() ||
-            !matches(revision.toString(), "[0-9a-f]{64}"))
+            rated == conversion.isEmpty() || !matches(revision.toString(), "[0-9a-f]{64}"))
             return {};
         ready = revision.toString();
-        return lines;
+        return conversion + lines;
     }
-    if (!award.isNull() || !revision.isNull())
+    if (converted || !award.isNull() || !revision.isNull())
         return {};
     interrupted = status == u"needs_resume" && blockers.isNull();
     return linesOfRefusal(status, blockers);
@@ -347,6 +490,8 @@ void ReviewModel::detach() {
     sessionChanged();
 }
 
+void ReviewModel::setLanguageModel(LanguageModel &language) { language_ = &language; }
+
 // The generation goes first, since a port may answer while it cancels.
 void ReviewModel::clear() {
     ++generation_;
@@ -358,8 +503,9 @@ void ReviewModel::clear() {
     offers_.clear();
     asked_ = previewed_ = -1;
     chosen_.clear();
-    detail_.clear();
-    ready_ = {};
+    rate_.clear();
+    spelled_.clear();
+    withdraw();
     reason_.clear();
     if (!std::exchange(sent_, {}).isEmpty())
         transport_->cancelReview();
@@ -477,8 +623,10 @@ void ReviewModel::confirm() {
 
 QVariantList ReviewModel::choices() const {
     QVariantList choices;
-    for (const auto &word : offers_.value(previewed_).choices)
-        choices << QVariantMap{{"word", word}, {"on", chosen_.contains(word)}};
+    const auto offer = offers_.value(previewed_);
+    for (const auto &word : offer.choices)
+        choices << QVariantMap{
+            {"word", word}, {"on", chosen_.contains(word)}, {"currency", offer.currency}};
     return choices;
 }
 
@@ -486,8 +634,9 @@ QVariantList ReviewModel::choices() const {
 void ReviewModel::endPreview() {
     previewed_ = -1;
     chosen_.clear();
-    detail_.clear();
-    ready_ = {};
+    rate_.clear();
+    spelled_.clear();
+    withdraw();
     reason_.clear();
     if (isPreview(sent_)) {
         ++generation_; // as in clear()
@@ -514,14 +663,39 @@ void ReviewModel::closePreview() {
     emit cardChanged();
 }
 
-// What was calculated without this change says nothing any more. The reason stays with the card.
-void ReviewModel::choose(const QString &word) {
-    if (!canCalculate() || !offers_[previewed_].choices.contains(word))
-        return;
-    if (!chosen_.removeOne(word))
-        chosen_ << word;
+// What was calculated without a change says nothing any more. The reason stays with the card.
+void ReviewModel::withdraw() {
     detail_.clear();
     ready_ = {};
+}
+
+// One rate replaces another, and what was typed belongs to its direction alone.
+void ReviewModel::choose(const QString &word) {
+    if (!canChoose() || !offers_[previewed_].choices.contains(word))
+        return;
+    const bool on = !chosen_.removeOne(word);
+    if (kRates.contains(word)) {
+        chosen_.removeIf([](const QString &other) { return kRates.contains(other); });
+        rate_.clear();
+        spelled_.clear();
+    }
+    if (on)
+        chosen_ << word;
+    withdraw();
+    emit cardChanged();
+}
+
+bool ReviewModel::manual() const {
+    return chosen_.contains(kRates[1]) || chosen_.contains(kRates[2]);
+}
+
+void ReviewModel::setRate(const QString &rate) {
+    if (!canChoose() || !manual() || rate == rate_)
+        return;
+    rate_ = rate;
+    const auto locale = language_ ? QLocale(language_->language()) : QLocale();
+    spelled_ = spelledRate(rate, locale.decimalPoint());
+    withdraw();
     emit cardChanged();
 }
 
@@ -535,8 +709,12 @@ void ReviewModel::calculate() {
         settle << "paused";
     if (chosen_.contains(kReported))
         settle << "accept_labelled_completion";
+    if (chosen_.contains(kRates[0]))
+        settle << "use_recorded_rate";
     if (!settle.isEmpty())
         body["settle"] = settle;
+    if (manual())
+        body[chosen_.contains(kRates[1]) ? "manual_rate" : "manual_inverse_rate"] = spelled_;
     ready_ = {};
     send(body);
 }
@@ -654,7 +832,7 @@ void ReviewModel::complete(const TransportResult &result) {
     } else if (isPreview(sent)) {
         auto &offer = offers_[previewed_];
         QString revision;
-        detail_ = linesOfPreview(*reply, sent, offer.interrupted, revision);
+        detail_ = linesOfPreview(*reply, sent, offer.currency, offer.interrupted, revision);
         if (!revision.isEmpty()) {
             ready_ = sent;
             ready_["expected_revision"] = revision;
@@ -699,7 +877,8 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
         else
             offers[int(rows.size())] = {
                 {{"contribution_id", row["contribution_id"]}, {"receipt_id", row["receipt_id"]}},
-                choicesOf(row["tip"].toObject())};
+                choicesOf(row["tip"].toObject()),
+                row["tip"]["currency"].toString()};
         rows << QVariant(lines);
     }
     const auto next = page["next_after_receipt_id"];

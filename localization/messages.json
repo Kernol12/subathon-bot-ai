@@ -3945,6 +3945,16 @@
       }
     },
     {
+      "id": "review.converted",
+      "description": "On a preview of held support: a tip in the currency of the server.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Converted amount"},
+        "de": {"text": "Umgerechneter Betrag"}
+      }
+    },
+    {
       "id": "review.count_paused",
       "description": "Checkbox on the preview of a tip that arrived while the timer was paused.",
       "parameters": {},
@@ -3982,6 +3992,16 @@
       "translations": {
         "en": {"text": "Milestones reached (points)"},
         "de": {"text": "Erreichte Meilensteine (Punkte)"}
+      }
+    },
+    {
+      "id": "review.direct",
+      "description": "Choice on the card of a tip without a value: a rate typed by hand.",
+      "parameters": {"currency": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a rate by hand: what 1 {currency} is worth in the reporting currency."},
+        "de": {"text": "Kurs von Hand eingeben: Wert von 1 {currency} in der Berichtswährung."}
       }
     },
     {
@@ -4035,6 +4055,16 @@
       }
     },
     {
+      "id": "review.entered",
+      "description": "On a preview of held support: a rate typed in the reverse direction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Entered rate"},
+        "de": {"text": "Eingegebener Kurs"}
+      }
+    },
+    {
       "id": "review.estimate",
       "description": "Heading of what an acceptance of held support would credit at this moment. Nothing is credited yet.",
       "parameters": {},
@@ -4065,6 +4095,16 @@
       }
     },
     {
+      "id": "review.fetched",
+      "description": "On a preview of held support: who supplied the exchange rate.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rate provider"},
+        "de": {"text": "Kursanbieter"}
+      }
+    },
+    {
       "id": "review.financial",
       "description": "On a preview of held support: a refund is open.",
       "parameters": {},
@@ -4082,6 +4122,16 @@
       "translations": {
         "en": {"text": "Acceptance was interrupted."},
         "de": {"text": "Die Annahme wurde unterbrochen."}
+      }
+    },
+    {
+      "id": "review.inverse",
+      "description": "Choice on the card of a tip without a value: a rate typed by hand in the reverse direction.",
+      "parameters": {"currency": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a rate by hand: what 1 unit of the reporting currency is worth in {currency}."},
+        "de": {"text": "Kurs von Hand eingeben: Wert von 1 Einheit der Berichtswährung in {currency}."}
       }
     },
     {
@@ -4155,6 +4205,16 @@
       }
     },
     {
+      "id": "review.pinned",
+      "description": "On a preview of held support: the exchange rate is one that the owner fixed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Fixed rate"},
+        "de": {"text": "Festgelegter Kurs"}
+      }
+    },
+    {
       "id": "review.preview",
       "description": "Button on held support: opens what an acceptance would credit.",
       "parameters": {},
@@ -4162,6 +4222,46 @@
       "translations": {
         "en": {"text": "Preview credit"},
         "de": {"text": "Vorschau der Gutschrift"}
+      }
+    },
+    {
+      "id": "review.rate",
+      "description": "On a preview of held support: the exchange rate of a tip.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Exchange rate"},
+        "de": {"text": "Wechselkurs"}
+      }
+    },
+    {
+      "id": "review.rate_day",
+      "description": "On a preview of held support: the day of the exchange rate above.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rate date"},
+        "de": {"text": "Kursdatum"}
+      }
+    },
+    {
+      "id": "review.rate_input",
+      "description": "Label of the input for a rate typed by hand.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Exchange rate for this tip only"},
+        "de": {"text": "Wechselkurs nur für diesen Tip"}
+      }
+    },
+    {
+      "id": "review.rate_invalid",
+      "description": "What is wrong with a rate typed by hand.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators."},
+        "de": {"text": "Geben Sie eine positive Zahl mit höchstens 256 Ziffern ein, bei Bedarf mit Dezimalkomma und ohne Tausendertrennzeichen."}
       }
     },
     {
@@ -4182,6 +4282,16 @@
       "translations": {
         "en": {"text": "Check the reason or shorten it."},
         "de": {"text": "Prüfen oder kürzen Sie die Begründung."}
+      }
+    },
+    {
+      "id": "review.recorded",
+      "description": "Choice on the card of a tip without a value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use the recorded rate in effect now."},
+        "de": {"text": "Den aktuell gespeicherten Wechselkurs verwenden."}
       }
     },
     {
@@ -4275,6 +4385,16 @@
       }
     },
     {
+      "id": "review.retry_locked",
+      "description": "Beside the locked button Retry acceptance while a card is open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Close the open card first."},
+        "de": {"text": "Schließen Sie zuerst die geöffnete Karte."}
+      }
+    },
+    {
       "id": "review.settlement",
       "description": "On a preview of held support: the payment is not accepted as settled.",
       "parameters": {},
@@ -4302,6 +4422,16 @@
       "translations": {
         "en": {"text": "Payment needs review."},
         "de": {"text": "Die Zahlung muss geprüft werden."}
+      }
+    },
+    {
+      "id": "review.temporary",
+      "description": "On a preview of held support: the exchange rate is a temporary one of the owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Temporary rate"},
+        "de": {"text": "Vorübergehender Kurs"}
       }
     },
     {
