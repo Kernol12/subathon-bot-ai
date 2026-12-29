@@ -155,8 +155,12 @@ class LiveClockStore final {
     // stale_revision, stale_configuration, policy_unavailable, review_pending, contradictory.
     // A pending pair gives review_pending and the live clock does not start (836.1 D10: no C1
     // reload route). Freeze through core::preview_downtime_recovery on P, the slot pause and
-    // checkpoint observation (slot document), the restart observation, gap Unknown and an empty
-    // schedule coverage (schedules cut, #1308); F = preview.freeze. Always semantic, even when
+    // checkpoint observation (slot document), the restart observation, gap Unknown and empty
+    // schedule coverage (#1308), except when the saved slot UTC is later than restart UTC. Then the
+    // coverage is unavailable, and a slot with schedule evidence (a Schedule pause, a ledger, a
+    // frontier or a coverage hold) is refused. Keep both actual observations. Freeze preserves the
+    // durable countdown and observes the fixed end at restart UTC. A prior finish stands.
+    // F = preview.freeze. Always semantic, even when
     // F's timer is P (the head's SAS1 must name the new lineage). The segments are the
     // heartbeat step when one exists, then {0, restart utc, paused} only when F proposes a
     // transition, so that they reproduce n (D5). Slot pause = clear_pause_pending_at_restart(
