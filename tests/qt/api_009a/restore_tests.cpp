@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A restored copy (#1875, docs/contracts/storage-007-restore-v1.md). Each copy comes from a real
-// backup, opened with a synthetic recovery key and checked. These rows model only the folder steps
-// of #326. Every refusal runs twice through the production entry and twice through the built
-// program. Only damage is written by hand into subathon_restores.
+// backup, opened with a synthetic recovery key and checked. R01 to R11 model only the folder steps
+// of #326, and R12 to R21 run its operation (program/restore_operation.hpp).
+// Every refusal runs twice through the production entry and twice through the built program. Only
+// damage is written by hand into subathon_restores.
 #include "../support/credential_key_fixture.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
 #include "program/backup_inside.hpp"
 #include "program/backup_read.hpp"
-#include "program/restore.hpp"
+#include "program/restore_operation.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_milestone_edit_detail.hpp"
 
 #include <QDir>
 #include <QDirIterator>
 #include <QProcess>
+#include <cerrno>
 #include <sodium.h>
 #include <subathon/server/sqlite_receipts.hpp>
 
@@ -25,6 +27,16 @@ using subathon::server::testing::WorkControlFault;
 
 // From backup_make_tests.cpp.
 std::array<QByteArray, 4> real_backup(bool started, const std::function<void(Rig &)> &before = {});
+// From backup_check_tests.cpp.
+QByteArray changed_backup(int row, const std::function<void(Rig &)> &before);
+void restored_in_place(const QString &db); // Below.
+
+// Stands in for the operation until it exists.
+RestoreOutcome subathon::server::program::testing::restore_backup(const char *, const char *,
+                                                                  const char *,
+                                                                  const RestoreSetup &) {
+    return {.end = RestoreEnd::feature_not_implemented};
+}
 
 namespace {
 constexpr qint64 now = 1'798'761'600'000;
@@ -55,6 +67,13 @@ RestoreFacts facts_of(const QString &db) {
     return *facts;
 }
 QByteArray ref_of(char id) { return QByteArray(32, id); }
+// The recovery file of the synthetic pair 1 or 2.
+QByteArray recovery(unsigned char pair) {
+    std::array<unsigned char, 32> seed, open, secret;
+    seed.fill(pair);
+    require(crypto_box_seed_keypair(open.data(), secret.data(), seed.data()) == 0, "The pair");
+    return "SBKR\1" + keys::blob(open) + keys::blob(secret);
+}
 RestoreMark mark_of(char id) {
     return {ref_of(id), "epoch-" + std::string(1, id), "revision-" + std::string(1, id), now};
 }
@@ -121,13 +140,10 @@ struct Copy {
     [[nodiscard]] QString db() const { return at + "/store"; }
     // The recovery key opens the archive, and the database inside passes every check.
     QByteArray checked(const std::array<QByteArray, 4> &made) const {
-        std::array<unsigned char, 32> seed, open, secret;
-        seed.fill(1);
-        require(crypto_box_seed_keypair(open.data(), secret.data(), seed.data()) == 0, "The pair");
         const auto archive = QFile::encodeName(r.dir.filePath("archive"));
         const auto key = QFile::encodeName(r.dir.filePath("recovery"));
         keys::KeyFixture::write(archive, made[0]);
-        keys::KeyFixture::write(key, "SBKR\1" + keys::blob(open) + keys::blob(secret));
+        keys::KeyFixture::write(key, recovery(1));
         std::array<QByteArray, 3> parts;
         const auto status =
             read_backup(archive.constData(), key.constData(), [&](auto name, auto part) {
@@ -646,9 +662,402 @@ class RestoreTests final : public QObject {
         });
     }
 };
+
+// #326 part A, the operation. R12 to R21 have an entry of their own (api-009a-restore).
+namespace steps = subathon::server::program::testing;
+using steps::RestoreCall, steps::RestoreFault;
+using End = RestoreEnd;
+using Left = RestoreLeft;
+using Parts = std::array<QByteArray, 4>; // Archive, configuration file, credential key and image.
+// Every call for a started copy in the order of the task: a step, then its writes, flushes and so
+// on. After 12 the operation returns.
+const auto whole =
+    QByteArray("1|2|2 sync parent|3|3 write store.sqlite|4|4 sync store.sqlite|4 sync folder|5|6|"
+               "6 write server.json|6 sync server.json|6 write credential.key|"
+               "6 sync credential.key|6 sync folder|7|7 mark|8|9|9 sync store.sqlite|"
+               "9 sync server.json|9 sync credential.key|9 sync folder|10|10 rename|11|"
+               "11 sync parent|12")
+        .split('|');
+// Every restore: its ordinal, R and time, no receipts, no groups and no decision. Then the number
+// of markers and of cleared ones.
+const QString waits =
+    "SELECT ordinal,lower(hex(restore_ref)),restored_utc_ms,highest_receipt IS NULL,highest_group,"
+    "coalesce(decision_ref,actor_ref,decided_utc_ms) IS NULL,(SELECT count(*) FROM "
+    "subathon_restore_markers),(SELECT count(*) FROM subathon_rule_chain_clearances) FROM "
+    "subathon_restores ORDER BY ordinal";
+
+// The account A of R07 as the owner of I.
+void with_owner(Rig &r) {
+    sql::corrupt(r.db, {"INSERT INTO subathon_accounts VALUES(X'49',X'41',1,X'65',X'72')",
+                        "INSERT INTO subathon_permission_head VALUES(X'49',X'0000000000000001',"
+                        "X'41',X'01')"});
+    require(r.inspect("PRAGMA foreign_key_check").isEmpty() &&
+                r.inspect("SELECT CAST(owner_ref AS TEXT) FROM subathon_permission_head WHERE "
+                          "installation_ref=X'49'") == SqlRows{{"A"}},
+            "PREREQUISITE: the installation has its owner");
+}
+const Parts &owned(bool started) {
+    static const std::array made{real_backup(false, with_owner), real_backup(true, with_owner)};
+    return made[started];
+}
+// Every entry below `path` with its mode, and the bytes of a file or the target of a link.
+QMap<QString, QByteArray> tree(const QString &path) {
+    QMap<QString, QByteArray> all;
+    QDirIterator found(path, every, QDirIterator::Subdirectories);
+    while (found.hasNext()) {
+        const auto name = found.next();
+        struct stat info{};
+        require(::lstat(QFile::encodeName(name).constData(), &info) == 0, "An entry of the row");
+        all[name.sliced(path.size() + 1)] =
+            QByteArray::number(info.st_mode, 8) + ' ' +
+            (S_ISREG(info.st_mode) ? content(name) : QFile::encodeName(QFile::symLinkTarget(name)));
+    }
+    return all;
+}
+
+// One restore into the empty folder `into`, beside an old site that has the backup.
+struct Restoration {
+    Rig r;
+    Parts parts;
+    QString old = r.dir.filePath("old"), into = r.dir.filePath("into"), parent = into;
+    QByteArray archive = QFile::encodeName(old + "/backup"), key = archive + "-recovery.key";
+    QString hex = QString::fromLatin1(ref_of('a').toHex()); // R in both names.
+    steps::RestoreSetup setup;
+    QByteArrayList calls = whole, seen;
+    std::function<int(const QByteArray &)> at; // Before each call. It gives the errno.
+    RestoreOutcome out;
+
+    explicit Restoration(const Parts &made, unsigned char pair = 1) : parts(made) {
+        folder(into);
+        folder(old);
+        const std::pair<QByteArray, QByteArray> files[]{
+            {archive, parts[0]},          {key, recovery(pair)},     {"store", parts[3]},
+            {"credential.key", parts[2]}, {"request-record", "one"}, {"backup-public.key", "text"}};
+        for (const auto &[name, bytes] : files)
+            keys::KeyFixture::write(
+                name.startsWith('/') ? name : QFile::encodeName(old) + '/' + name, bytes);
+        setup.values = mark_of('a');
+        setup.marking = [this](SqliteWriter &) { seen << "7 mark"; };
+        setup.before = [this](int step, RestoreCall call, const char *name) {
+            constexpr const char *names[]{"", " write ", " sync ", " rename"};
+            const auto next = QByteArray::number(step) + names[int(call)] + name;
+            if (seen.isEmpty() || seen.last() != next)
+                seen << next;
+            return RestoreFault{at ? at(next) : 0};
+        };
+    }
+    [[nodiscard]] QString unfinished() const { return "restore-unfinished-" + hex; }
+    [[nodiscard]] QString restored() const { return "restored-" + hex; }
+    [[nodiscard]] QString db(const QString &name) const {
+        return into + '/' + name + "/store.sqlite";
+    }
+    // `last` is the last call that the operation makes.
+    void run(End end, Left left, const QByteArray &last) {
+        const auto site = tree(old), before = tree(into);
+        out = restore_backup(archive.constData(), key.constData(),
+                             QFile::encodeName(parent).constData(), setup);
+        require(out.end == end && out.left == left,
+                QString("Expected end %1, got end %2 with %3 left")
+                    .arg(int(end))
+                    .arg(int(out.end))
+                    .arg(int(out.left)));
+        require(seen == calls.first(calls.indexOf(last) + 1),
+                "Exactly these calls, not up to " + QString::fromLatin1(seen.last()));
+        require(tree(old) == site, "The old site and both inputs stay");
+        const bool published = end == End::published;
+        require(published || left != Left::nothing || tree(into) == before, "Nothing is left");
+        require(published != out.folder.isEmpty() && published != out.installation.isEmpty() &&
+                    (published || !out.credential_key),
+                "Only a published copy has a path");
+    }
+    // `into` has only the folder `name` with the first `count` files. An empty image is not
+    // compared.
+    void holds(const QString &name, qsizetype count, const QByteArray &image) const {
+        auto found = tree(into);
+        require(found.take(name) == "40700 ", "A private folder");
+        const std::pair<const char *, QByteArray> files[]{
+            {"/store.sqlite", image}, {"/server.json", r.bytes}, {"/credential.key", parts[2]}};
+        for (const auto &[file, bytes] : std::span(files).first(count)) {
+            const auto entry = found.take(name + file);
+            require(entry.startsWith("100600 ") && (bytes.isEmpty() || entry.sliced(7) == bytes),
+                    "A private file with its exact bytes");
+        }
+        require(found.isEmpty(), "Nothing else is there");
+    }
+    // The copy as it is before `step`. From 11 on it has its final name.
+    void stopped_before(int step, const QByteArray &image) {
+        const auto name = step < 11 ? unfinished() : restored();
+        holds(name, step < 4 ? 0 : step < 7 ? 1 : 3, step < 8 ? image : QByteArray());
+        if (step > 7)
+            require(sql::Observer(db(name)).rows(waits) == SqlRows{{1, hex, now, 1, 0, 1, 1, 0}},
+                    "One committed wait");
+        if (step < 11)
+            refused(r, db(restored()), restore_wrong_folder, true);
+        refused(r, db(name), step < 11 ? restore_unfinished : restore_waiting, step < 11);
+    }
+};
+
+// R14 to R16. The last value is the row of backup_check_tests.cpp whose change the image has.
+struct Refusal {
+    const char *name;
+    End end;
+    const char *last;
+    BackupReadStatus status = BackupReadStatus::opened;
+    int changed = 0;
+};
+constexpr auto unread = BackupReadStatus::stopped;
+constexpr Refusal refusals[]{
+    {"R14-other-key", End::archive, "3", BackupReadStatus::other_recipient},
+    {"R14-damaged-end", End::archive, "3 write store.sqlite", BackupReadStatus::damaged},
+    {"R14-no-file", End::incomplete, "4"},
+    {"R14-no-key", End::incomplete, "4", BackupReadStatus::opened, 64},
+    {"R15-no-owner", End::no_owner, "5"},
+    {"R15-older", End::version, "5", BackupReadStatus::opened, 67},
+    {"R15-no-key", End::contents, "5", BackupReadStatus::opened, 63},
+    {"R15-broken-check", End::contents, "5", BackupReadStatus::opened, 52},
+    {"R15-wal", End::contents, "5", BackupReadStatus::opened, 84},
+    {"R15-allocator", End::contents, "5", BackupReadStatus::opened, 85},
+    {"R16-group", End::unsafe, "2", unread},
+    {"R16-link", End::unsafe, "2", unread},
+    {"R16-unfinished", End::occupied, "2", unread},
+    {"R16-restored", End::occupied, "2", unread}};
+
+class RestoreOperationTests final : public QObject {
+    Q_OBJECT
+    std::unique_ptr<QTemporaryDir> outer_;
+
+    static void kinds(std::initializer_list<const char *> names) {
+        QTest::addColumn<int>("kind");
+        for (int kind = 0; const auto *name : names)
+            QTest::newRow(name) << kind++;
+    }
+  private slots:
+    void initTestCase() { // As in RestoreTests, but this is the only class of its process.
+        row([this] {
+            const auto base =
+                qEnvironmentVariableIsEmpty("TMPDIR") ? keys::protected_home() : QDir::tempPath();
+            outer_ = std::make_unique<QTemporaryDir>(base + "/.restore-XXXXXX");
+            require(outer_->isValid() && qputenv("TMPDIR", QFile::encodeName(outer_->path())),
+                    "A private folder for all rows");
+        });
+    }
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+
+    void R12_published_data() { kinds({"before-start", "started"}); }
+    void R12_published() {
+        QFETCH(int, kind);
+        row([kind] {
+            Restoration s(owned(kind == 1));
+            require(s.parts[2] == (kind ? "SKP1" + QByteArray(16, 'A') + QByteArray(32, 'k') : ""),
+                    "PREREQUISITE: only the started backup has the key");
+            if (kind == 0)
+                s.calls.removeIf([](const auto &call) { return call.endsWith("credential.key"); });
+            s.setup.values.reset(); // Real random values and the real time.
+            const auto from = QDateTime::currentMSecsSinceEpoch();
+            s.run(End::published, Left::nothing, "12");
+            const auto to = QDateTime::currentMSecsSinceEpoch();
+            s.hex = QString::fromLatin1(s.out.folder.last(64));
+            s.holds(s.restored(), 2 + kind, {});
+            refused(s.r, s.db(s.restored()), restore_waiting);
+            require(s.out.folder == QFile::encodeName(s.into + '/' + s.restored()) &&
+                        s.out.installation == "I" && s.out.credential_key == (kind == 1),
+                    "The path, the installation and the key");
+            sql::Observer copy(s.db(s.restored())), site(s.old + "/store");
+            const auto rows = copy.rows(waits);
+            const auto utc = rows.value(0).value(2).toLongLong();
+            require(rows == SqlRows{{1, s.hex, utc, 1, 0, 1, 1, 0}} && utc >= from && utc <= to,
+                    "The first waiting row with R of the name and the present time");
+            const QString refs =
+                "SELECT session_epoch_ref,revision_ref FROM subathon_account_installation";
+            const auto fresh = copy.rows(refs)[0], stale = site.rows(refs)[0];
+            require(fresh[0].toByteArray().size() == 32 && fresh[1].toByteArray().size() == 32 &&
+                        fresh[0] != fresh[1] && fresh[0] != stale[0] && fresh[1] != stale[1],
+                    "A new epoch and a new revision");
+            const QString stored = "SELECT * FROM subathon_provider_credentials ORDER BY scope";
+            require(copy.rows(stored) == site.rows(stored) && copy.rows(stored).size() == 2 * kind,
+                    "The stored credentials stay");
+        });
+    }
+    void R13_waiting_backup() {
+        row([] {
+            Restoration s(real_backup(true, [](Rig &r) {
+                with_owner(r);
+                restored_in_place(r.db);
+            }));
+            const auto first = std::exchange(s.hex, QString::fromLatin1(ref_of('b').toHex()));
+            s.setup.values = mark_of('b');
+            s.run(End::published, Left::nothing, "12");
+            s.holds(s.restored(), 3, {});
+            refused(s.r, s.db(s.restored()), restore_waiting);
+            sql::Observer copy(s.db(s.restored()));
+            require(copy.rows(waits) == SqlRows{{1, first, now, 1, 0, 1, 2, 0},
+                                                {2, s.hex, now, 1, 0, 1, 2, 0}} &&
+                        copy.rows(identity) == SqlRows{{"epoch-b", "revision-b"}},
+                    "Both rows, both open markers and another epoch");
+        });
+    }
+    // Refused before the mark, and nothing is left.
+    void R14_R15_R16_refused_data() {
+        QTest::addColumn<int>("kind");
+        for (int kind = 0; const auto &refusal : refusals)
+            QTest::newRow(refusal.name) << kind++;
+    }
+    void R14_R15_R16_refused() {
+        QFETCH(int, kind);
+        row([kind] {
+            const auto &[name, end, last, status, changed] = refusals[kind];
+            auto parts = owned(true);
+            if (kind == 1)
+                parts[0].back() = char(parts[0].back() ^ 1);
+            else if (kind == 2)
+                parts = real_backup(false, [](Rig &r) {
+                    with_owner(r);
+                    require(QFile::remove(r.file), "The configuration file is gone");
+                });
+            else if (kind == 4)
+                parts = real_backup(false);
+            else if (changed != 0)
+                parts[0] = changed_backup(changed, with_owner);
+            Restoration s(parts, kind == 0 ? 2 : 1);
+            if (kind == 10)
+                require(::chmod(QFile::encodeName(s.into).constData(), 0770) == 0, "For a group");
+            if (kind == 11)
+                s.parent = s.r.dir.filePath("link");
+            if (kind > 10)
+                require(QFile::link(kind == 11 ? s.into : "nothing",
+                                    kind == 11   ? s.parent
+                                    : kind == 12 ? s.into + '/' + s.unfinished()
+                                                 : s.into + '/' + s.restored()),
+                        "The link of the row");
+            s.run(end, Left::nothing, last);
+            const auto &read = s.out.read;
+            require(read.status == status && read.inputs_known == (kind < 10) &&
+                        read.configuration_missing == (kind == 2) &&
+                        read.unopened == quint64(kind == 3),
+                    "What the reader says");
+        });
+    }
+    // The first write to each file, every flush and the rename.
+    void R17_failed_call_data() {
+        QTest::addColumn<QByteArray>("call");
+        for (const auto &call : whole)
+            if (call.contains(' ') && call != "7 mark")
+                QTest::newRow(call.constData()) << call;
+    }
+    void R17_failed_call() {
+        QFETCH(QByteArray, call);
+        row([&] {
+            Restoration s(owned(true));
+            const bool write = call.contains("write");
+            s.at = [&](const QByteArray &next) { return next != call ? 0 : write ? ENOSPC : EIO; };
+            const int step = call.first(call.indexOf(' ')).toInt();
+            s.run(write ? End::space : End::io,
+                  step < 7    ? Left::nothing
+                  : step < 11 ? Left::unfinished
+                              : Left::uncertain,
+                  call);
+            if (step > 7)
+                s.stopped_before(step, {});
+        });
+    }
+    // Somebody changes the parent during the restore. All of it stays.
+    void R18_R20_disturbed_data() {
+        kinds({"R18-foreign-file", "R20-time", "R20-side-file", "R20-occupied"});
+    }
+    void R18_R20_disturbed() {
+        QFETCH(int, kind);
+        row([kind] {
+            Restoration s(owned(true));
+            const auto db = s.db(s.unfinished()), aside = db + "-journal";
+            const QByteArray last = kind == 0  ? "4 sync store.sqlite"
+                                    : kind < 3 ? "8"
+                                               : "10 rename";
+            QMap<QString, QByteArray> kept;
+            s.at = [&](const QByteArray &next) {
+                if (next != last)
+                    return 0;
+                if (kind == 0)
+                    require(QFile::rename(db, aside), "The file of the copy moves");
+                if (kind == 1)
+                    sql::corrupt(db, {"UPDATE subathon_restores SET restored_utc_ms="
+                                      "restored_utc_ms+1"});
+                else if (kind == 3)
+                    folder(s.into + '/' + s.restored());
+                else
+                    keys::KeyFixture::write(QFile::encodeName(kind == 0 ? db : aside), "foreign");
+                kept = tree(s.into);
+                return kind == 0 ? EIO : 0;
+            };
+            s.run(kind == 0  ? End::io
+                  : kind < 3 ? End::contents
+                             : End::occupied,
+                  Left::unfinished, last);
+            require(tree(s.into) == kept && kept.size() == std::array{3, 4, 5, 5}[kind],
+                    "The copy and the foreign entry stay");
+            refused(s.r, db, restore_unfinished, true);
+        });
+    }
+    void R19_lost_answer() {
+        row([] {
+            Restoration s(owned(true));
+            auto armed = StorageError::not_open;
+            s.setup.marking = [&](SqliteWriter &writer) {
+                s.seen << "7 mark";
+                armed = SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    writer, WorkControlFault::lose_next_commit_ack);
+            };
+            s.run(End::mark, Left::unfinished, "7 mark");
+            require(armed == StorageError::none, "The answer of the commit gets lost");
+            s.stopped_before(8, {});
+        });
+    }
+    // A child process ends itself before each step, after the last flush and after one byte.
+    void R21_ended_process_data() {
+        kinds({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "synced", "one-byte"});
+    }
+    void R21_ended_process() {
+        QFETCH(int, kind);
+        row([step = kind + 1] {
+            Restoration s(owned(true));
+            const auto site = tree(s.old);
+            const auto code =
+                QProcess::execute(QCoreApplication::applicationFilePath(),
+                                  {"restore-child", QString::number(step),
+                                   QFile::decodeName(s.archive), QFile::decodeName(s.key), s.into});
+            require(code == 100 + step, QString("The child ends with %1").arg(code));
+            require(tree(s.old) == site, "The old site and both inputs stay");
+            if (step > 2)
+                return step == 13 ? s.stopped_before(4, s.parts[3].first(1))
+                                  : s.stopped_before(step, s.parts[3]);
+            require(tree(s.into).isEmpty(), "Nothing exists yet");
+            refused(s.r, s.db(s.restored()), restore_wrong_folder, true);
+        });
+    }
+};
 } // namespace
 
-// For backup_make_tests.cpp: the transaction on the stopped store at `db`.
+// The child of R21. 13 is the second write, after one byte of the database. Exit 99: the operation
+// came back.
+int run_restore_child(char **argv) {
+    const int cut = QByteArray(argv[2]).toInt();
+    int writes = 0;
+    steps::RestoreSetup setup;
+    setup.values = mark_of('a');
+    setup.before = [&](int step, RestoreCall call, const char *) {
+        if (cut == 13 ? call == RestoreCall::write && ++writes == 2
+                      : call == RestoreCall::step && step == cut)
+            _exit(100 + cut);
+        return cut == 13 ? RestoreFault{0, 1} : RestoreFault{};
+    };
+    (void)restore_backup(argv[3], argv[4], argv[5], setup);
+    return 99;
+}
+int run_restore_operation_tests(int argc, char **argv) {
+    RestoreOperationTests suite;
+    return QTest::qExec(&suite, argc, argv);
+}
+
+// For backup_make_tests.cpp and R13: the transaction on the stopped store at `db`.
 void restored_in_place(const QString &db) {
     require(marked(db, facts_of(db), mark_of('a')), "PREREQUISITE: the restore is committed");
 }

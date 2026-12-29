@@ -3,7 +3,7 @@
 // 45 and 46, which call the reader directly, 48, which calls the check of the key file, and 69 and
 // 77, which run the command in this process. 49 and 64 to 66 do that too. The archives of 02 to 47
 // are built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with
-// #1593 for synthetic pairs. 01, 32, 38 and 49 to 84 use real backups of make-backup, and the
+// #1593 for synthetic pairs. 01, 32, 38 and 49 to 85 use real backups of make-backup, and the
 // damaged ones are sealed again after one change inside. No row prints a path, a key or stored
 // bytes.
 #include "../support/credential_key_fixture.hpp"
@@ -300,9 +300,9 @@ void gives(const Files &files, const QByteArrayList &sections) {
 struct Real {
     QByteArray archive, file, key, image;
     char mode = 0;
-    [[nodiscard]] QByteArray sealed() const {
+    [[nodiscard]] QByteArray sealed(quint64 unopened = 0) const {
         return seal("SBKP\1" + QByteArray(1, mode) + big(quint32(file.size())) +
-                    big(quint32(key.size() / 52)) + big(quint64(0)) + big(quint64(image.size())) +
+                    big(quint32(key.size() / 52)) + big(unopened) + big(quint64(image.size())) +
                     file + key + image);
     }
 };
@@ -340,6 +340,12 @@ void change(Real &backup, const QStringList &updates, const QString &shown,
     require(QDir(folder.path()).entryList(QDir::Files | QDir::Hidden) == QStringList{"image"},
             "No journal and no WAL");
     backup.image = content(path);
+}
+// As in R08_allocator_disagrees (restore_tests.cpp): there are no receipts.
+void allocator_disagrees(Real &backup) {
+    change(backup, {"UPDATE subathon_receipt_allocator SET last_allocated=X'0000000000000007'"},
+           "(SELECT last_allocated IS X'0000000000000007' AND NOT EXISTS(SELECT 1 FROM "
+           "subathon_receipts) FROM subathon_receipt_allocator)");
 }
 // The reader opens the changed backup, but the command refuses what is inside.
 void refused_inside(const Real &backup, const Expected &expected = contents) {
@@ -1098,8 +1104,43 @@ class BackupCheckTests final : public QObject {
             refused_inside(a);
         });
     }
+    // Only a restore needs an owner and an allocator that agrees with the receipts (#326).
+    void r85_readable_but_not_restorable() {
+        row([] {
+            auto a = fresh();
+            allocator_disagrees(a);
+            Files({a.sealed()}).check(complete);
+        });
+    }
 };
 } // namespace
+
+// For restore_tests.cpp (#326): a started backup for pair 1 with the change of row 52, 63, 67, 84
+// or 85 after its export. The reader opens it as complete. 64 has no key and names one credential
+// that does not open. Every call has the same `before`.
+QByteArray changed_backup(int row, const std::function<void(Rig &)> &before) {
+    static const auto made = real(true, before);
+    auto b = made;
+    if (row == 52)
+        change(b, {"INSERT INTO subathon_retained_configurations VALUES(X'',X'01')"},
+               "EXISTS(SELECT 1 FROM subathon_retained_configurations WHERE reference=X'')",
+               "CHECK constraint failed in subathon_retained_configurations");
+    else if (row == 67)
+        change(b,
+               {"DROP TABLE subathon_restores",
+                "DELETE FROM subathon_migration_history WHERE version=36"},
+               "(SELECT max(version)=35 FROM subathon_migration_history)");
+    else if (row == 84)
+        b.image.replace(18, 2, "\2\2");
+    else if (row == 85)
+        allocator_disagrees(b);
+    else
+        b.key.clear();
+    if (row == 64)
+        return b.sealed(1);
+    gives(Files({b.sealed()}), {b.file, b.key, b.image});
+    return b.sealed();
+}
 
 int run_backup_check_tests(int argc, char **argv) {
     BackupCheckTests suite;
