@@ -63,6 +63,7 @@ class ReviewModel final : public QObject {
     bool canNext() const { return !next_.isEmpty(); }
     QString noticeId() const;                              // what became of the last Resume
     QList<int> resumable() const { return units_.keys(); } // the rows of an automatic credit
+    QList<int> releasable() const { return {}; }           // the rows of a cut-off acceptance
     int asked() const { return asked_; }                   // the row with the question, or -1
     // The rows without an open attempt, and the one of them whose card is open, or -1.
     QList<int> previewable() const { return offers_.keys(); }
@@ -77,7 +78,8 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void leave();
     Q_INVOKABLE void refresh(); // from the first page
     Q_INVOKABLE void next();
-    Q_INVOKABLE void ask(int row); // whether to resume it, which sends nothing
+    Q_INVOKABLE void ask(int row);      // whether to resume it, which sends nothing
+    Q_INVOKABLE void askRelease(int) {} // the same for the end of a cut-off acceptance
     Q_INVOKABLE void dismiss();
     Q_INVOKABLE void confirm(); // resumes it, then reads from the first page
     // Opens a card with no choice made, and ends another card or a question.

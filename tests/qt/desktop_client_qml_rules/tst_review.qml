@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The page of held support (#416): rows AU1, AU2, U1, U2, PU1 and PU2 are the tables of its briefs.
+// The page of held support (#416): rows AU1, AU2, U1, U2, PU1, PU2 and DU1-DU3 are the tables of its briefs.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -19,6 +19,7 @@ PageCase {
              credit: "The credit was interrupted.", resume: "Resume credit", cancel: "Cancel", question: "Resume this credit? The server will try once more under its usual rules. The time and limits in effect when it tries will apply. A pause delays the credit.",
              released: "The server released this credit for another attempt. It has not confirmed the credit itself.", unsure: "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again.",
              503: "The list is not available right now. It needs Twitch or StreamElements to be set up.",
+             end: "End attempt", endQuestion: "End this interrupted acceptance? This adds no credit. The support stays on hold for a new decision.", ended: "Attempt ended. Nothing was credited. Preview the support again before deciding.", endUnsure: "The server did not confirm the end of the attempt. Check the new list before trying again.",
              preview: "Preview credit", calculate: "Calculate", close: "Close", blocked: ["This support cannot be accepted now.", "Payment has not been cleared."],
              estimate: ["If accepted now", "Time change after the cap", "Time debt repaid", "Time limited by the cap", "Score change (points)", "Milestones reached (points)"],
              count: ["Count this tip despite the pause.", "Accept the reported payment even though refund coverage is unverified."]},
@@ -30,6 +31,7 @@ PageCase {
              credit: "Die Gutschrift wurde unterbrochen.", resume: "Gutschrift fortsetzen", cancel: "Abbrechen", question: "Diese Gutschrift fortsetzen? Der Server versucht es nach den üblichen Regeln noch einmal. Es gelten die Zeit und die Grenzen zum Zeitpunkt des Versuchs. Eine Pause verzögert die Gutschrift.",
              released: "Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt.", unsure: "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen.",
              503: "Die Liste ist gerade nicht verfügbar. Dafür muss Twitch oder StreamElements eingerichtet sein.",
+             end: "Versuch beenden", endQuestion: "Diese unterbrochene Annahme beenden? Dabei wird nichts gutgeschrieben. Die Unterstützung wartet weiter auf eine neue Entscheidung.", ended: "Versuch beendet. Es wurde nichts gutgeschrieben. Prüfen Sie vor der Entscheidung die Vorschau erneut.", endUnsure: "Der Server hat das Ende des Versuchs nicht bestätigt. Prüfen Sie vor einem neuen Versuch die aktualisierte Liste.",
              preview: "Vorschau der Gutschrift", calculate: "Berechnen", close: "Schließen", blocked: ["Diese Unterstützung kann derzeit nicht angenommen werden.", "Die Zahlung ist nicht freigegeben."],
              estimate: ["Bei jetziger Annahme", "Zeitänderung nach Begrenzung", "Getilgte Zeitschuld", "Zeit durch Höchstzeit begrenzt", "Änderung des Punktestands (Punkte)", "Erreichte Meilensteine (Punkte)"],
              count: ["Diesen Tip trotz der Pause zählen.", "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."]}})
@@ -104,7 +106,7 @@ PageCase {
         const {en, de} = words, stops = ["menuReview", "menuServer"].concat(always.slice(pages.length), "reviewRefresh")
         const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "é".repeat(80) + "…", w.arrival, at, w.reported, w.rates, w.preview,
                            w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.repeated, w.preview,
-                           "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.interrupted]
+                           "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.interrupted, w.end]
         enter({capabilities: ["api.login.v1", "api.contribution-review.v1"], language: "de"})
         orbit.timeZone(false)
         click("menuReview")
@@ -146,7 +148,7 @@ PageCase {
     // What P says in the words `w`, with the question on the row `asked` and a notice.
     function saidP(w, asked = 0, ...notice) {
         const below = row => row === asked ? [w.question, w.resume, w.cancel] : [w.resume]
-        return [w.refresh, w.next, ...notice, "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.interrupted,
+        return [w.refresh, w.next, ...notice, "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.interrupted, w.end,
                 "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.credit, ...below(1),
                 w.tip, w.amount, "5.04 USD", "Name", "Ada", w.arrival, at, w.reported, w.credit, ...below(2)]
     }
@@ -187,7 +189,7 @@ PageCase {
         key(Qt.Key_Space, "reviewCancel")
         compare(view().contentY, 150, "a question turns no page")
         checkCard("ask", 1, "reviewCancel")
-        for (const [code, stop] of [[Qt.Key_Backtab, "reviewConfirm"], [Qt.Key_Backtab, "reviewNext"], [Qt.Key_Tab, "reviewConfirm"],
+        for (const [code, stop] of [[Qt.Key_Backtab, "reviewConfirm"], [Qt.Key_Backtab, "reviewEnd0"], [Qt.Key_Backtab, "reviewNext"], [Qt.Key_Tab, "reviewEnd0"], [Qt.Key_Tab, "reviewConfirm"],
                                     [Qt.Key_Tab, "reviewCancel"], [Qt.Key_Tab, "reviewResume2"], [Qt.Key_Backtab, "reviewCancel"]])
             key(code, stop)
         key(Qt.Key_Space, "reviewResume1")
@@ -235,6 +237,101 @@ PageCase {
         check("unsure", "de", true, saidP(de, 0, de.unsure))
         reads(null, null, null)
         compare(orbit.resumes(), ["2 3 U1"])
+    }
+
+    // The texts of a page while the end of its cut-off acceptance is asked for, and its card while `stop` has the focus.
+    function asking(said, w) {
+        const at = said.indexOf(w.end)
+        return [...said.slice(0, at), w.endQuestion, w.end, w.cancel, ...said.slice(at + 1)]
+    }
+    function checkEnd(picture, stop, said) { checkStop(picture, stop, w => asking(said(w), w), w => [w.endQuestion, w.end, w.cancel]) }
+
+    function test_ReviewDU1_keyboard() {
+        const {en, de} = words
+        const held = w => [w.refresh, w.ended, "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.preview]
+        enter({capabilities: withRules.concat("api.contribution-review.v1")})
+        orbit.timeZone(false)
+        press("menuReview")
+        answerP()
+        tabTo("reviewEnd0")
+        key(Qt.Key_Space, "reviewCancel")
+        checkEnd("end-ask", "reviewCancel", saidP)
+        key(Qt.Key_Escape, "reviewEnd0")
+        checkStop("end-kept", "reviewEnd0", saidP, w => [w.end])
+        key(Qt.Key_Space, "reviewCancel")
+        key(Qt.Key_Backtab, "reviewConfirm")
+        key(Qt.Key_Space, "menuReview")
+        check("end-sending", "en", false, [en.refresh, en.wait])
+        reads(null)
+        verify(orbit.resumeAnswer(200), "one Resume waits")
+        answer([row(0, "gift_bundle", "3", "Ada")])
+        check("ended", "en", false, held(en))
+        check("ended", "de", true, held(de))
+        reads(null, null)
+        compare([orbit.previews(), orbit.resumes()], [[], ["0 1 U1"]])
+    }
+
+    function test_ReviewDU2_mouse() {
+        const {en, de} = words
+        const open = Object.assign(tip(0, "4.20", "EUR", "Ada", reported, "settlement_review_required", "paused"), {needs_resume: true, resume_unit: "U1"})
+        const said = (w, ...notice) => [w.refresh, ...notice, w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.five[1], w.five[4], w.interrupted, w.end]
+        enter({capabilities: withRules.concat("api.contribution-review.v1"), language: "de"})
+        orbit.timeZone(false)
+        click("menuReview")
+        answer([open])
+        click("reviewEnd0")
+        checkEnd("end-tip", "reviewCancel", w => said(w))
+        click("reviewCancel")
+        compare([win.activeFocusItem.objectName, orbit.resumes()], ["reviewEnd0", []])
+        click("reviewEnd0")
+        click("reviewConfirm")
+        verify(orbit.resumeAnswer(503), "one Resume waits")
+        answer([open])
+        check("end-unsure", "en", false, said(en, en.endUnsure))
+        check("end-unsure", "de", true, said(de, de.endUnsure))
+        reads(null, null)
+        click("reviewRefresh")
+        answerP()
+        click("reviewResume2")
+        checkCard("credit-ask", 2, "reviewCancel")
+        click("reviewCancel")
+        click("reviewResume1")
+        click("reviewConfirm")
+        compare(orbit.resumes(), ["0 1 U1", "1 2 U1"])
+        verify(orbit.resumeAnswer(200), "one Resume waits")
+        answer([])
+        check("credit-released", "en", false, [en.refresh, en.released, en.empty])
+        reads(null, null, null, null)
+        compare([orbit.previews(), orbit.resumes()], [[], ["0 1 U1", "1 2 U1"]])
+    }
+
+    // Clicks twice at one point near the left edge of this button. The first click shows `next`, the second one hits what is there now.
+    function clickTwice(name, next) {
+        shown(name).forceActiveFocus(Qt.TabFocusReason)
+        settle()
+        const spot = item(name).mapToItem(win.contentItem, 8, item(name).height / 2)
+        for (let i = 0; i < 2; ++i) {
+            mouseClick(win.contentItem, spot.x, spot.y)
+            settle()
+            verify(i || shown(next))
+        }
+    }
+
+    // #2004: no place holds a button that opens and then the one that sends.
+    function test_ReviewDU3_again() {
+        const {en} = words, said = () => texts(shown("reviewPanel"))
+        enterB(click, "en")
+        clickTwice("reviewPreview0", "reviewCalculate")
+        compare([orbit.previews(), orbit.resumes()], [[], []], "a second click asks for nothing")
+        verify(shown("reviewCalculate").enabled && orbit.capture("review-again-preview"))
+        click("reviewRefresh")
+        answerP()
+        clickTwice("reviewEnd0", "reviewConfirm")
+        compare([said(), orbit.resumes(), orbit.capture("review-again-end")], [asking(saidP(en), en), [], true])
+        clickTwice("reviewConfirm", "reviewRefresh")
+        compare([said(), orbit.capture("review-again-sending")], [[en.refresh, en.wait], true])
+        reads(null, null)
+        compare([orbit.previews(), orbit.resumes()], [[], ["0 1 U1"]])
     }
 
     // Opens the page B: a Cheer, and a tip of the pause whose payment waits for a review.
