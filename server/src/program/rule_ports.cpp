@@ -1263,6 +1263,8 @@ RulePorts::Held RulePorts::owned_original(const SqliteWorkSession &s, std::strin
     auto source = state_->arrivals.automatic(s, installation, subject.cid, subject.receipt);
     auto attempts = state_->host.first_attempts(s, source.arrival);
     review_detail::require(!state_->stopped && attempts);
+    // Nothing could follow a Resume of the last number (#1992).
+    review_detail::require(!attempts->open || attempts->count != UINT32_MAX);
     return {std::move(source), std::move(*attempts), true};
 }
 bool RulePorts::stopped() const { return state_->stopped; }

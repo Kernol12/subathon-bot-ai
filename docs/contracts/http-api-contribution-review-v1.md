@@ -98,7 +98,8 @@ of the receipt. Today's rates and settings change none of them, and the transact
 shown. A tip above the decimal limits has no receipt and no row, and one that was recorded before
 tips could count has no row either.
 
-**Preview.** Nothing is written. The body repeats the pair and `intent`.
+**Preview.** Nothing is written. The body repeats the pair and `intent`. The preview shows the value
+now. The credit uses the clock and caps in force when it runs.
 
 | `status` | Meaning | `blockers` | `award` | `expected_revision` |
 | --- | --- | --- | --- | --- |
@@ -155,18 +156,19 @@ trial. When two operations meet, the first one decides and the other gets 409.
 ## 5. Resume
 
 An Accept that was cut off leaves an open unit. Resume closes only the named attempt, without a
-credit and without a decision, and requires a new preview and Accept. While the contribution is still
-held, the exact repeat answers the same. Another operation on a closed unit, or a unit that is not
-the open one, gives 409.
+credit and without a decision, and requires a new preview and Accept. While the reviewed pair remains
+held, an exact repeat of a verified Resume answers 200. A different operation on that unit or a wrong
+unit gives 409.
 
 A first automatic credit that was cut off leaves an open unit too. The server never repeats it by
 itself, also not after a restart or a pause. Its Resume permits one new attempt, which the server
 makes at its next turn under its usual checks. Before credit, an acknowledged closure or exact repeat
 returns 200 `resumed`. This confirms only the release for another attempt, and a pause delays the
 credit until the pause ends. A client that does not understand `automatic` must offer no Resume.
-A wrong unit on an open pair or another operation on the closed unit gives 409
-`conflict`. After credit every Resume gives 503 `unavailable` and the row is gone. An attempt that
-the server knows to have failed is not listed and has no Resume.
+For a verified automatic pair, an exact repeat on a resumed unit gives 200 and a different operation
+on it gives 409. Otherwise a wrong unit gives 409 while an attempt is open and 503 when none is open.
+A pair that cannot be verified gives 503. After credit every Resume gives 503 `unavailable` and the
+row is gone. An attempt that the server knows to have failed is not listed and has no Resume.
 
 ## 6. Failures
 
@@ -182,11 +184,11 @@ the server knows to have failed is not listed and has no Resume.
 | Outdated preview, also of the chosen rate | 409 `conflict` |
 | The operation belongs to another request | 409 `conflict` |
 | Another operation decided this pair, and its stored record is verified | 409 `conflict` |
-| Resume of a unit that is not open or was closed by another operation | 409 `conflict` |
+| Wrong unit or operation as specified in §5 | 409 `conflict` |
 | No running rule host with a Twitch setup or a StreamElements channel, then for every request that passes the checks of the transport | 503 `unavailable` |
 | Busy, or a changed pin | 503 `unavailable` |
 | The owner names a pair that does not exist, or one already decided for a preview or a Resume | 503 `unavailable` |
-| Preview or decision of an interrupted automatic credit, or a Resume without an open or resumed attempt of it | 503 `unavailable` |
+| Preview or decision of an interrupted automatic credit, or a Resume without an open or resumed attempt of it as specified in §5 | 503 `unavailable` |
 | A Resume that is known to be rolled back | 503 `unavailable`, and the unit stays open |
 | A first row above 65,536 bytes, damaged or unclear history | 503 `unavailable` |
 | A failed read after a credit | 503 `unavailable` |
@@ -209,6 +211,16 @@ client discards the request and never retries it. After 200, 409, 503 or a lost 
 reads the list once from the start, on reconnection if necessary. Only another confirmation on a
 listed attempt starts a new Resume with a new `operation_id`. The server does not queue a request
 that meets other work.
+
+**Limits.** An open automatic U4294967295 has no successor. Its ordinary list page and Resume are
+unavailable. A reviewed unit already stored at this number remains readable and closable. C15
+establishes no general maximum. Reading 4,097 attempts and 4,096 closures in full needs 8,193 rows
+against 8,192. The three permission checks in the deciding transaction of Resume with 1,400 short
+graph rows need at least 4,200 statements against 4,096. General selection remains with #1625.
+
+**Changed by hand.** If both the root and receipt of an open attempt are changed by hand, the ordinary
+list can miss it and automatic credit can proceed without Resume. Deleting the attempt can have the
+same effect. The attempt itself credits nothing.
 
 ## 7. Examples of tips
 
@@ -291,6 +303,8 @@ decision of the owner, also after a restart, then no row and 503 for every Resum
 | C13 | A tip during a pause between two interrupted ones, Resume of the third | Three rows, the second with `paused` and without `automatic`. The third counts once, the others stay |
 | C15 | 17 interrupted tips of 5.04 USD, the 29 rates of T37, Resume of the last with 113 bytes | 16 rows and next "16", then 17 and null. 17 counts once at 5/6, then 16 rows and null |
 | C17 | T40 | An empty list, 503 for Resume, no new closure |
+| C18 | U1 names another valid receipt | No credit or closure. The ordinary list and Resume for U1 or U2 give 503 |
+| C19 | U1 names an unused root | No credit or closure. The ordinary list and Resume for U1 or U2 give 503 |
 
 **Measured for B32.** Only this combination and its permission graph, which every action loads again.
 It is no maximum for other stores. Access alone took 26 statements, 28 result rows, 1,740 bytes in and
