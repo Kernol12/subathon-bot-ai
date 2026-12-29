@@ -408,11 +408,12 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     const auto modifiers =
         SqliteRetainedContextStore(s, {4096, rule_configuration_document_limit()})
             .find({RetainedKind::arrival_context, arrival.modifier_context_ref});
+    if (!modifiers || modifiers->document != "empty.v1")
+        invalid();
     auto original = resolve_arrival_rule_configuration(s, id);
-    if ((!is_tip && !cut.paused) || !cut.author || !original.configuration || !modifiers ||
+    if ((!is_tip && !cut.paused) || !cut.author || !original.configuration ||
         !modifiers->configuration ||
-        modifiers->configuration->reference != arrival.configuration_ref ||
-        modifiers->document != "empty.v1")
+        modifiers->configuration->reference != arrival.configuration_ref)
         invalid();
     const SqliteApplicationBundleStore bundles(s);
     using Kind = ApplicationSubjectKind;

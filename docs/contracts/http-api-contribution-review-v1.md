@@ -206,7 +206,7 @@ Reject below is its preview.
 
 The Accept of a tip. [P] is `["paused"]`, [S] is `["accept_labelled_completion"]` and [P,S] is both.
 "Counts" means `applied` for operation 61 with 2,000 ms added, 0 repaid, 3,000 lost and 2,500,000
-micro-points, m1 and m2, and then an empty list. Every request that decides nothing writes nothing.
+micro-points, m1 and m2, and then an empty list. Reads and pre-attempt refusals write nothing.
 
 | ID | Given | Expected |
 | --- | --- | --- |
@@ -221,7 +221,7 @@ micro-points, m1 and m2, and then an empty list. Every request that decides noth
 | B17 (x2) | T07 under `record_only`, alone and paused, also with [S] and [P,S] | `held` with `settlement` |
 | B18 (x4) | T10 alone and paused with [P], K15 under `require_settlement_review` with [S] and [P,S] | `held` with `repeated_payment`. The Reject too; under `require_settlement_review` it also names the open `settlement` |
 | B19 (x2) | T06, alone and paused, also with [S] and [P,S] | `held` with `evidence` and `settlement`. The Reject still decides |
-| B20 | T08 with [P,S] | `held` with `evidence`, `valuation` and `settlement` |
+| B20 | T08 with the pause still in force and [P,S] | `held` with `evidence`, `valuation` and `settlement` |
 | B21 | B03 whose reply is lost, its repeat, a restart, the repeat | The same totals. Only [P], another reason or another revision: 409. The same for B01 with [P,S] |
 | B22 | Two previews of B02, then operations 61 and 62 | 61 counts, 62 gets 409 |
 | B23 | B02, a restart, the same tip again, then another spelling of its amount | A retry and a conflict, no second credit |
@@ -233,8 +233,8 @@ micro-points, m1 and m2, and then an empty list. Every request that decides noth
 | B29 | B03 by another account, also with an open U1, after the credit and for a missing pair | 403 `not_authorized` |
 | B30 | The Cheer of K01 with [P], then without `settle` | `unsupported`, then `applied` with four times "0", because no rule matches |
 | B31 | B01 with the revision of its Reject, then with one from before the end of the pause | 409 twice. A new preview counts |
-| B32 | T21 during a pause under `require_settlement_review`, 31 actions of 1 ms and one of 64 points, 64 goals, the longest values, cut off and closed first | 31 ms added, 0 lost, 64,000,000 micro-points and 64 crossings, once |
-| B33 | B02, then another actor in the stored choice | The repeat gives 503 `unavailable` |
+| B32 | T21 during a pause under `require_settlement_review`, 31 actions of 1 ms and one of 64 points, 64 goals, the longest values, cut off and closed first | 31 ms added, 0 lost, 64,000,000 micro-points and 64 crossings, once. Measured below |
+| B33 | B02, then another actor in the stored choice, then neither choice, decision reference nor actor there | Each repeat gives 503 `unavailable`. The credit stands once |
 | B34, B35 | T07 as in K14: the review of its support observation becomes open, or its entry names an activity | 503 `unavailable` for list, preview and Reject |
 | B36 | K15, then another account of the stored tip of 600 digits | 503 `unavailable` for list, preview and Reject |
 | B37 | B03, then the stored pause of its receipt is removed | [P,S] and [S] with the same revision give 503 `unavailable`. The credit stands once |
@@ -242,3 +242,9 @@ micro-points, m1 and m2, and then an empty list. Every request that decides noth
 | B39 | B02 with a rule description of 4,096 characters | Counts once, also after a restart |
 | B40 (x2) | The rule description of B39, without a review: a Cheer of 250 Bits for 5,000 ms and no cap, and T01 | Credited at once and once, also after a restart: 85,000 ms, and the totals of T01 |
 | B41 | T57 with a later sync of 0.90 USD instead of G, then a preview and [P] | Counts, compared at F: 5.04 USD. The later rate would give 3.78 and no match. The root keeps exactly F, also after a restart and the repeat |
+
+**Measured for B32.** Only this combination and its permission graph, which every action loads again.
+It is no maximum for other stores. Access alone took 26 statements, 28 result rows, 1,740 bytes in and
+10,572 bytes out, each of the two empty lists after the credit 27, 28, 1,809 and 10,572. The longest
+SQL text of the first list, 8,804 bytes, includes setup before it. The next identical list had 3,261.
+A local probe that is used again must be reset when a measurement starts.

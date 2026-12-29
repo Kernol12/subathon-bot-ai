@@ -180,10 +180,11 @@ namespace subathon::server::reviewed_credit {
 // phase 3. For Applied unless the contribution is accepted, applied and in phase 4, and exactly
 // this claim, operation, chain plan revision 1, audit, root, capture, event, attempt and unit
 // exist, with a pass that decodes to the stored effects, and the unit has no closure. For a tip
-// also unless its settlement was accepted by the file or by exactly this decision and actor. SQLite
-// copies no cell above its limit. The effects come from this history, never from a new check or
-// today's totals.
-// No product data uses this format until R2 opens a route. Until then it may still change.
+// also unless its settlement was accepted by the file or by exactly this decision and actor, and
+// unless the credited state is that of the original plan revision 1 with only this review and
+// choice added: a repeated Accept compares both. SQLite copies no cell above its limit. The effects
+// come from this history, never from a new check or today's totals. No product data uses this
+// format until R2 opens a route. Until then it may still change.
 enum class Intent { accept, reject };
 enum class Status {
     inert,
