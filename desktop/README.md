@@ -62,9 +62,9 @@ support can be previewed again.
 Preview credit opens a card, for a tip with the choices that apply to it. Calculate asks the server what an
 acceptance would credit now, or why it cannot be accepted, and stores nothing. Accept then credits exactly
 that, with a reason of 1 to 256 bytes, and the page shows the actual credit. If no clear answer arrives, the
-program keeps the request in memory until the session ends. Only Retry acceptance sends it again, and until
-it has a clear answer no other support can be accepted, resumed or ended. The live progress is read all the
-time.
+program keeps the request in memory until the session ends. Only Retry acceptance sends it again. It is
+locked while a card is open. Until it has a clear answer no other support can be accepted, resumed or ended.
+The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
 is whole and the text missing. The grace period has neither, because the main time has run out.

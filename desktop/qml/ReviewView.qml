@@ -6,7 +6,7 @@ import QtQuick.Controls.Basic
 // apart from the words of this program. An automatic credit that was cut off can be resumed, an
 // acceptance that was cut off can be ended, and for the rest a card can be opened that calculates
 // what an acceptance would credit now and accepts it with a reason. An Accept without a clear
-// answer locks all of these until its retry has one.
+// answer locks every other write until its retry has one, and an open card locks that retry.
 Column {
     id: panel
     objectName: "reviewPanel"
@@ -128,10 +128,12 @@ Column {
         model: panel.model?.result ?? []
         delegate: Fact {}
     }
+    // A click on the open card can make the page shorter and bring this button under the pointer.
+    // It is locked until the card is closed, so that a second click never sends the kept Accept.
     Choice {
         objectName: "reviewRetry"
         visible: !!panel.model?.unconfirmed
-        enabled: visible && !!panel.model?.canRetry
+        enabled: visible && !!panel.model?.canRetry && panel.model.previewed === -1
         text: qsTrId("review.retry_accept")
         onClicked: panel.model.retry()
     }
