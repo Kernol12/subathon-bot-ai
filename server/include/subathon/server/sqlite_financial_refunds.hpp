@@ -40,6 +40,10 @@ struct GroupedRefundEntitlement {
     core::Exact residual;
     std::int64_t main_request;
     std::int64_t restoration_request;
+    // The original identifies the first time addition. List every later time addition of that
+    // operation by increasing original request ordinal, even for zero credit. One position and one
+    // Main-first split cover the entire list.
+    std::vector<std::int64_t> additional_ordinals{};
 };
 
 struct FinancialEntitlement {
