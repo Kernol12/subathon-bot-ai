@@ -3845,6 +3845,16 @@
       }
     },
     {
+      "id": "review.credit_interrupted",
+      "description": "On held support whose first automatic credit began and has no known end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The credit was interrupted."},
+        "de": {"text": "Die Gutschrift wurde unterbrochen."}
+      }
+    },
+    {
       "id": "review.empty",
       "description": "On the page of held support when there is none.",
       "parameters": {},
@@ -3915,6 +3925,16 @@
       }
     },
     {
+      "id": "review.released",
+      "description": "On the page of held support after the server confirmed a Resume. The credit itself comes later.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server released this credit for another attempt. It has not confirmed the credit itself."},
+        "de": {"text": "Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt."}
+      }
+    },
+    {
       "id": "review.repeated_payment_reference",
       "description": "Why a tip is held: its payment reference is not new.",
       "parameters": {},
@@ -3932,6 +3952,36 @@
       "translations": {
         "en": {"text": "Provider reports payment complete. Refund coverage is unverified."},
         "de": {"text": "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt."}
+      }
+    },
+    {
+      "id": "review.resume",
+      "description": "Button on an interrupted automatic credit: asks first, then confirms.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Resume credit"},
+        "de": {"text": "Gutschrift fortsetzen"}
+      }
+    },
+    {
+      "id": "review.resume_question",
+      "description": "Asked on an interrupted automatic credit before it is resumed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Resume this credit? The server will try once more under its usual rules. The time and limits in effect when it tries will apply. A pause delays the credit."},
+        "de": {"text": "Diese Gutschrift fortsetzen? Der Server versucht es nach den üblichen Regeln noch einmal. Es gelten die Zeit und die Grenzen zum Zeitpunkt des Versuchs. Eine Pause verzögert die Gutschrift."}
+      }
+    },
+    {
+      "id": "review.resume_unsure",
+      "description": "Beside the list that was read after a Resume without a clear answer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again."},
+        "de": {"text": "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen."}
       }
     },
     {

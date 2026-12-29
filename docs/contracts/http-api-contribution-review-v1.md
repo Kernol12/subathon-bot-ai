@@ -165,7 +165,9 @@ the open one, gives 409.
 A first automatic credit that was cut off leaves an open unit too. The server never repeats it by
 itself, also not after a restart or a pause. Its Resume permits one new attempt, which the server
 makes at its next turn under its usual checks. Before credit, an acknowledged closure or exact repeat
-returns 200 `resumed`. A wrong unit on an open pair or another operation on the closed unit gives 409
+returns 200 `resumed`. This confirms only the release for another attempt, and a pause delays the
+credit until the pause ends. A client that does not understand `automatic` must offer no Resume.
+A wrong unit on an open pair or another operation on the closed unit gives 409
 `conflict`. After credit every Resume gives 503 `unavailable` and the row is gone. An attempt that
 the server knows to have failed is not listed and has no Resume.
 
@@ -204,8 +206,11 @@ nothing about a contribution or whether the account is the owner.
 rule host that the program's intake runs for Twitch or StreamElements and never start one. A lost
 connection between client and server changes nothing in the server.
 
-**Retry.** 503 never proves a rollback: a credit can be stored although the answer is 503. The
-client keeps the `operation_id` and repeats the same request. The server does not queue a request
+**Retry.** 503 never proves a rollback: a credit can be stored although the answer is 503. For
+Accept and Reject the client keeps the `operation_id` and repeats the same request. For Resume the
+client discards the request and never retries it. After 200, 409, 503 or a lost or unreadable reply it
+reads the list once from the start, on reconnection if necessary. Only another confirmation on a
+listed attempt starts a new Resume with a new `operation_id`. The server does not queue a request
 that meets other work.
 
 ## 7. Examples of tips

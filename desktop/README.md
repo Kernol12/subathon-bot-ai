@@ -55,7 +55,8 @@ Milestones, Connections, Held support, Overlay links, Time, Rules and Server; al
 the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded.
 Rules and saved milestones update only while open. Held support reads one page on entry, on Next page or on
-Refresh from start. It shows held Twitch support and StreamElements tips without deciding them. The
+Refresh from start. It shows held Twitch support and StreamElements tips without deciding them. An
+automatic credit that was cut off can be resumed after a confirmation, which allows one more attempt. The
 live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
