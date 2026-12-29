@@ -2123,6 +2123,8 @@ class DesktopContributionTests : public QObject {
         QTest::addColumn<QString>("seen");
         const QString ones(256, '1');
         QTest::newRow("256 digits") << "" << ones << ones << ones + "/1" << ones;
+        QTest::newRow("cut off") << "" << "1.0000001" << "1.0000001" << "10000001/10000000"
+                                 << "1.000000…";
         QTest::newRow("German") << "0.5" << "0,00012345678" << "0.00012345678"
                                 << "6172839/50000000000" << "0.000123456…";
     }
