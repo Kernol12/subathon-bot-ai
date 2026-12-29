@@ -454,6 +454,21 @@ struct RestoredRig : TimeRig {
                    "RC1" + id + QByteArray::fromHex(QByteArray::fromStdString(revision));
     }
 };
+// SIGINT is ignored in this process, and has its former handler again afterwards.
+struct Ignored {
+    struct sigaction former{};
+    Ignored() {
+        struct sigaction ignore{};
+        ignore.sa_handler = SIG_IGN;
+        require(::sigaction(SIGINT, &ignore, &former) == 0, "SIGINT is ignored");
+    }
+    ~Ignored() { ::sigaction(SIGINT, &former, nullptr); }
+    static auto handler() {
+        struct sigaction now{};
+        require(::sigaction(SIGINT, nullptr, &now) == 0, "the handler of SIGINT");
+        return now.sa_handler;
+    }
+};
 } // namespace
 
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
@@ -1502,21 +1517,6 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.said("server.ready"), 1);
         QCOMPARE(r.said(waiting_line), 1);
     }
-    // SIGINT is ignored in this process, and has its former handler again afterwards.
-    struct Ignored {
-        struct sigaction former{};
-        Ignored() {
-            struct sigaction ignore{};
-            ignore.sa_handler = SIG_IGN;
-            require(::sigaction(SIGINT, &ignore, &former) == 0, "SIGINT is ignored");
-        }
-        ~Ignored() { ::sigaction(SIGINT, &former, nullptr); }
-        static auto handler() {
-            struct sigaction now{};
-            require(::sigaction(SIGINT, nullptr, &now) == 0, "the handler of SIGINT");
-            return now.sa_handler;
-        }
-    };
     // The next start of the shipped server on the path of `r` is ordinary, after one decision.
     void serves(RestoredRig &r, const std::string &revision) {
         r.closeReader();
