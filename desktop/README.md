@@ -57,6 +57,8 @@ Start a line on Timer leads there. Every session starts on the first page. All p
 Rules and saved milestones update only while open. Held support reads one page on entry, on Next page or on
 Refresh from start. It shows held Twitch support and StreamElements tips without deciding them. An
 automatic credit that was cut off can be resumed after a confirmation, which allows one more attempt.
+End attempt ends an acceptance that was cut off, also after a confirmation. That credits nothing, and the
+support can be previewed again.
 Preview credit opens a card, for a tip with the choices that apply to it. Calculate asks the server what an
 acceptance would credit now, or why it cannot be accepted, and stores nothing. The live progress is read
 all the time.
