@@ -551,7 +551,8 @@ struct ReviewRig : test::TimerRig, test::ReviewPeer {
     QString readyTip() {
         const auto opened = openCard(test::heldTip(), 0) + '\n';
         const auto asking = calculate("SP", "0 1 accept " + kSettled) + '\n';
-        return opened + asking + answerCard(test::previewReady()) + " | " + gate();
+        const auto card = answerCard(test::previewReady());
+        return opened + asking + card + " | " + gate();
     }
     // Types the reason, accepts twice and presses everything else. That sends exactly this
     // decision, once and with a new ID. Then what is seen until its answer.
