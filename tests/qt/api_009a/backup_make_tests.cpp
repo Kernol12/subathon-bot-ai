@@ -1960,7 +1960,10 @@ class BackupMakeTests final : public QObject {
     void N08_a_manual_child_that_does_not_end() {
         row([] {
             Manual s;
-            QObject::connect(s.child, &QProcess::started, s.child, [&s] { s.fire(); });
+            QObject::connect(s.child, &QProcess::started, s.child, [&s] {
+                if (s.wake.wake) // None once the row has failed and its schedule goes.
+                    s.fire();
+            });
             s.ends(1, "pause", {}, {}, "failed", "Backup stopped after one hour.\n");
         });
         row([] {
