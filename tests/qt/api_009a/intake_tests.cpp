@@ -4889,6 +4889,35 @@ class IntakeTests final : public QObject {
             c.valued(consent, {{"5.039999999999999999", "USD"}, "EUR", "5", "6"});
         });
     }
+    // Plan 1 contradicts its receipt, or the contribution contradicts the credit.
+    void R24_changed_history_data() {
+        QTest::addColumn<bool>("parent");
+        QTest::newRow("R24-changed-parent") << true;
+        QTest::newRow("R25-not-monetary") << false;
+    }
+    void R24_changed_history() {
+        QFETCH(bool, parent);
+        row([&] {
+            Unvalued c;
+            c.publish(tip_rates::F);
+            const auto consent = c.offers({onlyRate}, conversion("5/6", "21/5"));
+            c.tip->applies(consent);
+            c.counted(consent);
+            auto rival = consent;
+            rival.operation = "62";
+            const QString plan =
+                " WHERE plan_ref=CAST('rule-intake:1/plan' AS BLOB) AND revision=" + blob(1);
+            if (parent)
+                c.tip->contradicts("UPDATE subathon_plan_revisions SET missing_rate=0" + plan,
+                                   {consent, rival});
+            else
+                c.tip->contradicts("UPDATE subathon_contributions SET monetary=0",
+                                   {rival, consent});
+            QCOMPARE(c.p.c.r.count("subathon_plan_revisions" + plan + " AND missing_rate=0"),
+                     int(parent));
+            QCOMPARE(c.p.c.r.count("subathon_contributions WHERE monetary=0"), int(!parent));
+        });
+    }
     // #1847, part C: C01 to C19. The owner resumes an interrupted automatic credit.
     void C01_interrupted_cheer() {
         row([] {
