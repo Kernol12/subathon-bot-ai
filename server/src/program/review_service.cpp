@@ -332,6 +332,35 @@ Result<Page> Service::list(const SessionLookupRequest &session,
     return page;
 }
 
+Result<StopPage> Service::stopped(const SessionLookupRequest &session,
+                                  std::optional<std::uint64_t> after) {
+    if (after == 0u)
+        return Failure::invalid;
+    const auto *rules = host(ports_);
+    if (!rules)
+        return Failure::unavailable;
+    Owner owner(ports_, session);
+    StopPage page;
+    if (!owner.read([&](const auto &s) {
+            const auto keys =
+                s.execute({"SELECT contribution_id,receipt_id FROM main.subathon_rule_intake "
+                           "INDEXED BY subathon_rule_intake_work "
+                           "WHERE installation=? AND phase=2 AND receipt_id>? "
+                           "ORDER BY receipt_id LIMIT ?",
+                           {review_detail::bytes(owner.who.installation_ref),
+                            encode_receipt_uint64(after.value_or(0)), qint64(page_rows + 1)}});
+            std::vector<credit::Selector> subjects;
+            for (const auto &key : keys.first(std::min<qsizetype>(keys.size(), page_rows)))
+                subjects.push_back({decode_contribution_id(key[0].toByteArray()),
+                                    {decode_receipt_uint64(key[1].toByteArray())}});
+            page.stopped = rules->known_stops(s, owner.who.installation_ref, subjects);
+            if (std::size_t(keys.size()) > page_rows)
+                page.next = subjects.back().receipt.value;
+        }))
+        return owner.refused;
+    return page;
+}
+
 Result<credit::Preview> Service::preview(const SessionLookupRequest &session,
                                          credit::Selector subject, credit::Intent intent,
                                          credit::Settle settle) {

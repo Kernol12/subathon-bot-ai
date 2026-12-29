@@ -1971,9 +1971,9 @@ struct FirstCredit {
     }
 };
 
-std::optional<FirstAttempts> RuleChainHost::first_attempts(const SqliteWorkSession &s,
-                                                           const Arrival &arrival) const {
-    auto &st = *state_;
+// The proof of first_attempts() without its veto for a stopped receipt.
+static std::optional<FirstAttempts>
+first_history(const host::HostState &st, const SqliteWorkSession &s, const Arrival &arrival) {
     FirstAttempts out;
     const auto id = arrival.receipt;
     const chain::ChainKey key{st.installation, arrival.root_ref};
@@ -1981,7 +1981,7 @@ std::optional<FirstAttempts> RuleChainHost::first_attempts(const SqliteWorkSessi
     const auto root = bytes(key.root);
     const auto receipt = encode_receipt_uint64(id.value);
     if (!st.started || st.stopped || st.chains.contains(key.root) ||
-        st.conflicted_receipts.contains(id.value) || store::receipt_has_operation(s, id) ||
+        store::receipt_has_operation(s, id) ||
         !s.execute({"SELECT 1 FROM main.subathon_rule_chain_roots WHERE installation_ref=? AND "
                     "(root_ref=? OR normalized_occurrence_ref=? OR admission_ref=?) LIMIT 1",
                     {installation, root, bytes(arrival.normalized_occurrence),
@@ -2030,6 +2030,40 @@ std::optional<FirstAttempts> RuleChainHost::first_attempts(const SqliteWorkSessi
                      !store::receipt_has_open_attempt(s, st.installation, id)))
         return {};
     return out;
+}
+
+std::optional<FirstAttempts> RuleChainHost::first_attempts(const SqliteWorkSession &s,
+                                                           const Arrival &arrival) const {
+    if (state_->conflicted_receipts.contains(arrival.receipt.value))
+        return {};
+    return first_history(*state_, s, arrival);
+}
+
+bool RuleChainHost::running() const { return state_->started && !state_->stopped; }
+
+std::optional<FirstStop> RuleChainHost::first_stop(const SqliteWorkSession &s,
+                                                   const Arrival &arrival) const {
+    const auto &st = *state_;
+    const auto id = arrival.receipt.value;
+    const auto history = first_history(st, s, arrival);
+    review_detail::require(history.has_value());
+    if (history->open)
+        return {};
+    if (st.held_receipts.contains(id))
+        return FirstStop::capacity;
+    if (const auto stop = st.conflicted_receipts.find(id); stop != st.conflicted_receipts.end()) {
+        if (stop->second == StopCause::conflict)
+            return FirstStop::conflict;
+        if (stop->second == StopCause::begin_unavailable)
+            return FirstStop::begin_unavailable;
+        review_detail::require(stop->second == StopCause::writer_rollback);
+        return st.paused_receipts.contains(id) ? FirstStop::paused : FirstStop::writer_rollback;
+    }
+    const auto resolved = st.ports.arrivals.resolve(s, arrival.receipt);
+    if (resolved.status == Resolution::none_resolves)
+        return FirstStop::no_root_capture;
+    review_detail::require(resolved.status == Resolution::resolved && resolved.capture);
+    return {};
 }
 
 void RuleChainHost::first_closed(const chain::ChainKey &key, std::uint32_t closures,

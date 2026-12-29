@@ -28,6 +28,8 @@ struct Decided;
 
 struct ListRequest {
     std::optional<std::uint64_t> after;
+    bool stopped =
+        false; // The stopped automatic credits instead of the held contributions (#1986).
 };
 struct PreviewRequest {
     credit::Selector subject;

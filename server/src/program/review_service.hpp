@@ -33,6 +33,9 @@
 // the receipt and the intake entry name the same one. If only one side says so, the original is
 // selected and fails its check. The stored record of a Reject is not read here, but whenever its
 // decision is used again.
+// stopped: the automatic originals after the cursor whose credit stopped without one, and why
+// (#1986). One read of at most 16 originals, ended by its rollback. `next` is the last one read
+// when more follow, also without any row. One unproved original: unavailable for the whole page.
 // preview: ready, held, finished, needs_resume or unsupported, with the details and basis of
 // reviewed_credit.hpp. No write. The Accept of a tip carries the owner's choices (credit::Settle).
 // Only a ready Accept preview with an explicit rate choice shows the conversion. The owner can ask
@@ -109,6 +112,11 @@ struct Page {
 // \" and \\, and \u00xx below 0x20.
 std::string body(const Page &);
 
+struct StopPage {
+    std::vector<RulePorts::Stopped> stopped;
+    std::optional<std::uint64_t> next;
+};
+
 struct Totals {
     std::int64_t main_added_ms{}, debt_repaid_ms{}, cap_loss_ms{}, micro_points{};
     bool operator==(const Totals &) const = default;
@@ -142,6 +150,7 @@ class Service final {
   public:
     explicit Service(Ports ports) : ports_(std::move(ports)) {}
     Result<Page> list(const SessionLookupRequest &, std::optional<std::uint64_t> after = {});
+    Result<StopPage> stopped(const SessionLookupRequest &, std::optional<std::uint64_t> after);
     Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
                                     credit::Settle = {});
     void decide(const Decide &, std::function<void(Result<Decided>)> done);

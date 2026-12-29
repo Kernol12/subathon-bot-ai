@@ -21,7 +21,8 @@ std::span<const MemberRule> members(Route route) {
         // The optional members, always last and in this order.
         settle{"settle", 1024, longest}, forward{"manual_rate", 1024, longest},
         inverse{"manual_inverse_rate", 1024, longest};
-    static constexpr MemberRule list[]{{"after_receipt_id", 1024, longest}},
+    static constexpr MemberRule list[]{{"after_receipt_id", 1024, longest},
+                                       {"stopped_after_receipt_id", 1024, longest}},
         preview[]{cid, receipt, intent, settle, forward, inverse},
         decision[]{cid, receipt, intent, operation, revision, reason, settle, forward, inverse},
         resume[]{cid, receipt, unit, operation};
@@ -84,13 +85,12 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     if (auto cause = scan_body(body, rules, std::span(slots).first(rules.size()), root))
         return cause;
     const bool accepts = route == Route::preview || route == Route::decision;
-    const auto required = rules.size() - (accepts ? optional : 0);
+    const bool lists = route == Route::list; // One of its two members.
+    const auto required = lists ? 0 : rules.size() - (accepts ? optional : 0);
     const auto extra = std::span(slots).first(rules.size()).subspan(required);
     const auto given = std::size_t(std::ranges::count(extra, true, &MemberSlot::present));
     if (!root.object || root.members != required + given)
         return wrong;
-    if (route == Route::list && slots[0].present && slots[0].kind == ValueKind::null)
-        return {}; // A new Request is the first page.
     char text[most][longest];
     View value[most];
     const auto decode_slot = [&](std::size_t i) {
@@ -102,17 +102,25 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
         value[i] = {text[i], slot.decoded_size};
         return true;
     };
+    if (lists) {
+        if (given != 1)
+            return wrong;
+        const bool stopped = slots[1].present;
+        std::optional<std::uint64_t> after; // Null is the first page.
+        if (slots[stopped].kind != ValueKind::null) {
+            if (decode_slot(stopped))
+                after = number(value[stopped]);
+            if (!after || !*after)
+                return wrong;
+        }
+        if (out)
+            *out = ListRequest{after, stopped};
+        return {};
+    }
     for (std::size_t i = 0; i < required; ++i)
         if (!decode_slot(i))
             return wrong;
     const auto first = number(value[0]);
-    if (route == Route::list) {
-        if (!first || !*first)
-            return wrong;
-        if (out)
-            *out = ListRequest{first};
-        return {};
-    }
     const auto receipt = number(value[1]);
     if (!first || !receipt || !*receipt)
         return wrong;
