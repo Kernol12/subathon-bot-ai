@@ -101,14 +101,25 @@ class RulePorts final {
     [[nodiscard]] reviewed_credit::ResumeReply resume_review(const reviewed_credit::ResumeRequest &,
                                                              const SessionLookupRequest &,
                                                              reviewed_credit::Reviewer *);
+    // The Resume of the review service: as resume_review, and also for the first automatic credit
+    // of an original (#1847). That one gets no decision. After its acknowledged closure the
+    // callback of on_credit_resumed runs once, and the server credits it in a later turn.
+    [[nodiscard]] reviewed_credit::ResumeReply resume_owned(const reviewed_credit::ResumeRequest &,
+                                                            const SessionLookupRequest &,
+                                                            reviewed_credit::Reviewer *);
+    void on_credit_resumed(std::function<void()>);
     // For the review service (#1681). One held original with its first attempts, in the caller's
     // read. Throws on anything that is not verified, and always once the reviews have stopped.
     struct Held {
         rule_intake::Arrivals::Paused original;
         chain_state::FirstAttempts attempts;
+        bool automatic{}; // in phase 2, so the server credits it by itself
     };
     [[nodiscard]] Held held_original(const SqliteWorkSession &, std::string_view installation,
                                      reviewed_credit::Selector) const;
+    // As held_original, or in phase 2 one original of an automatic credit.
+    [[nodiscard]] Held owned_original(const SqliteWorkSession &, std::string_view installation,
+                                      reviewed_credit::Selector) const;
     [[nodiscard]] bool stopped() const;
     // After a committed credit: the live clock, then the milestone progress from the reader, both
     // within this call. Whether both reads worked.
@@ -188,11 +199,12 @@ class RulePorts final {
     using Evaluation = std::function<reviewed_credit::Preview(const SqliteWorkSession &)>;
     Evaluation evaluation(const reviewed_credit::Request &, const SessionLookupRequest &,
                           reviewed_credit::Reviewer *, Deciding * = nullptr);
-    // The Resume of one unit, or without `asked` the lookup of the open one.
-    reviewed_credit::ResumeReply recover(const ApplicationPrincipalBinding &,
-                                         reviewed_credit::Selector, const SessionLookupRequest &,
-                                         reviewed_credit::Reviewer *,
-                                         const reviewed_credit::ResumeRequest *asked = nullptr);
+    // The Resume of one unit, or without `asked` the lookup of the open one. `find` reads it.
+    reviewed_credit::ResumeReply
+    recover(const ApplicationPrincipalBinding &, reviewed_credit::Selector,
+            const SessionLookupRequest &, reviewed_credit::Reviewer *,
+            const reviewed_credit::ResumeRequest *asked = nullptr,
+            decltype(&RulePorts::held_original) find = &RulePorts::held_original);
     void reached(TrialInputs::Step, const SqliteWorkSession * = nullptr) const;
     std::unique_ptr<State> state_;
 };

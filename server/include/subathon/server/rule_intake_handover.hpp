@@ -82,19 +82,27 @@ class Arrivals final : public PagedArrivals {
         paused,
         repeated_payment_reference
     };
-    // One verified phase-3 original: Twitch support that was paused at its receipt, or a tip with
-    // every reason that holds it (#1847). Whatever its stored data contradict is refused.
+    // One verified original. In phase 3: Twitch support that was paused at its receipt, or a tip
+    // with every reason that holds it (#1847). Whatever its stored data contradict is refused.
     struct Paused {
         rules::Arrival arrival;
         rules::RootCapture capture;
         std::string author;
         ApplicationBundleInputs inputs;
-        std::vector<TipReason> reasons = {}; // Rising and at least one for a tip, else empty.
+        std::vector<TipReason> reasons =
+            {}; // Rising and at least one for a tip in phase 3, else empty.
     };
     [[nodiscard]] Paused reviewed(const SqliteWorkSession &, std::string_view installation,
                                   core::ContributionId, core::ReceiptId) const;
+    // The automatic lookup verifies one eligible phase-2 original (r.phase=2, e.phase=3), which
+    // the server may credit by itself. Its tip has no receipt blocker. The reviewed lookup still
+    // requires phase 3. It says nothing about the attempts of that credit.
+    [[nodiscard]] Paused automatic(const SqliteWorkSession &, std::string_view installation,
+                                   core::ContributionId, core::ReceiptId) const;
 
   private:
+    [[nodiscard]] Paused original(const SqliteWorkSession &, std::string_view installation,
+                                  core::ContributionId, core::ReceiptId, bool automatic) const;
     QByteArray installation_;
     const rules::RootCapture &current_;
     std::size_t page_size_;

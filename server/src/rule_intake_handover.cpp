@@ -235,8 +235,6 @@ std::vector<Arrivals::TipReason> held_reasons(const Tip &tip, bool paused, bool 
         reasons.push_back(Reason::paused);
     if (repeated)
         reasons.push_back(Reason::repeated_payment_reference);
-    if (reasons.empty())
-        invalid();
     std::ranges::sort(reasons);
     return reasons;
 }
@@ -362,6 +360,15 @@ rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id
 
 Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view installation,
                                     core::ContributionId cid, core::ReceiptId id) const {
+    return original(s, installation, cid, id, false);
+}
+Arrivals::Paused Arrivals::automatic(const SqliteWorkSession &s, std::string_view installation,
+                                     core::ContributionId cid, core::ReceiptId id) const {
+    return original(s, installation, cid, id, true);
+}
+Arrivals::Paused Arrivals::original(const SqliteWorkSession &s, std::string_view installation,
+                                    core::ContributionId cid, core::ReceiptId id,
+                                    bool automatic) const {
     if (!id.value || installation != installation_.toStdString())
         invalid();
     const auto record = read_receipt(s, id);
@@ -388,13 +395,13 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
          "JOIN main.subathon_intake_entries e "
          "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
          "WHERE r.receipt_id=? AND r.installation=? AND r.contribution_id=? AND r.capture_ref=? "
-         "AND r.phase=3 AND r.attempt_ordinal=1 AND e.phase=3 AND e.disposition=0 "
+         "AND r.phase=? AND r.attempt_ordinal=1 AND e.phase=3 AND e.disposition=0 "
          "AND e.provider=? AND e.account=? AND e.stream=? "
          "AND e.configuration_ref=? AND e.modifier_context_ref=? "
          "AND e.arrival_ms=? AND typeof(e.input)='blob' AND length(e.input) BETWEEN 1 AND 32768 "
          "LIMIT 2",
          {encode_receipt_uint64(id.value), installation_, encode_contribution_id(cid),
-          QByteArray::fromStdString(context(id)),
+          QByteArray::fromStdString(context(id)), automatic ? 2 : 3,
           QByteArray::fromStdString(record->identity.origin.provider),
           QByteArray::fromStdString(record->identity.origin.source_account), blob(stream),
           QByteArray::fromStdString(arrival.configuration_ref),
@@ -411,8 +418,8 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     if (!modifiers || modifiers->document != "empty.v1")
         invalid();
     auto original = resolve_arrival_rule_configuration(s, id);
-    if ((!is_tip && !cut.paused) || !cut.author || !original.configuration ||
-        !modifiers->configuration ||
+    if ((automatic ? cut.paused : !is_tip && !cut.paused) || !cut.author ||
+        !original.configuration || !modifiers->configuration ||
         modifiers->configuration->reference != arrival.configuration_ref)
         invalid();
     const SqliteApplicationBundleStore bundles(s);
@@ -426,8 +433,10 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     const auto &conditions = current.state.conditions;
     const auto &revision = selected.inputs->selected_plan;
     const auto &event = revision.captured.event;
+    const auto review =
+        automatic ? core::ContributionReview::not_required : core::ContributionReview::pending;
     if (current.id != cid || current.original_receipt_id != id ||
-        (!is_tip && conditions.review != core::ContributionReview::pending) ||
+        (!is_tip && conditions.review != review) ||
         conditions.application != core::ContributionApplication::not_applied ||
         conditions.reversal != core::ContributionReversal::none || event.receipt_id != id ||
         event.contribution_id != cid || event.identity != record->identity ||
@@ -437,18 +446,35 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
         !revision.rules.empty() || revision.override_decision || revision.parent_revision ||
         (!is_tip &&
          (revision.captured.valuation.state != core::PlanValuationState::not_applicable ||
-          revision.captured.contribution_state.conditions.review !=
-              core::ContributionReview::pending)))
+          revision.captured.contribution_state.conditions.review != review)))
         invalid();
+    const core::ReceiptAttempt created{arrival, record->original_facts,
+                                       core::ReceiptDisposition::created};
+    // The server credits only an original without a blocker, and a tip only as completed by its
+    // provider under automatic acceptance.
+    if (automatic) {
+        const auto &observed = selected.inputs->current_contribution->support_anchor.observation;
+        const auto &settlement = conditions.settlement_admission;
+        if (record->attempts.front() != created ||
+            revision.captured.contribution_state != current.state ||
+            observed.evidence != current.state.payment_evidence ||
+            observed.support_conditions != conditions ||
+            !core::assess_contribution_eligibility(current.state).blockers.empty() ||
+            (is_tip &&
+             (current.state.payment_evidence != core::PaymentEvidence::confirmed ||
+              conditions.settlement != core::SettlementGate::unresolved ||
+              settlement.policy != core::SettlementPolicy::accept_provider_settlement ||
+              settlement.reason != core::UnresolvedSettlementReason::refund_coverage_unverified)))
+            invalid();
+    }
     std::vector<std::string> authors(original.configuration->data().rules.size(), *cut.author);
     rules::RootCapture capture{std::move(*original.configuration), std::move(authors)};
     if (!is_tip)
         return {normalize(*record, cut, twitch_input(*record, entry.front()[0].toByteArray())),
                 std::move(capture), *cut.author, std::move(*selected.inputs)};
     // A tip is its own original, as its first attempt created it, live and without an activity.
-    if (record->attempts.front() != core::ReceiptAttempt{arrival, record->original_facts,
-                                                         core::ReceiptDisposition::created} ||
-        !entry.front()[7].toBool() || current.activity_identity ||
+    if (record->attempts.front() != created || !entry.front()[7].toBool() ||
+        current.activity_identity ||
         s.execute({"SELECT 1 FROM main.subathon_contribution_observations WHERE receipt_id=? AND "
                    "contribution_id=? AND kind=0 AND activity_provider IS NULL",
                    {encode_receipt_uint64(id.value), encode_contribution_id(cid)}})
@@ -460,6 +486,8 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
     auto reasons =
         held_reasons(tip, cut.paused, repeated_payment(s, *record, installation_, entry.front()),
                      *selected.inputs);
+    if (reasons.empty() != automatic)
+        invalid();
     return {normalize(*record, cut, std::move(tip)), std::move(capture), *cut.author,
             std::move(*selected.inputs), std::move(reasons)};
 }

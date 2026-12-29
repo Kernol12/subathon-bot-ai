@@ -123,8 +123,8 @@ Row shown(const RulePorts::Held &held) {
             facts.actor_display_name,
             {},
             {}};
-    // Arrivals::reviewed has compared the type with the normalized input.
-    if (!held.original.reasons.empty()) {
+    // The lookup has compared the type with the normalized input.
+    if (facts.event_type == "streamelements.tip.completed") {
         row.kind = Kind::tip;
         row.tip = Tip{facts.money.value(), original.state.conditions.settlement_admission.reason,
                       held.original.reasons};
@@ -145,12 +145,14 @@ Row shown(const RulePorts::Held &held) {
     require(!row.supporter_name || review_detail::utf8(*row.supporter_name));
     if (held.attempts.open)
         row.resume_unit = "U" + std::to_string(held.attempts.count);
+    row.automatic = held.automatic;
+    require(!row.automatic || row.resume_unit);
     return row;
 }
 
 Page held(const SqliteWorkSession &s, const RulePorts &rules, const std::string &installation,
           std::uint64_t after) {
-    const auto keys = s.execute(
+    auto keys = s.execute(
         {"SELECT r.contribution_id,r.receipt_id FROM main.subathon_rule_intake r "
          "INDEXED BY subathon_rule_intake_work "
          "WHERE r.installation=? AND r.phase=3 AND r.receipt_id>? "
@@ -173,12 +175,31 @@ Page held(const SqliteWorkSession &s, const RulePorts &rules, const std::string 
          {review_detail::bytes(installation), encode_receipt_uint64(after),
           review_detail::bytes(twitch_intake::provider),
           review_detail::bytes(streamelements_intake::provider), qint64(page_rows + 1)}});
+    // Automatic credits with an open attempt. The root of a receipt is its capture reference
+    // without "/arrival", so the primary key finds the attempts.
+    keys += s.execute({"SELECT r.contribution_id,r.receipt_id FROM main.subathon_rule_intake r "
+                       "INDEXED BY subathon_rule_intake_work "
+                       "WHERE r.installation=? AND r.phase=2 AND r.receipt_id>? "
+                       "AND EXISTS(SELECT 1 FROM main.subathon_rule_chain_attempts a "
+                       "WHERE a.installation_ref=r.installation "
+                       "AND a.root_ref=substr(r.capture_ref,1,length(r.capture_ref)-8) "
+                       "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u "
+                       "WHERE u.installation_ref=a.installation_ref AND u.root_ref=a.root_ref "
+                       "AND u.unit_ref=a.unit_ref) "
+                       "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures c "
+                       "WHERE c.installation_ref=a.installation_ref AND c.root_ref=a.root_ref "
+                       "AND c.unit_ref=a.unit_ref)) "
+                       "ORDER BY r.receipt_id LIMIT ?",
+                       {review_detail::bytes(installation), encode_receipt_uint64(after),
+                        qint64(page_rows + 1)}});
+    std::ranges::sort(keys, {},
+                      [](const auto &key) { return decode_receipt_uint64(key[1].toByteArray()); });
     Page page;
     for (std::size_t i = 0; i < std::min<std::size_t>(keys.size(), page_rows); ++i) {
         const credit::Selector subject{decode_contribution_id(keys[i][0].toByteArray()),
                                        {decode_receipt_uint64(keys[i][1].toByteArray())}};
         auto longer = page;
-        longer.items.push_back(shown(rules.held_original(s, installation, subject)));
+        longer.items.push_back(shown(rules.owned_original(s, installation, subject)));
         longer.next.reset();
         if (i + 1 < std::size_t(keys.size()))
             longer.next = subject.receipt.value;
@@ -277,6 +298,7 @@ std::string body(const Page &page) {
                (row.supporter_name ? quote(*row.supporter_name) : "null") + R"(,"needs_resume":)" +
                (row.resume_unit ? "true" : "false") + R"(,"resume_unit":)" +
                (row.resume_unit ? quote(*row.resume_unit) : "null") +
+               (row.automatic ? R"(,"automatic":true)" : "") +
                (row.tip ? tip(*row.tip) : std::string()) + '}';
     }
     return out + R"(],"next_after_receipt_id":)" + (page.next ? number(*page.next) : "null") + '}';
@@ -351,7 +373,7 @@ Result<Resumed> Service::resume(const SessionLookupRequest &session, credit::Sel
     if (!owner.read([](const auto &) {}))
         return owner.refused;
     const auto reply =
-        rules->resume_review({owner.who, subject, unit, hex(operation_id)}, session, &owner);
+        rules->resume_owned({owner.who, subject, unit, hex(operation_id)}, session, &owner);
     using enum credit::ResumeStatus;
     switch (reply.status) {
     case resumed:

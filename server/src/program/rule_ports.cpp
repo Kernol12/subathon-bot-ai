@@ -12,7 +12,9 @@
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/rule_action_authority.hpp>
 #include <subathon/server/sqlite_application_holds.hpp>
+#include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_financial_refunds.hpp>
+#include <subathon/server/sqlite_receipts.hpp>
 
 namespace subathon::server::program {
 namespace rs = chain_state;
@@ -31,6 +33,7 @@ struct RulePorts::State : QObject {
     // A decision, attempt or Resume ended uncertain or abnormally after a COMMIT, or this attempt
     // stayed open. Only a restart clears it.
     bool stopped{};
+    std::function<void()> credit_resumed{};
 
     State(Program &p, std::string installation, std::string author, ProgramMilestones m,
           rs::ChainStoreLimits limits)
@@ -973,7 +976,24 @@ RulePorts::Held RulePorts::held_original(const SqliteWorkSession &s, std::string
     review_detail::require(!state_->stopped && attempts);
     return {std::move(source), std::move(*attempts)};
 }
+RulePorts::Held RulePorts::owned_original(const SqliteWorkSession &s, std::string_view installation,
+                                          rc::Selector subject) const {
+    const auto phase = s.execute(
+        {"SELECT phase FROM main.subathon_rule_intake WHERE receipt_id=? AND installation=? AND "
+         "contribution_id=?",
+         {encode_receipt_uint64(subject.receipt.value), review_detail::bytes(installation),
+          encode_contribution_id(subject.cid)}});
+    if (phase != SqlRows{{2}})
+        return held_original(s, installation, subject);
+    auto source = state_->arrivals.automatic(s, installation, subject.cid, subject.receipt);
+    auto attempts = state_->host.first_attempts(s, source.arrival);
+    review_detail::require(!state_->stopped && attempts);
+    return {std::move(source), std::move(*attempts), true};
+}
 bool RulePorts::stopped() const { return state_->stopped; }
+void RulePorts::on_credit_resumed(std::function<void()> wake) {
+    state_->credit_resumed = std::move(wake);
+}
 bool RulePorts::reread(SqliteReader &reader) const {
     const bool clock = Intake::clock(state_->program).reread();
     return milestone::observe(reader, &state_->file, milestone::Stored{}).status == 200 && clock;
@@ -991,15 +1011,24 @@ rc::ResumeReply RulePorts::resume_review(const rc::ResumeRequest &request,
         return {rc::ResumeStatus::unavailable};
     return recover(request.account, request.subject, proof, reviewer, &request);
 }
+rc::ResumeReply RulePorts::resume_owned(const rc::ResumeRequest &request,
+                                        const SessionLookupRequest &proof, rc::Reviewer *reviewer) {
+    if (!rc::complete(request.unit) || !rc::complete(request.decision_ref))
+        return {rc::ResumeStatus::unavailable};
+    return recover(request.account, request.subject, proof, reviewer, &request,
+                   &RulePorts::owned_original);
+}
 rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::Selector subject,
                                    const SessionLookupRequest &proof, rc::Reviewer *reviewer,
-                                   const rc::ResumeRequest *asked) {
+                                   const rc::ResumeRequest *asked,
+                                   decltype(&RulePorts::held_original) find) {
     using enum rc::ResumeStatus;
     using Step = TrialInputs::Step;
     rc::ResumeReply reply{unavailable};
     if (!reviewer || state_->stopped || !addressed(who, proof) || !rc::complete(who))
         return reply;
     rs::chain::ChainKey key;
+    bool automatic = false;
     const auto read = [&](const SqliteWorkSession &s) -> rc::ResumeReply {
         std::string revision;
         auto refused = unavailable;
@@ -1013,7 +1042,9 @@ rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::S
         };
         if (!permitted(rc::Check::admission, nullptr))
             return {refused};
-        const auto [source, history] = held_original(s, who.installation_ref, subject);
+        const auto held = (this->*find)(s, who.installation_ref, subject);
+        const auto &[source, history, unreviewed] = held;
+        automatic = unreviewed;
         key = {who.installation_ref, source.arrival.root_ref};
         const auto last = history.count ? unit_ref(history.count) : std::string{};
         const auto unit = asked ? asked->unit : last;
@@ -1031,13 +1062,14 @@ rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::S
             if (!permitted(check, &facts))
                 return {refused};
         if (rows.empty())
-            return {wrong_target};
+            return {automatic && !history.open ? unavailable : wrong_target};
         if (rows[0][0].isNull())
             return {open, facts};
-        if (asked && rows[0][0].toInt() == int(rs::ClosureKind::resumed) &&
-            rows[0][1].toByteArray() == review_detail::bytes(decision))
+        const bool answered = rows[0][0].toInt() == int(rs::ClosureKind::resumed);
+        if (asked && answered && rows[0][1].toByteArray() == review_detail::bytes(decision))
             return {repeated, facts};
-        return {wrong_target};
+        // An automatic credit without an open or a resumed unit has nothing to resume.
+        return {automatic && !history.open && !answered ? unavailable : wrong_target};
     };
     bool closing = false;
     std::uint32_t closures{};
@@ -1066,6 +1098,8 @@ rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::S
         const rs::Decision decision{asked->decision_ref, who.principal_ref};
         state_->host.first_closed(key, closures, &decision);
         reply.status = resumed;
+        if (automatic && state_->credit_resumed)
+            state_->credit_resumed();
     } else if (closing)
         reply = {write_failed};
     else if (work.error != WorkError::not_committed)
