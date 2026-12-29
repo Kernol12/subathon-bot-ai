@@ -3,7 +3,7 @@
 // 45 and 46, which call the reader directly, 48, which calls the check of the key file, and 69 and
 // 77, which run the command in this process. 49 and 64 to 66 do that too. The archives of 02 to 47
 // are built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with
-// #1593 for synthetic pairs. 01, 32, 38 and 49 to 82 use real backups of make-backup, and the
+// #1593 for synthetic pairs. 01, 32, 38 and 49 to 84 use real backups of make-backup, and the
 // damaged ones are sealed again after one change inside. No row prints a path, a key or stored
 // bytes.
 #include "../support/credential_key_fixture.hpp"
@@ -71,6 +71,7 @@ struct How {
     std::function<void()> child{}; // Runs in the new process just before the program starts.
     QString append_to{};           // A file in place of the pipe for standard output.
     QString errors_to{};           // The same for standard error.
+    QString temporary{};           // TMPDIR of the new process.
     std::function<void()> after{}; // Runs here when the program has ended.
     // Runs the command in this process instead and gets its steps.
     std::function<void(Step, const std::string &)> at{};
@@ -123,6 +124,11 @@ Run run(const QStringList &arguments, const QString &working, const How &how = {
         process.setStandardOutputFile(how.append_to, QIODevice::Append);
     if (!how.errors_to.isEmpty())
         process.setStandardErrorFile(how.errors_to, QIODevice::Append);
+    if (!how.temporary.isEmpty()) {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("TMPDIR", how.temporary);
+        process.setProcessEnvironment(environment);
+    }
     process.start(SUBATHON_SERVER_PROGRAM, arguments, QIODevice::ReadOnly);
     const bool ended = process.waitForFinished(60000);
     if (how.after)
@@ -982,6 +988,7 @@ class BackupCheckTests final : public QObject {
                 ::unlink(image.constData());
                 ::rmdir(image.first(std::max<qsizetype>(0, image.lastIndexOf('/'))).constData());
             });
+            auto entries = state();
             const auto ran =
                 observed({"check-backup", files.archive, "--recovery-key", files.key},
                          How{.at = [&](Step step, const std::string &path) {
@@ -992,6 +999,10 @@ class BackupCheckTests final : public QObject {
                                  Rig::write(QFile::decodeName(foreign), "someone else's file");
                              }
                          }});
+            const auto name = QFile::decodeName(foreign);
+            entries[QFileInfo(name).path()] = "40700 ";
+            entries[name] = QByteArray::number(mode_of(name), 8) + " someone else's file";
+            require(state() == entries, "Only the folder with the foreign file is new");
             require(ran.code == copy_remains.code,
                     QString("Expected exit %1, got exit %2").arg(copy_remains.code).arg(ran.code));
             require(ran.out.isEmpty() && ran.err == copy_remains.err, "Exactly the agreed text");
@@ -1066,6 +1077,24 @@ class BackupCheckTests final : public QObject {
             Files({a.archive}).check(complete);
             change(a, {"UPDATE subathon_setup_sections SET document='{}'"},
                    section_count("streamelements", "document='{}'"));
+            refused_inside(a);
+        });
+    }
+    void r83_temporary_folder_that_others_can_change() {
+        row([] {
+            const Files files({fresh().archive});
+            const auto shared = files.dir.filePath("shared");
+            require(QDir().mkdir(shared), "A folder for the copy");
+            set_mode(shared, 0770);
+            require(mode_of(shared) == (S_IFDIR | 0770), "The group may write, without sticky");
+            files.check(no_copy, How{.temporary = shared});
+        });
+    }
+    void r84_image_marked_for_WAL() {
+        row([] {
+            auto a = fresh();
+            require(a.image.sliced(18, 2) == "\1\1", "The image before the change");
+            a.image.replace(18, 2, "\2\2");
             refused_inside(a);
         });
     }

@@ -77,13 +77,14 @@ class QDateTime;
 // A backup is incomplete if a credential does not open or the configuration is unavailable.
 //
 // Exit code 0: complete, or skipped by --every with only the three lines above. 2: saved, but
-// incomplete. Every backup with one of these codes prints "Saved backups/<name>." and what is
-// missing on standard output. 1: one fixed reason on standard error and no new backup. The only
-// exceptions are a failed flush of the folder after the rename and a failed save of the result in
-// the record. Both name the file that stays, and nothing is removed. After a failed save a repeat
-// follows the record that it finds, pending or with the result. A failed removal of older copies,
-// or with code 0 or 2 of unfinished files, adds one line each on standard error and changes no exit
-// code.
+// incomplete. Each saved backup prints "Saved backups/<name>." on standard output. A new incomplete
+// backup names what is missing. A repeated incomplete request gives only the saved name and
+// incomplete status before any --every lines. 1: one fixed reason on standard error and no new
+// backup. The only exceptions are a failed flush of the folder after the rename and a failed save
+// of the result in the record. Both name the file that stays, and nothing is removed. After a
+// failed save a repeat follows the record that it finds, pending or with the result. A failed
+// removal of older copies, or with code 0 or 2 of unfinished files, adds one line each on standard
+// error and changes no exit code.
 namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
 
