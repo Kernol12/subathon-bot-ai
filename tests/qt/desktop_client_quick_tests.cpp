@@ -10,6 +10,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
+#include "desktop_review_fixture.hpp"
 #include "desktop_rules_setup_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
@@ -182,6 +183,7 @@ class MilestoneScenario : public QObject {
                     test::TimePeer,
                     test::RulesPeer,
                     test::TargetsPeer,
+                    test::ReviewPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -534,7 +536,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1515/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/416/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -545,7 +547,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1515/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/416/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -777,6 +779,12 @@ class OrbitScenario final : public MilestoneScenario {
     }
     Q_INVOKABLE bool ruleSaveAnswer(const QString &name) {
         return shell->server.saveAnswer(test::saveReply(name));
+    }
+    // #416: what every read of the review list sent, and the answer to the one that waits.
+    Q_INVOKABLE QString reviewReads() const { return shell->server.reviewReads.join(' '); }
+    Q_INVOKABLE bool reviewAnswer(int status, const QString &body) {
+        return shell->server.reviewAnswer(status == 503 ? test::unavailable()
+                                                        : test::reply(status, body.toUtf8()));
     }
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();
