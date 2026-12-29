@@ -69,6 +69,7 @@ bool choices(std::span<const std::byte> list, credit::Settle &out) {
     };
     out.paused = take("paused");
     out.completion = take("accept_labelled_completion");
+    out.rate = take("use_recorded_rate");
     skip();
     return at + 1 == text.size() && out != credit::Settle{};
 }

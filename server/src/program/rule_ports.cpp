@@ -7,6 +7,7 @@
 #include "rule_chain_store.hpp"
 #include "sqlite_connector_intake_holds.hpp"
 #include <QCryptographicHash>
+#include <QDate>
 #include <QTimer>
 #include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/combined_permissions.hpp>
@@ -14,6 +15,7 @@
 #include <subathon/server/sqlite_application_holds.hpp>
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_financial_refunds.hpp>
+#include <subathon/server/sqlite_rate_overrides.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
 
 namespace subathon::server::program {
@@ -139,19 +141,116 @@ void block(Details &d, Reason reason) {
         d.blockers.push_back(reason);
 }
 
-// The choices that the Accept of this original needs (#1847).
+// The choices that the Accept of this original needs (#1847). A tip without a usable rate at its
+// receipt needs the one for the recorded rate (#1576).
 rc::Settle needed(const Paused &source) {
-    using rule_intake::Arrivals;
+    using Why = rule_intake::Arrivals::TipReason;
     if (source.reasons.empty())
         return {};
+    const auto has = [&](Why why) {
+        return std::ranges::find(source.reasons, why) != source.reasons.end();
+    };
     const auto &state = source.inputs.current_contribution->contribution.state;
     const auto &gate = state.conditions.settlement_admission;
-    return {std::ranges::find(source.reasons, Arrivals::TipReason::paused) != source.reasons.end(),
+    return {has(Why::paused),
             state.payment_evidence == core::PaymentEvidence::confirmed &&
                 state.conditions.settlement == core::SettlementGate::unresolved &&
                 gate.policy == core::SettlementPolicy::require_settlement_review &&
                 !gate.policy_ref.empty() && !gate.review_decision &&
-                gate.reason == core::UnresolvedSettlementReason::refund_coverage_unverified};
+                gate.reason == core::UnresolvedSettlementReason::refund_coverage_unverified,
+            has(Why::missing_rate) || has(Why::valuation_unresolved)};
+}
+
+// #1576: the sources of a pair for display, each kind, provider and day once. A shortest path over
+// the active constraints in either direction, from the tip to the file currency. The stored order
+// of the constraints breaks ties.
+std::vector<rc::RateSource> sources(const core::EffectiveRateSnapshotData &rates,
+                                    const std::string &from, const std::string &to) {
+    struct Edge {
+        const std::string *ends[2];
+        rc::RateSource source;
+    };
+    std::vector<Edge> edges;
+    for (const auto &constraint : rates.constraints) {
+        if (const auto *manual = std::get_if<core::ManualRateConstraint>(&constraint)) {
+            const auto at = std::ranges::find(rates.overrides, manual->override_ref,
+                                              &core::ManualRateOverrideData::override_ref);
+            review_detail::require(at != rates.overrides.end());
+            using enum rc::RateSource::Kind;
+            edges.push_back(
+                {{&at->from_currency, &at->to_currency},
+                 {at->kind == core::RateOverrideKind::pinned ? pinned : temporary, {}, {}}});
+            continue;
+        }
+        const auto &fetched = std::get<core::FetchedRateConstraint>(constraint);
+        const auto at =
+            std::ranges::find(rates.sources, fetched.observation_ref, [](const auto &source) {
+                return source.data().context.observation_ref;
+            });
+        review_detail::require(at != rates.sources.end() && fetched.quote_ordinal);
+        const auto &quote = at->data().quotes.at(fetched.quote_ordinal - 1);
+        const auto &context = at->data().context;
+        // Only a whole date of the source. A time of the fetch or of the publication is none.
+        const auto day = context.source_rate_time.original_text.value_or("");
+        const auto text = QString::fromStdString(day);
+        const bool known =
+            QDate::fromString(text, u"yyyy-MM-dd").toString(u"yyyy-MM-dd") == text && !day.empty();
+        edges.push_back(
+            {{&quote.from_currency, &quote.to_currency},
+             {rc::RateSource::Kind::fetched, context.provider_ref, known ? day : std::string()}});
+    }
+    // The steps from every currency to the file currency, breadth first.
+    std::map<std::string, std::size_t> steps{{to, 0}};
+    std::vector<std::string> open{to};
+    for (std::size_t i = 0; i < open.size(); ++i)
+        for (const auto &edge : edges)
+            for (const int side : {0, 1})
+                if (*edge.ends[side] == open[i] &&
+                    steps.emplace(*edge.ends[1 - side], steps.at(open[i]) + 1).second)
+                    open.push_back(*edge.ends[1 - side]);
+    std::vector<rc::RateSource> out;
+    for (auto at = from; at != to;) {
+        const auto left = steps.at(at);
+        std::string next;
+        for (const auto &edge : edges) {
+            const int side = *edge.ends[1] == at;
+            if (*edge.ends[side] != at || steps.at(*edge.ends[1 - side]) + 1 != left)
+                continue;
+            next = *edge.ends[1 - side];
+            if (std::ranges::find(out, edge.source) == out.end())
+                out.push_back(edge.source);
+            break;
+        }
+        at = next;
+    }
+    review_detail::require(!out.empty() && out.size() <= 18);
+    return out;
+}
+rc::Conversion conversion(const core::ExactRetainedValuationData &value) {
+    const auto exact = core::parse_decimal(value.original_money.original_decimal).value() *
+                       core::Exact(boost::multiprecision::cpp_int(value.effective_numerator),
+                                   boost::multiprecision::cpp_int(value.effective_denominator));
+    const auto &rates = std::get<core::SnapshotValuationBasis>(value.basis).snapshot.data();
+    return {value.comparison_currency,
+            {value.effective_numerator, value.effective_denominator},
+            {boost::multiprecision::numerator(exact).str(),
+             boost::multiprecision::denominator(exact).str()},
+            sources(rates, value.original_money.currency, value.comparison_currency)};
+}
+// #1576: values a tip that waits for a rate with the verified rates in force, read once. Empty if
+// they are damaged or unreadable. Anything but a value leaves the tip blocked.
+std::optional<RecordedValue> recorded(const SqliteWorkSession &s, const Paused &source,
+                                      const std::string &currency) {
+    const auto &first = source.inputs.selected_plan.captured;
+    const auto &held = source.inputs.current_contribution->contribution.state.conditions.valuation;
+    review_detail::require(first.valuation == core::PlanValuation{} && held.monetary &&
+                           held.original_money && held.original_money->currency != currency &&
+                           !held.resolution_ref);
+    const auto head = SqliteRateOverrideUnit(s).head();
+    const auto *rates = std::get_if<core::EffectiveRateSnapshot>(&head);
+    if (!rates)
+        return {};
+    return value_at(*rates, *held.original_money, currency);
 }
 
 // Only the ordinary review changes in this projection, and the settlement if its completion is
@@ -277,11 +376,14 @@ bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfi
 // the clock envelope, elapsed segments, head token or absolute Main balance.
 // The reasons of a tip follow from the bound state, holds and arrival facts, and the rates of its
 // receipt are in the valuation of the plan. The bound state and arrival facts also fix the choices
-// of an Accept, and every other list is refused before this comparison.
+// of an Accept, and every other list is refused before this comparison. An Accept at the recorded
+// rate (#1576) appends its whole exact value and what the owner sees of it. No other request
+// changes.
 rc::Basis basis(const rc::Request &request, const std::string &revision, const Paused &source,
                 const ServerFileConfiguration &file, const rs::FirstTrial &trial, const Details &d,
                 const ApplicationHoldActiveSet &holds, const std::optional<std::string> &ordinary,
-                const core::PauseReasons &pause, const rs::UnitEffects &unit) {
+                const core::PauseReasons &pause, const rs::UnitEffects &unit,
+                const core::PlanValuation *value, const std::optional<rc::Conversion> &shown) {
     review_detail::Encode w(32 * 1024 * 1024);
     w.raw("SRP1");
     w.b(request.account.installation_ref);
@@ -378,6 +480,20 @@ rc::Basis basis(const rc::Request &request, const std::string &revision, const P
             w.i64(c.target_micro_points);
         });
     });
+    if (value) {
+        w.raw("SRV1");
+        w.b(review_detail::exact_document(*value->exact));
+        w.b(shown->currency);
+        for (const auto *fraction : {&shown->rate, &shown->value}) {
+            w.b(fraction->numerator);
+            w.b(fraction->denominator);
+        }
+        w.vec(shown->sources, [&](const auto &from) {
+            w.u8(unsigned(from.kind));
+            w.b(from.provider_ref);
+            w.b(from.day);
+        });
+    }
     const auto digest = QCryptographicHash::hash(w.data, QCryptographicHash::Sha256);
     rc::Basis answer{};
     review_detail::require(std::size_t(digest.size()) == answer.size());
@@ -445,6 +561,10 @@ struct RulePorts::Deciding {
     // required for a tip that only another reason holds (#1847).
     core::ContributionReview prior{core::ContributionReview::pending};
     std::string policy{}; // The settlement policy that the check has verified.
+    // Of an Accept at the recorded rate (#1576): the plan revision that it stores, and whether the
+    // tip was held for a missing rate or for one that could not be used.
+    std::optional<core::CapturedPlanRevision> child{};
+    bool missing{};
 
     // Reauthorize a stored decision under its own facts. The rule host replays the chain of an
     // Applied first. Without the permission `known` has the refusal.
@@ -522,13 +642,28 @@ struct RulePorts::Deciding {
     // The writes of a decision, each of exactly one row. `after` runs directly after each.
     template <class After> void patch(const SqliteWorkSession &s, After after) const {
         const bool accept = asked.intent == rc::Intent::accept;
-        review_detail::one_change(
-            s,
-            {"UPDATE main.subathon_contributions SET review=? WHERE contribution_id=? AND "
-             "original_receipt_id=? AND review=? AND application=0 RETURNING 1",
-             {int(accept ? core::ContributionReview::accepted : core::ContributionReview::rejected),
-              review_detail::id(asked.subject.cid.value),
-              review_detail::id(asked.subject.receipt.value), int(prior)}});
+        const auto cid = review_detail::id(asked.subject.cid.value),
+                   receipt = review_detail::id(asked.subject.receipt.value);
+        if (child) {
+            review_detail::require(SqliteApplicationPlanStore(s).append(
+                                       rule_intake::plan(asked.subject.receipt), 1, *child) ==
+                                   SqlitePlanAppendDisposition::appended);
+            const auto &value = child->captured.contribution_state.conditions.valuation;
+            review_detail::one_change(
+                s, {"UPDATE main.subathon_contributions SET review=2,missing_rate=0,"
+                    "resolution_ref=? WHERE contribution_id=? AND original_receipt_id=? AND "
+                    "review=? AND application=0 AND missing_rate=? AND resolution_ref IS NULL "
+                    "RETURNING 1",
+                    {review_detail::bytes(*value.resolution_ref), cid, receipt, int(prior),
+                     int(missing)}});
+        } else {
+            review_detail::one_change(
+                s, {"UPDATE main.subathon_contributions SET review=? WHERE contribution_id=? AND "
+                    "original_receipt_id=? AND review=? AND application=0 RETURNING 1",
+                    {int(accept ? core::ContributionReview::accepted
+                                : core::ContributionReview::rejected),
+                     cid, receipt, int(prior)}});
+        }
         if (asked.settle.completion)
             review_detail::one_change(
                 s, {"UPDATE main.subathon_contribution_settlements SET decision_choice=1,"
@@ -594,10 +729,11 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             return {};
         const auto [cid, id] = request.subject;
         const auto source = state_->arrivals.reviewed(s, who.installation_ref, cid, id);
-        const auto &state = source.inputs.current_contribution->contribution.state;
+        auto state = source.inputs.current_contribution->contribution.state;
         if (deciding) {
             deciding->prior = state.conditions.review;
             deciding->policy = state.conditions.settlement_admission.policy_ref;
+            deciding->missing = state.conditions.valuation.missing_rate;
         }
         const auto choices = needed(source);
         const bool fits = request.intent == rc::Intent::reject || request.settle == choices;
@@ -607,6 +743,23 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             cut->advanced.timer.lifecycle == core::TimerLifecycle::Ready)
             return {unavailable};
         const auto pause = pause_reasons(s, head, cut->paused);
+        auto arrival = source.arrival;
+        std::optional<core::PlanValuation> rate;
+        // An attempt that was cut off is closed first. It asks for no rate.
+        const auto attempts = request.settle.rate && choices.rate
+                                  ? state_->host.first_attempts(s, source.arrival)
+                                  : std::nullopt;
+        if (attempts && (!attempts->open || (deciding && deciding->own))) {
+            auto found = recorded(s, source, state_->file.currency);
+            if (!found)
+                return {unavailable};
+            if (found->state == RecordedValue::State::valued) {
+                rate = std::move(found->valuation);
+                review_detail::require(rule_intake::resolve(state, *rate));
+                arrival.arrival_rates =
+                    std::get<core::SnapshotValuationBasis>(rate->exact->data().basis).snapshot;
+            }
+        }
         Details d{request.subject, request.intent, {}, {}, {}};
         eligibility(d, state, request.settle.completion && choices.completion);
         const auto holds = SqliteApplicationHoldStore(s).active({cid});
@@ -626,8 +779,8 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         const auto actions =
             std::make_shared<ServerFileRuleActions>(state_->resolution, state_->clock);
         actions->begin_review(head, *cut);
-        const auto trial = state_->host.trial(s, source.arrival, source.capture, *actions,
-                                              deciding ? deciding->own : 0);
+        const auto trial =
+            state_->host.trial(s, arrival, source.capture, *actions, deciding ? deciding->own : 0);
         using Result = rs::FirstTrial::Result;
         if (trial.result == Result::unavailable)
             return {unavailable};
@@ -664,8 +817,12 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             return {held, std::move(d)};
         if (!fits)
             return {unsupported};
-        const auto value = basis(request, admission.revision, source, state_->file, trial, d, holds,
-                                 extra_.ordinary_version, pause, unit);
+        std::optional<rc::Conversion> shown;
+        if (rate)
+            shown = conversion(rate->exact->data());
+        const auto value =
+            basis(request, admission.revision, source, state_->file, trial, d, holds,
+                  extra_.ordinary_version, pause, unit, rate ? &*rate : nullptr, shown);
         if (request.previous && *request.previous != value)
             return {stale, std::move(d)};
         if (deciding && request.intent == rc::Intent::reject)
@@ -673,13 +830,21 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         else if (deciding) {
             deciding->arrival = source.arrival;
             deciding->attempt = trial.attempt;
+            const auto &asked = deciding->asked;
+            if (rate) {
+                deciding->child =
+                    rule_intake::valued(source.inputs.selected_plan, *rate,
+                                        {core::OverrideAuthority::authorized, who.principal_ref,
+                                         asked.reason, asked.decision_ref});
+                review_detail::require(deciding->child.has_value());
+            }
             deciding->outcome =
-                rc::applied_document(deciding->asked, head.token, unit_ref(trial.attempt));
+                rc::applied_document(asked, head.token, unit_ref(trial.attempt), rate.has_value());
             deciding->credit = trial.credit;
             deciding->actions = actions;
             deciding->effects = d.award->actuals;
         }
-        return {ready, std::move(d), value};
+        return {ready, std::move(d), value, std::move(shown)};
     };
 }
 
@@ -910,7 +1075,10 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         // No handler from here on, as in decide_review.
         const auto next = [](Step) {};
         deciding.patch(s, next);
-        state_->host.publish_first(s, *deciding.credit, *deciding.actions);
+        if (deciding.child)
+            state_->host.publish_valued(s, *deciding.credit, *deciding.actions, *deciding.child);
+        else
+            state_->host.publish_first(s, *deciding.credit, *deciding.actions);
         deciding.record(s, next);
         reached(Step::credited, &s);
         s.commit();

@@ -53,6 +53,15 @@ class ProgramMilestones final : public chain_state::MilestonePort {
     bool own_reader_ = false;
 };
 
+// #1577, #1576: a foreign amount in the file currency, exactly, at these verified rates. `missing`:
+// they have no such pair. `refused`: they have it, but the value passes a limit of what is stored.
+struct RecordedValue {
+    enum class State { missing, refused, valued } state;
+    core::PlanValuation valuation{};
+};
+[[nodiscard]] RecordedValue value_at(const core::EffectiveRateSnapshot &,
+                                     const core::ReceiptMoney &, const std::string &currency);
+
 struct RuleEntry {
     chain_state::ChainRefusal status;
     // Present only after checking both retained documents and projecting this head.

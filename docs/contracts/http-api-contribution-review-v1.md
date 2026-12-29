@@ -1,4 +1,4 @@
-# HTTP API — contribution review v1, revision 4
+# HTTP API — contribution review v1, revision 5
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
@@ -8,7 +8,8 @@ and a Resume are in `server/include/subathon/server/reviewed_credit.hpp`. Revisi
 ([#1847](https://github.com/Kernol12/subathon-bot-ai/issues/1847)) adds held StreamElements tips to
 the list and their Reject. Revision 3 (#1847) adds their Accept with the choices of `settle`. Nothing
 changes for Twitch. Revision 4 (#1847) adds interrupted first automatic credits of both providers to
-the list and to Resume.
+the list and to Resume. Revision 5 ([#1576](https://github.com/Kernol12/subathon-bot-ai/issues/1576))
+adds the Accept of a tip at the recorded rate in force.
 
 ## 1. Routes and access
 
@@ -36,8 +37,8 @@ transaction of every read and write, also on a retry. Rights for other reviewers
 ## 2. Values
 
 All bodies are closed and every member is required, `tip` only in the row of a tip, `automatic` only
-in an interrupted automatic row and `settle` only where a choice applies. Every integer is
-a canonical decimal string, opaque bytes are lowercase hex with an even length.
+in an interrupted automatic row, `settle` only where a choice applies and `conversion` only as §3
+says. Every integer is a canonical decimal string, opaque bytes are lowercase hex with an even length.
 
 | Member | Value |
 | --- | --- |
@@ -55,6 +56,11 @@ Only Accept preview and decision may include `settle`. It is a nonempty JSON arr
 `require_settlement_review` with unverified refund coverage. Send exactly the applicable choices once
 in that order in both requests. Omission means no choices. Twitch needs none. A completion that the
 owner accepts stays labelled as reported by the provider with unverified refund coverage.
+
+For an Accept only, append `use_recorded_rate` once after any `paused` and
+`accept_labelled_completion` in `settle`, in both requests. It asks to value a tip held for
+`missing_rate` or `valuation_unresolved` at the verified rate in force now. No choice is implied.
+The list keeps the reasons of the receipt. An unsuccessful Accept settles nothing.
 
 ## 3. List and preview
 
@@ -116,6 +122,13 @@ A remaining blocker gives `held`. Otherwise missing pause consent or an extra ch
 `settlement`. An unknown, duplicate, reversed, empty or ill-typed list or one outside Accept is
 `invalid_primitive` within scan limits.
 
+| Recorded rate | Rule |
+| --- | --- |
+| `conversion` | Only a `ready` preview with `use_recorded_rate` includes `conversion`. It has `currency` (three uppercase letters of the server file), `rate` (file currency units per unit of the listed currency), `value` (the original amount times that rate) and `sources`. Both numbers have exactly `numerator` and `denominator`, coprime positive decimal integer strings without leading zeros. Each component has at most 2,467 digits and 8,192 bits for the rate or 2,979 digits for the value. |
+| `sources` | `sources` lists each distinct source and day once in order from the tip to the file currency along a shortest path of active constraints, using stored constraint order to break ties. Each of the 1 to 18 objects has `kind` (`fetched`, `pinned` or `temporary`), `provider_ref` (1 to 256 bytes as lowercase hex for fetched, otherwise null) and `day` (the verified source date YYYY-MM-DD or null if unknown). A pin or temporary override has no source day. Never substitute a fetch, publication or decision date. Every object is closed and every nested member is required. The whole body stays within 65,536 bytes. |
+| Without a value | For either valuation hold, omitting the choice, lacking a pair in a valid table or exceeding the exact valuation bounds keeps valuation blocked. The result is `held` with `valuation` and any other remaining blockers, null award and revision. A choice that does not apply gives `unsupported` after blockers. Damaged or unreadable history gives 503 `unavailable`. The existing order of refusals applies. An otherwise ready decision with a changed table, source, day, rate or value gives 409 `conflict` even for equal effects. The owner must preview again. |
+| Later | Only explicit acceptance can add a valuation to a held tip later. No other hold is lifted without its own consent. Resume of an interrupted Accept only closes the attempt. A repeat of a committed decision uses its stored result even after rates change. |
+
 The list and the preview are reads by POST. They have no `operation_id`, no 409 and only 503
 `unavailable`.
 
@@ -166,7 +179,7 @@ the server knows to have failed is not listed and has no Resume.
 | No session, or an expired or revoked one, also on a retry | 401 `not_authorized` with the Bearer challenge |
 | Origin or CSRF refused | 403 `not_authorized` |
 | Any account but the enrolled owner, for every pair, stored or not | 403 `not_authorized` |
-| Outdated preview | 409 `conflict` |
+| Outdated preview, also of the recorded rate | 409 `conflict` |
 | The operation belongs to another request | 409 `conflict` |
 | Another operation decided this pair, and its stored record is verified | 409 `conflict` |
 | Resume of a unit that is not open or was closed by another operation | 409 `conflict` |

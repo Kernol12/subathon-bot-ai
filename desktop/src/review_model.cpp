@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/review_model.hpp"
+#include "guided_setup_json.hpp"
 #include "http_json.hpp"
 #include "local_moment.hpp"
+#include "milestone_progress_json.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -149,6 +151,121 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
         lines << line({}, automatic ? "review.credit_interrupted" : "review.interrupted");
     return lines;
 }
+
+const QString kPaused = "review.count_paused", kReported = "review.count_reported";
+
+// What the owner can allow for this contribution: that a tip of the pause counts, and that a
+// payment is taken as reported.
+QStringList choicesOf(const QJsonObject &tip) {
+    const auto reasons = tip["reasons"].toArray();
+    QStringList choices;
+    if (reasons.contains("paused"))
+        choices << kPaused;
+    if (tip["settlement_reason"] == "refund_coverage_unverified" &&
+        reasons.contains("settlement_review_required") &&
+        !reasons.contains("settlement_record_only") &&
+        !reasons.contains("evidence_review_required"))
+        choices << kReported;
+    return choices;
+}
+
+// A canonical decimal string of a signed 64-bit number.
+std::optional<qint64> signedNumber(const QJsonValue &value) {
+    const auto result = value.toString().toLongLong();
+    return QString::number(result) == value.toString() ? std::optional(result) : std::nullopt;
+}
+
+bool isReference(const QJsonValue &value) {
+    return matches(value.toString(), "(?:[0-9a-f]{2}){1,256}");
+}
+
+// What an acceptance would credit now, or none if that is not as the contract says.
+QVariantList linesOfAward(const QJsonObject &award) {
+    const auto added = signedNumber(award["main_added_ms"]),
+               repaid = signedNumber(award["debt_repaid_ms"]),
+               lost = signedNumber(award["cap_loss_ms"]),
+               score = signedNumber(award["micro_points"]);
+    const auto crossings = award["crossings"].toArray();
+    if (!http_json::hasExactMembers(award, {"main_added_ms", "debt_repaid_ms", "cap_loss_ms",
+                                            "micro_points", "track_ref", "crossings"}) ||
+        !added || !repaid || !lost || !score || !isReference(award["track_ref"]) ||
+        !award["crossings"].isArray() || crossings.size() > 64)
+        return {};
+    QList<qint64> targets;
+    for (const auto &each : crossings) {
+        const auto crossing = each.toObject();
+        const auto target = signedNumber(crossing["target_micro_points"]);
+        if (!http_json::hasExactMembers(crossing, {"milestone_ref", "target_micro_points"}) ||
+            !target || !isReference(crossing["milestone_ref"]))
+            return {};
+        targets << *target;
+    }
+    std::ranges::sort(targets);
+    const QLocale locale;
+    QStringList reached;
+    for (const auto target : targets)
+        reached << milestone_json::signedPoints(target, locale);
+    QVariantList lines{
+        line({}, "review.estimate"),
+        line("guided.change", {}, guided::duration(*added, locale, true)),
+        line("review.repaid", {}, guided::duration(*repaid, locale)),
+        line("guided.limited", {}, guided::duration(*lost, locale)),
+        line("guided.score", {},
+             (*score > 0 ? "+" : "") + milestone_json::signedPoints(*score, locale))};
+    if (!reached.isEmpty())
+        lines << line("review.crossings", {}, reached.join('\n'));
+    return lines;
+}
+
+// Why it cannot be accepted, each reason once and in the order of the contract, or none if the
+// blockers are not like that.
+QVariantList linesOfBlockers(const QJsonValue &blockers) {
+    static const QStringList known{
+        "evidence",  "valuation",        "settlement", "recovery",     "ordinary",
+        "financial", "repeated_payment", "author_use", "author_grant", "authority_unavailable",
+        "capacity",  "numeric",          "finished"};
+    static const QHash<QString, QString> shared{
+        {"recovery", "timer.reason.recovery_review"},
+        {"repeated_payment", "review.repeated_payment_reference"},
+        {"finished", "timer.command.finished"}};
+    QVariantList lines{line({}, "review.blocked")};
+    QJsonArray named;
+    for (const auto &blocker : known) {
+        if (blockers.toArray().contains(blocker)) {
+            named << blocker;
+            lines << line({}, shared.value(blocker, "review." + blocker));
+        }
+    }
+    return !named.isEmpty() && blockers == QJsonValue(named) ? lines : QVariantList{};
+}
+
+// What the answer to this preview says, or none if it is another one or not as the contract says.
+QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, bool &interrupted) {
+    const auto body =
+        http_json::successObject(reply, {"contribution_id", "receipt_id", "intent", "status",
+                                         "blockers", "award", "expected_revision"});
+    for (const char *member : {"contribution_id", "receipt_id", "intent"})
+        if (body[member] != asked[member] || reply.body.size() > 65536)
+            return {};
+    const auto status = body["status"].toString();
+    const auto blockers = body["blockers"], award = body["award"],
+               revision = body["expected_revision"];
+    if (status == u"ready")
+        return blockers == QJsonValue(QJsonArray()) && matches(revision.toString(), "[0-9a-f]{64}")
+                   ? linesOfAward(award.toObject())
+                   : QVariantList{};
+    if (!award.isNull() || !revision.isNull())
+        return {};
+    if (status == u"held" ||
+        (status == u"finished" && blockers.toArray().contains(QJsonValue("finished"))))
+        return linesOfBlockers(blockers);
+    interrupted = status == u"needs_resume" && blockers.isNull();
+    if (interrupted)
+        return {line({}, "review.interrupted")};
+    return status == u"unsupported" && blockers.isNull()
+               ? QVariantList{line({}, "review.unsupported")}
+               : QVariantList{};
+}
 } // namespace
 
 void ReviewModel::bind(ConnectionModel &connection, LoginModel &login, ReviewTransport &transport) {
@@ -175,7 +292,10 @@ void ReviewModel::clear() {
     next_.clear();
     rows_.clear();
     units_.clear();
-    asked_ = -1;
+    offers_.clear();
+    asked_ = previewed_ = -1;
+    chosen_.clear();
+    detail_.clear();
     if (!std::exchange(sent_, {}).isEmpty())
         transport_->cancelReview();
 }
@@ -235,7 +355,7 @@ void ReviewModel::refresh() {
 }
 
 void ReviewModel::next() {
-    if (!canNext())
+    if (!canNext() || !canRefresh())
         return;
     outcome_ = Outcome::None;
     request(next_);
@@ -253,13 +373,14 @@ QString ReviewModel::noticeId() const {
 void ReviewModel::ask(int row) {
     if (!units_.contains(row))
         return;
+    endPreview();
     asked_ = row;
-    emit questionChanged();
+    emit cardChanged();
 }
 
 void ReviewModel::dismiss() {
     if (std::exchange(asked_, -1) != -1)
-        emit questionChanged();
+        emit cardChanged();
 }
 
 // Each press is a request of its own, which is never repeated.
@@ -272,26 +393,95 @@ void ReviewModel::confirm() {
     send(body);
 }
 
+QVariantList ReviewModel::choices() const {
+    QVariantList choices;
+    for (const auto &word : offers_.value(previewed_).choices)
+        choices << QVariantMap{{"word", word}, {"on", chosen_.contains(word)}};
+    return choices;
+}
+
+// Forgets the open card, also a preview that is on its way.
+void ReviewModel::endPreview() {
+    previewed_ = -1;
+    chosen_.clear();
+    detail_.clear();
+    if (sent_.contains("intent")) {
+        ++generation_; // as in clear()
+        sent_ = {};
+        transport_->cancelReview();
+    }
+}
+
+void ReviewModel::openPreview(int row) {
+    if (!offers_.contains(row))
+        return;
+    endPreview();
+    asked_ = -1;
+    previewed_ = row;
+    if (offers_[row].interrupted)
+        detail_ = {line({}, "review.interrupted")};
+    emit cardChanged();
+}
+
+void ReviewModel::closePreview() {
+    if (previewed_ == -1)
+        return;
+    endPreview();
+    emit cardChanged();
+}
+
+// What was calculated without this change says nothing any more.
+void ReviewModel::choose(const QString &word) {
+    if (!canCalculate() || !offers_[previewed_].choices.contains(word))
+        return;
+    if (!chosen_.removeOne(word))
+        chosen_ << word;
+    detail_.clear();
+    emit cardChanged();
+}
+
+void ReviewModel::calculate() {
+    if (!canCalculate())
+        return;
+    auto body = offers_[previewed_].pair;
+    body["intent"] = "accept";
+    QJsonArray settle;
+    if (chosen_.contains(kPaused))
+        settle << "paused";
+    if (chosen_.contains(kReported))
+        settle << "accept_labelled_completion";
+    if (!settle.isEmpty())
+        body["settle"] = settle;
+    send(body);
+}
+
 void ReviewModel::request(const QString &after) {
     send({{"after_receipt_id", after.isEmpty() ? QJsonValue() : QJsonValue(after)}});
 }
 
-// Sends a Resume or a read of the list. Until its answer the page shows nothing else.
+// Sends a Resume or a read of the list, until whose answer the page shows nothing else, or a
+// preview, which leaves the list as it is.
 void ReviewModel::send(const QJsonObject &body) {
-    clear();
+    const bool preview = body.contains("intent");
+    if (!preview)
+        clear();
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
     session_ = login_->session();
     sent_ = body;
-    status_ = "overlay.running";
+    if (preview)
+        detail_ = {line({}, "overlay.running")};
+    else
+        status_ = "overlay.running";
     const QPointer self(this);
-    const auto generation = generation_;
-    emit changed();
+    const auto generation = ++generation_;
+    preview ? emit cardChanged() : emit changed();
     if (!self || generation != generation_)
         return;
-    const auto post =
-        body.contains("unit") ? &ReviewTransport::resumeReview : &ReviewTransport::readReview;
+    const auto post = preview                 ? &ReviewTransport::previewReview
+                      : body.contains("unit") ? &ReviewTransport::resumeReview
+                                              : &ReviewTransport::readReview;
     (transport_->*post)(authorization, QJsonDocument(body).toJson(QJsonDocument::Compact),
                         [self, generation](TransportResult result) {
                             if (self && self->generation_ == generation && !self->sent_.isEmpty())
@@ -314,6 +504,7 @@ void ReviewModel::complete(const TransportResult &result) {
     if (reply->status == 401 && login_->denied(session_))
         return;
     if (reply->status == 403) {
+        clear(); // the list that a preview left
         outcome_ = Outcome::None;
         status_ = "elements.denied";
     } else if (resumed) {
@@ -322,6 +513,15 @@ void ReviewModel::complete(const TransportResult &result) {
             outcome_ = Outcome::Released;
         returned_ = true; // the one read by itself
         return request();
+    } else if (sent.contains("intent")) {
+        auto &offer = offers_[previewed_];
+        detail_ = linesOfPreview(*reply, sent, offer.interrupted);
+        if (detail_.isEmpty())
+            detail_ = {line({}, "review.no_preview")};
+        else if (detail_ == QVariantList{line({}, "review.unsupported")} &&
+                 offer.choices.contains(kPaused) && !chosen_.contains(kPaused))
+            detail_ = {line({}, "review.pause_first")}; // which the server does not say
+        return emit cardChanged();
     } else {
         status_ = take(*reply, after);
     }
@@ -340,6 +540,7 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
     bool strange = false;
     QVariantList rows;
     QMap<int, QJsonObject> units;
+    QMap<int, Offer> offers;
     for (const auto &item : items) {
         const auto row = item.toObject();
         const auto receipt = number(row["receipt_id"]).value_or(0);
@@ -351,6 +552,10 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
             units[int(rows.size())] = {{"contribution_id", row["contribution_id"]},
                                        {"receipt_id", row["receipt_id"]},
                                        {"unit", row["resume_unit"]}};
+        if (!row["needs_resume"].toBool())
+            offers[int(rows.size())] = {
+                {{"contribution_id", row["contribution_id"]}, {"receipt_id", row["receipt_id"]}},
+                choicesOf(row["tip"].toObject())};
         rows << QVariant(lines);
     }
     const auto next = page["next_after_receipt_id"];
@@ -362,6 +567,7 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
         return strange ? "review.unknown" : "review.empty";
     rows_ = rows;
     units_ = units;
+    offers_ = offers;
     next_ = next.toString();
     return {};
 }

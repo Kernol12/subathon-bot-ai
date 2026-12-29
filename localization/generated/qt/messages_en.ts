@@ -1922,20 +1922,80 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Yes</translation>
     </message>
+    <message id="review.author_grant">
+      <source>The rule author cannot grant this right.</source>
+      <extracomment>On a preview of held support: the author of a rule may not give a right that the rule gives.</extracomment>
+      <translation>The rule author cannot grant this right.</translation>
+    </message>
+    <message id="review.author_use">
+      <source>The rule author cannot use this action.</source>
+      <extracomment>On a preview of held support: the author of a rule may not use an action of the rule.</extracomment>
+      <translation>The rule author cannot use this action.</translation>
+    </message>
+    <message id="review.authority_unavailable">
+      <source>Permissions could not be checked.</source>
+      <extracomment>On a preview of held support: the rights of a rule author are not known.</extracomment>
+      <translation>Permissions could not be checked.</translation>
+    </message>
+    <message id="review.blocked">
+      <source>This support cannot be accepted now.</source>
+      <extracomment>Heading of the reasons why held support cannot be accepted.</extracomment>
+      <translation>This support cannot be accepted now.</translation>
+    </message>
+    <message id="review.calculate">
+      <source>Calculate</source>
+      <extracomment>Button on the open preview of held support: asks the server for the credit, which stores nothing.</extracomment>
+      <translation>Calculate</translation>
+    </message>
+    <message id="review.capacity">
+      <source>A server limit was reached.</source>
+      <extracomment>On a preview of held support: a limit of the server.</extracomment>
+      <translation>A server limit was reached.</translation>
+    </message>
+    <message id="review.count_paused">
+      <source>Count this tip despite the pause.</source>
+      <extracomment>Checkbox on the preview of a tip that arrived while the timer was paused.</extracomment>
+      <translation>Count this tip despite the pause.</translation>
+    </message>
+    <message id="review.count_reported">
+      <source>Accept the reported payment even though refund coverage is unverified.</source>
+      <extracomment>Checkbox on the preview of a tip whose payment only the provider reports as complete.</extracomment>
+      <translation>Accept the reported payment even though refund coverage is unverified.</translation>
+    </message>
     <message id="review.credit_interrupted">
       <source>The credit was interrupted.</source>
       <extracomment>On held support whose first automatic credit began and has no known end.</extracomment>
       <translation>The credit was interrupted.</translation>
+    </message>
+    <message id="review.crossings">
+      <source>Milestones reached (points)</source>
+      <extracomment>Before the targets of the milestones that an acceptance would reach, one below the other.</extracomment>
+      <translation>Milestones reached (points)</translation>
     </message>
     <message id="review.empty">
       <source>Nothing is waiting.</source>
       <extracomment>On the page of held support when there is none.</extracomment>
       <translation>Nothing is waiting.</translation>
     </message>
+    <message id="review.estimate">
+      <source>If accepted now</source>
+      <extracomment>Heading of what an acceptance of held support would credit at this moment. Nothing is credited yet.</extracomment>
+      <translation>If accepted now</translation>
+    </message>
+    <message id="review.evidence">
+      <source>Insufficient payment evidence.</source>
+      <extracomment>On a preview of held support: nothing confirms the payment.</extracomment>
+      <translation>Insufficient payment evidence.</translation>
+    </message>
     <message id="review.evidence_review_required">
       <source>Payment was not confirmed.</source>
       <extracomment>Why a tip is held: nothing confirms the payment.</extracomment>
       <translation>Payment was not confirmed.</translation>
+    </message>
+    <message id="review.financial">
+      <source>A refund is under review.</source>
+      <extracomment>On a preview of held support: a refund is open.</extracomment>
+      <translation>A refund is under review.</translation>
     </message>
     <message id="review.interrupted">
       <source>Acceptance was interrupted.</source>
@@ -1952,10 +2012,35 @@
       <extracomment>Button that shows the next page of held support.</extracomment>
       <translation>Next page</translation>
     </message>
+    <message id="review.no_preview">
+      <source>Preview unavailable. Refresh the list or try again later.</source>
+      <extracomment>On the open preview of held support without a usable answer; the cause is not known.</extracomment>
+      <translation>Preview unavailable. Refresh the list or try again later.</translation>
+    </message>
+    <message id="review.numeric">
+      <source>The result is too large.</source>
+      <extracomment>On a preview of held support: a number above the limits.</extracomment>
+      <translation>The result is too large.</translation>
+    </message>
+    <message id="review.ordinary">
+      <source>The credit is on hold.</source>
+      <extracomment>On a preview of held support: the credit itself is held.</extracomment>
+      <translation>The credit is on hold.</translation>
+    </message>
+    <message id="review.pause_first">
+      <source>First choose whether this tip counts despite the pause.</source>
+      <extracomment>On the preview of a tip of the pause while its checkbox is not checked.</extracomment>
+      <translation>First choose whether this tip counts despite the pause.</translation>
+    </message>
     <message id="review.paused">
       <source>The timer was paused on arrival.</source>
       <extracomment>Why a tip is held: the timer was paused.</extracomment>
       <translation>The timer was paused on arrival.</translation>
+    </message>
+    <message id="review.preview">
+      <source>Preview credit</source>
+      <extracomment>Button on held support: opens what an acceptance would credit.</extracomment>
+      <translation>Preview credit</translation>
     </message>
     <message id="review.refresh">
       <source>Refresh from start</source>
@@ -1966,6 +2051,11 @@
       <source>The server released this credit for another attempt. It has not confirmed the credit itself.</source>
       <extracomment>On the page of held support after the server confirmed a Resume. The credit itself comes later.</extracomment>
       <translation>The server released this credit for another attempt. It has not confirmed the credit itself.</translation>
+    </message>
+    <message id="review.repaid">
+      <source>Time debt repaid</source>
+      <extracomment>Before the part of an award that pays back time debt.</extracomment>
+      <translation>Time debt repaid</translation>
     </message>
     <message id="review.repeated_payment_reference">
       <source>An earlier tip has the same payment reference.</source>
@@ -1991,6 +2081,11 @@
       <source>It is not certain that this worked. The list was read again. If the support is still here, you can resume it again.</source>
       <extracomment>Beside the list that was read after a Resume without a clear answer.</extracomment>
       <translation>It is not certain that this worked. The list was read again. If the support is still here, you can resume it again.</translation>
+    </message>
+    <message id="review.settlement">
+      <source>Payment has not been cleared.</source>
+      <extracomment>On a preview of held support: the payment is not accepted as settled.</extracomment>
+      <translation>Payment has not been cleared.</translation>
     </message>
     <message id="review.settlement_record_only">
       <source>This server only records tips.</source>
@@ -2021,6 +2116,16 @@
       <source>Reason unknown</source>
       <extracomment>Held support whose reason is not known.</extracomment>
       <translation>Reason unknown</translation>
+    </message>
+    <message id="review.unsupported">
+      <source>The server cannot calculate this credit.</source>
+      <extracomment>On a preview of held support that the server cannot calculate.</extracomment>
+      <translation>The server cannot calculate this credit.</translation>
+    </message>
+    <message id="review.valuation">
+      <source>The value is unknown.</source>
+      <extracomment>On a preview of held support: a tip without a value in the currency of the server.</extracomment>
+      <translation>The value is unknown.</translation>
     </message>
     <message id="review.valuation_unresolved">
       <source>The exchange rates could not be used.</source>

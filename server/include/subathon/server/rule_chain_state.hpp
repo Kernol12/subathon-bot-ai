@@ -85,7 +85,9 @@ struct Arrival {
     std::vector<std::string> context_modifiers = {};
     // #1577, #1957: a converted StreamElements root, or one in the file currency that froze rates
     // for a comparison, supplies those of its receipt, also on each reopen. Other roots leave this
-    // empty, and a child takes none.
+    // empty, and a child takes none. For a reviewed rate resolution only, the root takes the table
+    // verified at confirmation. Publication must verify the held receipt against intake revision 1
+    // and the confirmed child against revision 2 before credit. Children take no rates.
     std::optional<core::EffectiveRateSnapshot> arrival_rates = {};
 };
 struct RootCapture {
@@ -512,9 +514,15 @@ class RuleChainHost {
     // The rows of a prepared unit in the transaction of its trial, from the actions of that trial.
     // The contribution is accepted. Any throw rolls the whole work back.
     void publish_first(const SqliteWorkSession &, const FirstCredit &, ActionOwner &) const;
+    // #1576: the same for a tip that this work has valued. `child` is the confirmed revision 2 of
+    // its plan, stored before this call.
+    void publish_valued(const SqliteWorkSession &, const FirstCredit &, ActionOwner &,
+                        const core::CapturedPlanRevision &child) const;
     // Once, with the writer's report of that transaction. An unknown outcome finishes nothing.
     // True only for a finished unit. A committed one that cannot finish stops the host.
     [[nodiscard]] bool first_finished(FirstCredit &, TransactionOutcome);
+    void publish(const SqliteWorkSession &, const FirstCredit &, ActionOwner &,
+                 const core::CapturedPlanRevision *child) const;
     // load() in the caller's transaction, as if no other chain were open. It does not read attempts
     // and closures: the caller has verified them with find_record in the same transaction.
     [[nodiscard]] ChainRefusal stored_answer(const SqliteWorkSession &,
