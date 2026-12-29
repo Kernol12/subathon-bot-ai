@@ -1,4 +1,4 @@
-# SQLite financial refund entitlements — revision 2 draft
+# SQLite financial refund entitlements — revision 3 draft
 
 Tier A, ACCT-006 [#199](https://github.com/Kernol12/subathon-bot-ai/issues/199),
 [draft PR #726](https://github.com/Kernol12/subathon-bot-ai/pull/726). Stage 1,
@@ -89,9 +89,11 @@ For each eligible actual credit X, retain C = X × F, rounded cumulative
 magnitude R and residual C − R. Time and score use half-even at ms and
 micro-point precision. A count holds R
 at zero until exactly full. The signed increment is previous R − new R. At full
-R equals X. Time uses one X = actual Main added + actual debt repaid. Repayment
-is the magnitude of the original negative debt delta. Split R at original Main
-and subtract each prior allocation. Retain signed Main request and nonnegative
+R equals X. For one original contribution, X is the sum of actual Main added and
+debt repaid across all its time additions. Each repayment is the magnitude of
+its negative debt delta. Exclude cap loss. Round X × F once, allocate R first to
+total original Main and then to total original repayment, and subtract the two
+previous requested allocations. Retain signed Main request and nonnegative
 restore request. Use bounded exact codecs and checked conversion, totals and
 physical balances. Numeric overflow follows the review refusal/hold boundary
 with no financial effects or accepted advance for that attempt. A numeric
@@ -141,14 +143,20 @@ immutable current request ordinal. It has three distinct pieces:
    increment again. Keep the exact cumulative entitlement and residual in the
    typed provenance. A separately committed candidate would still need final
    revalidation and audited replacement. Never silently change it on retry.
-2. **Grouped time basis and disposition.** Reference the original time
-   addition by operation and ordinal, with checked prior/new split, total
-   fraction, exact entitlement and residual. Legacy basis reads reject additions
+2. **Grouped time basis and disposition.** Select every original time addition
+   exactly once in increasing request order, including zero credits. The first
+   locator binds the operation and first ordinal. Supply every later ordinal of
+   that operation explicitly. Recover the same list from the immutable original
+   on read and compare it on retry. Check and advance every original basis
+   together, with one payment position, fraction, prior and new split, exact
+   entitlement and residual. Legacy basis reads reject additions
    that repaid debt. Their Main/score/count component invariant multiplies the
    selected component by F and cannot validate the Main-first split. Even
    Main-only financial time can use the grouped shape with zero original debt.
-   Its typed validation replaces the legacy per-effect link requirement only
-   for that ordinal and checks both legs and balance identities above. Finished
+   One financial time reversal uses the first addition’s captured request as its
+   template. Its typed validation replaces the legacy link only at that refund
+   ordinal and checks both legs and balance identities above. The original
+   capture and effects remain authoritative for all contributing actions. Finished
    and held are distinct dispositions with typed evidence.
    Do not encode either as cap limitation. Score/count links keep ordinary basis
    checks and must match the journal fraction. Refuse financial acceptance when
@@ -159,8 +167,9 @@ immutable current request ordinal. It has three distinct pieces:
 3. **Financial timer continuation.** Add a `FinancialTimerAdjustment` cause on
    the original contribution's CID as `HoldSubject`. Its typed reason is
    `deficit` or `prior_request`. It retains the exact signed Main and debt
-   restoration requests, prior and next basis allocations, selected time
-   occurrence, payment position and financial refund operation. A
+   restoration requests, prior and next basis allocations, all selected time
+   occurrences through the bound original, payment position and financial refund
+   operation. A
    distinct resolution outcome binds resolution intent and exact hold/version.
    Reuse current [hold](sqlite-application-holds-api-v1.md) versioning,
    active-set checks and audit shape where compatible. Existing

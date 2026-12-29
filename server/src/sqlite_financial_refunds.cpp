@@ -274,6 +274,9 @@ QByteArray refund_facts(const FinancialEntitlement &p,
     return doc.finish();
 }
 bool same_entitlement(const FinancialEntitlement &a, const FinancialEntitlement &b) {
+    // The journal codec does not contain the later time additions.
+    if (a.time && b.time && a.time->additional_ordinals != b.time->additional_ordinals)
+        return false;
     fs::Document x, y;
     const auto encode = [](fs::Document &doc, const FinancialEntitlement &p) {
         doc.bytes(refund_facts(p, RefundTimerOutcome{}, {}, {}));
@@ -547,6 +550,47 @@ std::optional<core::RefundTimeCredit> time_credit(const ApplicationEffect *effec
     return core::RefundTimeCredit{effect->components[0].units, -effect->components[1].units};
 }
 
+// Every time addition of a checked original in request order, including zero credits and fully
+// capped ones, with the actual credit of all of them. Cap loss is no credit.
+struct TimeAdditions {
+    std::vector<Number> ordinals;
+    core::Exact main{};
+    core::Exact repaid{};
+};
+TimeAdditions time_additions(const std::vector<ApplicationEffect> &effects) {
+    TimeAdditions all;
+    for (const auto &effect : effects) {
+        if (effect.arithmetic_role != AR::time_addition)
+            continue;
+        const auto credit = time_credit(&effect);
+        if (!credit)
+            corrupt();
+        all.ordinals.push_back(effect.request_ordinal);
+        all.main += credit->main_ms;
+        all.repaid += credit->debt_repayment_ms;
+    }
+    return all;
+}
+// The grouped request names exactly these additions, in their order.
+bool selects(const GroupedRefundEntitlement &time, const TimeAdditions &all,
+             const ApplicationOperationKey &original) {
+    return same(time.original.operation, original) &&
+           time.original.component_kind == CK::main_delta && !all.ordinals.empty() &&
+           time.original.request_ordinal == all.ordinals.front() &&
+           std::equal(time.additional_ordinals.begin(), time.additional_ordinals.end(),
+                      all.ordinals.begin() + 1, all.ordinals.end());
+}
+// Rounds the total of all additions once. Throws std::overflow_error for a total beyond 64 bits.
+core::RefundTimeEntitlement time_entitlement(const core::RefundAmounts &amounts,
+                                             const TimeAdditions &all,
+                                             const RefundTimeAllocation &previous) {
+    const auto main = checked_units(all.main), repaid = checked_units(all.repaid);
+    if (!main || !repaid)
+        throw std::overflow_error("Original time credit exceeds signed 64-bit range");
+    return core::calculate_refund_time_entitlement(amounts, {*main, *repaid},
+                                                   {previous.main, previous.restoration});
+}
+
 // Reconcile the selected occurrence through its immutable membership and the
 // shipped delivery decoder. Jobs may have legitimately advanced since acceptance.
 void verify_milestone_jobs(const SqliteWorkSession &s, const MilestoneOccurrenceKey &occurrence) {
@@ -708,23 +752,24 @@ std::optional<FinancialRefundRecord> read_refund(const SqliteWorkSession &s,
         corrupt();
     }
     std::optional<FinancialTimerHold> hold;
+    const auto additions = time_additions(source.effects);
+    if (p.time.has_value() == additions.ordinals.empty())
+        corrupt();
     if (p.time) {
-        const auto &time = *p.time;
+        auto &time = *p.time;
+        // The bound original determines the only possible list, so the journal does not store it.
+        time.additional_ordinals.assign(additions.ordinals.begin() + 1, additions.ordinals.end());
         const auto *effect = find_effect(app->effects, time.request_ordinal);
-        const auto credit = time_credit(find_effect(source.effects, time.original.request_ordinal));
         if (time.expected_basis_position != previous_position ||
             (previous_time
                  ? !same(previous_time->original.operation, time.original.operation) ||
                        previous_time->original.request_ordinal != time.original.request_ordinal ||
                        time.previous != previous_time->cumulative
                  : previous_position != 0 || time.previous != RefundTimeAllocation{}) ||
-            !credit || !same(time.original.operation, c.original) ||
-            time.original.component_kind != CK::main_delta ||
+            !selects(time, additions, c.original) ||
             integer(*route, time_ordinal) != time.request_ordinal || !effect ||
             !effect->deficit_policy ||
-            !time_matches(
-                time, core::calculate_refund_time_entitlement(
-                          *amounts, *credit, {time.previous.main, time.previous.restoration})) ||
+            !time_matches(time, time_entitlement(*amounts, additions, time.previous)) ||
             !validate_timer_effect(time, *timer, app->advanced_before.timer,
                                    *effect->deficit_policy) ||
             (live && live->policy != *effect->deficit_policy) ||
@@ -1090,21 +1135,29 @@ D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEnti
     std::set<std::tuple<Number, CK>> selected;
     if (p.time) {
         const auto &t = *p.time;
-        if (!same(t.original.operation, correlation.original) ||
-            t.original.component_kind != CK::main_delta || t.expected_basis_position < 0)
+        const auto additions = time_additions(source.effects);
+        if (t.expected_basis_position < 0 || !selects(t, additions, correlation.original))
             return D::invalid_financial_input;
-        auto credit = time_credit(find_effect(source.effects, t.original.request_ordinal));
-        if (!credit)
-            return D::invalid_financial_input;
-        auto hp = projection(1);
-        hp.scalar("basis_position");
-        if (one(s, hp,
-                "FROM main.subathon_app_reversal_heads WHERE "
-                "original_scope=? AND original_operation=? AND original_request_ordinal=? "
-                "AND original_component_kind=?",
-                basis_values(t.original)))
-            return D::basis_conflict;
-        const auto head = basis_head(s, t.original);
+        // Every addition has its own head. Refunds advance all of them together.
+        BasisHead head;
+        for (const auto ordinal : additions.ordinals) {
+            const ApplicationOriginalComponent basis{correlation.original, ordinal, CK::main_delta};
+            auto hp = projection(1);
+            hp.scalar("basis_position");
+            if (one(s, hp,
+                    "FROM main.subathon_app_reversal_heads WHERE "
+                    "original_scope=? AND original_operation=? AND original_request_ordinal=? "
+                    "AND original_component_kind=?",
+                    basis_values(basis)))
+                return D::basis_conflict;
+            auto own = basis_head(s, basis);
+            if (ordinal == additions.ordinals.front())
+                head = std::move(own);
+            else if (own.position != head.position || bool(own.last) != bool(head.last) ||
+                     (own.last && !same(*own.last, *head.last)))
+                corrupt();
+            selected.emplace(ordinal, CK::main_delta);
+        }
         RefundTimeAllocation previous{};
         if (head.last) {
             const auto last = read_refund(s, *head.last);
@@ -1121,10 +1174,8 @@ D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEnti
             return D::stale_basis;
         if (head.position != payment_position)
             return D::basis_conflict;
-        if (!time_matches(t, core::calculate_refund_time_entitlement(
-                                 amounts, *credit, {previous.main, previous.restoration})))
+        if (!time_matches(t, time_entitlement(amounts, additions, previous)))
             return D::invalid_financial_input;
-        selected.emplace(t.original.request_ordinal, CK::main_delta);
     }
     for (const auto &link : p.components) {
         const auto &o = link.original;
@@ -1543,8 +1594,14 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
          {payment, encode_receipt_uint64(c.payment.support_receipt.value), qint64(position)}});
     if (integer(s.execute({"SELECT changes()", {}}).front().front()) != 1)
         corrupt();
-    if (p.time)
-        advance_basis(s, p.time->original, p.time->expected_basis_position, command.operation);
+    if (p.time) {
+        auto basis = p.time->original;
+        advance_basis(s, basis, p.time->expected_basis_position, command.operation);
+        for (const auto ordinal : p.time->additional_ordinals) {
+            basis.request_ordinal = ordinal;
+            advance_basis(s, basis, p.time->expected_basis_position, command.operation);
+        }
+    }
     for (const auto &link : p.components)
         advance_basis(s, link.original, link.expected_prior_position, command.operation);
     if (follow) {
