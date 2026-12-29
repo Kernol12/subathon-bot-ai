@@ -4,12 +4,18 @@
 // method per row of the PR case table (plan §4 with errata E1, amended by 1468.2). Samples are
 // (monotonic since the head's anchor, UTC) as TL §7 gives them. Server file: config_1305 F
 // (timer "main", Main 3600000, Grace 120000 fresh, no hard end) unless a row edits it.
+#include "program/restore.hpp"
 #include "program/setup_sections.hpp"
+#include "program/writer_profile.hpp"
 #include "start_fixture.hpp"
 #include "start_program.hpp"
+#if __has_include("program/restore_review.hpp")
+#include "program/restore_review.hpp"
+#endif
 
 #include <QCryptographicHash>
 #include <QtEndian>
+#include <format>
 
 using namespace api009a3;
 namespace {
@@ -235,6 +241,207 @@ const Damage damages[]{
     {"duplicate-field", edit(saved, "{", R"({"end_mode":"grace",)")},
     {"cap-below-initial", edit(saved, "1500", "999")},
     {"confirmation", edit(saved, R"("grace","grace_d)", R"("confirmation","grace_d)")}};
+
+// ---- #1877: a restored copy (storage-007-restore-v1.md §8) ----
+namespace faults = subathon::server::testing;
+QByteArray restore_id(char id) { return QByteArray(32, id); }
+// One session of a restored copy. '2' is a second one of A.
+SessionRecordFacts session(char who, char at) {
+    auto record = epoch::record(who == '2' ? 'A' : who);
+    record.installation_epoch_ref = std::string(1, at);
+    record.session_ref = {at, who};
+    record.digest.fill(std::uint8_t(who));
+    record.digest[0] = std::uint8_t(at);
+    return record;
+}
+// The whole answer as one text, and its revision. A refusal is only its name.
+struct Answer {
+    QString text;
+    QByteArray revision;
+    bool operator==(const Answer &) const = default;
+};
+struct Restored {
+    StartRig r;
+    char current = 'E'; // the epoch of the sign-ins
+    Startup started;
+
+    // The store before a restore, never started.
+    explicit Restored(const QByteArray &bytes = f()) {
+        r.bytes = bytes;
+        r.prepare();
+    }
+    // The same after its Start with `main` at UTC 1000.
+    Restored(const QByteArray &bytes, const QByteArray &main)
+        : Restored(edit(bytes, "3600000", main)) {
+        seed::started(r.db, r.settings(), 1000);
+    }
+    void at(qint64 utc) {
+        r.now = {0, utc};
+        r.session_clock.now = utc;
+    }
+    // One write of the live clock on the stopped store.
+    void checkpoint(qint64 elapsed, qint64 utc, sd::LiveWrite wanted) {
+        const auto cut = r.cut().cut.value();
+        const auto file = r.settings();
+        SqliteWriter w;
+        require(w.open(r.db, production_profile.writer) == StorageError::none, "The store opens");
+        std::optional<sd::LiveOutcome> out;
+        require(sd::LiveClockStore::checkpoint(w,
+                                               {{cut.head.token, cut.revision},
+                                                {file.configuration_ref, file.timer.config},
+                                                {"beat", cut.clock_lineage, utc, elapsed}},
+                                               [&](auto o) { out = std::move(o); }) ==
+                        StorageError::none &&
+                    QTest::qWaitFor([&] { return out.has_value(); }, 10000) &&
+                    out->transaction == Tx::committed && out->write == wanted,
+                "PREREQUISITE: the clock is saved");
+    }
+    // The restore of #1875 at `utc`, new sign-ins in the epoch `next`, and the final folder.
+    void restore(char id, qint64 utc, char next = 'F') {
+        std::optional<RestoreFacts> facts;
+        seed::commit(r.db, [&](const auto &s) { facts = restore_facts(s, "I"); });
+        {
+            SqliteWriter w;
+            require(facts && w.open(r.db, production_profile.writer) == StorageError::none &&
+                        mark_restored(w, *facts,
+                                      {restore_id(id), {next}, std::string("N") + next, utc}),
+                    "PREREQUISITE: the restore is committed");
+        }
+        current = next;
+        seed::commit(r.db, [&](const auto &s) {
+            for (const char who : {'A', 'B', '2'})
+                (void)s.execute({"INSERT INTO main.subathon_account_sessions "
+                                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                 epoch::session_row(session(who, next))});
+        });
+        const auto folder =
+            r.dir.filePath("restored-" + QString::fromLatin1(restore_id(id).toHex()));
+        require(!QFile::exists(r.db + "-wal") && QDir().mkdir(folder) &&
+                    QFile::rename(r.db, folder + "/store"),
+                "PREREQUISITE: the copy is published");
+        r.db = folder + "/store";
+    }
+    // 'E' is the session of A from before the restore.
+    [[nodiscard]] SessionLookupRequest lookup(char who) const {
+        return who == 'E' ? StartRig::lookup('A') : epoch::lookup(session(who, current));
+    }
+    void revoke(char who) {
+        sql::run(*r.writer, [&](SqliteWorkContext context) -> QVariant {
+            const auto s = context.begin();
+            (void)s.execute({"UPDATE main.subathon_account_sessions SET state=1 WHERE digest=?",
+                             {epoch::session_row(session(who, current))[7]}});
+            s.commit();
+            return 1;
+        });
+    }
+
+    // The tests-only adapter of the intended red. The implementation replaces it by its first arm.
+    // Every start offers both activations, and the program chooses.
+#if __has_include("program/restore_review.hpp")
+    static constexpr auto unreadable = restore_wrong_folder;
+    std::optional<Program::Waiting> waiting;
+    QString open() {
+        waiting.reset();
+        started = r.launch(production_profile.writer,
+                           Program::Restricted([this](const auto &copy, auto proceed) {
+                               require(!r.writer && !waiting, "Only one activation");
+                               waiting.emplace(copy);
+                               r.writer = &copy.writer;
+                               proceed(true);
+                           }));
+        return waiting && started.status == Status::restricted ? "restricted" : ended();
+    }
+    [[nodiscard]] restore_review::Ports ports() {
+        return {*waiting, r.session_clock, [] { return true; }};
+    }
+    static QString named(restore_review::Failure failure) {
+        return QStringList{"unauthorized", "denied", "conflict", "unavailable",
+                           "unknown"}[int(failure)];
+    }
+    Answer read(char who = 'A') {
+        const auto answer = restore_review::read(ports(), lookup(who));
+        if (const auto *failure = std::get_if<restore_review::Failure>(&answer))
+            return {named(*failure), {}};
+        const auto &x = std::get<restore_review::Review>(answer);
+        auto text = std::format("{} {}", x.continued ? "continued" : "waiting", x.restored_utc_ms);
+        if (const auto &t = x.timer) {
+            const auto &s = t->state;
+            text += std::format(" | {} {} {} {}{} |",
+                                s.lifecycle == core::TimerLifecycle::Active ? "active" : "other",
+                                s.phase == core::CountdownPhase::Main ? "main" : "grace",
+                                s.main_remaining_ms, s.grace_remaining_ms,
+                                s.awaiting_confirmation ? " confirmation" : "");
+            for (const auto pause : t->pauses)
+                text += pause == core::PauseReason::Manual ? " manual" : " other";
+            text += std::format(" | saved {}", t->saved_utc_ms);
+            if (t->hard_end_utc_ms || t->hard_end_reached)
+                text += std::format(" end {}{}", t->hard_end_utc_ms.value_or(0),
+                                    t->hard_end_reached ? " reached" : "");
+        }
+        return {QString::fromStdString(text), x.revision};
+    }
+    QString proceed(const QByteArray &revision, char who = 'A') {
+        const auto failure = restore_review::proceed(ports(), lookup(who), revision);
+        return failure ? named(*failure) : "continued";
+    }
+#else
+    static constexpr auto unreadable = restore_waiting;
+    QString open() {
+        started = r.launch(production_profile.writer);
+        return ended();
+    }
+    Answer read(char = 'A') { return {"no review", {}}; }
+    QString proceed(const QByteArray &, char = 'A') { return "no review"; }
+#endif
+    [[nodiscard]] QString ended() const {
+        return started.status == Status::ready           ? "ready"
+               : started.status == Status::store_refused ? "store_refused"
+                                                         : "other";
+    }
+    // The read of a restricted start at `utc`, which has no wake and no connection.
+    Answer review(qint64 utc) {
+        at(utc);
+        const auto end = open();
+        require(end == "restricted", "The restricted activation, not: " + end);
+        require(!r.wake && r.connects == 0, "No clock and no provider");
+        return read();
+    }
+    // A start refused before any activation, with its line and without a write.
+    void refused(const char *line) {
+        const auto before = r.image();
+        at(4000);
+        const auto end = open();
+        require(end == "store_refused" && started.operator_reason == line,
+                "Refused, not: " + end + ' ' + QString::fromStdString(started.operator_reason));
+        untouched(r, before);
+        r.stop();
+    }
+    // The ordinary production entry after the decision. It enters the clock and opens the gate.
+    void ordinary(qint64 utc, int connects = 1) {
+        r.stop();
+        at(utc);
+        const auto status = r.launch(production_profile.writer).status;
+        require(status == Status::ready && r.connects == connects, "The ordinary start");
+    }
+    // `seen` is `text`. Its revision continues at `utc`, and the next start then has `next`.
+    void goes_on(const Answer &seen, qint64 utc, const QString &text, const std::string &next) {
+        QCOMPARE(seen.text, text);
+        QCOMPARE(proceed(seen.revision), QString("continued"));
+        ordinary(utc);
+        QCOMPARE(r.call(Route::state), next);
+    }
+    // Written by hand: a decision and the clearance of the only marker.
+    void decide(const QByteArray &decision, const QByteArray &clearance) {
+        seed::commit(r.db, [&](const auto &s) {
+            (void)s.execute({"UPDATE main.subathon_restores SET decision_ref=?,actor_ref=X'41',"
+                             "decided_utc_ms=3000",
+                             {decision}});
+            (void)s.execute({"INSERT INTO main.subathon_rule_chain_clearances SELECT marker_ref,? "
+                             "FROM main.subathon_restore_markers",
+                             {clearance}});
+        });
+    }
+};
 } // namespace
 
 class StartTests final : public QObject {
@@ -1433,6 +1640,232 @@ class StartTests final : public QObject {
             const auto wanted =
                 edit(edit(file, in_file, channel), "\"revision\": 2", "\"revision\": 3");
             runs_on(r, wanted, third_of(wanted));
+        });
+    }
+    // #1877, V01 to V12: a restored copy waits, shows its saved clock and goes on after one
+    // Continue. A read as text: state and time of the restore | lifecycle, phase, Main and Grace |
+    // pause reasons | time of the saved clock and the fixed end.
+    void V01_before_start() {
+        row([] {
+            Restored c;
+            c.restore('r', 2000);
+            const auto before = c.r.image();
+            const auto first = c.review(3000);
+            QCOMPARE(first.text, QString("waiting 2000"));
+            QCOMPARE(first.revision.size(), 32);
+            QVERIFY(c.read() == first && c.r.image() == before);
+            QCOMPARE(c.proceed(first.revision), QString("continued"));
+            c.ordinary(4000, 0);
+            QCOMPARE(c.r.program->unavailable(), Off::not_started);
+        });
+    }
+    // Saved at 1000 with 90000, restored at 2000, continued at 47000: the 45000 do not count.
+    void V02_waiting_does_not_count() {
+        row([] {
+            Restored c(f(), "90000");
+            c.restore('r', 2000);
+            const auto before = c.r.image();
+            const auto seen = c.review(3000);
+            for (const qint64 utc : {4000, 5000}) {
+                c.r.stop();
+                QVERIFY(c.review(utc) == seen && c.r.image() == before);
+            }
+            c.at(47000);
+            c.goes_on(seen, 47000, "waiting 2000 | active main 90000 120000 | | saved 1000",
+                      state("active", "main", 90000, 120000, "[]", 47000));
+        });
+    }
+    void V03_fixed_end_passes() {
+        row([] {
+            Restored c(edit(f(), R"("hard_end_utc_ms": null)", R"("hard_end_utc_ms": 47000)"),
+                       "90000");
+            c.restore('r', 2000);
+            const auto before = c.r.image();
+            const QString facts = "2000 | active main 90000 120000 | | saved 1000 end 47000";
+            const auto old = c.review(46999);
+            QCOMPARE(old.text, "waiting " + facts);
+            c.at(47000);
+            QCOMPARE(c.proceed(old.revision), QString("conflict"));
+            QVERIFY(c.r.image() == before);
+            const auto now = c.read();
+            QCOMPARE(now.text, "waiting " + facts + " reached");
+            QCOMPARE(c.proceed(now.revision), QString("continued"));
+            const auto decided = c.r.image();
+            QCOMPARE(c.read().text, "continued " + facts + " reached");
+            QCOMPARE(c.proceed(now.revision), QString("continued"));
+            QVERIFY(c.r.image() == decided);
+            c.ordinary(47001);
+            QVERIFY(!c.r.wake);
+            c.r.stop();
+            const auto timer = c.r.cut().cut.value().head.timer;
+            QVERIFY(timer.lifecycle == core::TimerLifecycle::Finished);
+            QCOMPARE(timer.main_remaining_ms, std::int64_t(90000));
+        });
+    }
+    void V04_another_pause_stays() {
+        row([] {
+            Restored c(f(), "90000");
+            c.at(1000);
+            QCOMPARE(c.r.launch().status, Status::ready);
+            QCOMPARE(c.r.call(Route::manual_pause, pause(true)), disposition("applied"));
+            c.r.stop();
+            c.restore('r', 2000);
+            c.goes_on(c.review(47000), 47000,
+                      "waiting 2000 | active main 90000 120000 | manual | saved 1000",
+                      state("active", "main", 90000, 120000, R"(["manual"])", 47000));
+        });
+    }
+    // 95000 less one heartbeat of 5000.
+    void V05_heartbeat_counts_once() {
+        row([] {
+            Restored c(f(), "95000");
+            c.checkpoint(5000, 6000, sd::LiveWrite::heartbeat);
+            c.restore('r', 7000);
+            c.goes_on(c.review(52000), 52000,
+                      "waiting 7000 | active main 90000 120000 | | saved 6000",
+                      state("active", "main", 90000, 120000, "[]", 52000));
+        });
+    }
+    // 3000 after the Start: Main 1000 is used up, and Grace has 7000 - 2000.
+    void V06_saved_in_grace() {
+        row([] {
+            Restored c(edit(f(), R"("grace_duration_ms": 120000)", R"("grace_duration_ms": 7000)"),
+                       "1000");
+            c.checkpoint(3000, 4000, sd::LiveWrite::semantic);
+            c.restore('r', 5000);
+            c.goes_on(c.review(50000), 50000, "waiting 5000 | active grace 0 5000 | | saved 4000",
+                      state("active", "grace", 0, 5000, "[]", 50000));
+        });
+    }
+    // A missing slot and a pending keyed review. V02 is the sound copy.
+    void V07_unreadable_clock_refused() {
+        row([] {
+            Restored without(f(), "90000");
+            without.restore('r', 2000);
+            const auto trigger = without.r.inspect("SELECT sql FROM sqlite_schema WHERE "
+                                                   "name='subathon_clock_slot_no_delete'");
+            sql::corrupt(without.r.db,
+                         {"DROP TRIGGER subathon_clock_slot_no_delete",
+                          "DELETE FROM subathon_clock_checkpoint", trigger[0][0].toString()});
+            QCOMPARE(without.r.count("subathon_clock_checkpoint"), qint64(0));
+            without.refused(Restored::unreadable);
+
+            Restored pending(f(), "90000");
+            seed::pending_pair(
+                pending.r.db,
+                {core::TimerLifecycle::Active, core::CountdownPhase::Main, 90000, 120000, false},
+                pending.r.settings().timer.config, 0);
+            pending.restore('r', 2000);
+            pending.refused(Restored::unreadable);
+        });
+    }
+    // 'E' is A before the restore, and '2' a session of A that is revoked after its read.
+    void V08_only_the_current_owner() {
+        row([] {
+            Restored c(f(), "90000");
+            c.restore('r', 2000);
+            const auto seen = c.review(3000);
+            QVERIFY(c.read('2') == seen);
+            c.revoke('2');
+            const auto before = c.r.image();
+            for (const char who : {'E', '2', 'B'}) {
+                const QString wanted = who == 'B' ? "denied" : "unauthorized";
+                QVERIFY((c.read(who) == Answer{wanted, {}}));
+                QCOMPARE(c.proceed(seen.revision, who), wanted);
+            }
+            QVERIFY(c.r.image() == before);
+            QCOMPARE(c.proceed(seen.revision), QString("continued"));
+        });
+    }
+    void V09_second_restore() {
+        row([] {
+            Restored c;
+            c.restore('r', 2000);
+            c.restore('s', 3000, 'G');
+            const auto seen = c.review(4000);
+            QCOMPARE(seen.text, QString("waiting 3000"));
+            c.at(5000);
+            QCOMPARE(c.proceed(seen.revision), QString("continued"));
+            const auto decision = "RC1" + restore_id('s') + seen.revision;
+            QCOMPARE(decision.size(), 67);
+            QCOMPARE(c.r.inspect("SELECT ordinal,restore_ref,coalesce(decision_ref,'-'),"
+                                 "coalesce(actor_ref,'-'),coalesce(decided_utc_ms,'-') FROM "
+                                 "subathon_restores ORDER BY ordinal"),
+                     (SqlRows{{1, restore_id('r'), "-", "-", "-"},
+                              {2, restore_id('s'), decision, QByteArray("A"), 5000}}));
+            QCOMPARE(c.r.inspect("SELECT marker_ref,decision_ref FROM "
+                                 "subathon_rule_chain_clearances ORDER BY marker_ref"),
+                     (SqlRows{{restore_id('r'), decision}, {restore_id('s'), decision}}));
+            QCOMPARE(c.r.inspect("SELECT session_epoch_ref FROM subathon_account_installation"),
+                     (SqlRows{{QByteArray("G")}}));
+        });
+    }
+    void V10_continue_again() {
+        row([] {
+            Restored c;
+            c.restore('r', 2000);
+            const auto revision = c.review(3000).revision;
+            QCOMPARE(c.proceed(revision), QString("continued"));
+            auto decided = c.r.image();
+            c.at(4000);
+            QCOMPARE(c.proceed(revision, '2'), QString("continued"));
+            QVERIFY(c.r.image() == decided);
+            c.revoke('2');
+            decided = c.r.image();
+            QCOMPARE(c.proceed(revision, '2'), QString("unauthorized"));
+            QVERIFY(c.r.image() == decided);
+        });
+    }
+    void V11_no_clean_commit() {
+        row([] {
+            Restored lost(f(), "90000");
+            lost.restore('r', 2000);
+            const auto revision = lost.review(3000).revision;
+            QCOMPARE(faults::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                         *lost.r.writer, faults::WorkControlFault::lose_next_commit_ack),
+                     StorageError::none);
+            QCOMPARE(lost.proceed(revision), QString("unknown"));
+            lost.ordinary(4000);
+            lost.r.stop();
+
+            Restored failed(f(), "90000");
+            failed.restore('r', 2000);
+            const auto before = failed.r.image();
+            const auto seen = failed.review(3000);
+            { // Only on the connection of this writer: its new clearances are gone at once.
+                QSqlQuery query(
+                    QSqlDatabase::database(QSqlDatabase::connectionNames().value(0), false));
+                QVERIFY(query.exec("CREATE TEMP TRIGGER lose AFTER INSERT ON "
+                                   "main.subathon_rule_chain_clearances BEGIN DELETE FROM "
+                                   "subathon_rule_chain_clearances; END"));
+            }
+            QCOMPARE(failed.proceed(seen.revision), QString("unavailable"));
+            failed.r.stop();
+            QVERIFY(failed.r.image() == before);
+            QVERIFY(failed.review(3000) == seen);
+        });
+    }
+    // The decision needs its form, its R, the same clearance and no other open marker.
+    void V12_only_a_proved_decision() {
+        row([] {
+            const auto decision = "RC1" + restore_id('r') + restore_id('x');
+            const auto other = "RC1" + restore_id('s') + restore_id('x');
+            for (const int wrong : {0, 1, 2, 3}) {
+                Restored c;
+                c.restore('r', 2000);
+                c.decide(wrong == 0 ? other : decision, wrong < 2 ? other : decision);
+                if (wrong == 2)
+                    seed::commit(c.r.db, [](const auto &s) {
+                        (void)s.execute({"INSERT INTO main.subathon_restore_markers VALUES(?)",
+                                         {restore_id('s')}});
+                    });
+                if (wrong < 3) {
+                    c.refused(restore_waiting);
+                    continue;
+                }
+                QCOMPARE(c.open(), QString("ready"));
+                QCOMPARE(c.r.program->unavailable(), Off::not_started);
+            }
         });
     }
 };

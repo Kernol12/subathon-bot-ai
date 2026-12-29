@@ -131,8 +131,10 @@ struct StartRig final : ReferenceClockSampler, ReferenceEntropy, sd::LiveSchedul
         return epoch::lookup(epoch::record(account));
     }
 
-    // The production entry with `limits`; the activation lends the writer and proceeds.
-    Startup launch(StorageLimits limits = {}) {
+    // The production entry with `limits`; the activation lends the writer and proceeds. #1877:
+    // `restricted` is the activation for a restored copy that waits, if a row offers it.
+    template <class... Restricted>
+    Startup launch(StorageLimits limits = {}, Restricted... restricted) {
         Rig::write(file, bytes);
         connects = 0;
         writer = nullptr;
@@ -147,7 +149,7 @@ struct StartRig final : ReferenceClockSampler, ReferenceEntropy, sd::LiveSchedul
                 writer = &bound.writer;
                 proceed(true);
             },
-            [result](Startup s) { *result = std::move(s); });
+            [result](Startup s) { *result = std::move(s); }, std::move(restricted)...);
         require(QTest::qWaitFor([result] { return result->has_value(); }, 10000),
                 "FIXTURE: startup completion");
         return std::move(**result);
