@@ -15,6 +15,7 @@ class ReviewTransport {
     virtual ~ReviewTransport() = default;
     virtual void readReview(const QByteArray &authorization, const QByteArray &body,
                             Completion completion) = 0;
+    virtual void resumeReview(const QByteArray &, const QByteArray &, Completion) {}
     virtual void cancelReview() = 0;
 };
 std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // the real port
@@ -31,6 +32,9 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(QVariantList rows READ rows NOTIFY changed)
     Q_PROPERTY(bool canRefresh READ canRefresh NOTIFY changed)
     Q_PROPERTY(bool canNext READ canNext NOTIFY changed)
+    Q_PROPERTY(QString noticeId READ noticeId NOTIFY changed)
+    Q_PROPERTY(QList<int> resumable READ resumable NOTIFY changed)
+    Q_PROPERTY(int asked READ asked NOTIFY changed)
 
   public:
     explicit ReviewModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {}
@@ -42,11 +46,17 @@ class ReviewModel final : public QObject {
     QVariantList rows() const { return rows_; }
     bool canRefresh() const { return open_ && connected_ && !pending_; }
     bool canNext() const { return !next_.isEmpty(); }
+    QString noticeId() const { return {}; }
+    QList<int> resumable() const { return {}; }
+    int asked() const { return -1; }
 
     Q_INVOKABLE void enter(); // reads the first page, as soon as the server offers it
     Q_INVOKABLE void leave();
     Q_INVOKABLE void refresh(); // from the first page
     Q_INVOKABLE void next();
+    Q_INVOKABLE void ask(int) {}
+    Q_INVOKABLE void dismiss() {}
+    Q_INVOKABLE void confirm() {}
 
   signals:
     void changed();

@@ -495,6 +495,44 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #416 X: a Resume between two reads.
+    void ReviewX_resume() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kReview}), loginSuccess(),
+                        reply(200, kHeldP.toUtf8()), reply(200, heldPage({}).toUtf8())};
+        const auto id = [&peer] { return resumeId(peer.requests.value(3).body, "1 2 U1"); };
+        peer.beforeAnswer = [&] {
+            if (peer.requests.size() == 4)
+                peer.answers.prepend(reply(200, released("1 2 U1", id())));
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *review = desktop.review();
+        const auto answered = [review] { return review->statusId() != u"overlay.running"; };
+        review->enter();
+        QVERIFY(QTest::qWaitFor(answered, 2000));
+        QCOMPARE(review->rows().size(), 3);
+        review->ask(1);
+        review->confirm();
+        QVERIFY(QTest::qWaitFor(answered, 2000));
+        QCOMPARE(review->statusId(), "review.empty");
+        QCOMPARE(review->noticeId(), "review.released");
+        QCOMPARE(peer.requests.size(), 5);
+        QVERIFY(!id().isEmpty());
+        for (const auto &r : peer.requests.sliced(2)) {
+            const bool read = r.body == R"({"after_receipt_id":null})";
+            const auto route = QByteArray(read ? "list" : "resume");
+            QVERIFY(protectedEnvelope(r, "POST /api/v1/review/" + route + " HTTP/1.1",
+                                      peer.serverPort()));
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+        }
+        QVERIFY(peer.requests.at(2).body == peer.requests.at(4).body);
+    }
+
     // #1515 BX: the save after that read, and the next read after its answer.
     void MilestonesBX_save() {
         Peer peer;

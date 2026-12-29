@@ -786,6 +786,36 @@ class OrbitScenario final : public MilestoneScenario {
         return shell->server.reviewAnswer(status == 503 ? test::unavailable()
                                                         : test::reply(status, body.toUtf8()));
     }
+    // The attempt of every Resume, as "1 2 U1", if each has an ID of its own.
+    Q_INVOKABLE QStringList resumes() const {
+        QStringList sent;
+        QSet<QString> ids;
+        for (const auto &body : shell->server.reviewWrites) {
+            const auto request = QJsonDocument::fromJson(body);
+            sent << QStringList{request["contribution_id"].toString(),
+                                request["receipt_id"].toString(), request["unit"].toString()}
+                        .join(' ');
+            ids << test::resumeId(body, sent.last());
+        }
+        return ids.size() == sent.size() && !ids.contains(QString()) ? sent
+                                                                     : QStringList{"invalid"};
+    }
+    // Answers the Resume that waits: 200 releases exactly its attempt.
+    Q_INVOKABLE bool resumeAnswer(int status) {
+        auto &peer = shell->server;
+        if (peer.reviewWrites.isEmpty())
+            return false;
+        const auto attempt = resumes().last();
+        const auto id = test::resumeId(peer.reviewWrites.last(), attempt);
+        const auto echo = test::reply(200, test::released(attempt, id));
+        return peer.reviewAnswer(status == 200 ? echo : test::unavailable(), true);
+    }
+    // #1991: whether numbers and dates are written in English whatever the machine says.
+    Q_INVOKABLE void fixLocale(bool fixed) {
+        if (fixed)
+            usual_ = QLocale();
+        QLocale::setDefault(fixed ? QLocale(QLocale::English) : usual_);
+    }
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();
     }
@@ -1205,6 +1235,7 @@ class OrbitScenario final : public MilestoneScenario {
             kept_ << sender()->objectName();
     }
 
+    QLocale usual_;
     QStringList kept_;
     QString postName_;
     QString postStatus_;
