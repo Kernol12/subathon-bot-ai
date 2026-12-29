@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 36,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 37,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -12,7 +12,8 @@ http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
 http-api-contribution-review-v1 revision 1 to 6 (#1847, #1576, #1967),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
-http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960)).
+http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960),
+http-api-restore-v1 revision 1 (#1877)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -37,6 +38,13 @@ _TIME = {"initial_main_ms": "1", "maximum_main_ms": None, "hard_end_utc_ms": Non
 _SAVE = {**{key: value for key, value in _TIME.items() if key not in ("revision", "editable")},
          "operation_id": "01", "expected_revision": "0"}
 _MAXIMUM = "9223372036854775807"
+_PAUSES = ["manual", "schedule", "stream_offline", "designated_client_disconnected", "recovery_review",
+           "stream_status_unknown"]
+_SAVED_TIMER = {"lifecycle": "active", "phase": "main", "main_ms": "90000", "grace_ms": "120000",
+                "awaiting_confirmation": False, "pause_reasons": ["manual"], "saved_utc_ms": "1000",
+                "hard_end_utc_ms": None, "hard_end_reached": False}
+_RESTORED = {"state": "waiting", "restored_utc_ms": "2000", "revision": "0f" * 32, "timer": None}
+_NO_DIGEST = ("", "0f" * 31, "0f" * 33, "0F" * 32, "0g" * 32, "0f" * 32 + "\n", 0, None)
 _DELTA = {"unit": "micro_points", "target_ref": "74", "fixed": "-0.40e+1"}
 _ACTION = {"action_ref": "61", "version_ref": "31", "delta": _DELTA}
 _TRIGGER = {"kind": "cheer", "condition": []}
@@ -883,6 +891,32 @@ API_V1_CASES = (
     *((f"manual.result_{index}", "BackupNowResult", value, False) for index, value in enumerate((
         {}, "running", {"state": "busy"}, {"state": "Running"}, {"state": None},
         *({"state": "running", name: _WISH} for name in ("operation_id", "check_id", "id"))))),
+    ("restore.before_start", "RestoreReview", _RESTORED, True),
+    *((f"restore.valid_{index}", "RestoreReview", {**_RESTORED, "timer": {**_SAVED_TIMER, **change}}, True)
+      for index, change in enumerate((
+          {}, {"lifecycle": "finished", "phase": "grace", "main_ms": "0", "grace_ms": "0"},
+          {"awaiting_confirmation": True}, {"main_ms": _MAXIMUM, "saved_utc_ms": "-1"}, {"pause_reasons": []},
+          {"pause_reasons": _PAUSES}, {"hard_end_utc_ms": "1000", "hard_end_reached": True}))),
+    ("restore.continued", "RestoreReview", {**_RESTORED, "state": "continued"}, True),
+    *((f"restore.{index}", "RestoreReview", {**_RESTORED, name: wrong}, False) for index, (name, wrong) in enumerate((
+        ("state", "ready"), ("state", None), ("restored_utc_ms", 2000), ("restored_utc_ms", None), ("restore_ref", "72"),
+        ("timer", {}), ("timer", "null"), *(("revision", wrong) for wrong in _NO_DIGEST)))),
+    *((f"restore.timer_{index}", "RestoreReview", {**_RESTORED, "timer": {**_SAVED_TIMER, name: wrong}}, False)
+      for index, (name, wrong) in enumerate((
+          ("lifecycle", "ready"), ("phase", None), ("main_ms", "-1"), ("grace_ms", 120000), ("awaiting_confirmation", None),
+          ("pause_reasons", ["manual", "manual"]), ("pause_reasons", ["other"]), ("pause_reasons", None),
+          ("saved_utc_ms", None), ("hard_end_utc_ms", 1000), ("hard_end_reached", None), ("observed_utc_ms", "1000")))),
+    *((f"restore.missing_{name}", "RestoreReview",
+       {key: value for key, value in _RESTORED.items() if key != name}, False) for name in _RESTORED),
+    *((f"restore.timer_missing_{name}", "RestoreReview", {**_RESTORED, "timer": {
+        key: value for key, value in _SAVED_TIMER.items() if key != name}}, False) for name in _SAVED_TIMER),
+    ("restore.continue", "RestoreContinue", {"expected_revision": "0f" * 32}, True),
+    *((f"restore.continue_{index}", "RestoreContinue", value, False) for index, value in enumerate((
+        {}, "0f" * 32, {"revision": "0f" * 32}, {"expected_revision": "0f" * 32, "operation_id": "01"},
+        *({"expected_revision": wrong} for wrong in _NO_DIGEST)))),
+    ("restore.success", "RestoreContinued", {"state": "continued"}, True),
+    *((f"restore.success_{index}", "RestoreContinued", value, False) for index, value in enumerate((
+        {}, "continued", {"state": "waiting"}, {"state": None}, {"state": "continued", "revision": "0f" * 32}))),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",
