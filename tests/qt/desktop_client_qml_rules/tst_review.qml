@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The page of held support (#416): rows AU1, AU2, U1 and U2 are the tables of its briefs.
+// The page of held support (#416): rows AU1, AU2, U1, U2, PU1 and PU2 are the tables of its briefs.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -18,7 +18,10 @@ PageCase {
              five: ["Payment was not confirmed.", "Payment needs review.", "This server only records tips.", "No exchange rate was available on arrival.", "The timer was paused on arrival."],
              credit: "The credit was interrupted.", resume: "Resume credit", cancel: "Cancel", question: "Resume this credit? The server will try once more under its usual rules. The time and limits in effect when it tries will apply. A pause delays the credit.",
              released: "The server released this credit for another attempt. It has not confirmed the credit itself.", unsure: "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again.",
-             503: "The list is not available right now. It needs Twitch or StreamElements to be set up."},
+             503: "The list is not available right now. It needs Twitch or StreamElements to be set up.",
+             preview: "Preview credit", calculate: "Calculate", close: "Close", blocked: ["This support cannot be accepted now.", "Payment has not been cleared."],
+             estimate: ["If accepted now", "Time change after the cap", "Time debt repaid", "Time limited by the cap", "Score change (points)", "Milestones reached (points)"],
+             count: ["Count this tip despite the pause.", "Accept the reported payment even though refund coverage is unverified."]},
         de: {title: "Zur Prüfung", refresh: "Von vorn aktualisieren", next: "Nächste Seite", unknown: "Unbekannt", reason: "Grund unbekannt", empty: "Nichts wartet.", wait: "Bitte warten…",
              tip: "StreamElements-Tip · Jeder kann einen Namen angeben.", bundle: "Geschenkpaket", sub: "Neues Abonnement", resub: "Im Chat geteilte Verlängerung", gifts: "Geschenke", amount: "Betrag",
              arrival: "Eingangszeit", payment: "Zahlungsstatus", interrupted: "Die Annahme wurde unterbrochen.", reported: "Der Anbieter meldet die Zahlung als abgeschlossen. Ob Erstattungen erfasst werden, ist ungeklärt.",
@@ -26,10 +29,14 @@ PageCase {
              five: ["Die Zahlung wurde nicht bestätigt.", "Die Zahlung muss geprüft werden.", "Dieser Server zeichnet Tips nur auf.", "Beim Eingang fehlte der Wechselkurs.", "Beim Eingang war der Timer pausiert."],
              credit: "Die Gutschrift wurde unterbrochen.", resume: "Gutschrift fortsetzen", cancel: "Abbrechen", question: "Diese Gutschrift fortsetzen? Der Server versucht es nach den üblichen Regeln noch einmal. Es gelten die Zeit und die Grenzen zum Zeitpunkt des Versuchs. Eine Pause verzögert die Gutschrift.",
              released: "Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt.", unsure: "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen.",
-             503: "Die Liste ist gerade nicht verfügbar. Dafür muss Twitch oder StreamElements eingerichtet sein."}})
+             503: "Die Liste ist gerade nicht verfügbar. Dafür muss Twitch oder StreamElements eingerichtet sein.",
+             preview: "Vorschau der Gutschrift", calculate: "Berechnen", close: "Schließen", blocked: ["Diese Unterstützung kann derzeit nicht angenommen werden.", "Die Zahlung ist nicht freigegeben."],
+             estimate: ["Bei jetziger Annahme", "Zeitänderung nach Begrenzung", "Getilgte Zeitschuld", "Zeit durch Höchstzeit begrenzt", "Änderung des Punktestands (Punkte)", "Erreichte Meilensteine (Punkte)"],
+             count: ["Diesen Tip trotz der Pause zählen.", "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."]}})
     // Numbers and dates follow the machine, not the language of the program (#1991).
-    function initTestCase() { orbit.fixLocale(true) }
-    function cleanupTestCase() { orbit.fixLocale(false) }
+    property string machine
+    function initTestCase() { machine = orbit.fixLocale(true) }
+    function cleanupTestCase() { compare(orbit.fixLocale(false), machine, "the locale is back") }
     function row(id, kind, amount, name, more = {}) {
         return Object.assign({contribution_id: "" + id, receipt_id: "" + (id + 1), kind, amount, arrival_utc_ms: "1000", supporter_name: name, needs_resume: false, resume_unit: null}, more)
     }
@@ -39,12 +46,15 @@ PageCase {
         settle()
     }
     function reads(...after) { compare(orbit.reviewReads(), after.map(receipt => JSON.stringify({after_receipt_id: receipt})).join(" ")) }
+    // The texts that a screen reader hears otherwise; a button has the name of its text.
+    function misnamed(panel) {
+        return labels(panel).filter(part => orbit.nameOf(part.parent.contentItem === part ? part.parent : part) !== part.text)
+    }
     // The page says exactly this, to a screen reader too, and all of it can be read on the way down by the page keys.
-    function check(picture, language, dark, expected) {
+    function check(picture, language, dark, expected, stop = "menuReview") {
         choose(language, dark)
         const flick = view(), panel = shown("reviewPanel"), tab = item("menuReview"), title = words[language].title, parts = labels(panel)
-        const named = part => part.parent.contentItem === part ? part.parent : part // a button has the name of its text
-        compare([texts(panel), parts.filter(part => orbit.nameOf(named(part)) !== part.text), win.activeFocusItem?.objectName], [expected, [], "menuReview"])
+        compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName], [expected, [], stop])
         compare([orbit.tabOf(tab), orbit.nameOf(tab), shown("pageTitle").text, flick.contentY], ["chosen", title, title, 0])
         const spots = parts.map(part => part.mapToItem(panel, 0, 0, part.width, part.height))
         verify(spots.every((spot, i) => !i || spot.y >= spots[i - 1].bottom || spot.x >= spots[i - 1].right), "no text over another")
@@ -62,10 +72,10 @@ PageCase {
     }
 
     function test_ReviewAU1_read() {
-        const first = w => [w.refresh, w.next, "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason,
-                            w.tip, w.amount, "4.20 USD", "Name", "<b>A</b>  B", w.arrival, at, w.payment, w.unknown, ...w.five]
-        const second = w => [w.refresh, "Twitch", w.sub, w.amount, w.unknown, "Name", w.unknown, w.arrival, at, w.reason,
-                             "Twitch", w.resub, w.amount, w.unknown, "Name", "Ada", w.arrival, at, w.reason]
+        const first = w => [w.refresh, w.next, "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason, w.preview,
+                            w.tip, w.amount, "4.20 USD", "Name", "<b>A</b>  B", w.arrival, at, w.payment, w.unknown, ...w.five, w.preview]
+        const second = w => [w.refresh, "Twitch", w.sub, w.amount, w.unknown, "Name", w.unknown, w.arrival, at, w.reason, w.preview,
+                             "Twitch", w.resub, w.amount, w.unknown, "Name", "Ada", w.arrival, at, w.reason, w.preview]
         enter({capabilities: withRules.concat("api.contribution-review.v1"), timer: "awaiting", setup: 1})
         orbit.timeZone(false)
         press("menuReview")
@@ -92,8 +102,8 @@ PageCase {
 
     function test_ReviewAU2_refresh() {
         const {en, de} = words, stops = ["menuReview", "menuServer"].concat(always.slice(pages.length), "reviewRefresh")
-        const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "é".repeat(80) + "…", w.arrival, at, w.reported, w.rates,
-                           w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.repeated,
+        const said = w => [w.refresh, w.tip, w.amount, "5.04 USD", "Name", "é".repeat(80) + "…", w.arrival, at, w.reported, w.rates, w.preview,
+                           w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.repeated, w.preview,
                            "Twitch", w.bundle, w.gifts, "3", "Name", "Ada", w.arrival, at, w.reason, w.interrupted]
         enter({capabilities: ["api.login.v1", "api.contribution-review.v1"], language: "de"})
         orbit.timeZone(false)
@@ -140,17 +150,21 @@ PageCase {
                 "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.credit, ...below(1),
                 w.tip, w.amount, "5.04 USD", "Name", "Ada", w.arrival, at, w.reported, w.credit, ...below(2)]
     }
-    // P while `stop` on a card has the focus: every text, and the card with its mark in view.
+    // P while `stop` on a card has the focus.
     function checkCard(picture, asked, stop) {
+        checkStop(picture, stop, w => saidP(w, asked), w => asked ? [w.question, w.resume, w.cancel] : [w.resume])
+    }
+    // The page says exactly this while `stop` has the focus: every text, and those `near` it with its mark in view.
+    function checkStop(picture, stop, said, near) {
         for (const [language, dark, ink] of [["de", true, "#52bfe0"], ["en", false, "#0b6685"]]) {
             choose(language, dark)
             const w = words[language], panel = shown("reviewPanel"), button = shown(stop)
-            compare([texts(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [saidP(w, asked), stop, button.text])
+            compare([texts(panel), misnamed(panel), win.activeFocusItem?.objectName, orbit.nameOf(button)], [said(w), [], stop, button.text])
             verify(orbit.inView(button) && orbit.framePixels(button, ink) > 2 * button.width, "focus mark")
             const spots = labels(panel).map(part => part.mapToItem(panel, 0, 0, part.width, part.height))
             verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
-            const seen = orbit.survey(win.contentItem), near = asked ? [w.question, w.resume, w.cancel] : [w.resume]
-            compare([seen.problems, near.filter(text => !seen.drawn.includes(text))], ["", []])
+            const seen = orbit.survey(win.contentItem)
+            compare([seen.problems, near(w).filter(text => !seen.drawn.includes(text))], ["", []])
             verify(orbit.capture(["review", picture, language].join("-")) && view().contentWidth <= view().width + 0.5, "picture, nothing sideways")
         }
     }
@@ -221,5 +235,80 @@ PageCase {
         check("unsure", "de", true, saidP(de, 0, de.unsure))
         reads(null, null, null)
         compare(orbit.resumes(), ["2 3 U1"])
+    }
+
+    // Opens the page B: a Cheer, and a tip of the pause whose payment waits for a review.
+    function enterB(by, language) {
+        enter({capabilities: withRules.concat("api.contribution-review.v1"), language})
+        orbit.timeZone(false)
+        by("menuReview")
+        answer([row(0, "cheer", "250", "Ada"), tip(1, "4.20", "EUR", "Ada", reported, "settlement_review_required", "paused")], "2")
+    }
+    // B while `stop` has the focus and the preview of the card `open` is shown with these answers, if one is. All of it can be read by the page keys too.
+    function checkB(picture, stop, open = -1, answered = w => []) {
+        const below = (w, card) => card !== open ? [w.preview] : [...(card ? w.count : []), ...answered(w), w.calculate, w.close]
+        const said = w => [w.refresh, w.next, "Twitch", "Cheer", "Bits", "250", "Name", "Ada", w.arrival, at, w.reason, ...below(w, 0),
+                           w.tip, w.amount, "4.20 EUR", "Name", "Ada", w.arrival, at, w.reported, w.five[1], w.five[4], ...below(w, 1)]
+        checkStop(picture, stop, said, w => below(w, open < 0 ? 0 : open))
+        const before = view().contentY
+        view().contentY = 0
+        check(picture, "en", false, said(words.en), stop)
+        view().contentY = before
+    }
+    function ready(w) {
+        const [title, change, repaid, limited, score, crossings] = w.estimate
+        return [title, change, "+0:00:02", repaid, "0:00:00", limited, "0:00:03", score, "+2.5", crossings, "1\n2"]
+    }
+    // Both choices are checkboxes with these states and the names of their texts.
+    function boxes(...on) {
+        const found = ["reviewPaused", "reviewReported"].map(shown)
+        compare(found.map(box => [orbit.roleOf(box), orbit.nameOf(box), orbit.checkedOf(box)]), on.map((state, i) => [Accessible.CheckBox, words.en.count[i], state]))
+    }
+
+    function test_ReviewPU1_keyboard() {
+        enterB(press, "en")
+        tabTo("reviewPreview0")
+        key(Qt.Key_Space, "reviewCalculate")
+        checkB("open", "reviewCalculate", 0)
+        compare(orbit.previews(), [])
+        key(Qt.Key_Space, "reviewClose")
+        checkB("asking", "reviewClose", 0, w => [w.wait])
+        verify(["reviewRefresh", "reviewNext", "reviewCalculate"].every(name => !shown(name).enabled), "one request at a time")
+        verify(orbit.previewAnswer(), "one preview waits")
+        checkB("ready", "reviewClose", 0, ready)
+        for (const [code, stop] of [[Qt.Key_Backtab, "reviewCalculate"], [Qt.Key_Backtab, "reviewNext"], [Qt.Key_Tab, "reviewCalculate"],
+                                    [Qt.Key_Tab, "reviewClose"], [Qt.Key_Tab, "reviewPreview1"], [Qt.Key_Backtab, "reviewClose"], [Qt.Key_Space, "reviewPreview0"]])
+            key(code, stop)
+        checkB("closed", "reviewPreview0")
+        reads(null)
+        compare([orbit.previews(), orbit.resumes()], [["0 1 accept"], []])
+    }
+
+    function test_ReviewPU2_mouse() {
+        const both = "1 2 accept paused,accept_labelled_completion"
+        enterB(click, "de")
+        click("reviewPreview1")
+        checkB("choices", "reviewPaused", 1)
+        boxes(false, false)
+        click("reviewReported")
+        click("reviewPaused")
+        boxes(true, true)
+        click("reviewCalculate")
+        verify(["reviewPaused", "reviewReported", "reviewCalculate"].every(name => !shown(name).enabled), "one request at a time")
+        verify(orbit.previewAnswer(), "one preview waits")
+        checkB("both", "reviewClose", 1, ready)
+        press("reviewReported")
+        checkB("changed", "reviewReported", 1)
+        boxes(true, false)
+        compare(orbit.previews(), [both])
+        click("reviewCalculate")
+        verify(orbit.previewAnswer("settlement"), "one preview waits")
+        checkB("blocked", "reviewClose", 1, w => w.blocked)
+        click("reviewClose")
+        compare(win.activeFocusItem.objectName, "reviewPreview1")
+        click("reviewPreview1")
+        boxes(false, false)
+        reads(null)
+        compare([orbit.previews(), orbit.resumes()], [[both, "1 2 accept paused"], []])
     }
 }

@@ -2699,11 +2699,74 @@
         "text": "Ja"
       }
     },
+    "review.author_grant": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Regelautor darf dieses Recht nicht vergeben."
+      }
+    },
+    "review.author_use": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Regelautor darf diese Aktion nicht nutzen."
+      }
+    },
+    "review.authority_unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Berechtigungen konnten nicht geprüft werden."
+      }
+    },
+    "review.blocked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Unterstützung kann derzeit nicht angenommen werden."
+      }
+    },
+    "review.calculate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Berechnen"
+      }
+    },
+    "review.capacity": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Servergrenze wurde erreicht."
+      }
+    },
+    "review.count_paused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diesen Tip trotz der Pause zählen."
+      }
+    },
+    "review.count_reported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die gemeldete Zahlung annehmen, obwohl unklar ist, ob Erstattungen erfasst werden."
+      }
+    },
     "review.credit_interrupted": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Die Gutschrift wurde unterbrochen."
+      }
+    },
+    "review.crossings": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erreichte Meilensteine (Punkte)"
       }
     },
     "review.empty": {
@@ -2713,11 +2776,32 @@
         "text": "Nichts wartet."
       }
     },
+    "review.estimate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei jetziger Annahme"
+      }
+    },
+    "review.evidence": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Zahlungsnachweis reicht nicht aus."
+      }
+    },
     "review.evidence_review_required": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Die Zahlung wurde nicht bestätigt."
+      }
+    },
+    "review.financial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Erstattung wird geprüft."
       }
     },
     "review.interrupted": {
@@ -2741,11 +2825,46 @@
         "text": "Nächste Seite"
       }
     },
+    "review.no_preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vorschau nicht verfügbar. Aktualisieren Sie die Liste oder versuchen Sie es später erneut."
+      }
+    },
+    "review.numeric": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Ergebnis ist zu groß."
+      }
+    },
+    "review.ordinary": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Gutschrift ist gesperrt."
+      }
+    },
+    "review.pause_first": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wählen Sie zuerst, ob dieser Tip trotz der Pause zählt."
+      }
+    },
     "review.paused": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Beim Eingang war der Timer pausiert."
+      }
+    },
+    "review.preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vorschau der Gutschrift"
       }
     },
     "review.refresh": {
@@ -2760,6 +2879,13 @@
       "plural": null,
       "forms": {
         "text": "Der Server hat die Gutschrift für einen weiteren Versuch freigegeben. Die Gutschrift selbst hat er noch nicht bestätigt."
+      }
+    },
+    "review.repaid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Getilgte Zeitschuld"
       }
     },
     "review.repeated_payment_reference": {
@@ -2795,6 +2921,13 @@
       "plural": null,
       "forms": {
         "text": "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen."
+      }
+    },
+    "review.settlement": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zahlung ist nicht freigegeben."
       }
     },
     "review.settlement_record_only": {
@@ -2837,6 +2970,20 @@
       "plural": null,
       "forms": {
         "text": "Grund unbekannt"
+      }
+    },
+    "review.unsupported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann diese Gutschrift nicht berechnen."
+      }
+    },
+    "review.valuation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Wert ist unbekannt."
       }
     },
     "review.valuation_unresolved": {

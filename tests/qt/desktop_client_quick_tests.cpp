@@ -810,11 +810,35 @@ class OrbitScenario final : public MilestoneScenario {
         const auto echo = test::reply(200, test::released(attempt, id));
         return peer.reviewAnswer(status == 200 ? echo : test::unavailable(), true);
     }
-    // #1991: whether numbers and dates are written in English whatever the machine says.
-    Q_INVOKABLE void fixLocale(bool fixed) {
-        if (fixed)
+    // What every preview asked, as previewAsked reads it, and the answer to the one that waits:
+    // ready, or held by these blockers.
+    Q_INVOKABLE QStringList previews() const {
+        QStringList asked;
+        for (const auto &body : shell->server.previews)
+            asked << test::previewAsked(body);
+        return shell->server.reviewValid ? asked : QStringList{"invalid"};
+    }
+    Q_INVOKABLE bool previewAnswer(const QString &blockers = {}) {
+        const auto pair = previews().value(previews().size() - 1).section(' ', 0, 1);
+        const auto body = blockers.isEmpty() ? test::previewReady(pair)
+                                             : test::previewRefused(pair, "held", blockers);
+        return shell->server.previewAnswer(test::reply(200, body.toUtf8()));
+    }
+    // #1991: whether numbers and dates are written in English whatever the machine says, which
+    // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
+    Q_INVOKABLE QString fixLocale(bool fixed) {
+        if (fixed) {
+            outer_ = QLocale();
+            if (qEnvironmentVariableIsSet("SUBATHON_QUICK_LOCALE"))
+                QLocale::setDefault(QLocale(qEnvironmentVariable("SUBATHON_QUICK_LOCALE")));
             usual_ = QLocale();
-        QLocale::setDefault(fixed ? QLocale(QLocale::English) : usual_);
+        }
+        QLocale::setDefault(usual_);
+        const auto name = QLocale().name();
+        QLocale::setDefault(fixed ? QLocale(QLocale::English) : outer_);
+        qInfo() << "locale" << (fixed ? "before:" : "put back:") << name
+                << "outer:" << (fixed ? outer_ : QLocale()).name();
+        return name;
     }
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();
@@ -1235,7 +1259,7 @@ class OrbitScenario final : public MilestoneScenario {
             kept_ << sender()->objectName();
     }
 
-    QLocale usual_;
+    QLocale usual_, outer_;
     QStringList kept_;
     QString postName_;
     QString postStatus_;
