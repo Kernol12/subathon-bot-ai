@@ -168,6 +168,18 @@ foreach(target IN ITEMS server_api_009a_4_intake server_twitch_007_intake
     endif()
 endforeach()
 
+# #1967: each program of intake_tests.cpp runs in two parts, which together are all its rows.
+foreach(suite IN ITEMS api-009a-4 twitch-007 streamelements-005)
+    string(REPLACE "-" "_" target "server_${suite}_intake")
+    if(TARGET ${target})
+        get_property(labels TEST ${suite}-intake.suite PROPERTY LABELS)
+        add_test(NAME ${suite}-intake-review.suite COMMAND ${target})
+        set_tests_properties(${suite}-intake-review.suite PROPERTIES
+            LABELS "${labels}" TIMEOUT 300 ENVIRONMENT INTAKE_PART=review)
+        set_tests_properties(${suite}-intake.suite PROPERTIES ENVIRONMENT INTAKE_PART=first)
+    endif()
+endforeach()
+
 # #1468 (API-009a-3): the program's first Start, its timer ports under the #280 Dispatcher, the
 # pending pair at opening and the provider gate (start_tests.cpp). Opt-in
 # (SUBATHON_BUILD_API_009A_3_TESTS, default OFF, with SUBATHON_BUILD_API_009A_TESTS).

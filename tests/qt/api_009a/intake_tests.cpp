@@ -5800,6 +5800,33 @@ class ProfileIntakeTests final : public QObject {
 };
 QTEST_GUILESS_MAIN(ProfileIntakeTests)
 #else
-QTEST_GUILESS_MAIN(IntakeTests)
+// INTAKE_PART runs one half of the rows, in their order here: `first` up to the last row before
+// B01_accepts, `review` from there on. Without it the program runs every row (#1967).
+int main(int argc, char *argv[]) {
+    QCoreApplication app(argc, argv);
+    IntakeTests tests;
+    QTEST_SET_MAIN_SOURCE_PATH
+    auto arguments = app.arguments();
+    if (qEnvironmentVariableIsSet("INTAKE_PART")) {
+        const auto part = qgetenv("INTAKE_PART");
+        if (part != "first" && part != "review")
+            qFatal("INTAKE_PART is first or review");
+        const auto before = arguments.size();
+        const auto *rows = tests.metaObject();
+        bool review = false;
+        for (int i = rows->methodOffset(); i < rows->methodCount(); ++i) {
+            const auto row = rows->method(i);
+            const auto name = row.name();
+            review = review || name == "B01_accepts";
+            if (row.methodType() == QMetaMethod::Slot && row.access() == QMetaMethod::Private &&
+                !row.parameterCount() && !name.endsWith("_data") && name != "init" &&
+                review == (part == "review"))
+                arguments += QString::fromLatin1(name);
+        }
+        if (arguments.size() == before)
+            qFatal("INTAKE_PART names no row");
+    }
+    return QTest::qExec(&tests, arguments);
+}
 #endif
 #include "intake_tests.moc"
