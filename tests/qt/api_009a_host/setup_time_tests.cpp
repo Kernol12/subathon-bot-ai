@@ -212,6 +212,13 @@ struct SettingsRig : BackupRig {
                           manual_backup = "/api/v1/backups/now"sv;
     // The branches that differ. Each is printed, so that one run names them all.
     int wrong = 0;
+    // What each server that `shutdown` ended wrote to its error output, from its start to its end.
+    QByteArray log;
+    bool shutdown() {
+        const bool ended = BackupRig::shutdown();
+        log += diagnostics + server.process.readAllStandardError();
+        return ended;
+    }
     void that(const std::string &name, bool holds) {
         if (!holds)
             std::cerr << ++wrong << ": " << bytes_of(name).replace("\r\n", " ").constData() << '\n';
@@ -887,9 +894,8 @@ class SetupTimeTests final : public QObject {
                 R"("interval_hours":"\u0036"})",
                 "6", "2", 2);
         QVERIFY(r.shutdown());
-        r.that("the log", !r.diagnostics.contains(id.c_str()) &&
-                              !r.diagnostics.contains(r.token.c_str()) &&
-                              !r.diagnostics.contains("interval_hours"));
+        r.that("the log", !r.log.contains(id.c_str()) && !r.log.contains(r.token.c_str()) &&
+                              !r.log.contains("interval_hours"));
         BRANCHES(r);
     }
     void E05() {
@@ -1159,10 +1165,13 @@ class SetupTimeTests final : public QObject {
         const std::string id(32, 'a');
         int wrong = 0;
         {
-            // The shipped server lends its own schedule. The folder of the rig is not private, so
-            // the command refuses it.
+            // The shipped server lends its own schedule. The group may write to the folder of the
+            // database, so the command refuses it.
             SettingsRig r;
             r.first(readFile(API_009A_SAMPLE));
+            QVERIFY(QFile::setPermissions(r.dir.path(), QFile::permissions(r.dir.path()) |
+                                                            QFile::ReadGroup | QFile::WriteGroup |
+                                                            QFile::ExeGroup));
             r.same("before", r.back_up(wish(check, id)), state_is("unknown"));
             r.same("the start", r.back_up(wish(start, id)), state_is("running"));
             std::string last;
@@ -1171,8 +1180,9 @@ class SetupTimeTests final : public QObject {
             r.same("the end", last, state_is("failed"));
             r.same("again", r.back_up(wish(start, id)), state_is("failed"));
             QVERIFY(r.shutdown());
-            r.that("the log: " + r.diagnostics.toStdString(),
-                   r.diagnostics.contains("backups") && !r.diagnostics.contains(id.c_str()));
+            r.that("the log: " + r.log.toStdString(),
+                   r.log.contains("The folder of the database is not safe.") &&
+                       !r.log.contains(id.c_str()));
             wrong = r.wrong;
         }
         SettingsRig r;
