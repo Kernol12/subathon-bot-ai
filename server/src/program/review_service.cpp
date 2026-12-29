@@ -335,7 +335,7 @@ Result<Page> Service::list(const SessionLookupRequest &session,
 Result<credit::Preview> Service::preview(const SessionLookupRequest &session,
                                          credit::Selector subject, credit::Intent intent,
                                          credit::Settle settle) {
-    if (!subject.receipt.value)
+    if (!subject.receipt.value || !chosen(intent, settle))
         return Failure::invalid;
     auto *rules = host(ports_);
     if (!rules)
@@ -354,7 +354,7 @@ void Service::decide(const Decide &asked, std::function<void(Result<Decided>)> d
     if (!done)
         done = [](const auto &) {};
     if (!asked.subject.receipt.value || !operation(asked.operation_id) || !reasoned(asked.reason) ||
-        !review_detail::utf8(asked.reason))
+        !review_detail::utf8(asked.reason) || !chosen(asked.intent, asked.settle))
         return done(Failure::invalid);
     auto *rules = host(ports_);
     if (!rules)

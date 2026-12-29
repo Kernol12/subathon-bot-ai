@@ -142,7 +142,8 @@ void block(Details &d, Reason reason) {
 }
 
 // The choices that the Accept of this original needs (#1847). A tip without a usable rate at its
-// receipt needs the one for the recorded rate (#1576).
+// receipt needs one for a rate: `rate` stands for the recorded one (#1576) and for one entered by
+// hand (#1967).
 rc::Settle needed(const Paused &source) {
     using Why = rule_intake::Arrivals::TipReason;
     if (source.reasons.empty())
@@ -159,6 +160,13 @@ rc::Settle needed(const Paused &source) {
                 !gate.policy_ref.empty() && !gate.review_decision &&
                 gate.reason == core::UnresolvedSettlementReason::refund_coverage_unverified,
             has(Why::missing_rate) || has(Why::valuation_unresolved)};
+}
+
+// Whether these are exactly the choices that it needs, with either kind of rate.
+bool fitting(rc::Settle asked, const rc::Settle &choices) {
+    if (std::exchange(asked.manual, {}))
+        asked.rate = true;
+    return asked == choices;
 }
 
 // #1576: the sources of a pair for display, each kind, provider and day once. A shortest path over
@@ -226,31 +234,94 @@ std::vector<rc::RateSource> sources(const core::EffectiveRateSnapshotData &rates
     review_detail::require(!out.empty() && out.size() <= 18);
     return out;
 }
-rc::Conversion conversion(const core::ExactRetainedValuationData &value) {
-    const auto exact = core::parse_decimal(value.original_money.original_decimal).value() *
-                       core::Exact(boost::multiprecision::cpp_int(value.effective_numerator),
-                                   boost::multiprecision::cpp_int(value.effective_denominator));
-    const auto &rates = std::get<core::SnapshotValuationBasis>(value.basis).snapshot.data();
-    return {value.comparison_currency,
-            {value.effective_numerator, value.effective_denominator},
+// The exact product of this money and this reduced rate, still without the origin of the rate.
+rc::Conversion conversion(const core::ReceiptMoney &money, const std::string &currency,
+                          const std::string &numerator, const std::string &denominator) {
+    const auto exact = core::parse_decimal(money.original_decimal).value() *
+                       core::Exact(boost::multiprecision::cpp_int(numerator),
+                                   boost::multiprecision::cpp_int(denominator));
+    return {currency,
+            {numerator, denominator},
             {boost::multiprecision::numerator(exact).str(),
-             boost::multiprecision::denominator(exact).str()},
-            sources(rates, value.original_money.currency, value.comparison_currency)};
+             boost::multiprecision::denominator(exact).str()}};
 }
-// #1576: values a tip that waits for a rate with the verified rates in force, read once. Empty if
-// they are damaged or unreadable. Anything but a value leaves the tip blocked.
-std::optional<RecordedValue> recorded(const SqliteWorkSession &s, const Paused &source,
-                                      const std::string &currency) {
+rc::Conversion conversion(const core::ExactRetainedValuationData &value) {
+    auto shown = conversion(value.original_money, value.comparison_currency,
+                            value.effective_numerator, value.effective_denominator);
+    const auto &rates = std::get<core::SnapshotValuationBasis>(value.basis).snapshot.data();
+    shown.sources = sources(rates, value.original_money.currency, value.comparison_currency);
+    return shown;
+}
+// The money of a tip that waits for a rate. Its receipt gave it no value.
+const core::ReceiptMoney &waiting(const Paused &source, const std::string &currency) {
     const auto &first = source.inputs.selected_plan.captured;
     const auto &held = source.inputs.current_contribution->contribution.state.conditions.valuation;
     review_detail::require(first.valuation == core::PlanValuation{} && held.monetary &&
                            held.original_money && held.original_money->currency != currency &&
                            !held.resolution_ref);
+    return *held.original_money;
+}
+// #1576: values a tip that waits for a rate with the verified rates in force, read once. Empty if
+// they are damaged or unreadable. Anything but a value leaves the tip blocked.
+std::optional<RecordedValue> recorded(const SqliteWorkSession &s, const Paused &source,
+                                      const std::string &currency) {
+    const auto &money = waiting(source, currency);
     const auto head = SqliteRateOverrideUnit(s).head();
     const auto *rates = std::get_if<core::EffectiveRateSnapshot>(&head);
     if (!rates)
         return {};
-    return value_at(*rates, *held.original_money, currency);
+    return value_at(*rates, money, currency);
+}
+// #1967: what a rate entered by hand says about this tip: its own amount in the file currency and
+// nothing else. No table is read. The inverse gives the exact reciprocal.
+core::RuleExplicitValuation entered_value(const Paused &source, const rc::Entered &entered,
+                                          const std::string &currency) {
+    const auto &money = waiting(source, currency);
+    const auto rate = core::parse_positive_rate(entered.decimal).value();
+    auto numerator = boost::multiprecision::numerator(rate).str(),
+         denominator = boost::multiprecision::denominator(rate).str();
+    if (entered.inverse)
+        std::swap(numerator, denominator);
+    return {rule_intake::manual(source.arrival.receipt),
+            source.arrival.root_ref,
+            {core::RuleMoneyField::source_amount, money},
+            currency,
+            std::move(numerator),
+            std::move(denominator)};
+}
+// The two currencies in the direction in which the owner entered the rate.
+std::pair<std::string, std::string> direction(const rc::Entered &entered,
+                                              const core::RuleExplicitValuation &value) {
+    std::pair out{value.original.value.currency, value.comparison_currency};
+    if (entered.inverse)
+        std::swap(out.first, out.second);
+    return out;
+}
+// The same for the plan of this decision, with the evidence of the owner. Empty if that evidence
+// is over a bound of what is stored.
+std::optional<core::PlanValuation> evidenced(const core::RuleExplicitValuation &value,
+                                             const rc::Entered &entered,
+                                             const rc::DecisionRequest &asked) {
+    const auto [from, to] = direction(entered, value);
+    try {
+        return core::PlanValuation{
+            core::PlanValuationState::resolved,
+            {},
+            core::make_exact_retained_valuation(
+                {value.resolution_ref, value.original.value, value.comparison_currency,
+                 value.numerator, value.denominator,
+                 core::ManualValuationBasis{from,
+                                            to,
+                                            entered.decimal,
+                                            asked.decision_ref,
+                                            asked.account.principal_ref,
+                                            asked.reason,
+                                            {}}})};
+    } catch (const core::ExactValuationFailure &failure) {
+        if (failure.code() == core::ExactValuationError::allocation_failure)
+            throw;
+        return {};
+    }
 }
 
 // Only the ordinary review changes in this projection, and the settlement if its completion is
@@ -377,13 +448,16 @@ bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfi
 // The reasons of a tip follow from the bound state, holds and arrival facts, and the rates of its
 // receipt are in the valuation of the plan. The bound state and arrival facts also fix the choices
 // of an Accept, and every other list is refused before this comparison. An Accept at the recorded
-// rate (#1576) appends its whole exact value and what the owner sees of it. No other request
-// changes.
+// rate (#1576) appends its whole exact value and what the owner sees of it. One at a rate entered
+// by hand (#1967) appends that rate and its exact conversion, without the operation and the reason,
+// which a preview does not have. No other request changes.
 rc::Basis basis(const rc::Request &request, const std::string &revision, const Paused &source,
                 const ServerFileConfiguration &file, const rs::FirstTrial &trial, const Details &d,
                 const ApplicationHoldActiveSet &holds, const std::optional<std::string> &ordinary,
                 const core::PauseReasons &pause, const rs::UnitEffects &unit,
-                const core::PlanValuation *value, const std::optional<rc::Conversion> &shown) {
+                const core::PlanValuation *value,
+                const std::optional<core::RuleExplicitValuation> &by_hand,
+                const std::optional<rc::Conversion> &shown) {
     review_detail::Encode w(32 * 1024 * 1024);
     w.raw("SRP1");
     w.b(request.account.installation_ref);
@@ -480,14 +554,27 @@ rc::Basis basis(const rc::Request &request, const std::string &revision, const P
             w.i64(c.target_micro_points);
         });
     });
-    if (value) {
-        w.raw("SRV1");
-        w.b(review_detail::exact_document(*value->exact));
-        w.b(shown->currency);
+    auto fractions = [&] {
         for (const auto *fraction : {&shown->rate, &shown->value}) {
             w.b(fraction->numerator);
             w.b(fraction->denominator);
         }
+    };
+    if (by_hand) {
+        const auto [from, to] = direction(*shown->manual, *by_hand);
+        w.raw("SRM1");
+        w.b(by_hand->resolution_ref);
+        w.b(from);
+        w.b(to);
+        w.b(shown->manual->decimal);
+        w.b(by_hand->comparison_currency);
+        fractions();
+    }
+    if (value) {
+        w.raw("SRV1");
+        w.b(review_detail::exact_document(*value->exact));
+        w.b(shown->currency);
+        fractions();
         w.vec(shown->sources, [&](const auto &from) {
             w.u8(unsigned(from.kind));
             w.b(from.provider_ref);
@@ -561,8 +648,8 @@ struct RulePorts::Deciding {
     // required for a tip that only another reason holds (#1847).
     core::ContributionReview prior{core::ContributionReview::pending};
     std::string policy{}; // The settlement policy that the check has verified.
-    // Of an Accept at the recorded rate (#1576): the plan revision that it stores, and whether the
-    // tip was held for a missing rate or for one that could not be used.
+    // Of an Accept with a rate choice (#1576, #1967): the plan revision that it stores, and whether
+    // the tip was held for a missing rate or for one that could not be used.
     std::optional<core::CapturedPlanRevision> child{};
     bool missing{};
 
@@ -715,7 +802,8 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
     const auto &who = request.account;
     if (!reviewer || !addressed(who, proof) ||
         (request.intent != rc::Intent::accept &&
-         (request.intent != rc::Intent::reject || request.settle != rc::Settle{})))
+         (request.intent != rc::Intent::reject || request.settle != rc::Settle{})) ||
+        (request.settle.rate && request.settle.manual))
         return {};
     return [this, &request, &proof, &who, reviewer,
             deciding](const SqliteWorkSession &s) -> Preview {
@@ -736,7 +824,7 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             deciding->missing = state.conditions.valuation.missing_rate;
         }
         const auto choices = needed(source);
-        const bool fits = request.intent == rc::Intent::reject || request.settle == choices;
+        const bool fits = request.intent == rc::Intent::reject || fitting(request.settle, choices);
         const auto &head = source.inputs.current_state;
         const auto cut = state_->cut(s, head);
         if (!cut || head.token.empty() ||
@@ -745,11 +833,24 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         const auto pause = pause_reasons(s, head, cut->paused);
         auto arrival = source.arrival;
         std::optional<core::PlanValuation> rate;
+        std::optional<core::RuleExplicitValuation> by_hand; // #1967. A decision also has `rate`.
+        const auto &manual = request.settle.manual;
         // An attempt that was cut off is closed first. It asks for no rate.
-        const auto attempts = request.settle.rate && choices.rate
+        const auto attempts = (request.settle.rate || manual) && choices.rate
                                   ? state_->host.first_attempts(s, source.arrival)
                                   : std::nullopt;
-        if (attempts && (!attempts->open || (deciding && deciding->own))) {
+        const bool quoted = attempts && (!attempts->open || (deciding && deciding->own));
+        if (quoted && manual) {
+            by_hand = entered_value(source, *manual, state_->file.currency);
+            if (deciding)
+                rate = evidenced(*by_hand, *manual, deciding->asked);
+            // Without room for its evidence the tip stays blocked, already in the preview.
+            if (who.principal_ref.size() > 256 || (deciding && !rate))
+                by_hand.reset();
+            else
+                review_detail::require(
+                    rule_intake::resolve(state, by_hand->original.value, by_hand->resolution_ref));
+        } else if (quoted) {
             auto found = recorded(s, source, state_->file.currency);
             if (!found)
                 return {unavailable};
@@ -780,7 +881,8 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             std::make_shared<ServerFileRuleActions>(state_->resolution, state_->clock);
         actions->begin_review(head, *cut);
         const auto trial =
-            state_->host.trial(s, arrival, source.capture, *actions, deciding ? deciding->own : 0);
+            state_->host.trial(s, arrival, source.capture, *actions, deciding ? deciding->own : 0,
+                               by_hand ? &*by_hand : nullptr);
         using Result = rs::FirstTrial::Result;
         if (trial.result == Result::unavailable)
             return {unavailable};
@@ -818,11 +920,16 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (!fits)
             return {unsupported};
         std::optional<rc::Conversion> shown;
-        if (rate)
+        if (by_hand) {
+            shown = conversion(by_hand->original.value, by_hand->comparison_currency,
+                               by_hand->numerator, by_hand->denominator);
+            shown->manual = manual;
+        } else if (rate) {
             shown = conversion(rate->exact->data());
-        const auto value =
-            basis(request, admission.revision, source, state_->file, trial, d, holds,
-                  extra_.ordinary_version, pause, unit, rate ? &*rate : nullptr, shown);
+        }
+        const auto value = basis(request, admission.revision, source, state_->file, trial, d, holds,
+                                 extra_.ordinary_version, pause, unit,
+                                 rate && !by_hand ? &*rate : nullptr, by_hand, shown);
         if (request.previous && *request.previous != value)
             return {stale, std::move(d)};
         if (deciding && request.intent == rc::Intent::reject)

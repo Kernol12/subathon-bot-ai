@@ -2776,6 +2776,34 @@
         "text": "Nichts wartet."
       }
     },
+    "review.end_attempt": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Versuch beenden"
+      }
+    },
+    "review.end_question": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese unterbrochene Annahme beenden? Dabei wird nichts gutgeschrieben. Die Unterstützung wartet weiter auf eine neue Entscheidung."
+      }
+    },
+    "review.end_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat das Ende des Versuchs nicht bestätigt. Prüfen Sie vor einem neuen Versuch die aktualisierte Liste."
+      }
+    },
+    "review.ended": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Versuch beendet. Es wurde nichts gutgeschrieben. Prüfen Sie vor der Entscheidung die Vorschau erneut."
+      }
+    },
     "review.estimate": {
       "parameters": {},
       "plural": null,

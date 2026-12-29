@@ -27,7 +27,8 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 
 // One page of the held support (http-api-contribution-review-v1 §3). It is read on entry, by
 // refresh() and by next(), and forgotten when its page is left or the session ends or is renewed.
-// An automatic credit that was cut off can be resumed (§5), once for each confirmation.
+// An automatic credit that was cut off can be resumed (§5), once for each confirmation. The same
+// request ends the open attempt of an Accept that was cut off, which credits nothing.
 // For the rest a card can be opened that calculates what an acceptance would credit now.
 // Detach before replacing a borrowed session or port.
 class ReviewModel final : public QObject {
@@ -41,6 +42,7 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(bool canNext READ canNext NOTIFY changed)
     Q_PROPERTY(QString noticeId READ noticeId NOTIFY changed)
     Q_PROPERTY(QList<int> resumable READ resumable NOTIFY changed)
+    Q_PROPERTY(QList<int> releasable READ releasable NOTIFY changed)
     Q_PROPERTY(int asked READ asked NOTIFY cardChanged)
     Q_PROPERTY(QList<int> previewable READ previewable NOTIFY changed)
     Q_PROPERTY(int previewed READ previewed NOTIFY cardChanged)
@@ -63,6 +65,7 @@ class ReviewModel final : public QObject {
     bool canNext() const { return !next_.isEmpty(); }
     QString noticeId() const;                              // what became of the last Resume
     QList<int> resumable() const { return units_.keys(); } // the rows of an automatic credit
+    QList<int> releasable() const { return ends_.keys(); } // the rows of a cut-off acceptance
     int asked() const { return asked_; }                   // the row with the question, or -1
     // The rows without an open attempt, and the one of them whose card is open, or -1.
     QList<int> previewable() const { return offers_.keys(); }
@@ -77,9 +80,10 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void leave();
     Q_INVOKABLE void refresh(); // from the first page
     Q_INVOKABLE void next();
-    Q_INVOKABLE void ask(int row); // whether to resume it, which sends nothing
+    Q_INVOKABLE void ask(int row);        // whether to resume it, which sends nothing
+    Q_INVOKABLE void askRelease(int row); // the same for the end of a cut-off acceptance
     Q_INVOKABLE void dismiss();
-    Q_INVOKABLE void confirm(); // resumes it, then reads from the first page
+    Q_INVOKABLE void confirm(); // resumes or ends it, then reads from the first page
     // Opens a card with no choice made, and ends another card or a question.
     Q_INVOKABLE void openPreview(int row);
     Q_INVOKABLE void closePreview();
@@ -96,6 +100,7 @@ class ReviewModel final : public QObject {
     void sessionChanged();
     void clear();
     void endPreview();
+    void askAbout(const QMap<int, QJsonObject> &attempts, int row);
     void request(const QString &after = {});
     void send(const QJsonObject &body);
     void complete(const TransportResult &result);
@@ -111,10 +116,12 @@ class ReviewModel final : public QObject {
     bool offered_ = false, connected_ = false, open_ = false;
     bool returned_ = false; // read again by itself after a loss, and not answered since
     enum class Outcome { None, Released, Unsure } outcome_ = Outcome::None;
+    bool ending_ = false;   // the last Resume was for an acceptance, also once it is lost
     QString status_, next_; // the latter is a receipt
     QJsonObject sent_;      // the request that waits for its answer, or empty
     QVariantList rows_;
     QMap<int, QJsonObject> units_; // the attempt of each row that can be resumed
+    QMap<int, QJsonObject> ends_;  // and of each whose acceptance was cut off
     struct Offer {
         QJsonObject pair;
         QStringList choices;      // as the page names them, in the order of the contract

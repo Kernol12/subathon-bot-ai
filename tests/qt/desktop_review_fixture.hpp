@@ -54,19 +54,25 @@ inline QString previewPage(const QString &tip = {}) {
 // The tip that waits for both choices.
 inline const QString kBoth =
     "4.20 EUR refund_coverage_unverified settlement_review_required,paused";
+// The page with that tip alone, and after an Accept that was cut off with its open unit.
+inline QString heldTip(const QString &unit = {}) {
+    return heldPage({held("0 1", "tip", kBoth, "Ada", unit)});
+}
 
 // What a preview asks, as "1 2 accept paused,accept_labelled_completion", if the request is exactly
-// that. As in resumeId, a repeated member is counted.
+// that, with one of the three possible arrays. As in resumeId, a repeated member is counted.
 inline QString previewAsked(const QByteArray &body) {
     auto rest = QJsonDocument::fromJson(body).object();
     const bool once = body.count(':') == rest.size();
-    QStringList asked, choices;
+    QStringList asked;
     for (const char *name : {"contribution_id", "receipt_id", "intent"})
         asked << rest.take(name).toString();
-    if (rest.contains("settle")) {
-        for (const auto choice : rest.take("settle").toArray())
-            choices << choice.toString();
-        asked << choices.join(',');
+    const QStringList both{"paused", "accept_labelled_completion"};
+    for (const auto &choices : {both.first(1), both.last(1), both}) {
+        if (rest.value("settle") == QJsonValue(QJsonArray::fromStringList(choices))) {
+            rest.remove("settle");
+            asked << choices.join(',');
+        }
     }
     return once && rest.isEmpty() ? asked.join(' ') : QString("not a preview");
 }

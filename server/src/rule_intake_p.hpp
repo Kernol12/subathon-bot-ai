@@ -16,17 +16,23 @@ namespace subathon::server::rule_intake {
 inline std::string root(core::ReceiptId id) { return "rule-intake:" + std::to_string(id.value); }
 inline std::string context(core::ReceiptId id) { return root(id) + "/arrival"; }
 inline std::string plan(core::ReceiptId id) { return root(id) + "/plan"; }
+// #1967: the resolution of a rate that the owner entered by hand for this tip.
+inline std::string manual(core::ReceiptId id) { return root(id) + "/manual"; }
 
-// #1576: the state of a tip that waits for a rate, with this value. False if it does not wait, or
-// if the value is of other money.
-inline bool resolve(core::ContributionState &state, const core::PlanValuation &value) {
+// #1576: the state of a tip that waits for a rate, with the resolution of its value. False if it
+// does not wait, or if the value is of other money.
+inline bool resolve(core::ContributionState &state, const core::ReceiptMoney &money,
+                    const std::string &resolution) {
     auto &held = state.conditions.valuation;
-    if (!held.monetary || !held.original_money || held.resolution_ref || !value.exact ||
-        value.exact->data().original_money != *held.original_money)
+    if (!held.monetary || held.original_money != money || held.resolution_ref)
         return false;
     held.missing_rate = false;
-    held.resolution_ref = value.exact->data().resolution_ref;
+    held.resolution_ref = resolution;
     return true;
+}
+inline bool resolve(core::ContributionState &state, const core::PlanValuation &value) {
+    return value.exact &&
+           resolve(state, value.exact->data().original_money, value.exact->data().resolution_ref);
 }
 // Revision 2 of its plan: revision 1 with this value, its state and the audit of the owner. Empty
 // if revision 1 does not wait for a rate.

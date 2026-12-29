@@ -292,6 +292,7 @@ void ReviewModel::clear() {
     next_.clear();
     rows_.clear();
     units_.clear();
+    ends_.clear();
     offers_.clear();
     asked_ = previewed_ = -1;
     chosen_.clear();
@@ -364,14 +365,18 @@ void ReviewModel::next() {
 // Without a list that was read since, it is not yet said that one was.
 QString ReviewModel::noticeId() const {
     const bool listed = !rows_.isEmpty() || status_ == u"review.empty";
-    return outcome_ == Outcome::None       ? QString()
-           : outcome_ == Outcome::Released ? QStringLiteral("review.released")
-           : listed                        ? QStringLiteral("review.resume_unsure")
-                                           : QStringLiteral("twitch.link_unsure");
+    if (outcome_ == Outcome::None)
+        return {};
+    if (outcome_ == Outcome::Released)
+        return ending_ ? "review.ended" : "review.released";
+    return !listed ? "twitch.link_unsure" : ending_ ? "review.end_unsure" : "review.resume_unsure";
 }
 
-void ReviewModel::ask(int row) {
-    if (!units_.contains(row))
+void ReviewModel::ask(int row) { askAbout(units_, row); }
+void ReviewModel::askRelease(int row) { askAbout(ends_, row); }
+
+void ReviewModel::askAbout(const QMap<int, QJsonObject> &attempts, int row) {
+    if (!attempts.contains(row))
         return;
     endPreview();
     asked_ = row;
@@ -387,7 +392,8 @@ void ReviewModel::dismiss() {
 void ReviewModel::confirm() {
     if (asked_ == -1)
         return;
-    auto body = units_.value(asked_);
+    ending_ = ends_.contains(asked_);
+    auto body = (ending_ ? ends_ : units_).value(asked_);
     body["operation_id"] = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
     outcome_ = Outcome::None;
     send(body);
@@ -539,7 +545,7 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
     auto last = number(after).value_or(0);
     bool strange = false;
     QVariantList rows;
-    QMap<int, QJsonObject> units;
+    QMap<int, QJsonObject> units, ends;
     QMap<int, Offer> offers;
     for (const auto &item : items) {
         const auto row = item.toObject();
@@ -548,11 +554,12 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
         if (receipt <= last || lines.isEmpty())
             return "review.unavailable";
         last = receipt;
-        if (row.contains("automatic"))
-            units[int(rows.size())] = {{"contribution_id", row["contribution_id"]},
-                                       {"receipt_id", row["receipt_id"]},
-                                       {"unit", row["resume_unit"]}};
-        if (!row["needs_resume"].toBool())
+        if (row["needs_resume"].toBool())
+            (row.contains("automatic") ? units : ends)[int(rows.size())] = {
+                {"contribution_id", row["contribution_id"]},
+                {"receipt_id", row["receipt_id"]},
+                {"unit", row["resume_unit"]}};
+        else
             offers[int(rows.size())] = {
                 {{"contribution_id", row["contribution_id"]}, {"receipt_id", row["receipt_id"]}},
                 choicesOf(row["tip"].toObject())};
@@ -567,6 +574,7 @@ QString ReviewModel::take(const HttpReply &reply, const QString &after) {
         return strange ? "review.unknown" : "review.empty";
     rows_ = rows;
     units_ = units;
+    ends_ = ends;
     offers_ = offers;
     next_ = next.toString();
     return {};

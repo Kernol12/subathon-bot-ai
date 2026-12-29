@@ -4,6 +4,8 @@
 #include <charconv>
 #include <cstdint>
 #include <string_view>
+#include <subathon/core/exact_decimal.hpp>
+#include <subathon/server/reviewed_credit.hpp>
 #include <system_error>
 
 namespace subathon::server::program::review {
@@ -16,4 +18,18 @@ inline bool numbered(std::string_view unit) {
     return error == std::errc{} && end == unit.data() + unit.size();
 }
 inline bool reasoned(std::string_view text) { return !text.empty() && text.size() <= 256; }
+// #1967: a rate entered by hand. The parser checks the size first and refuses with an exception.
+inline bool rated(std::string_view decimal) noexcept {
+    try {
+        (void)core::parse_positive_rate(decimal);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+// Such a rate is a choice of an Accept, and not beside the recorded one.
+inline bool chosen(reviewed_credit::Intent intent, const reviewed_credit::Settle &settle) {
+    return !settle.manual || (intent == reviewed_credit::Intent::accept && !settle.rate &&
+                              rated(settle.manual->decimal));
+}
 } // namespace subathon::server::program::review

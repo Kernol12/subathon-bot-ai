@@ -3,8 +3,9 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // One page of the held support, a card for each contribution. Names are plain text of their own,
-// apart from the words of this program. An automatic credit that was cut off can be resumed, and for
-// the rest a card can be opened that calculates what an acceptance would credit now.
+// apart from the words of this program. An automatic credit that was cut off can be resumed, an
+// acceptance that was cut off can be ended, and for the rest a card can be opened that calculates
+// what an acceptance would credit now.
 Column {
     id: panel
     objectName: "reviewPanel"
@@ -116,6 +117,7 @@ Column {
             required property var modelData
             required property int index
             readonly property bool resumable: !!panel.model?.resumable.includes(index)
+            readonly property bool releasable: !!panel.model?.releasable.includes(index)
             readonly property bool asking: panel.model?.asked === index
             readonly property bool previewing: panel.model?.previewed === index
             readonly property bool focused: [confirm, cancel, resume, preview, paused, reported, calculate, close].some(part => part.focus)
@@ -145,11 +147,11 @@ Column {
             Line {
                 width: parent.width
                 visible: card.asking
-                text: qsTrId("review.resume_question")
+                text: qsTrId(card.releasable ? "review.end_question" : "review.resume_question")
             }
             Flow {
                 width: parent.width
-                visible: card.resumable
+                visible: card.resumable || card.releasable
                 spacing: 10
                 // The confirming button stands far from the one that asked, so that a second press
                 // at the same point never confirms.
@@ -160,7 +162,7 @@ Column {
                     objectName: visible ? "reviewConfirm" : ""
                     visible: card.asking
                     primary: true
-                    text: qsTrId("review.resume")
+                    text: resume.text
                     onClicked: panel.model.confirm()
                 }
                 Answer {
@@ -175,11 +177,11 @@ Column {
                 }
                 Answer {
                     id: resume
-                    objectName: "reviewResume" + card.index
+                    objectName: (card.releasable ? "reviewEnd" : "reviewResume") + card.index
                     visible: !card.asking
-                    text: qsTrId("review.resume")
+                    text: qsTrId(card.releasable ? "review.end_attempt" : "review.resume")
                     onClicked: {
-                        panel.model.ask(card.index)
+                        card.releasable ? panel.model.askRelease(card.index) : panel.model.ask(card.index)
                         cancel.forceActiveFocus(Qt.TabFocusReason)
                     }
                 }
@@ -208,8 +210,12 @@ Column {
                 }
                 Flow {
                     id: buttons
+                    readonly property real both: calculate.width + spacing + close.width
                     width: parent.width
                     spacing: 10
+                    // The buttons of the open card stand at the right edge, one below the other if there is no
+                    // room beside the one that opened it. So a second press at its place never calculates.
+                    leftPadding: card.previewing ? Math.floor(width - (preview.width + both <= width ? both : Math.max(calculate.width, close.width))) : 0
                     Answer {
                         id: preview
                         objectName: "reviewPreview" + card.index

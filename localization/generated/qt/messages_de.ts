@@ -1977,6 +1977,26 @@
       <extracomment>On the page of held support when there is none.</extracomment>
       <translation>Nichts wartet.</translation>
     </message>
+    <message id="review.end_attempt">
+      <source>End attempt</source>
+      <extracomment>Button that asks whether to end an acceptance of held support that was cut off, and the one that confirms it.</extracomment>
+      <translation>Versuch beenden</translation>
+    </message>
+    <message id="review.end_question">
+      <source>End this interrupted acceptance? This adds no credit. The support stays on hold for a new decision.</source>
+      <extracomment>Asked on the card of held support before its cut-off acceptance is ended.</extracomment>
+      <translation>Diese unterbrochene Annahme beenden? Dabei wird nichts gutgeschrieben. Die Unterstützung wartet weiter auf eine neue Entscheidung.</translation>
+    </message>
+    <message id="review.end_unsure">
+      <source>The server did not confirm the end of the attempt. Check the new list before trying again.</source>
+      <extracomment>Beside the list that was read after the end of an acceptance was asked for without a clear answer.</extracomment>
+      <translation>Der Server hat das Ende des Versuchs nicht bestätigt. Prüfen Sie vor einem neuen Versuch die aktualisierte Liste.</translation>
+    </message>
+    <message id="review.ended">
+      <source>Attempt ended. Nothing was credited. Preview the support again before deciding.</source>
+      <extracomment>Beside the list once the server confirmed the end of a cut-off acceptance.</extracomment>
+      <translation>Versuch beendet. Es wurde nichts gutgeschrieben. Prüfen Sie vor der Entscheidung die Vorschau erneut.</translation>
+    </message>
     <message id="review.estimate">
       <source>If accepted now</source>
       <extracomment>Heading of what an acceptance of held support would credit at this moment. Nothing is credited yet.</extracomment>
