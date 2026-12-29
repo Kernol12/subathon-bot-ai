@@ -176,11 +176,14 @@ Page held(const SqliteWorkSession &s, const RulePorts &rules, const std::string 
           review_detail::bytes(twitch_intake::provider),
           review_detail::bytes(streamelements_intake::provider), qint64(page_rows + 1)}});
     // Automatic credits with an open attempt. The root of a receipt is its capture reference
-    // without "/arrival", so the primary key finds the attempts.
+    // without "/arrival", so the primary key finds the attempts. One that names the receipt under
+    // another root is damage, which the full check below refuses. No index finds it, so this second
+    // search reads all attempts of the installation, once for a page and only when a waiting row
+    // has no open attempt under its own root.
     keys += s.execute({"SELECT r.contribution_id,r.receipt_id FROM main.subathon_rule_intake r "
                        "INDEXED BY subathon_rule_intake_work "
                        "WHERE r.installation=? AND r.phase=2 AND r.receipt_id>? "
-                       "AND EXISTS(SELECT 1 FROM main.subathon_rule_chain_attempts a "
+                       "AND (EXISTS(SELECT 1 FROM main.subathon_rule_chain_attempts a "
                        "WHERE a.installation_ref=r.installation "
                        "AND a.root_ref=substr(r.capture_ref,1,length(r.capture_ref)-8) "
                        "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u "
@@ -189,9 +192,18 @@ Page held(const SqliteWorkSession &s, const RulePorts &rules, const std::string 
                        "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures c "
                        "WHERE c.installation_ref=a.installation_ref AND c.root_ref=a.root_ref "
                        "AND c.unit_ref=a.unit_ref)) "
+                       "OR r.receipt_id IN(SELECT a.receipt_id "
+                       "FROM main.subathon_rule_chain_attempts a "
+                       "WHERE a.installation_ref=? AND a.receipt_id IS NOT NULL "
+                       "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u "
+                       "WHERE u.installation_ref=a.installation_ref AND u.root_ref=a.root_ref "
+                       "AND u.unit_ref=a.unit_ref) "
+                       "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures c "
+                       "WHERE c.installation_ref=a.installation_ref AND c.root_ref=a.root_ref "
+                       "AND c.unit_ref=a.unit_ref))) "
                        "ORDER BY r.receipt_id LIMIT ?",
                        {review_detail::bytes(installation), encode_receipt_uint64(after),
-                        qint64(page_rows + 1)}});
+                        review_detail::bytes(installation), qint64(page_rows + 1)}});
     std::ranges::sort(keys, {},
                       [](const auto &key) { return decode_receipt_uint64(key[1].toByteArray()); });
     Page page;

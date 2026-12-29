@@ -1819,8 +1819,10 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s,
             continue;
         const auto stored = store::read_chain(s, {st.installation, arrival.root_ref});
         if (stored.root || store::receipt_has_operation(s, arrival.receipt) ||
-            store::receipt_has_open_attempt(s, st.installation, arrival.receipt))
-            continue; // Started, Unavailable (C6) or held (C24).
+            store::receipt_has_open_attempt(s, st.installation, arrival.receipt) ||
+            has_open_attempt(stored))
+            continue; // Started, Unavailable (C6) or held (C24), also if the open attempt of this
+                      // root names another receipt (C18 of the contribution review).
         // C8, or rates without a contribution, whose root no later start would accept (#1971).
         if (store::root_for_occurrence(s, st.installation, arrival.normalized_occurrence) ||
             (arrival.arrival_rates &&
