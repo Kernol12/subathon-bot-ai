@@ -103,6 +103,13 @@ struct LiveStoredCut {
     core::PauseState pause;
     bool pending{false};
 };
+// #1877: the saved clock that a restored copy shows, with its heartbeat.
+struct LiveSaved {
+    std::string head_token;
+    core::TimerState timer;
+    core::PauseState pause;
+    std::int64_t utc_ms{0}; // of the heartbeat, otherwise the observation of the head
+};
 struct LiveReadOutcome {
     TransactionOutcome transaction{TransactionOutcome::not_started};
     WorkError error{WorkError::none};
@@ -179,6 +186,12 @@ class LiveClockStore final {
     [[nodiscard]] static bool sound(const SqliteWorkSession &, const std::string &installation,
                                     const std::string &timer_ref, const LiveConfig *config,
                                     const std::vector<ApplicationBalance> &balances = {});
+    // #1877, on the caller's session and read-only: the clock that sound() accepts. Absent without
+    // a head and a slot. Everything else, a pending pair too, ends the session as sql_failure.
+    [[nodiscard]] static std::optional<LiveSaved> saved(const SqliteWorkSession &,
+                                                        const std::string &installation,
+                                                        const std::string &timer_ref,
+                                                        const LiveConfig &);
 
     // Writer refusals (wrong_thread, busy, ...) are returned unchanged. An unknown outcome
     // (lost COMMIT acknowledgement) is fail-closed by the writer; the caller reopens and

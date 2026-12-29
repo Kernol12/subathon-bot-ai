@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "live_clock_store.hpp"
 #include "program.hpp"
 #include "restore.hpp"
 #include "setup_sections.hpp"
@@ -64,19 +65,20 @@ const char *refused_folder(const QString &database) {
     return nullptr;
 }
 
-// §6: why this store is not served. Null: it has never been restored.
+// §6: why this store is not served. Null: it has never been restored, or its decision is proved.
+// `waits`: nobody has decided yet, so a restricted start may serve it.
 const char *refused_restore(const SqliteWorkSession &session, const RestoreFolder &folder,
-                            const std::string &installation) {
+                            const std::string &installation, bool &waits) {
     const auto newest = newest_restore(session);
     if (folder.kind == RestoreFolder::Kind::ordinary && !newest)
         return nullptr;
     const auto stored = SqliteAccountSessionUnit(session, {}).read_installation(installation);
-    // This build cannot use a decision, so a decided copy waits as well.
-    const bool waits = folder.kind == RestoreFolder::Kind::restored && newest &&
-                       newest->restore_ref == folder.restore_ref &&
-                       (newest->decided || newest->open) &&
-                       std::holds_alternative<StoredInstallationFacts>(stored);
-    return waits ? restore_waiting : restore_wrong_folder;
+    if (folder.kind != RestoreFolder::Kind::restored || !newest ||
+        newest->restore_ref != folder.restore_ref || newest->contradicts_itself() ||
+        !std::holds_alternative<StoredInstallationFacts>(stored))
+        return restore_wrong_folder;
+    waits = !newest->decided;
+    return restore_decided(session, folder.restore_ref) ? nullptr : restore_waiting;
 }
 
 std::string fresh_ref() {
@@ -199,13 +201,15 @@ void Program::migrated(MigrationResult result, bool verifying) {
 }
 
 void Program::bind(bool fresh) {
-    bool bound = false;
+    bool bound = false, waits = false;
+    const auto folder = restore_folder(database_);
     auto status = Status::store_refused;
     std::optional<ServerFileConfiguration> effective;
     BackupSettings backups;
     auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) -> QVariant {
         auto session = context.begin();
-        if (const auto *line = refused_restore(session, restore_folder(database_), installation_)) {
+        const auto *line = refused_restore(session, folder, installation_, waits);
+        if (line && !(waits && restricted_)) {
             startup_.operator_reason = line;
             return {};
         }
@@ -254,6 +258,12 @@ void Program::bind(bool fresh) {
                 startup_.file_fault = "resource_limit at milestones.targets, at most 64 milestones";
             }
         }
+        // #1877: a clock that the review cannot show keeps the line of open_store().
+        if (waits && status == Status::ready &&
+            detail::LiveClockStore::saved(session, installation_, effective->timer.timer_ref,
+                                          {effective->configuration_ref, effective->timer.config})
+                    .has_value() != bound)
+            return {};
         session.commit();
         return 1;
     });
@@ -263,6 +273,16 @@ void Program::bind(bool fresh) {
         return finish(status);
     file_.emplace(std::move(*effective));
     backups_ = backups;
+    startup_.operator_reason.clear(); // The line of open_store() for a restored copy.
+    if (waits)
+        return restricted_(
+            Waiting{installation_, folder.restore_ref, *file_, writer_,
+                    [this](std::function<void()> drained) { stop(std::move(drained)); }},
+            [this](bool proceed) {
+                finish(!proceed    ? Status::unavailable
+                       : stopping_ ? Status::stopped
+                                   : Status::restricted);
+            });
     // #1467 (Q4 = B): the production entry activates the Host before clock entry.
     if (auto activate = std::exchange(activate_, {}))
         return activate(Bound{installation_, runtime_, *file_, writer_,

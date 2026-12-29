@@ -38,6 +38,16 @@ struct RestoreRow {
 // Absent without a row. It throws if the store is not exactly v36 or the row cannot be read.
 [[nodiscard]] std::optional<RestoreRow> newest_restore(const SqliteWorkSession &session);
 
+// #1877, §8. Whether the newest row holds the decision for `restore_ref` in its exact form, its
+// marker the same clearance, and no marker is open. An older row may be undecided.
+[[nodiscard]] bool restore_decided(const SqliteWorkSession &session, const QByteArray &restore_ref);
+// Writes the decision of `account` for the 32 bytes of `revision` into the newest row, which the
+// caller has found waiting, and clears every open marker with it. It returns the decision, or
+// throws if restore_decided does not prove it.
+[[nodiscard]] QByteArray decide_restore(const SqliteWorkSession &session,
+                                        const QByteArray &restore_ref, const QByteArray &revision,
+                                        const std::string &account, qint64 utc_ms);
+
 // What the caller has checked in the copy. The transaction compares all of it.
 struct RestoreFacts {
     StoredInstallationFacts installation;

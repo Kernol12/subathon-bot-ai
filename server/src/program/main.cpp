@@ -214,6 +214,7 @@ int main(int argc, char **argv) {
 #else
                 return app.exit(EXIT_FAILURE);
 #endif
+            case Status::restricted: // Nobody offers it yet (#1877).
             case Status::unavailable:
                 qCritical("startup.unavailable");
                 break;

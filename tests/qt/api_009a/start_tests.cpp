@@ -5,13 +5,11 @@
 // (monotonic since the head's anchor, UTC) as TL §7 gives them. Server file: config_1305 F
 // (timer "main", Main 3600000, Grace 120000 fresh, no hard end) unless a row edits it.
 #include "program/restore.hpp"
+#include "program/restore_review.hpp"
 #include "program/setup_sections.hpp"
 #include "program/writer_profile.hpp"
 #include "start_fixture.hpp"
 #include "start_program.hpp"
-#if __has_include("program/restore_review.hpp")
-#include "program/restore_review.hpp"
-#endif
 
 #include <QCryptographicHash>
 #include <QtEndian>
@@ -335,9 +333,7 @@ struct Restored {
         });
     }
 
-    // The tests-only adapter of the intended red. The implementation replaces it by its first arm.
     // Every start offers both activations, and the program chooses.
-#if __has_include("program/restore_review.hpp")
     static constexpr auto unreadable = restore_wrong_folder;
     std::optional<Program::Waiting> waiting;
     QString open() {
@@ -384,15 +380,6 @@ struct Restored {
         const auto failure = restore_review::proceed(ports(), lookup(who), revision);
         return failure ? named(*failure) : "continued";
     }
-#else
-    static constexpr auto unreadable = restore_waiting;
-    QString open() {
-        started = r.launch(production_profile.writer);
-        return ended();
-    }
-    Answer read(char = 'A') { return {"no review", {}}; }
-    QString proceed(const QByteArray &, char = 'A') { return "no review"; }
-#endif
     [[nodiscard]] QString ended() const {
         return started.status == Status::ready           ? "ready"
                : started.status == Status::store_refused ? "store_refused"

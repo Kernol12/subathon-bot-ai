@@ -917,10 +917,11 @@ endif()
 # (program/timer_ports.hpp).
 if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
         AND TARGET subathon_combined_permissions)
-    add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp)
+    add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp
+        src/program/restore_review.cpp)
     target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
         subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium
-        subathon_sqlite_milestone_target_edits)
+        subathon_sqlite_milestone_target_edits subathon_server_milestones)
     subathon_target_options(subathon_server_timer_ports)
 
     # #1331. The Qt intake and native Host share the committed projection.

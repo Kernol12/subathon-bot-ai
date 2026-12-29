@@ -12,6 +12,7 @@
 namespace subathon::server::program {
 namespace {
 constexpr qsizetype reference_bytes = 32;
+constexpr auto decision_form = "RC1";
 
 bool same(const StoredInstallationFacts &a, const StoredInstallationFacts &b) {
     return a.current.installation_ref == b.current.installation_ref &&
@@ -77,6 +78,38 @@ std::optional<RestoreRow> newest_restore(const SqliteWorkSession &session) {
     return RestoreRow{row[0].toLongLong(),  row[1].toByteArray(), row[2].toLongLong(),
                       row[3].toByteArray(), row[4].toLongLong(),  row[5].toBool(),
                       row[6].toBool()};
+}
+
+bool restore_decided(const SqliteWorkSession &session, const QByteArray &restore_ref) {
+    const auto start = decision_form + restore_ref;
+    return !session
+                .execute({"SELECT 1 FROM main.subathon_restores r JOIN "
+                          "main.subathon_rule_chain_clearances c ON c.marker_ref=r.restore_ref AND "
+                          "c.decision_ref=r.decision_ref WHERE r.ordinal=(SELECT max(ordinal) FROM "
+                          "main.subathon_restores) AND r.restore_ref=? AND "
+                          "length(r.decision_ref)=? AND substr(r.decision_ref,1,?)=? AND NOT "
+                          "EXISTS(SELECT 1 FROM main.subathon_restore_markers WHERE marker_ref NOT "
+                          "IN (SELECT marker_ref FROM main.subathon_rule_chain_clearances))",
+                          {restore_ref, start.size() + reference_bytes, start.size(), start}})
+                .isEmpty();
+}
+
+QByteArray decide_restore(const SqliteWorkSession &session, const QByteArray &restore_ref,
+                          const QByteArray &revision, const std::string &account, qint64 utc_ms) {
+    const auto decision = decision_form + restore_ref + revision;
+    (void)session.execute(
+        {"UPDATE main.subathon_restores SET decision_ref=?,actor_ref=?,decided_utc_ms=? WHERE "
+         "ordinal=(SELECT max(ordinal) FROM main.subathon_restores) AND restore_ref=? AND "
+         "decision_ref IS NULL",
+         {decision, QByteArray::fromStdString(account), utc_ms, restore_ref}});
+    (void)session.execute(
+        {"INSERT INTO main.subathon_rule_chain_clearances(marker_ref,decision_ref) SELECT "
+         "marker_ref,? FROM main.subathon_restore_markers WHERE marker_ref NOT IN (SELECT "
+         "marker_ref FROM main.subathon_rule_chain_clearances)",
+         {decision}});
+    if (!restore_decided(session, restore_ref))
+        throw std::runtime_error("The decision is not proved");
+    return decision;
 }
 
 std::optional<RestoreFacts> restore_facts(const SqliteWorkSession &session,
