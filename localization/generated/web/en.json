@@ -2699,6 +2699,27 @@
         "text": "Yes"
       }
     },
+    "review.accept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Accept"
+      }
+    },
+    "review.accept_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Acceptance is unconfirmed. Retry it before accepting other support, resuming a credit or ending an attempt."
+      }
+    },
+    "review.accepted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Support accepted"
+      }
+    },
     "review.author_grant": {
       "parameters": {},
       "plural": null,
@@ -2739,6 +2760,13 @@
       "plural": null,
       "forms": {
         "text": "A server limit was reached."
+      }
+    },
+    "review.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server declined this acceptance. Preview the support again if it is still listed."
       }
     },
     "review.count_paused": {
@@ -2895,6 +2923,20 @@
         "text": "Preview credit"
       }
     },
+    "review.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reason for accepting"
+      }
+    },
+    "review.reason_invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check the reason or shorten it."
+      }
+    },
     "review.refresh": {
       "parameters": {},
       "plural": null,
@@ -2949,6 +2991,13 @@
       "plural": null,
       "forms": {
         "text": "It is not certain that this worked. The list was read again. If the support is still here, you can resume it again."
+      }
+    },
+    "review.retry_accept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Retry acceptance"
       }
     },
     "review.settlement": {

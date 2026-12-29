@@ -2699,6 +2699,27 @@
         "text": "Ja"
       }
     },
+    "review.accept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Annehmen"
+      }
+    },
+    "review.accept_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Annahme ist unbestätigt. Versuchen Sie sie erneut, bevor Sie weitere Unterstützung annehmen, eine Gutschrift fortsetzen oder einen Versuch beenden."
+      }
+    },
+    "review.accepted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unterstützung angenommen"
+      }
+    },
     "review.author_grant": {
       "parameters": {},
       "plural": null,
@@ -2739,6 +2760,13 @@
       "plural": null,
       "forms": {
         "text": "Eine Servergrenze wurde erreicht."
+      }
+    },
+    "review.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat diese Annahme abgelehnt. Prüfen Sie die Vorschau erneut, falls die Unterstützung noch aufgeführt ist."
       }
     },
     "review.count_paused": {
@@ -2895,6 +2923,20 @@
         "text": "Vorschau der Gutschrift"
       }
     },
+    "review.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Grund für die Annahme"
+      }
+    },
+    "review.reason_invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen oder kürzen Sie die Begründung."
+      }
+    },
     "review.refresh": {
       "parameters": {},
       "plural": null,
@@ -2949,6 +2991,13 @@
       "plural": null,
       "forms": {
         "text": "Es ist ungewiss, ob das geklappt hat. Die Liste wurde erneut geladen. Wenn die Unterstützung noch hier steht, können Sie die Gutschrift erneut fortsetzen."
+      }
+    },
+    "review.retry_accept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Annahme erneut versuchen"
       }
     },
     "review.settlement": {
