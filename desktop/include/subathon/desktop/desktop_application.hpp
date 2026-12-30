@@ -16,6 +16,21 @@ class QQmlApplicationEngine;
 
 namespace subathon::desktop {
 
+// What depends on the system: where the preferences are kept and which caches Qt may write. Both
+// functions take the system, so that either host can try both.
+enum class DesktopPlatform { Linux, Windows };
+#ifdef Q_OS_WIN
+inline constexpr auto nativePlatform = DesktopPlatform::Windows;
+#else
+inline constexpr auto nativePlatform = DesktopPlatform::Linux;
+#endif
+
+// Runs before the QGuiApplication. False: a setting did not take effect.
+bool limitDiskCaches(DesktopPlatform platform);
+// The preferences file for the folder of the program and that of the user's settings, both
+// absolute. Empty without the one that this system uses; there is no second place.
+QString preferencesPath(DesktopPlatform platform, const QString &program, const QString &settings);
+
 // The application outlives the shell. The injected transport and clock are borrowed. `zone`
 // says in which time zone the hard end is shown; as a rule it is this computer's.
 class DesktopApplication final : public QObject {

@@ -15,6 +15,7 @@
 #include "twitch_setup_http.hpp"
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
@@ -32,6 +33,14 @@ struct SystemBrowser final : TwitchBrowser {
     bool open(const QUrl &address) override { return QDesktopServices::openUrl(address); }
 };
 } // namespace
+
+bool limitDiskCaches(DesktopPlatform) { return true; }
+
+QString preferencesPath(DesktopPlatform platform, const QString &, const QString &settings) {
+    if (platform == DesktopPlatform::Windows || !QDir::isAbsolutePath(settings))
+        return {};
+    return QDir(settings).filePath(QStringLiteral("preferences.ini"));
+}
 
 struct DesktopApplication::Models {
     std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone;
