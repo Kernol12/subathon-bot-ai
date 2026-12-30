@@ -1847,6 +1847,7 @@ class DesktopTransportTests : public QObject {
             QVERIFY(std::holds_alternative<HttpReply>(result));
             QCOMPARE(std::get<HttpReply>(result).status, 200);
             QCOMPARE(peer.http.requests.size(), 1);
+            QVERIFY(peer.bytes > 0); // the count that must stay 0 below does count
             checkPost(peer.http.requests.first(), "/api/v1/negotiate");
             QCOMPARE(QJsonDocument::fromJson(peer.http.requests.first().body),
                      QJsonDocument::fromJson(example("negotiate-minimum.json")));
