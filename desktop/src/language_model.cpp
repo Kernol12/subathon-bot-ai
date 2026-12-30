@@ -25,6 +25,11 @@ LanguageModel::LanguageModel(const QString &detectedLocale, std::optional<QStrin
     setLanguage(initialLanguage(detectedLocale, savedLanguage));
 }
 
+std::unique_ptr<LanguageModel> LanguageModel::fromPreferences(const QString &detectedLocale,
+                                                              const QString &) {
+    return std::make_unique<LanguageModel>(detectedLocale, std::nullopt);
+}
+
 LanguageModel::~LanguageModel() {
     if (translator_)
         QCoreApplication::removeTranslator(translator_.get());

@@ -26,6 +26,10 @@ class LanguageModel : public QObject {
                   QObject *parent = nullptr);
     ~LanguageModel() override;
 
+    // Starts with the language saved in the file `path`, else with the detected one.
+    static std::unique_ptr<LanguageModel> fromPreferences(const QString &detectedLocale,
+                                                          const QString &path);
+
     QString language() const;
 
     // Switches to "en" or "de" immediately and returns true; refuses anything else.

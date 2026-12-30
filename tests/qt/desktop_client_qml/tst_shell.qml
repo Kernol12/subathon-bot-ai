@@ -124,6 +124,7 @@ TestCase {
             const first = milestoneScenario.openWithPreferences(true)
             verify(first)
             milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
+            compare(milestoneScenario.preferencesFile(), "[General]\nappearance=dark\n")
             milestoneScenario.close()
             const second = milestoneScenario.openWithPreferences(false)
             verify(second)
