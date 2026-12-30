@@ -282,6 +282,66 @@ void perform_original_action(File &f) {
     });
 }
 
+// Every committed row of the database. A failed comparison names no content.
+std::vector<SqlRows> stored(File &f) {
+    std::vector<SqlRows> result;
+    for (const auto &table :
+         f.rows("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"))
+        result.push_back(f.rows("SELECT * FROM \"" + table[0].toString() + "\""));
+    require(result.size() > 20, "The complete catalog is compared");
+    return result;
+}
+
+// One read in a writer unit of its own. It changes no committed row, also when it fails.
+std::optional<FinancialPaymentBalance> read_balance(File &f, const FinancialPaymentKey &payment,
+                                                    core::ContributionId cid,
+                                                    const core::ReceiptMoney &money,
+                                                    qsizetype limit = 16) {
+    const auto before = stored(f);
+    std::optional<FinancialPaymentBalance> result;
+    try {
+        f.write([&](const auto &s) {
+            result = SqliteFinancialRefundStore(s).balance(payment, cid, money, limit);
+        });
+    } catch (...) {
+        require(stored(f) == before, "A failed read repairs nothing");
+        throw;
+    }
+    require(stored(f) == before, "A read writes nothing");
+    return result;
+}
+
+template <class Read> void read_fails(SqliteBundleStorageReason expected, Read read) {
+    std::optional<SqliteBundleStorageReason> reason;
+    try {
+        (void)read();
+    } catch (const SqliteBundleStorageFailure &error) {
+        reason = error.reason();
+    }
+    require(reason == expected, "The read fails for the named reason and gives no result");
+}
+
+// Score is the original's request 2 and count its request 3. Time is Main, then restoration.
+void exact_balance(const std::optional<FinancialPaymentBalance> &read, Number position,
+                   const core::Exact &accepted, const core::Exact &left, RefundTimeAllocation time,
+                   Number score, Number count, const RefundTimerActual &actual, bool open) {
+    require(read.has_value(), "The original payment has a balance");
+    require(read->position == position && read->accepted_money == accepted &&
+                read->remaining_money == left,
+            "Exact payment position, accepted money and money left");
+    require(read->time == time && read->units == decltype(read->units){{2, CK::score, score},
+                                                                       {3, CK::whole_count, count}},
+            "Cumulative request of each original occurrence, including zero");
+    require(read->timer == actual && read->timer_open == open,
+            "Each timer request counts once with its effective outcome");
+}
+
+FinancialRefundRecord accept_quarter(File &f) {
+    Effects effects;
+    effects.apply(-75000, 0, {75000});
+    return f.accept(refund(f, "quarter", "5", 0), first_quarter(), effects);
+}
+
 class SqliteFinancialRefundsTests final : public QObject {
     Q_OBJECT
 
@@ -1398,6 +1458,123 @@ class SqliteFinancialRefundsTests final : public QObject {
                 f.check_head(4, 4, 0, 0);
                 history_progress(f, 2, fraction(10));
             }
+        });
+    }
+
+    void a1UntouchedCreditAfterReopen() {
+        check([] {
+            File f;
+            f.reopen();
+            const core::ReceiptMoney money{"20.0000", "EUR"};
+            auto other = f.payment;
+            other.payment.opaque_id = "p2";
+            require(!read_balance(f, other, f.cid, money), "Another payment has no balance");
+            require(!read_balance(f, f.payment, {f.cid.value + 1}, money),
+                    "Another contribution has no balance");
+            exact_balance(read_balance(f, f.payment, f.cid, money), 0, 0, 20, {}, 0, 0, {}, false);
+        });
+    }
+
+    void a2QuarterAndEachMismatch() {
+        check([] {
+            File f;
+            const auto r = accept_quarter(f);
+            const core::ReceiptMoney money{"20.0000", "EUR"};
+            exact_balance(read_balance(f, f.payment, f.cid, money, 1), 1, 5, 15, {75000, 0},
+                          10000000, 0, {75000}, false);
+            auto receipt = f.payment, reference = f.payment;
+            receipt.support_receipt = r.refund_receipt.id;
+            reference.payment.opaque_id = "p2";
+            require(!read_balance(f, receipt, f.cid, money), "The refund receipt is no support");
+            require(!read_balance(f, reference, f.cid, money), "Another payment has no balance");
+            require(!read_balance(f, f.payment, f.cid, {"20.0000", "CHF"}),
+                    "Another currency has no balance");
+            require(!read_balance(f, f.payment, f.cid, {"21", "EUR"}),
+                    "Another original amount has no balance");
+        });
+    }
+
+    void a3FullRefundWithOpenThenResolvedTimer() {
+        check([] {
+            // Money, requested time, Main, repaid debt, cap loss, score and count.
+            File f(OriginalCredit{"8", 6, 3, 3, 0, 40000000, 7});
+            const auto balance = [&](qsizetype limit = 16) {
+                return read_balance(f, f.payment, f.cid, {"8", "EUR"}, limit);
+            };
+            Effects effects;
+            auto cent = entitlement(0, fraction(1, 100), fraction(1, 800), false, 0, {}, {},
+                                    fraction(3, 400), fraction(3, 400), 0, 0);
+            cent.components = {
+                component(CK::score, 0, 0, 50000, -50000, fraction(1, 800), 50000, false),
+                component(CK::whole_count, 0, 0, 0, 0, fraction(1, 800), fraction(7, 800), false,
+                          fraction(7, 800))};
+            effects.apply(0, 0, {});
+            (void)f.accept(refund(f, "cent", "0.01", 0), cent, effects);
+            exact_balance(balance(), 1, fraction(1, 100), fraction(799, 100), {}, 50000, 0, {},
+                          false);
+            f.move_main("elapsed-to-1", 1);
+            auto rest = entitlement(fraction(1, 100), 8, 1, true, 1, {}, {3, 3}, 6, 0, -3, 3);
+            rest.components = {
+                component(CK::score, 1, 50000, 40000000, -39950000, 1, 40000000, true),
+                component(CK::whole_count, 1, 0, 7, -7, 1, 7, true)};
+            const auto hold = held(f, f.accept(refund(f, "rest", "7.99", 1), rest, effects),
+                                   FinancialTimerHoldReason::deficit, 2, -3, 3);
+            f.reopen();
+            exact_balance(balance(), 2, 8, 0, {3, 3}, 40000000, 7, {0, 0, 0, 3, 3}, true);
+            const auto recorded = [&](size_t resolutions) {
+                const auto h = f.history();
+                require(h && h->refunds.size() == 2 && h->resolutions.size() == resolutions,
+                        "Two refunds and their resolutions are recorded");
+                same_position(h->refunds[0], 1, cent);
+                same_position(h->refunds[1], 2, rest);
+                timer_result(h->refunds[1], TD::held, {0, 0, 0, 3, 3});
+                return *h;
+            };
+            (void)recorded(0);
+            effects.apply(-3, 3, {1, 3, 2}, Policy::CarryTimeDebt);
+            (void)resolve(f, f.continuation("carry", hold, {hold.locator}, Policy::CarryTimeDebt),
+                          effects, {TD::applied, {1, 3, 2}});
+            f.check_head(0, 5, 0, 0);
+            require(recorded(1).resolutions[0].timer == RefundTimerOutcome{TD::applied, {1, 3, 2}},
+                    "The resolution keeps its own outcome");
+            read_fails(SqliteBundleStorageReason::result_limit, [&] { return balance(2); });
+            exact_balance(balance(3), 2, 8, 0, {3, 3}, 40000000, 7, {1, 3, 2}, false);
+        });
+    }
+
+    void a4OrdinaryReversalOfALaterTimeAddition() {
+        check([] {
+            File f(OriginalCredit{"4", 1, 0, 1, 0, 7, 0},
+                   {.maximum_main = 5, .extra_time = {{8, 5, 3}, {0, 0, 0}}});
+            const auto ordinary = f.legacy_reversal("ordinary", CK::main_delta, false, 3);
+            f.write([&](const auto &s) {
+                const SqliteApplicationBundleStore store(s);
+                require(store.stage(ordinary).disposition == SqliteBundleStageDisposition::staged,
+                        "Real committed ordinary reversal of the second time addition");
+                const auto selected = store.read_reversal_basis({original, 3, CK::main_delta});
+                require(selected.basis && selected.basis->progress.position == 1 &&
+                            selected.basis->progress.cumulative == 0,
+                        "The ordinary link advances only its own position");
+            });
+            require(!read_balance(f, f.payment, f.cid, {"4", "EUR"}),
+                    "Ordinary history gives no balance, even at zero units");
+        });
+    }
+
+    void a5DamagedTimeBasis() {
+        check([] {
+            File f;
+            (void)accept_quarter(f);
+            f.write([](const auto &s) {
+                (void)s.execute({"UPDATE subathon_financial_bases SET position=2 WHERE "
+                                 "original_ordinal=1 AND kind=0",
+                                 {}});
+                require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}},
+                        "The damage touches one time basis only");
+            });
+            history_progress(f, 1, fraction(5));
+            read_fails(SqliteBundleStorageReason::invalid_stored_data,
+                       [&] { return read_balance(f, f.payment, f.cid, {"20.0000", "EUR"}); });
         });
     }
 };
