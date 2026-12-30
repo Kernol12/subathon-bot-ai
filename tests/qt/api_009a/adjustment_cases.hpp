@@ -4,6 +4,7 @@
 // contract, never from a product result.
 #pragma once
 #include "../storage_035/v37_sql.hpp"
+#include "../support/restart_store_copy.hpp"
 #include "credit_fixture.hpp"
 #include "program/writer_profile.hpp"
 
@@ -375,7 +376,9 @@ inline void C09() {
                 StorageError::none,
             "the next COMMIT answer is lost");
     k.expect(one, "outcome_unknown");
-    k.c.reopen();
+    k.close();
+    k.c.r.db = restart_store::copy(k.c.r.db); // the old path stays latched in this process
+    k.c.launch();
     const Six seven{7, 7, 0, 0, 0, 0};
     k.keep(one, {100}, {107}, "0000", seven, 2);
     k.quiet(one, text("accepted", seven));
