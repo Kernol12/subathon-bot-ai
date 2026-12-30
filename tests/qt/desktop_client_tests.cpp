@@ -57,6 +57,7 @@
 //                                                               live Connected/Verbunden and
 //                                                               Disconnected/Nicht verbunden
 // L1-L6 (#501)           preferences file x choice              only an explicit choice is saved
+// S7-S8 (#2045)          preferences file x failed save         a failure is told, and only then
 //
 // Readings. Note §2 gives a bounded retry count and an injected clock but no values; the tests
 // pass synthetic policies.
@@ -2614,6 +2615,49 @@ class DesktopClientTests : public QObject {
         QCOMPARE(LanguageModel::fromPreferences("de_DE", a)->language(), QStringLiteral("en"));
         QCOMPARE(LanguageModel::fromPreferences("en_US", b)->language(), QStringLiteral("de"));
     }
+
+    // S7 (#2045): a line that Qt cannot read is dropped by the next save and is no failure.
+    void damagedLineIsNoFailure() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("preferences.ini");
+        QVERIFY(seedFile(path, "[General]\nappearance=light\n[extra]\nbroken\n"));
+        AppearanceModel appearance(Qt::ColorScheme::Light, path);
+        const auto language = LanguageModel::fromPreferences("en_US", path);
+        const auto saved = [&] { return fileBytes(path).replace("\r\n", "\n"); };
+        appearance.setAppearance(Appearance::Dark);
+        QVERIFY(!appearance.saveFailed() && !language->saveFailed());
+        QCOMPARE(saved(), QByteArray("[General]\nappearance=dark\n"));
+        QVERIFY(language->setLanguage("de"));
+        QVERIFY(!appearance.saveFailed() && !language->saveFailed());
+        QCOMPARE(saved(), QByteArray("[General]\nappearance=dark\nlanguage=de\n"));
+    }
+#ifdef Q_OS_LINUX
+    // S8 (#2045): a theme that fails only at the write is not saved later with the language. Qt
+    // writes beside the target of a link, and there the folder refuses it.
+    void lateFailureStaysAFailure() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("preferences.ini"), sub = dir.filePath("sub");
+        const QByteArray seed = "[General]\nappearance=light\n";
+        QVERIFY(QDir().mkdir(sub) && seedFile(sub + "/file", seed) &&
+                QFile::link(sub + "/file", path));
+        AppearanceModel appearance(Qt::ColorScheme::Light, path);
+        const auto language = LanguageModel::fromPreferences("en_US", path);
+        const auto usual = QFile::permissions(sub);
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(sub, usual); });
+        QVERIFY(QFile::setPermissions(sub, QFile::ReadOwner | QFile::ExeOwner));
+        appearance.setAppearance(Appearance::Dark);
+        QVERIFY(appearance.saveFailed());
+        QCOMPARE(fileBytes(path), seed);
+        QVERIFY(QFile::setPermissions(sub, usual));
+        QVERIFY(language->setLanguage("de"));
+        QCOMPARE(fileBytes(path), QByteArray(seed + "language=de\n"));
+        QVERIFY(appearance.saveFailed() && !language->saveFailed());
+        appearance.setAppearance(Appearance::Light);
+        appearance.setAppearance(Appearance::Dark);
+        QVERIFY(!appearance.saveFailed());
+        QCOMPARE(fileBytes(path), QByteArray("[General]\nappearance=dark\nlanguage=de\n"));
+    }
+#endif
 
     // #1801, #1817: the whole texts about StreamElements as an optional service (C1), the check of
     // a token (V1) and a refused connection (C3).
