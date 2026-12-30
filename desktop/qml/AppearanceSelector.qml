@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The three appearance choices in AppearanceModel order: System, Light, Dark. Choosing one
-// sets `appearance.appearance`, which applies immediately. With `room` they fill just that width.
+// sets `appearance.appearance`, which applies immediately. With `room` they fill that width up to a few
+// pixels: with a fraction in the padding, rounding could leave a word less than its width and break it.
 Row {
     id: selector
     property var appearance: null
@@ -24,7 +25,7 @@ Row {
             required property string modelData
             objectName: modelData
             compact: true
-            horizontalPadding: selector.room ? Math.max(2, (selector.room - 2 * selector.spacing - selector.words) / 6) : 14
+            horizontalPadding: selector.room ? Math.max(2, Math.floor((selector.room - 2 * selector.spacing - selector.words) / 6)) : 14
             checkable: true
             autoExclusive: true
             checked: selector.appearance?.appearance === index
