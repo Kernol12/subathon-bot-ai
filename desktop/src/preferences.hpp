@@ -37,8 +37,9 @@ inline bool savePreference(const QString &path, const QString &key, const QStrin
     settings.sync();
     if (settings.status() == QSettings::NoError)
         return true;
-    // Qt would write the refused choice with the next save of another one.
-    before.isValid() ? settings.setValue(key, before) : settings.remove(key);
+    // Qt would write the refused choice with the next save of another one. Without an earlier value
+    // this leaves a line that reads as no choice; remove() would also take the keys below this one.
+    settings.setValue(key, before);
     return false;
 }
 
