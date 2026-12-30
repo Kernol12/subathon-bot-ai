@@ -3,8 +3,9 @@
 // backup, opened with a synthetic recovery key and checked. R01 to R11 model only the folder steps
 // of #326, and R12 to R21 run its operation (program/restore_operation.hpp). U01 to U11 (#328,
 // docs/contracts/storage-008-upgrade-v1.md) start other versions and advance an unfinished copy.
-// Every refusal runs twice through the production entry and twice through the built program. Only
-// damage is written by hand into subathon_restores.
+// Every refusal of a restored copy runs twice through the production entry and twice through the
+// built program. U01, U02, U03, U05 and U11 run once through each, on separate copies. Only damage
+// is written by hand into subathon_restores.
 #include "../support/credential_key_fixture.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
