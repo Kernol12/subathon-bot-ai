@@ -269,9 +269,21 @@ Window {
         onSignedOut: Qt.callLater(access.focusSignIn)
     }
 
+    // After sign-in the notice of a failed save stands here, above the part that scrolls: the choices
+    // in the menu stay in reach on a scrolled page.
+    Item {
+        id: noticeBar
+        visible: access.signedIn && saveNotice.wanted
+        x: scroll.x + scroll.leftPadding + (scroll.availableWidth - width) / 2
+        y: 14
+        width: window.pageWidth
+        height: saveNotice.height
+    }
+
     ScrollView {
         id: scroll
         anchors.fill: parent
+        anchors.topMargin: noticeBar.visible ? noticeBar.y + noticeBar.height + 8 : 0
         anchors.leftMargin: menu.visible ? menu.width : 0
         leftPadding: 20
         rightPadding: 20
@@ -349,11 +361,31 @@ Window {
                     }
                 }
             }
-            // Centres a short page.
+            // The place of the notice before sign-in. It stays until a later save of the same choice works.
+            Item {
+                id: noticeSlot
+                visible: !access.signedIn && saveNotice.wanted
+                width: window.pageWidth
+                height: saveNotice.height
+                anchors.horizontalCenter: parent.horizontalCenter
+                Label {
+                    id: saveNotice
+                    readonly property bool wanted: !!(window.appearance?.saveFailed || window.language?.saveFailed)
+                    objectName: "saveNotice"
+                    parent: access.signedIn ? noticeBar : noticeSlot
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: qsTrId("appearance.save_failed")
+                    font.pixelSize: 14
+                    color: palette.linkVisited
+                }
+            }
+            // Centres a short page; a notice takes its room from here.
             Item {
                 width: 1
                 height: access.signedIn ? 0
-                    : Math.max(0, (scroll.availableHeight - 40 - header.height - access.height) / 2 - 2 * panels.spacing)
+                    : Math.max(0, (scroll.availableHeight - 40 - header.height - access.height) / 2 - 2 * panels.spacing
+                               - (noticeSlot.visible ? noticeSlot.height + panels.spacing : 0))
             }
             Label {
                 objectName: "pageTitle"

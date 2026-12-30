@@ -3,6 +3,8 @@
 
 #include "preferences.hpp"
 
+#include <utility>
+
 namespace subathon::desktop {
 
 namespace {
@@ -38,7 +40,9 @@ AppearanceModel::AppearanceModel(Qt::ColorScheme scheme, const QString &preferen
     appearance_ = loadAppearance(preferences);
     connect(this, &AppearanceModel::appearanceChanged, this, [this, preferences] {
         // A failed save leaves the current selection active for this session.
-        (void)saveAppearance(preferences, appearance_);
+        const bool failed = !saveAppearance(preferences, appearance_);
+        if (std::exchange(saveFailed_, failed) != failed)
+            emit saveFailedChanged();
     });
 }
 

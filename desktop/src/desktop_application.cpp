@@ -34,12 +34,21 @@ struct SystemBrowser final : TwitchBrowser {
 };
 } // namespace
 
-bool limitDiskCaches(DesktopPlatform) { return true; }
+bool limitDiskCaches(DesktopPlatform platform) {
+    if (platform != DesktopPlatform::Windows)
+        return true;
+    // Qt would write both caches into the profile of the user. Compiled-in QML stays in use.
+    QCoreApplication::setAttribute(Qt::AA_DisableShaderDiskCache);
+    return qputenv("QML_DISK_CACHE", "aot");
+}
 
-QString preferencesPath(DesktopPlatform platform, const QString &, const QString &settings) {
-    if (platform == DesktopPlatform::Windows || !QDir::isAbsolutePath(settings))
+QString preferencesPath(DesktopPlatform platform, const QString &program, const QString &settings) {
+    const bool windows = platform == DesktopPlatform::Windows;
+    const auto &root = windows ? program : settings;
+    if (!QDir::isAbsolutePath(root))
         return {};
-    return QDir(settings).filePath(QStringLiteral("preferences.ini"));
+    return QDir(root).filePath(windows ? QStringLiteral("data/preferences.ini")
+                                       : QStringLiteral("preferences.ini"));
 }
 
 struct DesktopApplication::Models {

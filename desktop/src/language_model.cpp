@@ -7,6 +7,8 @@
 #include <QLocale>
 #include <QTranslator>
 
+#include <utility>
+
 namespace subathon::desktop {
 namespace {
 
@@ -48,7 +50,10 @@ bool LanguageModel::setLanguage(const QString &language) {
     if (!isSupported(language))
         return false;
     // A failed save leaves the choice active for this session.
-    (void)savePreference(preferences_, QStringLiteral("language"), language);
+    const bool failed = QDir::isAbsolutePath(preferences_) &&
+                        !savePreference(preferences_, QStringLiteral("language"), language);
+    if (std::exchange(saveFailed_, failed) != failed)
+        emit saveFailedChanged();
     if (language == language_)
         return true;
     auto translator = std::make_unique<QTranslator>();

@@ -17,6 +17,13 @@
         "text": "Light"
       }
     },
+    "appearance.save_failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This choice could not be saved. It lasts until the program closes."
+      }
+    },
     "appearance.system": {
       "parameters": {},
       "plural": null,

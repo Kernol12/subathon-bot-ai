@@ -25,6 +25,16 @@
       }
     },
     {
+      "id": "appearance.save_failed",
+      "description": "Notice at the top of the page after the chosen theme or language could not be saved.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This choice could not be saved. It lasts until the program closes."},
+        "de": {"text": "Diese Auswahl konnte nicht gespeichert werden. Sie gilt, bis das Programm geschlossen wird."}
+      }
+    },
+    {
       "id": "appearance.system",
       "description": "Appearance choice: follow the operating system's light or dark setting.",
       "parameters": {},
