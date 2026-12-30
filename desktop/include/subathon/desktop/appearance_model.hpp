@@ -12,6 +12,7 @@ class AppearanceModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(Appearance appearance READ appearance WRITE setAppearance NOTIFY appearanceChanged)
     Q_PROPERTY(bool dark READ dark NOTIFY darkChanged)
+    Q_PROPERTY(bool saveFailed READ saveFailed NOTIFY saveFailedChanged)
 
   public:
     enum class Appearance { System, Light, Dark };
@@ -27,12 +28,15 @@ class AppearanceModel : public QObject {
     Appearance appearance() const;
     void setAppearance(Appearance appearance);
     bool dark() const;
+    // The last choice could not be saved. Never true without a file to save it in.
+    bool saveFailed() const { return saveFailed_; }
 
     Q_INVOKABLE void setSystemDark(bool systemDark);
 
   signals:
     void appearanceChanged();
     void darkChanged();
+    void saveFailedChanged();
 
   private:
     // Applies a change and emits darkChanged only when the effective dark flag changed.
@@ -40,6 +44,7 @@ class AppearanceModel : public QObject {
 
     Appearance appearance_ = Appearance::System;
     bool systemDark_ = false;
+    bool saveFailed_ = false;
 };
 
 } // namespace subathon::desktop

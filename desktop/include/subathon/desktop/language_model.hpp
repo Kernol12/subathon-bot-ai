@@ -19,6 +19,7 @@ namespace subathon::desktop {
 class LanguageModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
+    Q_PROPERTY(bool saveFailed READ saveFailed NOTIFY saveFailedChanged)
 
   public:
     // `detectedLocale` is a QLocale name such as "de_DE".
@@ -33,16 +34,20 @@ class LanguageModel : public QObject {
                                                           const QString &path);
 
     QString language() const;
+    // As in AppearanceModel.
+    bool saveFailed() const { return saveFailed_; }
 
     // Switches to "en" or "de" immediately and returns true; refuses anything else.
     Q_INVOKABLE bool setLanguage(const QString &language);
 
   signals:
     void languageChanged();
+    void saveFailedChanged();
 
   private:
     QString language_;
     QString preferences_;
+    bool saveFailed_ = false;
     std::unique_ptr<QTranslator> translator_;
 };
 

@@ -17,6 +17,13 @@
         "text": "Hell"
       }
     },
+    "appearance.save_failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Auswahl konnte nicht gespeichert werden. Sie gilt, bis das Programm geschlossen wird."
+      }
+    },
     "appearance.system": {
       "parameters": {},
       "plural": null,

@@ -29,6 +29,7 @@
 #include "subathon/desktop/owner_setup_model.hpp"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QHash>
 #include <QImage>
@@ -244,10 +245,13 @@ class MilestoneScenario : public QObject {
         return load(profile->filePath("preferences.ini"));
     }
     // The text of that file as it is on the disk, read without QSettings.
-    Q_INVOKABLE QString preferencesFile() const {
-        QFile file(profile->filePath("preferences.ini"));
-        return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll())
-                                                                : QStringLiteral("no file");
+    Q_INVOKABLE QString preferencesFile(const QString &name = "preferences.ini") const {
+        QFile file(profile->filePath(name));
+        if (!file.exists())
+            return "no file";
+        const bool open = file.open(QIODevice::ReadOnly | QIODevice::Text);
+        const auto text = QString::fromUtf8(file.readAll());
+        return open && file.error() == QFile::NoError ? text : "not read: " + file.errorString();
     }
     // What this computer says, asked without the language model.
     Q_INVOKABLE bool germanSystem() const {
@@ -455,18 +459,55 @@ class OrbitScenario final : public MilestoneScenario {
   public:
     // With `files` the window keeps its preferences in a fresh profile, for linkTraces.
     Q_INVOKABLE QObject *launch(const QStringList &capabilities, bool files = false) {
+        profile = files ? std::make_unique<QTemporaryDir>() : nullptr;
+        return launchAt(capabilities, files ? profile->filePath("preferences.ini") : QString());
+    }
+    // The same with this file, and the profile stays.
+    Q_INVOKABLE QObject *launchAt(const QStringList &capabilities, const QString &preferences) {
         codeField_ = nullptr;
         shell = std::make_unique<Shell>();
-        profile = files ? std::make_unique<QTemporaryDir>() : nullptr;
         serve(capabilities);
         script("login", 200);
         script("owner-setup", 200);
         wire().onPost = [this] { observePost(); };
-        if (!shell->desktop.loadShell(shell->engine,
-                                      files ? profile->filePath("preferences.ini") : QString()))
+        if (!shell->desktop.loadShell(shell->engine, preferences))
             return nullptr;
         QQmlEngine::setObjectOwnership(window(), QQmlEngine::CppOwnership);
         return window();
+    }
+
+    // #2045: a fresh profile with these folders. With `blocked` a file of that name stands where
+    // the folder of the preferences would be, until unblock() puts the folder there.
+    Q_INVOKABLE bool newProfile(const QStringList &folders, bool blocked = false) {
+        profile = std::make_unique<QTemporaryDir>();
+        for (const auto &name : folders)
+            QDir().mkpath(inProfile(name));
+        QFile file(inProfile("blocked"));
+        return profileEntries() == folders &&
+               (!blocked || (file.open(QIODevice::WriteOnly) && file.write("stop") == 4));
+    }
+    Q_INVOKABLE bool unblock() const {
+        return QFile::remove(inProfile("blocked")) && QDir().mkpath(inProfile("blocked"));
+    }
+    Q_INVOKABLE bool moveFolder(const QString &from, const QString &to) const {
+        return QDir().rename(inProfile(from), inProfile(to));
+    }
+    Q_INVOKABLE QString inProfile(const QString &name) const { return profile->filePath(name); }
+    // Every file and folder in the profile.
+    Q_INVOKABLE QStringList profileEntries() const {
+        QStringList found;
+        QDirIterator all(profile->path(), QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot,
+                         QDirIterator::Subdirectories);
+        while (all.hasNext())
+            found << QDir(profile->path()).relativeFilePath(all.next());
+        found.sort();
+        return found;
+    }
+    // The program's own choice of the file, for either system.
+    Q_INVOKABLE QString choosePath(bool windows, const QString &program,
+                                   const QString &settings) const {
+        return preferencesPath(windows ? DesktopPlatform::Windows : DesktopPlatform::Linux, program,
+                               settings);
     }
 
     Q_INVOKABLE void serve(const QStringList &capabilities) {
@@ -1458,8 +1499,12 @@ class OrbitScenario final : public MilestoneScenario {
 class DesktopQuickSetup : public QObject {
     Q_OBJECT
 
+  public:
+    QStringList startupCaches;
+
   public slots:
     void qmlEngineAvailable(QQmlEngine *engine) {
+        engine->rootContext()->setContextProperty("startupCaches", startupCaches);
         language_ = std::make_unique<LanguageModel>(QStringLiteral("en_US"), std::nullopt);
         appearance_ = std::make_unique<AppearanceModel>(false);
         server_.replies = {test::negotiatedEmpty()};
@@ -1493,6 +1538,29 @@ class DesktopQuickSetup : public QObject {
     std::unique_ptr<ConnectionModel> connection_;
 };
 
+// S6 (#2045). The cache controls of Qt before any application exists: as they are, after the
+// startup for Linux and for Windows from none set, and after that of this host, which then stays.
+static QStringList startCaches() {
+    const char *name = "QML_DISK_CACHE";
+    const auto shader = Qt::AA_DisableShaderDiskCache;
+    const auto now = [&] {
+        return QStringLiteral("%1, %2").arg(qEnvironmentVariable(name, "unset"),
+                                            QCoreApplication::testAttribute(shader) ? "no shaders"
+                                                                                    : "shaders");
+    };
+    const bool set = qEnvironmentVariableIsSet(name),
+               usual = QCoreApplication::testAttribute(shader);
+    const auto value = qgetenv(name);
+    QStringList seen{now()};
+    qunsetenv(name);
+    QCoreApplication::setAttribute(shader, false);
+    for (const auto platform : {DesktopPlatform::Linux, DesktopPlatform::Windows})
+        seen << (limitDiskCaches(platform) ? now() : "refused");
+    set ? qputenv(name, value) : qunsetenv(name);
+    QCoreApplication::setAttribute(shader, usual);
+    return seen << (limitDiskCaches(nativePlatform) ? now() : "refused");
+}
+
 // QUICK_TEST_MAIN_WITH_SETUP with a choice of folder: SUBATHON_QUICK_TEST_FOLDER names one beside
 // this file. A name without tests in it fails; it never falls back to the usual folder.
 int main(int argc, char **argv) {
@@ -1505,6 +1573,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     DesktopQuickSetup setup;
+    setup.startupCaches = startCaches();
     return quick_test_main_with_setup(argc, argv, "desktop_client_quick", qPrintable(folder.path()),
                                       &setup);
 }

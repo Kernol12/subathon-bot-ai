@@ -313,6 +313,7 @@ TestCase {
             tryVerify(() => win.active)
         }
         const chosen = () => picked.signalArguments.map(values => values[0])
+        console.info("the computer says: " + detected[2])
         show(true)
         check(detected, "no file")
         const choice = picked.target = shown("languageChoice")
@@ -330,6 +331,162 @@ TestCase {
         orbit.close()
         show(false)
         check(other)
+    }
+
+    // S1-S6 (#2045): where the choices are saved, and the notice when that fails. The examples table is
+    // in the pull request; every profile is new.
+    readonly property var notSaved: ({
+        en: "This choice could not be saved. It lasts until the program closes.",
+        de: "Diese Auswahl konnte nicht gespeichert werden. Sie gilt, bis das Programm geschlossen wird."})
+    readonly property string detected: orbit.germanSystem() ? "de" : "en"
+
+    // Opens the smallest window with this preferences file, on request signed in.
+    function start(path, signedIn = false, capabilities = both) {
+        orbit.close()
+        win = orbit.launchAt(capabilities, path)
+        verify(!!win)
+        win.width = 940
+        win.height = 600
+        win.requestActivate()
+        tryVerify(() => win.active)
+        if (signedIn)
+            enter()
+        verify(hidden("saveNotice"), "no notice on opening")
+    }
+    function enter() {
+        connectTo()
+        signIn()
+        shown("pageTitle")
+    }
+    // Chooses by keyboard in the list, also the entry that is shown already.
+    function pick(code) {
+        const choice = shown("languageChoice"), index = ["en", "de"].indexOf(code)
+        press("languageChoice")
+        tryVerify(() => choice.popup.opened)
+        if (choice.highlightedIndex !== index)
+            keyClick(index ? Qt.Key_Down : Qt.Key_Up)
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !choice.popup.visible)
+        chosen(code)
+        verify(waitForPolish(win))
+    }
+    function chosen(code, theme = orbit.appearanceModel().appearance) {
+        compare([orbit.languageModel().language, item("languageChoice").currentIndex, orbit.appearanceModel().appearance],
+                [code, code === "de" ? 1 : 0, theme])
+    }
+    // The notice is the first thing on the page, whole, legible and as wide as the page.
+    function noticed(code) {
+        const notice = shown("saveNotice"), title = item("pageTitle")
+        const top = part => part.mapToItem(win.contentItem, 0, 0).y
+        compare([notice.text, orbit.nameOf(notice)], [notSaved[code], notSaved[code]])
+        compare(notice.width, title.width)
+        verify(title.visible ? top(notice) + notice.height <= top(title)
+                             : top(notice) >= top(shown("languageChoice")) + item("languageChoice").height
+                               && top(notice) + notice.height <= top(shown("addressLabel")), "place")
+        verify(orbit.inView(notice), "in view")
+        compare(orbit.problems(win.contentItem), "")
+        compare([orbit.profileEntries(), orbit.preferencesFile("blocked")], [["blocked"], "stop"])
+    }
+
+    function test_S1_programFolder() {
+        verify(orbit.newProfile(["Mein Büro", "profile"]))
+        const file = "Mein Büro/data/preferences.ini"
+        const path = orbit.choosePath(true, orbit.inProfile("Mein Büro"), orbit.inProfile("profile"))
+        compare(path, orbit.inProfile(file))
+        start(path)
+        compare(orbit.profileEntries(), ["Mein Büro", "profile"])
+        press("appearanceDark")
+        pick("de")
+        verify(hidden("saveNotice"))
+        compare(orbit.profileEntries(), ["Mein Büro", "Mein Büro/data", file, "profile"])
+        compare(orbit.preferencesFile(file), "[General]\nappearance=dark\nlanguage=de\n")
+        start(path)
+        chosen("de", AppearanceModel.Dark)
+        orbit.close()
+        verify(orbit.moveFolder("Mein Büro", "Umzug"))
+        start(orbit.choosePath(true, orbit.inProfile("Umzug"), orbit.inProfile("profile")))
+        chosen("de", AppearanceModel.Dark)
+        compare(orbit.profileEntries(), ["Umzug", "Umzug/data", "Umzug/data/preferences.ini", "profile"])
+    }
+
+    function test_S2_noFolder() {
+        verify(orbit.newProfile(["profile"]))
+        compare(["", "app"].map(program => orbit.choosePath(true, program, orbit.inProfile("profile"))), ["", ""])
+        start("")
+        press("appearanceDark")
+        pick("de")
+        chosen("de", AppearanceModel.Dark)
+        verify(hidden("saveNotice"))
+        compare(orbit.profileEntries(), ["profile"])
+    }
+
+    function test_S3_linux() {
+        verify(orbit.newProfile(["app", "config"]))
+        const file = "config/subathon-desktop/preferences.ini", path = orbit.inProfile(file)
+        compare(orbit.choosePath(false, orbit.inProfile("app"), orbit.inProfile("config/subathon-desktop")), path)
+        start(path)
+        press("appearanceLight")
+        pick("en")
+        verify(hidden("saveNotice"))
+        compare(orbit.profileEntries(), ["app", "config", "config/subathon-desktop", file])
+        compare(orbit.preferencesFile(file), "[General]\nappearance=light\nlanguage=en\n")
+    }
+
+    function test_S4_themeNotSaved() {
+        for (const signedIn of [false, true]) {
+            verify(orbit.newProfile([], true))
+            start(orbit.inProfile("blocked/preferences.ini"), signedIn, everything)
+            chosen(detected, AppearanceModel.System)
+            press("appearanceDark")
+            chosen(detected, AppearanceModel.Dark)
+            compare(String(win.color), dark.page)
+            noticed(detected)
+            if (!signedIn) {
+                enter()
+                noticed(detected)
+            }
+            // The page with the setup is longer than the window. It moves away, the notice does not.
+            tryVerify(() => orbit.setupPending())
+            verify(orbit.setupReply(0))
+            press("menuServer")
+            const title = shown("pageTitle")
+            let view = title
+            while (view.contentY === undefined)
+                view = view.parent
+            keyClick(Qt.Key_PageDown)
+            settle()
+            verify(title.mapToItem(view, 0, title.height).y <= 0, "scrolled")
+            verify(orbit.inView(shown("saveNotice")), "in view on a scrolled page")
+        }
+        verify(orbit.unblock())
+        press("appearanceLight")
+        verify(hidden("saveNotice"), "saved")
+        compare(orbit.preferencesFile("blocked/preferences.ini"), "[General]\nappearance=light\n")
+    }
+
+    function test_S5_languageNotSaved() {
+        const other = detected === "de" ? "en" : "de"
+        for (const signedIn of [false, true]) {
+            verify(orbit.newProfile([], true))
+            start(orbit.inProfile("blocked/preferences.ini"), signedIn)
+            for (const code of [detected, other]) {
+                pick(code)
+                noticed(code)
+            }
+        }
+        start(orbit.inProfile("blocked/preferences.ini"))
+        chosen(detected)
+        pick(detected)
+        verify(orbit.unblock())
+        press("appearanceLight")
+        compare(shown("saveNotice").text, notSaved[detected], "the language is still not saved")
+        pick(detected)
+        verify(hidden("saveNotice"), "saved")
+    }
+
+    function test_S6_caches() {
+        const [usual, linux, windows, host] = startupCaches
+        compare([linux, windows, host], ["unset, shaders", "aot, no shaders", Qt.platform.os === "windows" ? "aot, no shaders" : usual])
     }
 
     // B. The card tells the actual connection state only; every way on stays reachable.

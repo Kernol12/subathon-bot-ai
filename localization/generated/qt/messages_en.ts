@@ -12,6 +12,11 @@
       <extracomment>Appearance choice: always use the light theme.</extracomment>
       <translation>Light</translation>
     </message>
+    <message id="appearance.save_failed">
+      <source>This choice could not be saved. It lasts until the program closes.</source>
+      <extracomment>Notice at the top of the page after the chosen theme or language could not be saved.</extracomment>
+      <translation>This choice could not be saved. It lasts until the program closes.</translation>
+    </message>
     <message id="appearance.system">
       <source>System</source>
       <extracomment>Appearance choice: follow the operating system&apos;s light or dark setting.</extracomment>

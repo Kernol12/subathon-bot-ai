@@ -15,6 +15,7 @@
 #include "twitch_setup_http.hpp"
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
@@ -32,6 +33,23 @@ struct SystemBrowser final : TwitchBrowser {
     bool open(const QUrl &address) override { return QDesktopServices::openUrl(address); }
 };
 } // namespace
+
+bool limitDiskCaches(DesktopPlatform platform) {
+    if (platform != DesktopPlatform::Windows)
+        return true;
+    // Qt would write both caches into the profile of the user. Compiled-in QML stays in use.
+    QCoreApplication::setAttribute(Qt::AA_DisableShaderDiskCache);
+    return qputenv("QML_DISK_CACHE", "aot");
+}
+
+QString preferencesPath(DesktopPlatform platform, const QString &program, const QString &settings) {
+    const bool windows = platform == DesktopPlatform::Windows;
+    const auto &root = windows ? program : settings;
+    if (!QDir::isAbsolutePath(root))
+        return {};
+    return QDir(root).filePath(windows ? QStringLiteral("data/preferences.ini")
+                                       : QStringLiteral("preferences.ini"));
+}
 
 struct DesktopApplication::Models {
     std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone;
