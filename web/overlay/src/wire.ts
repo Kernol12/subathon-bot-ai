@@ -15,7 +15,8 @@ export interface TimerState {
   observedUtcMs: string | null;
 }
 
-// MilestoneProgress, http-api-milestone-progress-v1 §2, reduced to what the bar uses.
+// OverlayProgressLabel, http-api-overlay-reads-v1 §1: MilestoneProgress
+// (http-api-milestone-progress-v1 §2) and the next name, reduced to what the bar uses.
 export interface ProgressState {
   milestoneCount: number;
   completedCount: number;
@@ -25,6 +26,8 @@ export interface ProgressState {
   // Score and first target before the first completion (completed_count 0 with a next
   // target), else null; scoreMicro < targetMicro always holds here.
   beforeFirst: { scoreMicro: bigint; targetMicro: bigint } | null;
+  // The exact name of the next milestone; null when it has none or none is left.
+  nextName: string | null;
 }
 
 const signed64Max = (1n << 63n) - 1n;
@@ -71,6 +74,17 @@ const unsigned64 = (v: Json | undefined) => integer(v, 0n, unsigned64Max);
 // OpaqueBytes reference: lowercase hex, two characters per byte, 1..256 bytes.
 function reference(value: Json | undefined): boolean {
   return typeof value === 'string' && /^([0-9a-f]{2}){1,256}$/.test(value);
+}
+
+// A milestone name as the server file allows it (server_file_configuration.hpp,
+// milestones.targets[].name): 1..160 UTF-8 bytes, not only spaces, and no control
+// character, line or paragraph separator or unpaired surrogate.
+function milestoneName(value: Json | undefined): value is string {
+  return (
+    typeof value === 'string' &&
+    !/^\p{Zs}*$|[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(value) &&
+    new TextEncoder().encode(value).length <= 160
+  );
 }
 
 export function parseTimer(body: string): TimerState | null {
@@ -137,6 +151,7 @@ export function parseProgress(body: string): ProgressState | null {
     'completed_count',
     'deficit_micro_points',
     'remaining_micro_points',
+    'next_name',
     'interval',
   ]);
   if (o === null || !reference(o['track_ref'])) return null;
@@ -162,6 +177,9 @@ export function parseProgress(body: string): ProgressState | null {
   // remaining is Unsigned64 or null, and null exactly when no next target exists.
   if (remainingRaw !== null && remainingMicro === null) return null;
   if (hasNext !== (remainingMicro !== null)) return null;
+  // A name only for a next target; null with a next target means that it has no name.
+  const nextName = o['next_name'];
+  if (nextName !== null && !(hasNext && milestoneName(nextName))) return null;
   // interval is present exactly when a previous and a next target both exist.
   const rawInterval = o['interval'];
   let interval: ProgressState['interval'] = null;
@@ -189,5 +207,6 @@ export function parseProgress(body: string): ProgressState | null {
     remainingMicro,
     interval,
     beforeFirst,
+    nextName,
   };
 }

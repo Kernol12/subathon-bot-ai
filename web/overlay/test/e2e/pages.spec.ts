@@ -3,7 +3,8 @@
 // cadence), C02 (request shape and header), C06 (fragment read) and C08 (no subresource,
 // referrer meta), plus C03 for a redirect, which only a real Fetch can show (R451-2),
 // and K01–K07 (#455, 455.1, 455.2): a page follows a replaced credential in its fragment.
-// V01–V06 (#1661) check the slim bar at 1920 × 1080 and leave pictures of it.
+// V01–V06 (#1661) check the slim bar at 1920 × 1080 and leave pictures of it, and
+// B01–B03 (#1795) the name of the next milestone in it.
 // Each test serves a tracked output/ page and the fake poll answers on
 // one synthetic origin through page.route; page.clock drives time.
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
@@ -13,10 +14,10 @@ const fragment = '#credential=overlay-test-credential';
 const L02 =
   '{"lifecycle":"active","phase":"main","main_ms":"3600000","grace_ms":"120000","awaiting_confirmation":false,"pause_reasons":[],"observed_utc_ms":"1000"}';
 const M02 =
-  '{"track_ref":"74","score_micro_points":"1500000000","milestones":[{"milestone_ref":"61","target_micro_points":"1000000000"},{"milestone_ref":"62","target_micro_points":"2000000000"}],"completed_count":"1","deficit_micro_points":"0","remaining_micro_points":"500000000","interval":{"earned_micro_points":"500000000","span_micro_points":"1000000000"}}';
+  '{"track_ref":"74","score_micro_points":"1500000000","milestones":[{"milestone_ref":"61","target_micro_points":"1000000000"},{"milestone_ref":"62","target_micro_points":"2000000000"}],"completed_count":"1","deficit_micro_points":"0","remaining_micro_points":"500000000","next_name":null,"interval":{"earned_micro_points":"500000000","span_micro_points":"1000000000"}}';
 const pages = {
   timer: { file: 'output/timer.html', read: '/api/v1/overlay/timer', body: L02 },
-  progress: { file: 'output/progress.html', read: '/api/v1/overlay/progress', body: M02 },
+  progress: { file: 'output/progress.html', read: '/api/v1/overlay/progress-label', body: M02 },
 };
 
 // Opens one built page with the fake clock paused (it moves only through runFor) and
@@ -399,9 +400,9 @@ test.describe('slim bar', () => {
   });
   const none = { remaining_micro_points: null, interval: null };
   for (const [state, body, text, sign, bar] of [
-    ['on the way', M02, ['Next milestone', '500 points to go', '50%'], '', [1408, 704]],
-    ['at 0%', zero, ['Next milestone', '1,200 points to go', '0%'], '', [1408, 0]],
-    ['first target 0', noOrigin, ['Next milestone', '250 points to go', ''], '', [1408, 0]],
+    ['on the way', M02, ['Milestone 2', '500 points to go', '50%'], '', [1408, 704]],
+    ['at 0%', zero, ['Milestone 2', '1,200 points to go', '0%'], '', [1408, 0]],
+    ['first target 0', noOrigin, ['Milestone 1', '250 points to go', ''], '', [1408, 0]],
     ['no more', progress({ completed_count: '2', ...none }), ['All milestones reached', '', ''], 'check', [1408, 1408]],
     ['none set up', progress({ milestones: [], completed_count: '0', ...none }), ['No milestones', '', ''], '', [400, 0]],
     ['no data', null, ['Unavailable', '', ''], '', [400, 0]],
@@ -448,7 +449,7 @@ test.describe('slim bar', () => {
       ['Grace period 0:02:00', timer({ phase: 'grace', main_ms: '0', observed_utc_ms: '3000' })],
       ['Time left 9999:00:00', timer({ main_ms: '35996400000', observed_utc_ms: '4000' })],
     ]],
-    ['progress', [['Next milestone18,446,744,073,710 points to go100%', longest]]],
+    ['progress', [['Milestone 218,446,744,073,710 points to go100%', longest]]],
   ] as const) {
     test(`V05 ${name}: the longest values stay apart and inside the box`, async ({ page }) => {
       let polls = 0;
@@ -507,5 +508,118 @@ test.describe('slim bar', () => {
           expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
         }
     }
+  });
+
+  // The whole display while a next milestone exists, and without data.
+  const shows = (label: string, points: string, percent: string, fill: number) => ({
+    text: [label, `${points} points to go`, percent], sign: '', outline: grey, bar: [1408, fill],
+  });
+  const noData = { text: ['Unavailable', '', ''], sign: '', outline: grey, bar: [400, 0] };
+
+  test('B01 the name is plain text, and the next poll without a name shows the number', async ({ page }) => {
+    const milestones = ['1000000000', '2000000000', '3000000000'].map((target, i) => ({ milestone_ref: `6${i + 1}`, target_micro_points: target }));
+    const bodies = [
+      progress({ milestones, next_name: '<em>🎤</em>' }),
+      progress({
+        milestones,
+        score_micro_points: '2250000000',
+        completed_count: '2',
+        remaining_micro_points: '750000000',
+        interval: interval('250000000', '1000000000'),
+      }),
+    ];
+    let polls = 0;
+    await page.emulateMedia({ reducedMotion: 'reduce' }); // the fill takes its new width at once
+    await open(page, 'progress', fragment, (route) => answer(bodies[polls++]!)(route));
+    await inState(page, 'shown');
+    expect(await look(page)).toStrictEqual(shows('<em>🎤</em>', '500', '50%', 704));
+    await expect(page.locator('#label > *')).toHaveCount(0);
+    await page.clock.runFor(1000);
+    await expect(page.locator('#percent')).toHaveText('25%');
+    expect(await look(page)).toStrictEqual(shows('Milestone 3', '750', '25%', 352));
+  });
+
+  test('B02 a long name ends in an ellipsis, and points and percentage stay readable', async ({ page }) => {
+    const longName = `${'W'.repeat(152)}\u202e🎤Z`;
+    const first = {
+      score_micro_points: '-9223372036854775808',
+      milestones: [{ milestone_ref: '61', target_micro_points: '9223372036854775807' }],
+      completed_count: '0',
+      remaining_micro_points: '18446744073709551615',
+      interval: null,
+    };
+    let polls = 0;
+    await open(page, 'progress', fragment, (route) =>
+      answer(progress({ ...first, next_name: ++polls === 1 ? longName : 'Ågjpqy_' }))(route),
+    );
+    await inState(page, 'shown');
+    expect(await look(page)).toStrictEqual(shows(longName, '18,446,744,073,710', '0%', 0));
+    expect(await page.locator('#overlay').boundingBox()).toStrictEqual({ x: 464, y: 960, width: 1408, height: 72 });
+    const label = page.locator('#label');
+    await expect(label).toHaveCSS('overflow-x', 'hidden');
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(label).toHaveCSS('unicode-bidi', 'isolate');
+    const seen = await page.evaluate(() => {
+      const parts = ['label', 'remaining', 'percent'].map((id) => document.getElementById(id)!);
+      const rects = parts.map((part) => part.getBoundingClientRect());
+      // The place of each character of a part, in the order of its text.
+      const characters = (part: HTMLElement) =>
+        [...part.textContent].map((_, i) => {
+          const range = document.createRange();
+          range.setStart(part.firstChild!, i);
+          range.setEnd(part.firstChild!, i + 1);
+          return range.getBoundingClientRect();
+        });
+      const line = document.createRange();
+      line.selectNodeContents(parts[0]!);
+      const lines = [...line.getClientRects()];
+      return {
+        width: parts[0]!.clientWidth,
+        overflows: [document.getElementById('text')!, ...parts].map((part) => part.scrollWidth > part.clientWidth),
+        oneLine: Math.max(...lines.map((r) => r.top)) < Math.min(...lines.map((r) => r.bottom)),
+        across: rects.flatMap((r) => [r.left, r.right]),
+        down: [Math.min(...rects.map((r) => r.top)), Math.max(...rects.map((r) => r.bottom))],
+        lefts: parts.slice(1).map((part) => characters(part).map((r) => r.left)),
+      };
+    });
+    expect(seen.width).toBeGreaterThan(0);
+    expect(seen.overflows).toStrictEqual([false, true, false, false]);
+    expect(seen.oneLine).toBe(true);
+    for (const edges of [[464, ...seen.across, 1872], [960, ...seen.down, 1032], ...seen.lefts])
+      expect(edges).toStrictEqual([...edges].sort((a, b) => a - b));
+    await pictures(page, '1-');
+    // For the pictures: the clipping cuts neither the ring nor the descenders.
+    await page.clock.runFor(1000);
+    await expect(label).toHaveText('Ågjpqy_');
+    await pictures(page, '2-');
+  });
+
+  test('B03 the name follows the numbers through a lost connection and a refusal', async ({ page }) => {
+    const first = { score_micro_points: '250000000', completed_count: '0', remaining_micro_points: '750000000', interval: null };
+    const lost = (route: Route) => route.abort();
+    const answers = [
+      answer(progress({ next_name: 'Karaoke' })),
+      lost, lost, lost,
+      answer(progress({ ...first, next_name: 'New' })),
+      answer('{"code":"unavailable","correlation_id":null}', 503),
+    ];
+    let polls = 0;
+    const { reads } = await open(page, 'progress', fragment, (route) => answers[polls++]!(route));
+    await inState(page, 'shown');
+    expect(await look(page)).toStrictEqual(shows('Karaoke', '500', '50%', 704));
+    for (const failed of [1, 2, 3]) {
+      await page.clock.runFor(1000);
+      await expect.poll(() => reads().filter((read) => read.failure() !== null).length).toBe(failed);
+      expect(await look(page)).toStrictEqual(shows('Karaoke', '500', '50%', 704));
+    }
+    // One frame of the fake clock takes 16 ms: the first one beyond 3000 ms.
+    await page.clock.runFor(16);
+    expect(await look(page)).toStrictEqual(noData);
+    await page.clock.runFor(984);
+    await inState(page, 'shown');
+    expect(await look(page)).toStrictEqual(shows('New', '750', '25%', 352));
+    await page.clock.runFor(1000);
+    await inState(page, 'unavailable');
+    expect(await look(page)).toStrictEqual(noData);
   });
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
+#include "subathon/desktop/restore_model.hpp"
 #include "subathon/desktop/review_model.hpp"
 
 #include "elements_setup_http.hpp"
@@ -74,6 +75,8 @@ struct DesktopApplication::Models {
     MilestoneSetupModel targets{targetsWake, monotonicNow};
     std::unique_ptr<ReviewTransport> reviewHttp;
     ReviewModel review{[this] { return zone(); }};
+    std::unique_ptr<RestoreTransport> restoreHttp; // outlives restore
+    RestoreModel restore{[this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
@@ -156,6 +159,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->targetsHttp.reset();
         models_->review.detach();
         models_->reviewHttp.reset();
+        models_->restore.detach();
+        models_->restoreHttp.reset();
         models_->time.detach();
         models_->timeHttp.reset();
         models_->rules.detach();
@@ -172,6 +177,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     auto *targets = dynamic_cast<MilestoneSetupTransport *>(transport);
     auto *review = dynamic_cast<ReviewTransport *>(transport);
+    auto *restore = dynamic_cast<RestoreTransport *>(transport);
     auto *time = dynamic_cast<TimeSetupTransport *>(transport);
     auto *rules = dynamic_cast<RulesSetupTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
@@ -191,6 +197,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         targets = models_->targetsHttp.get();
         models_->reviewHttp = makeReviewHttp(origin);
         review = models_->reviewHttp.get();
+        models_->restoreHttp = makeRestoreHttp(origin);
+        restore = models_->restoreHttp.get();
         models_->timeHttp = makeTimeSetupHttp(origin);
         time = models_->timeHttp.get();
         models_->rulesHttp = makeRulesSetupHttp(origin);
@@ -233,6 +241,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->milestones.bind(*connection(), *login(), *progress);
     if (review)
         models_->review.bind(*connection(), *login(), *review);
+    if (restore)
+        models_->restore.bind(*connection(), *login(), *restore);
     if (time)
         models_->time.bind(*connection(), *login(), *time);
     if (rules)
@@ -252,6 +262,7 @@ GuidedSetupModel *DesktopApplication::guidedSetup() const { return &models_->gui
 RulesSetupModel *DesktopApplication::rulesSetup() const { return &models_->rules; }
 MilestoneSetupModel *DesktopApplication::milestoneSetup() const { return &models_->targets; }
 ReviewModel *DesktopApplication::review() const { return &models_->review; }
+RestoreModel *DesktopApplication::restore() const { return &models_->restore; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }

@@ -3,7 +3,7 @@
 #include <subathon/server/sqlite_permission_graph.hpp>
 
 namespace subathon::server::detail {
-inline constexpr auto combined_revision = "permission-combined-v1";
+inline constexpr auto combined_revision = "permission-combined-v2";
 void append_rule_operations(PermissionGraphTrust &);
 std::optional<core::PermissionPolicyFacts>
 expand_permission_policy(const core::PermissionEditableState &, std::string_view, std::uint64_t);

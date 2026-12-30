@@ -6,6 +6,7 @@
 // formats"). Before the first completion the page fills max(S,0)/T toward a first target
 // T > 0 and keeps the no-origin layout for T <= 0 (owner decision DO,
 // milestone-progression-v1 §4); a count-0 body with S >= T is refused (451.4).
+// Rows U01-U03 (#1795): `next_name` of OverlayProgressLabel (http-api-overlay-reads-v1 §1).
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { PROGRESS_READ_PATH } from '../../src/constants';
 import { progressView } from '../../src/progress-view';
@@ -25,6 +26,7 @@ const M02 = {
   completed_count: '1',
   deficit_micro_points: '0',
   remaining_micro_points: '500000000',
+  next_name: null,
   interval: { earned_micro_points: '500000000', span_micro_points: '1000000000' },
 };
 const body = (fields: Record<string, unknown> = {}) => JSON.stringify({ ...M02, ...fields });
@@ -151,5 +153,32 @@ describe('progress page', () => {
     expect(parseProgress(refused)).toBeNull();
     const poller = await poll(PROGRESS_READ_PATH, parseProgress, () => null, fakeServer(() => ok(refused)).fetch);
     expect(poller?.state).toStrictEqual({ kind: 'unavailable' });
+  });
+
+  test('U01 the name of the next milestone is kept exactly', () => {
+    const name = '\ufeff  🎤 ';
+    expect(parseProgress(body({ next_name: name }))).toMatchObject({ nextName: name });
+  });
+
+  test('U02 a body without next_name is refused', () => {
+    expect(parseProgress(body({ next_name: undefined }))).toBeNull();
+  });
+
+  const named = (answer: string, name: unknown) => JSON.stringify({ ...JSON.parse(answer), next_name: name });
+  test.each([
+    ['a number', named(body(), 7)],
+    ['an empty string', named(body(), '')],
+    ['only U+00A0', named(body(), '\u00a0')],
+    ['LF', named(body(), 'a\nb')],
+    ['DEL', named(body(), 'a\u007fb')],
+    ['U+0085', named(body(), 'a\u0085b')],
+    ['U+2028', named(body(), 'a\u2028b')],
+    ['U+2029', named(body(), 'a\u2029b')],
+    ['161 bytes', named(body(), `${'🎤'.repeat(40)}a`)],
+    ['a lone surrogate', named(body(), 'a\ud83cb')],
+    ['a name after the last milestone', named(M03, 'New')],
+    ['a name without milestones', named(M05, 'New')],
+  ])('U03 next_name with %s is refused', (_name, malformed) => {
+    expect(parseProgress(malformed)).toBeNull();
   });
 });

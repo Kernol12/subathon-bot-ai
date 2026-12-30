@@ -6,4 +6,4 @@ export const CREDENTIAL_FRAGMENT_KEY = 'credential';
 export const CREDENTIAL_HEADER = 'Authorization';
 export const CREDENTIAL_SCHEME = 'Bearer';
 export const TIMER_READ_PATH = '/api/v1/overlay/timer';
-export const PROGRESS_READ_PATH = '/api/v1/overlay/progress';
+export const PROGRESS_READ_PATH = '/api/v1/overlay/progress-label';

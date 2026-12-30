@@ -74,7 +74,7 @@ an unknown commit close at once without a reply. In either case drain and start 
 same arguments unless the operator stops the server. A new start proves the decision or wait from
 the store. An ordinary server offers neither restore route.
 
-After a conflict read again. After loss or 503 reconnect to the same deployment and negotiate again,
-requiring login only. If restore review is offered, sign in and read again. A normal offer from the
-compatible restarted server means ordinary service. A missing connection proves nothing. Never
-submit Continue automatically.
+After a conflict read again. After loss or 503 reconnect to the same deployment and negotiate again
+without requiring restore review. If it is offered, read again with the current session, or sign in
+first when the server refuses that session. A normal offer from the compatible restarted server
+means ordinary service. A missing connection proves nothing. Never submit Continue automatically.
