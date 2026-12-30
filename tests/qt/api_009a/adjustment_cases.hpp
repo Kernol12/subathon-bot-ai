@@ -206,23 +206,27 @@ struct Case {
         const auto operation =
             sha(framed("I") + framed("main") + framed("A") + framed(raw(ask.operation)));
         const QByteArray scope = "timer.adjust.v1";
+        // generated_ref: version 1, then scope and operation behind their eight-byte lengths.
+        const QByteArray token =
+            "timer-adjust-state-" +
+            sha(be64(1) + be64(scope.size()) + scope + be64(operation.size()) + operation).toHex();
+        require(raw(n.token) == token, ask.operation + ": the token of the new state");
         const auto body = QByteArray(1, 1) + framed(scope) + framed(operation) +
-                          framed(raw(o.token)) + framed(raw(n.token)) + be64(g) + be64(r) +
-                          be64(g + 1) + be64(r + 1);
+                          framed(raw(o.token)) + framed(token) + be64(g) + be64(r) + be64(g + 1) +
+                          be64(r + 1);
         require(c.r.inspect("SELECT kind,installation_ref,timer_ref,base_token,configuration_ref,"
                             "operation_scope,operation_ref,member_count,document "
                             "FROM subathon_clock_evidence WHERE ordinal=0 AND revision=" +
                             QString::number(r + 1)) ==
-                    SqlRows{{0, QByteArray("I"), QByteArray("main"), raw(n.token),
+                    SqlRows{{0, QByteArray("I"), QByteArray("main"), token,
                              raw(c.file.configuration_ref), scope, operation, 1,
                              QByteArray(1, 0) + framed(body)}},
                 ask.operation + ": its own root");
-        require(
-            c.r.inspect("SELECT base_token,generation,revision,root_ordinal,"
-                        "typeof(pending_revision),main_ms,grace_ms "
-                        "FROM subathon_clock_checkpoint") ==
-                SqlRows{{raw(n.token), g + 1, r + 1, 0, QString("null"), after.main, after.grace}},
-            ask.operation + ": the checkpoint");
+        require(c.r.inspect("SELECT base_token,generation,revision,root_ordinal,"
+                            "typeof(pending_revision),main_ms,grace_ms "
+                            "FROM subathon_clock_checkpoint") ==
+                    SqlRows{{token, g + 1, r + 1, 0, QString("null"), after.main, after.grace}},
+                ask.operation + ": the checkpoint");
         return ask;
     }
     // A's USE becomes the six older entries of the owner and one entry for each closed interval of
@@ -404,24 +408,31 @@ inline void C11() {
     const auto one = k.accept({7, "one"}, {100}, {107}, "0000", {7, 7, 0, 0, 0, 0});
     k.close();
     const auto sound = k.c.r.db;
-    for (const char *damage :
+    // The last two take the record away from its timer: under another reference, and lost.
+    for (const QString damage :
          {"main_adjustment_ms=-7", "cap_limited_ms=1", "main_ms_after=108", "root_revision=1",
-          "revision_after=zeroblob(33)", "transitions=X'0001'"}) {
-        k.c.r.db = sound + '-' + QString(damage).section('=', 0, 0);
+          "revision_after=zeroblob(33)", "transitions=X'0001'", "timer_ref=X'74'", "lost"}) {
+        const bool lost = damage == "lost";
+        k.c.r.db = sound + '-' + damage.section('=', 0, 0);
         require(QFile::copy(sound, k.c.r.db), "disposable copy");
         {
             auto db = QSqlDatabase::addDatabase("QSQLITE", "damage");
             db.setDatabaseName(k.c.r.db);
             require(db.open(), "open the copy");
         }
-        run("damage", "DROP TRIGGER subathon_timer_adjustments_no_update");
-        run("damage", QString("UPDATE subathon_timer_adjustments SET ") + damage);
-        run("damage", QString::fromUtf8(timer_adjustments_v37::statements[2]));
+        run("damage",
+            QString("DROP TRIGGER subathon_timer_adjustments_no_") + (lost ? "delete" : "update"));
+        run("damage", lost ? QString("DELETE FROM subathon_timer_adjustments")
+                           : "UPDATE subathon_timer_adjustments SET " + damage);
+        run("damage", QString::fromUtf8(timer_adjustments_v37::statements[lost ? 3 : 2]));
         QSqlDatabase::database("damage", false).close();
         QSqlDatabase::removeDatabase("damage");
         k.c.launch();
         k.quiet(one, "unavailable");
-        k.quiet({1, "two"}, "unavailable");
+        const auto two = "two after " + damage.toStdString();
+        k.quiet({1, two, {}, {}, one.revision}, "unavailable"); // as before any correction
+        k.quiet({1, two}, "unavailable");
+        require(k.c.follows(107), damage.toStdString() + ": Main stays");
         k.close();
     }
 }
