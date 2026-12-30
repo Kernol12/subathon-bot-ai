@@ -798,7 +798,7 @@ TestCase {
             {tag: "d", state: "503", answer: "503 unavailable", services: ["address"],
              twitch: [["Yes", "Unknown", "Unknown"], ["Ja", "Unbekannt", "Unbekannt"]], elements: [["No", "Unknown"], ["Nein", "Unbekannt"]]},
             {tag: "e", state: "403", answer: "403 not_authorized", services: ["403"]}]
-        return rows.flatMap(row => [0, 1].map(language => Object.assign({}, row, {tag: row.tag + ["-en-light", "-de-dark"][language], language})))
+        return rows.reduce((all, row) => all.concat([0, 1].map(language => Object.assign({}, row, {tag: row.tag + ["-en-light", "-de-dark"][language], language}))), [])
     }
     function test_Q11_cards(row) {
         const say = wordsIn(row.language), pick = pair => pair[row.language]
@@ -833,7 +833,7 @@ TestCase {
         if (row.state !== "none")
             return
         // The two steps of the guide that name the lower card's line.
-        const leads = root => root.lead ? [root] : Array.from(root.children).flatMap(leads)
+        const leads = root => root.lead ? [root] : Array.from(root.children).reduce((found, child) => found.concat(leads(child)), [])
         for (const step of [1, 10]) {
             const entry = leads(panel.guide).find(entry => entry.lead.text.startsWith(step + ". "))
             look("step-" + step, entry, texts(entry))
