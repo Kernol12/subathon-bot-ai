@@ -5969,7 +5969,8 @@ class IntakeTests final : public QObject {
             const Pair missing{{9}, {9}};
             // Every field that these requests decode to.
             const auto first = sent(rv::Route::list, {{"after_receipt_id", QJsonValue::Null}});
-            QVERIFY(!std::get<rv::ListRequest>(first).after);
+            QVERIFY(!std::get<rv::ListRequest>(first).after &&
+                    !std::get<rv::ListRequest>(first).stopped);
             for (const auto &pair : {firstTip, missing}) {
                 const auto names = [&pair](const Pair &subject) {
                     return subject.cid == pair.cid && subject.receipt == pair.receipt;
@@ -6258,7 +6259,7 @@ class IntakeTests final : public QObject {
                 const auto *fresh = std::get_if<rv::ListRequest>(&out);
                 require(cause == auth_body::BodyCause::invalid_primitive &&
                             rv::routes()[std::size_t(rv::Route::list)].check(body) == cause &&
-                            fresh && !fresh->after,
+                            fresh && !fresh->after && !fresh->stopped,
                         "refused by both checks: " + text);
             }
         });

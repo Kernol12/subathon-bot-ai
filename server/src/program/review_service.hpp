@@ -50,8 +50,9 @@
 // failed read: unavailable. The credit stays, and the same request later returns the stored result.
 // resume: closes only the named open unit of a pair, reviewed or automatic, without any credit.
 // Only a reviewed Accept needs another preview after Resume.
-// Until the credit or decision, repeating it answers the same, and another operation on a closed
-// unit, or a unit that is not the open one, is conflict. After a decision: unavailable.
+// Until the credit or decision, an exact repeat answers the same and another operation on that unit
+// is conflict. A wrong unit is conflict for a reviewed pair, and for an automatic one while an
+// attempt is open, else unavailable. After a decision, or for an unproved pair: unavailable.
 // A known rollback or an abnormal end after a COMMIT is unavailable, an unknown COMMIT or ROLLBACK
 // of a command outcome_unknown. After an unknown or abnormal end the rule host stays stopped until
 // a restart. For an automatic row it lets the server credit the original by itself, in a turn after
@@ -74,8 +75,8 @@
 //   Given an attempt U1 that was cut off, expected the row with resume_unit U1, a preview
 //     needs_resume without a basis, and after its Resume an Accept in U2 with new consent.
 //   Given a tip whose first automatic credit was cut off in U1, expected its `automatic` row
-//     without a reason. The timer is still paused. After Resume the server waits for the pause to
-//     end and credits the tip once in U2 at the current clock and caps.
+//     without a reason. The timer is still paused. After Resume the server credits the tip once
+//     after the pause, at the clock and caps of that time. Then no row.
 //   Given 500 bits by Ada at 1234 ms, contribution 7, receipt 12 and the open unit U1, expected
 //     body() of one row: {"items":[{"contribution_id":"7","receipt_id":"12","kind":"cheer",
 //     "amount":"500","arrival_utc_ms":"1234","supporter_name":"Ada","needs_resume":true,
