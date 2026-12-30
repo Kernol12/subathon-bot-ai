@@ -43,7 +43,7 @@ compile_successor_catalog(const SuccessorCatalog &);
 // Remaining session counters, read like IntakeRecoveryWriterAccess::remaining, plus the session width.
 struct SuccessorMeterReading { qsizetype statements, bindings, rows, values, statement_utf8_bytes; };
 namespace testing { class SuccessorAdvanceFixture; }
-class SuccessorAdvanceAccess final {   // the only real admission; reached from tests only
+class SuccessorAdvanceAccess final {   // The fixture retains its hooks.
     static MigrationAdmission enqueue(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion,
                                       std::function<void(SuccessorMeterReading)> at_before_commit = {},
                                       std::function<void()> after_commit = {}); // throws → E39
@@ -110,7 +110,7 @@ Moving from h to h+1 removes `|statements_{h+1}| + 1` statements, so statements 
 
 ## 7. Admission and the successor fence [02.9; V872-2]
 
-`SuccessorAdvanceAccess::enqueue` checks these in order, on one owner-thread call. A refusal runs no SQL, takes no fence and calls no completion.
+The fixture and the private unfinished-copy step use the same ordered checks on one owner-thread call. A refusal runs no SQL, takes no fence and calls no completion.
 
 1. Not the owner thread → `{wrong_thread, none}`.
 2. A live successor fence or a live v23 reservation → `{busy, busy}`. This is the V872-2 term: the predicate includes its own fence.
@@ -144,7 +144,7 @@ The writer never holds a head that open-time recognition did not produce. The ad
 
 **Lease gap [02.9].** `close()` releases the in-process writer lease (`:1127`, registry `:43–69`), and the reopen takes it again (`:958`). In between, another `SqliteWriter` in the same process could take the path, and the owner's reopen would then get `writer_already_open`. The lease never covers other processes. Production runs the advance only under an OPS-02 hold on a stopped server (#855), so no second writer is expected. A verify-only advance has no gap.
 
-**Production gate [C2].** `enqueue_successor_advance`, the advance of populated heads, refuses `{invalid_options, resource_limit}` until the 609.16 ceilings for populated stores are reviewed and #855 issues OPS-02 holds, as `inspect_v23_pre_open` does (`sqlite_v23_rebuild.cpp:603–607`). Tests reach the real admission only through `testing::SuccessorAdvanceFixture`, as with `V23InspectionAccess`. The production entry for a proven-empty store is §8a.
+The unguarded enqueue_successor_advance always refuses with invalid_options and resource_limit. Only the fixture and the private unfinished-copy step can reach the sealed advance. The step has no production caller yet. The fresh entry remains §8a.
 
 **Build and fixture list [943.2].**
 - **B1.** The production literals live in a leaf target, `subathon_sqlite_successor_entries` (`src/sqlite_successor_entries.cpp`), which `subathon_sqlite_writer` links privately, as it links `subathon_sqlite_v23_step` (`server/CMakeLists.txt:109–124`). The leaf links, in this order after itself, `subathon_sqlite_v22_catalog`, `subathon_sqlite_v23_step`, `subathon_sqlite_catalog_inspection` (for `valid_id`) and `Qt6::Core`. The compiler and the entry points live in `subathon_sqlite_successor_advance` (EXCLUDE_FROM_ALL, `src/sqlite_successor_catalog.cpp`), which links the v23 rebuild and migration targets.
@@ -167,7 +167,7 @@ The writer never holds a head that open-time recognition did not produce. The ad
 - **FS1 — entry.** `enqueue_fresh_store(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion)` is a production entry. It takes a proven-empty store (head 0) to the compiled head N in one writer transaction, without an OPS-02 hold: there is nothing to back up (S6). `SuccessorAdvanceAccess::enqueue_fresh` adds only the testing hooks of A6.
 - **FS2 — admission.** In order, on one owner-thread call, and a refusal runs no SQL: §7 items 1–5; a recognition refusal → `{invalid_options, <that reason>}`; recognized head 0 → fresh; recognized head N → verify-only; any other recognized head → `{invalid_options, feature_not_implemented}`; §7 item 8. Acceptance takes the successor fence (F1–F3).
 - **FS3 — emptiness proof.** The first act after `begin()` (BEGIN IMMEDIATE) is `inspect_store` with the compiled v1–vN manifest. Head 0 means `main.sqlite_schema` has no row, the encoding is UTF-8 and the integrity and foreign-key checks pass (`sqlite_catalog_inspection.cpp:143`). With no table there is no row. Recognition's head 0 is not this proof: it also covers foreign files and heads 1–21 (`sqlite_writer.cpp:699`).
-- **FS4 — non-empty store.** An in-transaction head that differs from the admitted head, or a catalog-content refusal, rolls back before any statement, bootstrap or append, and sets the drift flag (A3, §8). The reason is `feature_not_implemented` for an authenticated head 1 … N−1, and the catalog-content reason otherwise. Nothing is written. The composition shows every refusal as `unavailable`. Updates of a non-empty store stay with #855.
+- **FS4 — non-empty store.** An in-transaction head that differs from the admitted head, or a catalog-content refusal, rolls back before any statement, bootstrap or append, and sets the drift flag (A3, §8). The reason is `feature_not_implemented` for an authenticated head 1 … N−1, and the catalog-content reason otherwise. Nothing is written. Program reports store.refused and never advances an older store. Updates of a non-empty store stay with #855.
 - **FS5 — schedule.** At head 0: `bootstrap()`, then every compiled statement of v1 … vN in version order through the compiled-SQL path (A1). The five v23 statements run on empty tables with foreign keys ON and WAL kept: no v23 pragma window and no copy comparison. Then one metered literal history append per version 1 … N, rendered as in A4 (v1–v22 from `sqlite_v22_catalog()`, v23 from `sqlite_v23_step_data()`, entries from the leaf). No schema read between steps. The final `inspect_store` must equal N, or `catalog_mismatch` and rollback. Then the applied flag (A5), the `before_commit` probe and the commit. At head N the session inspects only and the writer stays open (§8).
 - **FS6 — allowance (the 609.16 empty-store profile).** The session meter is a sealed `fresh` allowance next to `sealed`, recomputed and compared at compilation (L3, L4) and gated in required CI (L7). Statements `4 + 3 + Σ_{v=1..N}(|statements_v| + 1) + 6`; rows `2 + (P_N + N + 3)`; value bytes `23 + inspection_bytes(N)`; width: the widest statement, append or inspection query; bound values 45 B (the bootstrap header row). The caps are 943.1's. The fresh allowance meters only the head-0 run: at head N > 0 the verify-only session is metered with §5's existing sealed `allowance` (l.85–101), which E14 uses at 25.
 - **FS7 — crash and re-run.** FS5 is one transaction. A rollback, a cancellation, a crash before commit or a full disk (`sql_failure`) leaves head 0, and the same call runs again from the start. A lost commit acknowledgement takes the `outcome_unknown` stop (§8). The next open finds head 0 or N, and FS2 admits both.
