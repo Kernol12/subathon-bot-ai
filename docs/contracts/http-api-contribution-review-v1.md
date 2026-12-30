@@ -353,6 +353,8 @@ is empty and Resume of U1 gives 503. "Both" is a Cheer and a tip. "Once" is as a
 | N09 | Both members, none, a number, "0", "01" or another member | 400 `invalid_primitive` |
 | N10 | The stored U1 of an interrupted tip becomes U2, a restart | 503 `unavailable`, no write |
 | N11 | 17 Cheers stopped by a pause | Receipts 1–16 `paused` and next "16", then 17 and null |
+| N12 | A tip held as `paused`, then its stored intake phase becomes that of an automatic credit | An empty page, then 503 `unavailable`, no write |
+| N13 | The Cheer of N01, then the stored arrival time of its intake entry changes | `no_root_capture`, then 503 `unavailable`, no write |
 
 **Measured for B32.** Only this combination and its permission graph, which every action loads again.
 It is no maximum for other stores. Access alone took 26 statements, 28 result rows, 1,740 bytes in and

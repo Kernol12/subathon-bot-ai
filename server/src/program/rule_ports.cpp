@@ -1280,24 +1280,32 @@ RulePorts::known_stops(const SqliteWorkSession &s, std::string_view installation
     for (const auto &subject : subjects) {
         const auto id = subject.receipt;
         require(id.value != 0);
-        // The arrival below verifies the capture and the stored input.
+        // It needs no review, and its intake entry agrees with the receipt, as in the lookup of an
+        // automatic original. The arrival below verifies the capture and the stored input.
         const auto original = s.execute(
             {"SELECT o.provider FROM main.subathon_rule_intake r "
              "JOIN main.subathon_contributions c ON c.contribution_id=r.contribution_id "
-             "AND c.original_receipt_id=r.receipt_id AND c.application=0 "
+             "AND c.original_receipt_id=r.receipt_id AND c.application=0 AND c.review=? "
              "JOIN main.subathon_receipts o ON o.receipt_id=r.receipt_id "
              "JOIN main.subathon_intake_entries e ON e.receipt_id=r.receipt_id "
              "AND e.attempt_ordinal=r.attempt_ordinal AND e.installation=r.installation "
-             "AND e.contribution_id=r.contribution_id AND e.provider=o.provider "
-             "AND e.phase=3 AND e.disposition=0 "
+             "AND e.contribution_id=r.contribution_id AND e.phase=3 AND e.disposition=0 "
+             "AND e.provider=o.provider AND e.account=o.source_account "
+             "AND e.configuration_ref=o.configuration_ref "
+             "AND e.modifier_context_ref=o.modifier_context_ref "
+             "AND e.arrival_ms=o.server_timestamp_utc_ms "
+             "AND ((e.provider=? AND e.stream=?) OR (e.provider=? AND e.stream=?)) "
              "WHERE r.receipt_id=? AND r.installation=? AND r.contribution_id=? AND r.phase=2 "
              "AND r.attempt_ordinal=1 AND NOT EXISTS(SELECT 1 FROM main.subathon_review_entries d "
              "WHERE d.contribution_id=r.contribution_id AND d.decision_kind IS NOT NULL)",
-             {encode_receipt_uint64(id.value), review_detail::bytes(installation),
-              encode_contribution_id(subject.cid)}});
+             {qint64(core::ContributionReview::not_required),
+              review_detail::bytes(twitch_intake::provider),
+              review_detail::bytes(twitch_intake::stream),
+              review_detail::bytes(streamelements_intake::provider),
+              review_detail::bytes(streamelements_intake::stream), encode_receipt_uint64(id.value),
+              review_detail::bytes(installation), encode_contribution_id(subject.cid)}});
         require(original.size() == 1);
         auto provider = original.front()[0].toByteArray().toStdString();
-        require(provider == twitch_intake::provider || provider == streamelements_intake::provider);
         require(!bundles.lookup_original_claim({Kind::contribution, id, subject.cid}) &&
                 !bundles.lookup_original_claim({Kind::receipt, id, {}}));
         const auto arrival = state_->arrivals.page_after(s, {id.value - 1});
