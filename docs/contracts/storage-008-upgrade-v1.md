@@ -1,4 +1,4 @@
-# STORAGE-008 · Explicit upgrade · revision 1
+# STORAGE-008 · Explicit upgrade · revision 2
 
 Only a person may initiate an update with the server and workers stopped. Before conversion require a complete pre-upgrade backup made after the stop by the old program, compatibility and downtime information and terminal confirmation. Keep the original store for the matching old program. Never restore automatically. This revision exposes no command.
 
@@ -10,18 +10,18 @@ Only a stopped upgrade holding the locks and verified backup or a stopped restor
 
 Apply the entire suffix in one fenced transaction, appending one history row per step. Require a normal acknowledged commit with the exact result for N and N−H steps. Close, reopen, verify N with zero steps, close and flush the database and folder. Any failure or uncertainty leaves this copy unfinished forever. Never infer success from a later read. Verification alone never publishes a folder.
 
-Preserve the installation, accounts, sign-ins, epoch, credentials, clock, support, decisions and holds. Upgrade creates no restore row or review and refuses a waiting or unproved restore. A continued copy keeps its matching folder identity. A restore still requires its own new epoch, marker, waiting row and Recovery review. The examples use head 36. Only the two attempts to advance use test floor 35.
+Preserve the installation, accounts, sign-ins, epoch, credentials, clock, support, decisions and holds. Upgrade creates no restore row or review and refuses a waiting or unproved restore. A continued copy keeps its matching folder identity. A restore still requires its own new epoch, marker, waiting row and Recovery review. The examples use head 37. Only the two attempts to advance use a test floor, 36 and also 35.
 
 ## Examples
 
 | Given | Expected |
 | --- | --- |
-| U01. Start a populated older database through serve and command with H=35. | Refuse before writing with “This database needs its matching older server.” The reason is feature_not_implemented. |
-| U02. Start a database beyond this program as in U01. Append version 37 to 36 with unique ID future and a blob of 32 repeated synthetic bytes. | Refuse with “This database needs a newer server.” The reason is unsupported_version. |
-| U03. Start a committed older store as in U01 with the change to 35 only in WAL over main 36. | Refuse as in U01 and keep both files exact. The WAL keeps its frames, their length and their bytes, and a later reader finds version 35 in a separate copy. |
-| U04. Start a current store through serve with its installation only in WAL. Use Rig::migrate at 36 and commit I, i, j for installation, epoch and revision. | Accept the committed installation. Expect ready, one activation, current 36, target 36, applied 0 and the same identity after drain. |
-| U05. Start the clean older image through serve and command under R04’s restored name with H=35. | Preserve “Restored copy in wrong folder.” and the original bytes. |
-| U06. Ask the private step to convert 35 with its production default. | Refuse before opening with no runner completion or report, history 1–35 and no restores table. |
-| U07. Advance a started copy through the private step with F=H=35, Main 3,600,000 ms, Grace 120,000 ms and two credential rows. | Commit current 36, target 36, applied 1, then verify 36,36,0 and finish flushed. Preserve every prior row and add only the sealed history row 36 and empty restores table with its index. |
+| U01. Start a populated older database through serve and command with H=36. | Refuse before writing with “This database needs its matching older server.” The reason is feature_not_implemented. |
+| U02. Start a database beyond this program as in U01. Append version 38 to 37 with unique ID future and a blob of 32 repeated synthetic bytes. | Refuse with “This database needs a newer server.” The reason is unsupported_version. |
+| U03. Start a committed older store as in U01 with the change to 36 only in WAL over main 37. | Refuse as in U01 and keep both files exact. The WAL keeps its frames, their length and their bytes, and a later reader finds version 36 in a separate copy. |
+| U04. Start a current store through serve with its installation only in WAL. Use Rig::migrate at 37 and commit I, i, j for installation, epoch and revision. | Accept the committed installation. Expect ready, one activation, current 37, target 37, applied 0 and the same identity after drain. |
+| U05. Start the clean older image through serve and command under R04’s restored name with H=36. | Preserve “Restored copy in wrong folder.” and the original bytes. |
+| U06. Ask the private step to convert 36, and separately 35, with its production default. | Refuse before opening with no runner completion or report, history 1–36 or 1–35 and no table of corrections, for 35 also no restores table. |
+| U07. Advance a started copy through the private step with F=H=36, and another with F=H=35, Main 3,600,000 ms, Grace 120,000 ms and two credential rows. | Commit current 37, target 37, applied 1 from 36 and 2 from 35, then verify 37,37,0 and finish flushed. Preserve every prior row and add only the sealed history row 37 and the empty table of corrections with its two indexes and three triggers, from 35 also history row 36 and the empty restores table with its index. |
 | U09. Advance another U07 copy and lose its actual COMMIT answer. | Withhold success even if the commit landed. Expect outcome_unknown and uncertain_outcome, no report, no second open and no retry. |
 | U11. Start the older store as its old server leaves it, in WAL mode without side files, through serve and command. Start it again with an empty journal beside it. | Without the journal refuse as in U01, keep the exact database and create no WAL. With the journal refuse with store.refused and name no version. |

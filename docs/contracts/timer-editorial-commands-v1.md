@@ -1,4 +1,4 @@
-# Timer editorial commands — proposed revision 1
+# Timer editorial commands — proposed revision 2
 
 CORETEST-008, document stage only. Authority: specification v0.45
 [§3.5](../specification.md#35-numerical-precision-and-validation),
@@ -87,9 +87,14 @@ issuance and the actual atomic compare-and-swap/commit. A pure expected/current
 byte comparison cannot prove durable freshness, global token uniqueness, operation
 idempotency, authorization or that a proposal has been published.
 
-Expected revision compares against the complete current timer/settings revision
-supplied by the authoritative host. It must cover the configuration used for cap,
-deadline and end-mode interpretation as well as remaining state. The host must
+For a signed correction compare the expected revision with the authoritative
+revision of the installation, timer, bound configuration, lifecycle, phase,
+confirmation wait, active pause reasons and manual corrections. An ordinary
+credit, refund or heartbeat alone does not change it unless it changes one of
+these facts, for example by ending Grace or a confirmation wait. Calculate the
+effect on the observed state at execution. For cap and deadline commands the
+revision still covers the complete timer and settings, including remaining state.
+The host must
 not treat an old state-only token as proof that unrelated settings/grants remain
 current. A stale preview yields explicit conflict or a separately requested new
 current preview; never silently apply the old proposal to a newer revision.
