@@ -5,6 +5,10 @@
 
 #include <subathon/server/sqlite_migrations.hpp>
 
+namespace subathon::server::program {
+class UnfinishedCopy;
+}
+
 namespace subathon::server::detail {
 class Connection;
 
@@ -169,7 +173,8 @@ class CatalogWriterAccess final {
     static SuccessorMeterReading successor_reading(const SqliteWorkSession &);
 };
 
-// Only the testing friend's admission may queue the successor run (§2, §7).
+// Only the testing friend's admission and the private step on an unfinished copy
+// (storage-008-upgrade-v1) may queue the successor run (§2, §7).
 class SuccessorAdvanceExecution final {
     // `compiled` is called once, after §7 steps 1-4; null means the list does not compile.
     static MigrationAdmission enqueue(SqliteWriter &writer,
@@ -186,6 +191,7 @@ class SuccessorAdvanceExecution final {
                   std::function<void(SuccessorMeterReading)> at_before_commit,
                   std::function<void()> after_commit);
     friend class SuccessorAdvanceAccess;
+    friend class program::UnfinishedCopy;
     friend MigrationAdmission enqueue_fresh_store(SqliteWriter &,
                                                   std::function<bool(const MigrationProgress &)>,
                                                   SqliteMigrationRunner::Completion);

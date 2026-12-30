@@ -29,7 +29,7 @@ Append v36 `restore-review-v1` after v35. Preserve every earlier step and add on
 Keep earlier rows even on a second restore of a waiting copy. Never inherit a prior decision. A later session rotation must remain possible, so the row does not duplicate installation, epoch or revision. A newest row without a decision whose marker is cleared contradicts itself. Startup refuses it as “Restored copy in wrong folder.”, the restore transaction refuses it, and `check-backup` fails as for a database that could not be verified. An older row may be in this state after a later decision.
 Each retaining reader accepts v36 only by its exact witness. A proved empty ordinary store receives the whole prefix. An ordinary v36 store verifies without advancing. Populated older stores stay unchanged with their matching program until #855.
 The table and unique index take 392 objects to 394. One inspection takes 394 + 36 + 3 = 433 rows. One create and one history append take fresh statements from 237 to 239 and fresh rows to 435 (sqlite-successor-catalog-v1 §8a).
-A v35 program cannot recognize v36, and a v36 program refuses an older store in a restored folder. Before the refusal the writer of either version may change the journal mode of the file and create side files, while the schema and all rows stay the same (server/src/sqlite_writer.cpp:1255 and sqlite_catalog_inspection.cpp:195–204).
+A v35 program cannot recognize v36, and a v36 program refuses an older store in a restored folder. Older binaries and ordinary writer opens may change journal mode and side files. A version refusal before writable open preserves the database and WAL. Shared memory may appear or change.
 
 ## 3. Only an acknowledged transaction permits handover
 

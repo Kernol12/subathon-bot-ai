@@ -134,7 +134,7 @@ struct SuccessorMeterReading {
 namespace testing {
 class SuccessorAdvanceFixture;
 }
-class SuccessorAdvanceAccess final { // the only real admission; reached from tests only
+class SuccessorAdvanceAccess final { // the admission of the tests, with their hooks
     static MigrationAdmission
     enqueue(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion,
             std::function<void(SuccessorMeterReading)> at_before_commit = {},

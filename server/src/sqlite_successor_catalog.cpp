@@ -240,7 +240,7 @@ const std::variant<CompiledSuccessorCatalog, MigrationReason> &compiled_successo
     return compiled;
 }
 
-// C2: refuses until the 609.16 ceilings are reviewed and #855 issues OPS-02 holds.
+// C2: always refuses. Only the fixture and program::UnfinishedCopy reach the sealed advance.
 MigrationAdmission enqueue_successor_advance(SqliteWriter &, V23Cancellation,
                                              SqliteMigrationRunner::Completion) {
     return {StorageError::invalid_options, MigrationReason::resource_limit};
