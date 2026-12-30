@@ -20,6 +20,8 @@ class AppearanceModel : public QObject {
     // `systemDark` is the current system appearance; the platform adapter reports later
     // changes through setSystemDark().
     explicit AppearanceModel(bool systemDark, QObject *parent = nullptr);
+    // Reads the choice from the file `preferences` now and saves it there on each change. An empty
+    // or relative name keeps it in memory only.
     AppearanceModel(Qt::ColorScheme scheme, const QString &preferences, QObject *parent = nullptr);
 
     Appearance appearance() const;

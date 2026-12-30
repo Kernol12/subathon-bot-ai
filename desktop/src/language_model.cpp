@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/language_model.hpp"
 
+#include "preferences.hpp"
+
 #include <QCoreApplication>
 #include <QLocale>
 #include <QTranslator>
@@ -26,8 +28,11 @@ LanguageModel::LanguageModel(const QString &detectedLocale, std::optional<QStrin
 }
 
 std::unique_ptr<LanguageModel> LanguageModel::fromPreferences(const QString &detectedLocale,
-                                                              const QString &) {
-    return std::make_unique<LanguageModel>(detectedLocale, std::nullopt);
+                                                              const QString &path) {
+    auto model = std::make_unique<LanguageModel>(detectedLocale,
+                                                 readPreference(path, QStringLiteral("language")));
+    model->preferences_ = path; // only now, so that starting saves nothing
+    return model;
 }
 
 LanguageModel::~LanguageModel() {
@@ -42,6 +47,8 @@ QString LanguageModel::language() const { return language_; }
 bool LanguageModel::setLanguage(const QString &language) {
     if (!isSupported(language))
         return false;
+    // A failed save leaves the choice active for this session.
+    (void)savePreference(preferences_, QStringLiteral("language"), language);
     if (language == language_)
         return true;
     auto translator = std::make_unique<QTranslator>();

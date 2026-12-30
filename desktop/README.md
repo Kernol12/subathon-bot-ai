@@ -12,6 +12,13 @@ server (the handshake is simulated, not live):
 - The catalogs are compiled at build time from `localization/generated/qt/*.ts` and
   embedded under `:/i18n`.
 
+On Linux the program keeps the chosen appearance and language (#505, #501) in
+`subathon-desktop/preferences.ini` under `$XDG_CONFIG_HOME` or `~/.config`, one file for each account of
+the computer. Elsewhere both last only for the session. Only a choice is saved, never the detected language.
+Each save rewrites the whole file through Qt: readable keys stay, also with an unknown value, but comments,
+lines that Qt cannot read and all but one value of a repeated key are dropped. Until then a file with such a
+line counts as one without a choice. If the file cannot be written, the choice lasts for the session.
+
 DESKTOP-001 (#412) adds a Qt Network client and local sign-in when the server advertises
 `api.login.v1`. The address and session stay in memory. Build `subathon_desktop` in the
 `sqlite-reference-capture-debug` test tree with `-DSUBATHON_ACCEPTANCE_SUITES=desktop-client`.

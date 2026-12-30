@@ -106,7 +106,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
             [appearance](Qt::ColorScheme scheme) {
                 appearance->setSystemDark(scheme == Qt::ColorScheme::Dark);
             });
-    models_->language = std::make_unique<LanguageModel>(QLocale::system().name(), std::nullopt);
+    models_->language = LanguageModel::fromPreferences(QLocale::system().name(), preferences);
     models_->guided.setLanguageModel(*models_->language);
     models_->overlays.setLanguageModel(*models_->language);
     models_->milestones.setLanguageModel(*models_->language);
