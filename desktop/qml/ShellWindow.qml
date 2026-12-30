@@ -12,6 +12,7 @@ Window {
     property var milestoneView: null
     property var milestoneSetup: null
     property var review: null
+    property var restore: null
     property var timeSetup: null
     property var rulesSetup: null
     property var guidedSetup: null
@@ -25,8 +26,11 @@ Window {
     readonly property bool dark: appearance !== null && appearance.dark
     readonly property color textColor: tones.ink
     readonly property real pageWidth: Math.min(941, scroll.availableWidth)
+    // A restored event waits for its owner. Its page is the only one, and the pages begin anew after it.
+    readonly property bool restoring: !!restore?.offered
+    onRestoringChanged: picked = ""
     // The pages of the menu: what the server offers, and always Connections and Server.
-    readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
+    readonly property var pages: restoring ? ["restore"] : [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
                                   "connections", review?.offered ? "review" : "", overlayLinks?.offered ? "links" : "",
                                   timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
     // The page picked in this session; until then, or when it is gone, the first one is open.
@@ -130,6 +134,7 @@ Window {
         timePage.arrange(rulesPage)
         timePage.arrange(trialCard)
         timePage.arrange(targetsPage)
+        timePage.arrange(restorePage)
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, panels])
@@ -232,6 +237,20 @@ Window {
             access.focusSignIn()
     }
 
+    // Once the page has settled after a change of the restored event: the focus of what went away moves on, and
+    // what this session has not read yet is read, once.
+    function followRestore() {
+        const at = activeFocusItem ?? stop
+        if (!at?.visible || at === contentItem || at === scroll)
+            passFocus()
+        if (page === "restore" && access.connected && login.signOutId !== "overlay.running" && !restore.statusId && !restore.canCheck)
+            restore.enter()
+    }
+    Connections {
+        target: window.restore
+        function onChanged() { Qt.callLater(window.followRestore) }
+    }
+
     // Before sign-in there is no menu, and the choices at its foot stand at the top instead.
     SideMenu {
         id: menu
@@ -239,7 +258,7 @@ Window {
         height: parent.height
         page: window.page
         offered: window.pages
-        timer: window.timerView
+        timer: window.restoring ? null : window.timerView
         login: window.login
         warn: tones.warn
         attention: ["provider.twitch", "provider.streamelements"].some(provider =>
@@ -701,6 +720,14 @@ Window {
                 model: window.review
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
                 onTurned: scroll.contentItem.contentY = 0
+            }
+            RestoreView {
+                id: restorePage
+                visible: window.page === "restore" && (news.length > 0 || !!facts.restored)
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.restore
+                onSaidChanged: scroll.contentItem.contentY = 0
             }
         }
     }

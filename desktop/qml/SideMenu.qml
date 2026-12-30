@@ -23,7 +23,7 @@ Rectangle {
     // "Sign out" went away and had the focus: the session is over.
     signal signedOut()
 
-    readonly property var titles: ({timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
+    readonly property var titles: ({restore: qsTrId("restore.title"), timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
                                     connections: qsTrId("page.connections"), review: qsTrId("review.title"), links: qsTrId("page.links"),
                                     timeSettings: qsTrId("page.time"), rules: qsTrId("guided.rules"), server: qsTrId("page.server")})
     readonly property string title: titles[page] ?? ""
@@ -69,6 +69,10 @@ Rectangle {
                 path([8, 8.5], [16, 8.5])
                 path([8, 12.5], [16, 12.5])
                 path([8, 16.5], [12, 16.5])
+            } else if (shape === "restore") {
+                path([4.8, 4], [4.8, 9.6], [10.4, 9.6])
+                c.moveTo(4.8, 9.6)
+                c.arc(12, 13, 8, 1.14 * Math.PI, 2.8 * Math.PI)
             } else if (shape === "links") {
                 c.rect(3, 4.5, 18, 12.5)
                 path([8.5, 21], [15.5, 21])
@@ -100,7 +104,7 @@ Rectangle {
         Accessible.name: qsTrId("page.menu")
         Repeater {
             id: entries
-            model: ["timer", "milestones", "connections", "review", "links", "timeSettings", "rules", "server"]
+            model: ["restore", "timer", "milestones", "connections", "review", "links", "timeSettings", "rules", "server"]
             T.AbstractButton {
                 id: entry
                 required property string modelData
@@ -139,7 +143,7 @@ Rectangle {
                     Label {
                         x: 40
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - x - 24
+                        width: parent.width - x - (entry.marked ? 24 : 6)
                         text: entry.text
                         font.pixelSize: 14
                         font.weight: entry.open ? Font.DemiBold : Font.Normal

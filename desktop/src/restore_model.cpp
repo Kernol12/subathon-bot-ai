@@ -238,6 +238,8 @@ bool RestoreModel::take(const HttpReply &reply, bool wrote) {
         return true;
     }
     if (wrote) {
+        if (reply.status == 200 && reply.body.size() > 65536)
+            return false;
         if (guided::failure(reply, 409, "conflict")) {
             notice_ = kChanged;
             due_ = true;

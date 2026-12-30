@@ -2699,6 +2699,97 @@
         "text": "Yes"
       }
     },
+    "restore.access": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server is waiting for you to continue. Accounts, roles and passwords are back to their settings in the backup. Everyone must sign in again. A link you replaced may work again."
+      }
+    },
+    "restore.ask": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Continue with the restored event? The server will restart."
+      }
+    },
+    "restore.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The event has changed. Check the latest details before continuing."
+      }
+    },
+    "restore.check": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check server"
+      }
+    },
+    "restore.done": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server has recorded the decision to continue."
+      }
+    },
+    "restore.gap": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "We don’t know how much time has passed since the clock was saved. The wait here doesn’t count. Any hard end still applies. After you continue, anyone with permission can correct the time by hand."
+      }
+    },
+    "restore.go": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Continue from the saved clock"
+      }
+    },
+    "restore.pauses": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Saved pauses"
+      }
+    },
+    "restore.restored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Restored at"
+      }
+    },
+    "restore.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Clock saved at"
+      }
+    },
+    "restore.support": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server is disconnected from Twitch and StreamElements. Support during the wait isn’t recorded. Add any support missed since the backup by hand. After restart, the server credits pending support from the backup once under the usual rules. Old messages, alerts and automatic actions stay on hold and won’t be repeated."
+      }
+    },
+    "restore.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Restored event"
+      }
+    },
+    "restore.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The restored event could not be read."
+      }
+    },
     "review.accept": {
       "parameters": {},
       "plural": null,

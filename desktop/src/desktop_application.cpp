@@ -123,6 +123,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
                                  {"milestoneSetup", QVariant::fromValue(milestoneSetup())},
                                  {"review", QVariant::fromValue(review())},
+                                 {"restore", QVariant::fromValue(restore())},
                                  {"timeSetup", QVariant::fromValue(&models_->time)},
                                  {"rulesSetup", QVariant::fromValue(rulesSetup())},
                                  {"language", QVariant::fromValue(models_->language.get())},

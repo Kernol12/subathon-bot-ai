@@ -1922,6 +1922,71 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Yes</translation>
     </message>
+    <message id="restore.access">
+      <source>The server is waiting for you to continue. Accounts, roles and passwords are back to their settings in the backup. Everyone must sign in again. A link you replaced may work again.</source>
+      <extracomment>Page of a restored event: what the restore changed for everyone who signs in.</extracomment>
+      <translation>The server is waiting for you to continue. Accounts, roles and passwords are back to their settings in the backup. Everyone must sign in again. A link you replaced may work again.</translation>
+    </message>
+    <message id="restore.ask">
+      <source>Continue with the restored event? The server will restart.</source>
+      <extracomment>Question on the page of a restored event before it continues.</extracomment>
+      <translation>Continue with the restored event? The server will restart.</translation>
+    </message>
+    <message id="restore.changed">
+      <source>The event has changed. Check the latest details before continuing.</source>
+      <extracomment>Page of a restored event: the server refused the Continue because its facts changed.</extracomment>
+      <translation>The event has changed. Check the latest details before continuing.</translation>
+    </message>
+    <message id="restore.check">
+      <source>Check server</source>
+      <extracomment>Button on the page of a restored event: asks the server again.</extracomment>
+      <translation>Check server</translation>
+    </message>
+    <message id="restore.done">
+      <source>The server has recorded the decision to continue.</source>
+      <extracomment>Page of a restored event: the server confirmed the Continue.</extracomment>
+      <translation>The server has recorded the decision to continue.</translation>
+    </message>
+    <message id="restore.gap">
+      <source>We don’t know how much time has passed since the clock was saved. The wait here doesn’t count. Any hard end still applies. After you continue, anyone with permission can correct the time by hand.</source>
+      <extracomment>Page of a restored event: the time since the clock was saved is unknown.</extracomment>
+      <translation>We don’t know how much time has passed since the clock was saved. The wait here doesn’t count. Any hard end still applies. After you continue, anyone with permission can correct the time by hand.</translation>
+    </message>
+    <message id="restore.go">
+      <source>Continue from the saved clock</source>
+      <extracomment>Button on the page of a restored event: asks whether to continue.</extracomment>
+      <translation>Continue from the saved clock</translation>
+    </message>
+    <message id="restore.pauses">
+      <source>Saved pauses</source>
+      <extracomment>Page of a restored event, before the saved reasons for a pause.</extracomment>
+      <translation>Saved pauses</translation>
+    </message>
+    <message id="restore.restored">
+      <source>Restored at</source>
+      <extracomment>Page of a restored event, before the date of the restore.</extracomment>
+      <translation>Restored at</translation>
+    </message>
+    <message id="restore.saved">
+      <source>Clock saved at</source>
+      <extracomment>Page of a restored event, before the date of the saved clock.</extracomment>
+      <translation>Clock saved at</translation>
+    </message>
+    <message id="restore.support">
+      <source>The server is disconnected from Twitch and StreamElements. Support during the wait isn’t recorded. Add any support missed since the backup by hand. After restart, the server credits pending support from the backup once under the usual rules. Old messages, alerts and automatic actions stay on hold and won’t be repeated.</source>
+      <extracomment>Page of a restored event: missed, pending and held work.</extracomment>
+      <translation>The server is disconnected from Twitch and StreamElements. Support during the wait isn’t recorded. Add any support missed since the backup by hand. After restart, the server credits pending support from the backup once under the usual rules. Old messages, alerts and automatic actions stay on hold and won’t be repeated.</translation>
+    </message>
+    <message id="restore.title">
+      <source>Restored event</source>
+      <extracomment>Menu entry and title of the page of a restored event.</extracomment>
+      <translation>Restored event</translation>
+    </message>
+    <message id="restore.unreadable">
+      <source>The restored event could not be read.</source>
+      <extracomment>Page of a restored event without usable facts.</extracomment>
+      <translation>The restored event could not be read.</translation>
+    </message>
     <message id="review.accept">
       <source>Accept</source>
       <extracomment>Button on the preview of held support: accepts it as calculated.</extracomment>
