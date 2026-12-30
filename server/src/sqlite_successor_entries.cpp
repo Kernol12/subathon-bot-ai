@@ -462,6 +462,59 @@ constexpr V23SchemaObject v36_objects[]{
     {"table", "subathon_restores", "subathon_restores", v36_statements[0]},
     {"index", "sqlite_autoindex_subathon_restores_1", "subathon_restores", std::nullopt},
 };
+
+// #1588, sqlite-timer-adjustments-v1.
+constexpr std::string_view v37_statements[]{
+R"sql(CREATE TABLE subathon_timer_adjustments(
+ root_revision INTEGER PRIMARY KEY CHECK(typeof(root_revision)='integer' AND root_revision>0),
+ root_ordinal INTEGER NOT NULL CHECK(typeof(root_ordinal)='integer' AND root_ordinal=0),
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ timer_ref BLOB NOT NULL CHECK(typeof(timer_ref)='blob' AND length(timer_ref) BETWEEN 1 AND 4096),
+ actor_ref BLOB NOT NULL CHECK(typeof(actor_ref)='blob' AND length(actor_ref) BETWEEN 1 AND 256),
+ operation_ref BLOB NOT NULL CHECK(typeof(operation_ref)='blob' AND length(operation_ref) BETWEEN 1 AND 256),
+ revision_before BLOB NOT NULL CHECK(typeof(revision_before)='blob' AND length(revision_before) BETWEEN 1 AND 256),
+ revision_after BLOB NOT NULL CHECK(typeof(revision_after)='blob' AND length(revision_after) BETWEEN 1 AND 256),
+ permission_revision BLOB NOT NULL CHECK(typeof(permission_revision)='blob' AND length(permission_revision)=8 AND permission_revision<>zeroblob(8)),
+ observed_utc_ms INTEGER NOT NULL CHECK(typeof(observed_utc_ms)='integer'),
+ reason BLOB CHECK(reason IS NULL OR (typeof(reason)='blob' AND length(reason)<=256)),
+ requested_ms INTEGER NOT NULL CHECK(typeof(requested_ms)='integer'),
+ negative_policy INTEGER,
+ cap_ms INTEGER CHECK(cap_ms IS NULL OR (typeof(cap_ms)='integer' AND cap_ms>=0)),
+ main_ms_before INTEGER NOT NULL CHECK(typeof(main_ms_before)='integer' AND main_ms_before>=0),
+ grace_ms_before INTEGER NOT NULL CHECK(typeof(grace_ms_before)='integer' AND grace_ms_before>=0),
+ debt_ms_before INTEGER NOT NULL CHECK(typeof(debt_ms_before)='integer' AND debt_ms_before>=0),
+ phase_before INTEGER NOT NULL CHECK(typeof(phase_before)='integer' AND phase_before IN (0,1)),
+ waiting_before INTEGER NOT NULL CHECK(typeof(waiting_before)='integer' AND waiting_before IN (0,1)),
+ lifecycle_before INTEGER NOT NULL CHECK(typeof(lifecycle_before)='integer' AND lifecycle_before=1),
+ main_ms_after INTEGER NOT NULL CHECK(typeof(main_ms_after)='integer' AND main_ms_after>=0),
+ grace_ms_after INTEGER NOT NULL CHECK(typeof(grace_ms_after)='integer' AND grace_ms_after>=0),
+ debt_ms_after INTEGER NOT NULL CHECK(typeof(debt_ms_after)='integer' AND debt_ms_after>=0),
+ phase_after INTEGER NOT NULL CHECK(typeof(phase_after)='integer' AND phase_after IN (0,1)),
+ waiting_after INTEGER NOT NULL CHECK(typeof(waiting_after)='integer' AND waiting_after IN (0,1)),
+ lifecycle_after INTEGER NOT NULL CHECK(typeof(lifecycle_after)='integer' AND lifecycle_after IN (1,2)),
+ transitions BLOB NOT NULL CHECK(typeof(transitions)='blob' AND length(transitions) BETWEEN 2 AND 20485),
+ main_adjustment_ms INTEGER NOT NULL CHECK(typeof(main_adjustment_ms)='integer'),
+ debt_repaid_ms INTEGER NOT NULL CHECK(typeof(debt_repaid_ms)='integer' AND debt_repaid_ms>=0),
+ debt_added_ms INTEGER NOT NULL CHECK(typeof(debt_added_ms)='integer' AND debt_added_ms>=0),
+ cap_limited_ms INTEGER NOT NULL CHECK(typeof(cap_limited_ms)='integer' AND cap_limited_ms>=0),
+ unapplied_ms INTEGER NOT NULL CHECK(typeof(unapplied_ms)='integer'),
+ UNIQUE(installation_ref,timer_ref,actor_ref,operation_ref),
+ CHECK(revision_after<>revision_before),
+ CHECK((requested_ms<0 AND typeof(negative_policy)='integer' AND negative_policy IN (0,1,2)) OR (requested_ms>=0 AND negative_policy IS NULL)),
+ FOREIGN KEY(root_revision,root_ordinal) REFERENCES subathon_clock_evidence(revision,ordinal)))sql",
+R"sql(CREATE INDEX subathon_timer_adjustments_latest ON subathon_timer_adjustments(installation_ref,timer_ref,root_revision DESC))sql",
+R"sql(CREATE TRIGGER subathon_timer_adjustments_no_update BEFORE UPDATE ON subathon_timer_adjustments BEGIN SELECT RAISE(ABORT,'timer adjustment update'); END)sql",
+R"sql(CREATE TRIGGER subathon_timer_adjustments_no_delete BEFORE DELETE ON subathon_timer_adjustments BEGIN SELECT RAISE(ABORT,'timer adjustment delete'); END)sql",
+R"sql(CREATE TRIGGER subathon_timer_adjustments_no_replace BEFORE INSERT ON subathon_timer_adjustments WHEN EXISTS(SELECT 1 FROM subathon_timer_adjustments WHERE root_revision=NEW.root_revision) OR EXISTS(SELECT 1 FROM subathon_timer_adjustments WHERE installation_ref=NEW.installation_ref AND timer_ref=NEW.timer_ref AND actor_ref=NEW.actor_ref AND operation_ref=NEW.operation_ref) BEGIN SELECT RAISE(ABORT,'timer adjustment exists'); END)sql"
+};
+constexpr V23SchemaObject v37_objects[]{
+    {"table", "subathon_timer_adjustments", "subathon_timer_adjustments", v37_statements[0]},
+    {"index", "sqlite_autoindex_subathon_timer_adjustments_1", "subathon_timer_adjustments", std::nullopt},
+    {"index", "subathon_timer_adjustments_latest", "subathon_timer_adjustments", v37_statements[1]},
+    {"trigger", "subathon_timer_adjustments_no_update", "subathon_timer_adjustments", v37_statements[2]},
+    {"trigger", "subathon_timer_adjustments_no_delete", "subathon_timer_adjustments", v37_statements[3]},
+    {"trigger", "subathon_timer_adjustments_no_replace", "subathon_timer_adjustments", v37_statements[4]},
+};
 // clang-format on
 #endif
 
@@ -651,9 +704,18 @@ std::array<V23SchemaObject, 394> v36_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 400> v37_projection(const std::array<V23SchemaObject, 394> &p36) {
+    std::array<V23SchemaObject, 400> projection{};
+    const auto rest = std::ranges::copy(p36, projection.begin()).out;
+    std::ranges::copy(v37_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
 // v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616),
-// v35 (#1682), v36 (#1875). Limits and allowances sealed at N = 36 (#943 §4, §5, §8a and K17).
+// v35 (#1682), v36 (#1875), v37 (#1588). Limits and allowances sealed at N = 37 (#943 §4, §5, §8a
+// and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -668,6 +730,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p34 = v34_projection(p33);
     static const auto p35 = v35_projection(p34);
     static const auto p36 = v36_projection(p35);
+    static const auto p37 = v37_projection(p36);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -707,13 +770,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"},
         {restore_review_v36_identity.version, restore_review_v36_identity.id, v36_statements, p36,
          restore_review_v36_identity.step_sha256_hex,
-         "9de4002c2e9f61880ce5f010c1cd21fd24b20a7324e0088ed9c03d153f875698"}};
-    // K21: 12 inspection statements plus 45 DDL statements and 13 appends from v23.
-    // At v36 each inspection returns 433 rows and 456,579 value bytes.
-    // FS6: 4 + 3 + (190 + 36) + 6 statements, 2 extra rows and 23 extra bytes.
+         "9de4002c2e9f61880ce5f010c1cd21fd24b20a7324e0088ed9c03d153f875698"},
+        {timer_adjustments_v37_identity.version, timer_adjustments_v37_identity.id, v37_statements,
+         p37, timer_adjustments_v37_identity.step_sha256_hex,
+         "622c34b186951b396a1b3d88429f7de6fa9f03a152e6de1d59c938858fb8e649"}};
+    // K21: 12 inspection statements plus 50 DDL statements and 14 appends from v23.
+    // At v37 each inspection returns 440 rows and 466,772 value bytes.
+    // FS6: 4 + 3 + (195 + 37) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{36, 55, 394, 4'596'012}, {70, 3'564, 866, 913'158}},
-                                          SuccessorAllowance{239, 8'804, 435, 456'602}};
+                                          {{37, 55, 400, 4'808'421}, {76, 3'564, 880, 933'544}},
+                                          SuccessorAllowance{245, 8'804, 442, 466'795}};
     return catalog;
 }
 #endif

@@ -34,6 +34,7 @@ list(APPEND access_001b_cases R14_host_upgraded_v30 R14_host_v29 R20_upgraded_v3
 list(APPEND access_001b_cases R14_host_upgraded_v31 R20_upgraded_v31 R14_host_upgraded_v32 R20_upgraded_v32
     R14_host_upgraded_v33 R20_upgraded_v33 R14_host_upgraded_v34 R20_upgraded_v34
     R14_host_upgraded_v35 R20_upgraded_v35 R14_host_upgraded_v36 R20_upgraded_v36
+    R14_host_upgraded_v37 R20_upgraded_v37
     R14_host_upgraded_from_v29 R20_upgraded_from_v29)
 foreach(access_001b_case IN LISTS access_001b_cases)
     add_test(NAME "access-001b.${access_001b_case}"

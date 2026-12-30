@@ -9,15 +9,15 @@
 // E00, E01, E14 and E38 are the K17 revisions for the production list: 872.18 (#872, v24)
 // and 776.95 (#776, RULES-007's v25 at N = 25), then ACCT-012's v26 at N = 26 (1046.14),
 // ACCESS-001a's v27 at N = 27 (#1387, 1387.1), API-882's v28 at N = 28 (#882, 882.11) and
-// #963's v29 at N = 29 (K17). With #1875,
-// the production advance runs to 36 (open_v36).
+// #963's v29 at N = 29 (K17). With #1588,
+// the production advance runs to 37 (open_v37).
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
 #include "../rates_015/v24_entry.hpp"
 #include "../rules_007/successor/rule_chain_vn_ddl.hpp"
 #include "../rules_007/v25_entry.hpp"
-#include "../storage_035/v36_entry.hpp"
+#include "../storage_035/v37_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
@@ -59,6 +59,7 @@ namespace v33 = history_v33;
 namespace v34 = rate_state_v34;
 namespace v35 = setup_sections_v35;
 namespace v36 = restore_review_v36;
+namespace v37 = timer_adjustments_v37;
 
 // The shipped v1-v22 manifest plus the sealed v23 step, as a caller would supply it.
 MigrationManifest manifest_v23() {
@@ -188,8 +189,8 @@ class Storage035SuiteTests final : public QObject {
         require(head(store->writer) == 27, "The built v27 store is recognized at head 27");
         return store;
     }
-    // 776.95 at v36: the sealed v28 head built on a stopped copy of the v23 store (the production
-    // advance now continues to v36), then opened through the shipped writer.
+    // 776.95 at v37: the sealed v28 head built on a stopped copy of the v23 store (the production
+    // advance now continues to v37), then opened through the shipped writer.
     std::unique_ptr<Store> open_v28() {
         auto store = std::make_unique<Store>();
         v23_.copy_to(store->file);
@@ -202,11 +203,11 @@ class Storage035SuiteTests final : public QObject {
         require(head(store->writer) == 28, "The built v28 store is recognized at head 28");
         return store;
     }
-    // K17: the v23 copy advanced once to N = 36, then reopened by the same writer, which the
+    // K17: the v23 copy advanced once to N = 37, then reopened by the same writer, which the
     // committed advance closed (#943 §8).
-    std::unique_ptr<Store> open_v36() {
+    std::unique_ptr<Store> open_v37() {
         auto store = open_v23();
-        s3::expect_current(advance(store->writer), 36, 13);
+        s3::expect_current(advance(store->writer), 37, 14);
         store->open();
         return store;
     }
@@ -217,7 +218,7 @@ class Storage035SuiteTests final : public QObject {
 
     // A copy of a v23 store at the routed head `at` of the production list: 23, the sealed v24
     // head (rates_015::build_v24), the sealed v25 to v28 heads (built on it in turn) or the
-    // production advance to 36, with the writer open.
+    // production advance to 37, with the writer open.
     std::unique_ptr<Store> routed_copy(const s3::DisposableFile &v23, qint32 at) {
         auto store = std::make_unique<Store>();
         v23.copy_to(store->file);
@@ -232,8 +233,8 @@ class Storage035SuiteTests final : public QObject {
         if (at == 28)
             v29::build_v28(store->file);
         store->open();
-        if (at == 36) {
-            s3::expect_current(advance(store->writer), 36, 13);
+        if (at == 37) {
+            s3::expect_current(advance(store->writer), 37, 14);
             store->open();
         }
         require(head(store->writer) == at, QString("The store is at head %1").arg(at));
@@ -320,7 +321,7 @@ class Storage035SuiteTests final : public QObject {
                     entries[6].prefix_sha256_hex == v30::prefix,
                 "The first seven entries are the sealed v24 through v30 "
                 "entries");
-            require(entries.size() == 13, "Thirteen successors through the restore review");
+            require(entries.size() == 14, "Fourteen successors through the timer adjustments");
             const auto &e = entries[7];
             require(e.version == 31 && e.version != 30 && e.version != 32 && e.id == v31::id &&
                         e.step_sha256_hex == v31::digest && e.prefix_sha256_hex == v31::prefix &&
@@ -350,22 +351,28 @@ class Storage035SuiteTests final : public QObject {
                         sections.prefix_sha256_hex == v35::prefix &&
                         std::ranges::equal(sections.statements, v35::statements),
                     "Exact setup-section step and ordered statement");
+            const auto &restores = entries[12];
+            require(restores.version == 36 && restores.id == v36::id &&
+                        restores.step_sha256_hex == v36::digest &&
+                        restores.prefix_sha256_hex == v36::prefix &&
+                        std::ranges::equal(restores.statements, v36::statements),
+                    "Exact restore-review step and ordered statement");
             const auto &last = entries.back();
-            require(last.version == 36 && last.id == v36::id &&
-                        last.step_sha256_hex == v36::digest &&
-                        last.prefix_sha256_hex == v36::prefix &&
-                        std::ranges::equal(last.statements, v36::statements),
-                    "Exact restore-review tail and ordered statement");
+            require(last.version == 37 && last.id == v37::id &&
+                        last.step_sha256_hex == v37::digest &&
+                        last.prefix_sha256_hex == v37::prefix &&
+                        std::ranges::equal(last.statements, v37::statements),
+                    "Exact timer-adjustment tail and ordered statements");
         });
     }
 
     void e01_earlier_production_seals() {
         row([] {
             const auto entries = production().entries;
-            require(entries.size() >= 12, "Production entries through v35");
+            require(entries.size() >= 13, "Production entries through v36");
             for (const auto &seal :
                  {v24_seal, v25::seal, v26::seal, v27::seal, v28::seal, v29::seal, v30::seal,
-                  v31::seal, v32::seal, v33::seal, v34::seal, v35::seal}) {
+                  v31::seal, v32::seal, v33::seal, v34::seal, v35::seal, v36::seal}) {
                 const auto count = static_cast<std::size_t>(seal.migration.versions - 23);
                 shipped_list_gate({entries.first(count), seal}, seal);
             }
@@ -375,9 +382,9 @@ class Storage035SuiteTests final : public QObject {
     void e01_shipped_list_gate() {
         row([] {
             require_not_stub(production());
-            // N = 36 recognizes the heads 22 to 36 and admits 23 to 36, 36 verify-only (L5).
-            shipped_list_gate(production(), v36::seal);
-            shipped_list_gate(production(), v36::seal, &sd::compiled_successor_catalog());
+            // N = 37 recognizes the heads 22 to 37 and admits 23 to 37, 37 verify-only (L5).
+            shipped_list_gate(production(), v37::seal);
+            shipped_list_gate(production(), v37::seal, &sd::compiled_successor_catalog());
         });
     }
 
@@ -532,23 +539,23 @@ class Storage035SuiteTests final : public QObject {
 
     void e14_verify_only_production_list() {
         row([this] {
-            const auto s = open_v36();
+            const auto s = open_v37();
             std::optional<sd::SuccessorMeterReading> reading;
             const auto read = [&reading](auto value) { reading = value; };
-            s3::expect_current(advance(s->writer, read), 36, 0);
+            s3::expect_current(advance(s->writer, read), 37, 0);
             require(reading && reading->statement_utf8_bytes == 3'564,
                     "The reading's width equals the sealed 3,564");
             require(
-                reading->statements == 58 && reading->bindings == 0 && reading->rows == 0 &&
+                reading->statements == 64 && reading->bindings == 0 && reading->rows == 0 &&
                     reading->values == 0,
                 QString(
-                    "v36 remaining statements/bindings/rows/bytes %1/%2/%3/%4, expected 58/0/0/0")
+                    "v37 remaining statements/bindings/rows/bytes %1/%2/%3/%4, expected 64/0/0/0")
                     .arg(reading->statements)
                     .arg(reading->bindings)
                     .arg(reading->rows)
                     .arg(reading->values));
-            require(head(s->writer) == 36, "The writer stays open at head 36");
-            s3::expect_rows(history(s->writer), v36::history36(), "Verify-only appends nothing");
+            require(head(s->writer) == 37, "The writer stays open at head 37");
+            s3::expect_rows(history(s->writer), v37::history37(), "Verify-only appends nothing");
             (void)s3::owner_pragmas(s->writer, probe_batch); // a WriteBatch is admitted and runs
         });
     }
@@ -653,7 +660,7 @@ class Storage035SuiteTests final : public QObject {
 
     void e38_busy_before_dispatch() {
         row([this] {
-            const auto s = open_v36();
+            const auto s = open_v37();
             const auto result = std::make_shared<std::optional<MigrationResult>>();
             const auto ran = std::make_shared<bool>(false);
             expect_admission(Fixture::enqueue(s->writer, {},
@@ -669,7 +676,7 @@ class Storage035SuiteTests final : public QObject {
                     "The advance completes");
             QCoreApplication::processEvents();
             require(!*ran, "Neither refused submission runs");
-            s3::expect_current(result->value(), 36, 0);
+            s3::expect_current(result->value(), 37, 0);
         });
     }
 
@@ -687,8 +694,8 @@ class Storage035SuiteTests final : public QObject {
     }
 
     // 776.95: the real upgrade path. The sealed v24 head advanced through the shipped writer
-    // applies only v25 to v36, and its history and catalog
-    // then equal those of the v23 store advanced straight to 36.
+    // applies only v25 to v37, and its history and catalog
+    // then equal those of the v23 store advanced straight to 37.
     void k17_v24_head_upgrades_to_v25() {
         row([this] {
             const auto catalog = [](SqliteWriter &writer) {
@@ -700,16 +707,16 @@ class Storage035SuiteTests final : public QObject {
                 });
                 return rows;
             };
-            const auto direct = open_v36();
+            const auto direct = open_v37();
             const auto upgraded = open_v24();
             require(head(upgraded->writer) == 24, "The built store is recognized at head 24");
-            s3::expect_current(advance(upgraded->writer), 36, 12);
+            s3::expect_current(advance(upgraded->writer), 37, 13);
             upgraded->open();
-            require(head(upgraded->writer) == 36, "The upgraded store is at head 36");
-            s3::expect_rows(history(upgraded->writer), v36::history36(), "Upgraded history");
-            s3::expect_rows(history(direct->writer), v36::history36(), "Direct history");
+            require(head(upgraded->writer) == 37, "The upgraded store is at head 37");
+            s3::expect_rows(history(upgraded->writer), v37::history37(), "Upgraded history");
+            s3::expect_rows(history(direct->writer), v37::history37(), "Direct history");
             s3::expect_rows(catalog(upgraded->writer), catalog(direct->writer),
-                            "The upgraded catalog equals the direct v36 catalog");
+                            "The upgraded catalog equals the direct v37 catalog");
         });
     }
 
@@ -719,7 +726,7 @@ class Storage035SuiteTests final : public QObject {
         row([] {
             const auto &entries = production().entries;
             require(
-                entries.size() == 13 && entries[1].id == v25::id &&
+                entries.size() == 14 && entries[1].id == v25::id &&
                     std::ranges::equal(entries[1].statements, rules_007_successor::vn_statements),
                 "The production v25 statements equal vn_statements");
         });

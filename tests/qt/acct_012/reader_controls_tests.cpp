@@ -2,7 +2,7 @@
 // ACCT-012 (#1046) upgrade controls for catalog step v26 (docs/AGENT_WORKFLOW.md, "one upgrade
 // control per reader that exercises its normal entry point after advancing from the protected
 // catalog to the proposed version"; examples.md R13). Each STORAGE-036 populated store's S23
-// copy is advanced through the production list to N (36 since #1875), and every existing
+// copy is advanced through the production list to N (37 since #1588), and every existing
 // reader's normal entry expects its reviewed result unchanged: no side row reads as the legacy
 // default.
 // - The #941 readers R7-R13 run the STORAGE-036 entries that exercise them, as #730's
@@ -11,7 +11,7 @@
 // - The four settlement carriers read base F1's original through their normal entries; each
 //   expects the S23 routed value in full, with the gate clear and the default admission that the
 //   fixture wrote (sqlite_financial_refunds_fixture.hpp link_support).
-#include "../storage_035/v36_entry.hpp"
+#include "../storage_035/v37_entry.hpp"
 #include "../storage_036/reader_stores.hpp"
 #include "sqlite_history_day.hpp"
 
@@ -36,7 +36,7 @@ struct CarrierValues {
     std::optional<core::ContributionState> intent, snapshot;
 };
 
-// The S23 store of each base, and its copy advanced through the production list to N = 36.
+// The S23 store of each base, and its copy advanced through the production list to N = 37.
 struct V26Stores : ReaderStores {
     std::array<Owned, base_count> v26;
     std::array<MigrationResult, base_count> reports;
@@ -132,16 +132,16 @@ class Acct012ReaderControlsTests final : public QObject {
     void fullAdvance() {
         check([&] {
             for (const auto &report : stores_->reports)
-                s3::expect_current(report, 36, 13);
+                s3::expect_current(report, 37, 14);
         });
     }
 
     void readerUpgradeControl_data() {
         QTest::addColumn<int>("row");
-        QTest::addColumn<bool>("via35");
+        QTest::addColumn<bool>("via36");
         for (bool via : {false, true})
             for (int i = 0; i < int(std::size(routed_rows)); ++i)
-                QTest::newRow((std::string(via ? "v35 " : "v23 ") + routed_rows[i].first + ": " +
+                QTest::newRow((std::string(via ? "v36 " : "v23 ") + routed_rows[i].first + ": " +
                                routed_rows[i].second)
                                   .c_str())
                     << i << via;
@@ -151,19 +151,19 @@ class Acct012ReaderControlsTests final : public QObject {
     // and leaves a read-only entry's file unchanged.
     void readerUpgradeControl() {
         QFETCH(int, row);
-        QFETCH(bool, via35);
+        QFETCH(bool, via36);
         check([&] {
             require(stores_ != nullptr, "The populated stores were built");
             const auto name = routed_rows[row].second;
             const auto entry = std::ranges::find_if(
                 stores_->entries, [&](const ReaderEntry &e) { return e.name == QByteArray(name); });
             require(entry != stores_->entries.end(), "The STORAGE-036 entry exists");
-            const auto file = copy_of(via35 ? *stores_->stores[entry->base].at(st::S23)
+            const auto file = copy_of(via36 ? *stores_->stores[entry->base].at(st::S23)
                                             : *stores_->v26[entry->base]);
-            if (via35)
-                restore_review_v36::upgrade(*file);
+            if (via36)
+                timer_adjustments_v37::upgrade(*file);
             else
-                s3::expect_current(stores_->reports[entry->base], 36, 13);
+                s3::expect_current(stores_->reports[entry->base], 37, 14);
             const auto before = file->seal();
             SqliteWriter writer;
             require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
@@ -248,7 +248,7 @@ class Acct012ReaderControlsTests final : public QObject {
             const auto s23 = stores_->read(*stores_->stores[base_f1].at(st::S23), carrier);
             const auto v26 = stores_->read(*stores_->v26[base_f1], carrier);
             auto via = copy_of(*stores_->stores[base_f1].at(st::S23));
-            restore_review_v36::upgrade(*via);
+            timer_adjustments_v37::upgrade(*via);
             const auto next = stores_->read(*via, carrier);
             require(next.current == v26.current && next.support == v26.support &&
                         next.plan == v26.plan && next.intent == v26.intent &&

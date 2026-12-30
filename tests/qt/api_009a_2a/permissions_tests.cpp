@@ -265,15 +265,23 @@ Answer answer(const StoredPermissionGraph &graph, const PermissionEditableState 
 PermissionRequest adjust(std::string timer, std::string ms, std::string per = "1") {
     return {adjustOp, {{"timer", timer}}, {{"adjustment", "ms", {ms, per}}}};
 }
-void decided(const Answer &answer, const PermissionRequest &request, PermissionReason reason) {
+// A decision keeps the whole request, its bindings sorted by slot (effective-permissions-api-v1
+// §4).
+void decided(const Answer &answer, PermissionRequest request, PermissionReason reason) {
+    std::ranges::sort(request.resources, {}, &PermissionResourceBinding::slot);
+    std::ranges::sort(request.quantities, {}, &PermissionQuantityBinding::slot);
     auto d = std::get_if<EffectivePermissionDecisionData>(&answer);
     auto permit = reason == PermissionReason::individual_allow;
-    require(d && d->request.operation == request.operation &&
-                d->request.resources.at(0).resource == request.resources.at(0).resource &&
-                d->request.quantities.at(0).value.numerator ==
-                    request.quantities.at(0).value.numerator &&
-                d->outcome == (permit ? Result::permit : Result::deny) && d->reason == reason,
-            "The decision names the request, the outcome and its reason");
+    const auto resource = [](const auto &b) { return std::tie(b.slot, b.resource); };
+    const auto quantity = [](const auto &b) {
+        return std::tie(b.slot, b.unit, b.value.numerator, b.value.denominator);
+    };
+    require(
+        d && d->request.operation == request.operation &&
+            std::ranges::equal(d->request.resources, request.resources, {}, resource, resource) &&
+            std::ranges::equal(d->request.quantities, request.quantities, {}, quantity, quantity) &&
+            d->outcome == (permit ? Result::permit : Result::deny) && d->reason == reason,
+        "The decision names the whole request, the outcome and its reason");
 }
 void invalid(const Answer &answer) {
     auto e = std::get_if<EffectivePermissionError>(&answer);
