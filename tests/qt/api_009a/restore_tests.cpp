@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A restored copy (#1875, docs/contracts/storage-007-restore-v1.md). Each copy comes from a real
 // backup, opened with a synthetic recovery key and checked. R01 to R11 model only the folder steps
-// of #326, and R12 to R21 run its operation (program/restore_operation.hpp). U01 to U09 (#328,
+// of #326, and R12 to R21 run its operation (program/restore_operation.hpp). U01 to U11 (#328,
 // docs/contracts/storage-008-upgrade-v1.md) start other versions and advance an unfinished copy.
 // Every refusal runs twice through the production entry and twice through the built program. Only
 // damage is written by hand into subathon_restores.
@@ -229,7 +229,7 @@ QMap<QString, QByteArray> entries(const Rig &r, bool locked) {
     }
     return all;
 }
-// R11: no activation, so no listener, provider, delivery or backup. No clock and no wake.
+// R11: no activation, so no listener, provider, delivery or backup. No wake and no random value.
 void refused(Rig &r, const QString &db, const QByteArray &line, bool before_the_lock = false) {
     const auto old = entries(r, !before_the_lock);
     for (int time = 0; time < 2; ++time) {
@@ -239,7 +239,7 @@ void refused(Rig &r, const QString &db, const QByteArray &line, bool before_the_
         require(seen.result.operator_reason == line.toStdString(),
                 "The start gives its reason, not: " +
                     QString::fromStdString(seen.result.operator_reason));
-        require(!r.wake && r.reads == 0 && r.delay == -1, "The clock never runs");
+        require(!r.wake && r.reads == 0 && r.delay == -1, "No wake and no random value");
         const auto [code, out, err] = command(r, db);
         require(code == 1 && out.isEmpty() &&
                     ('\n' + err).endsWith('\n' + line + "\nstore.refused\n") &&
@@ -322,11 +322,13 @@ Files in_wal(const QString &db, const QStringList &changes) {
     return files;
 }
 // The same files twice in the folder `name`, for the production entry and for the built program.
+// Without a WAL, `mode` is the journal mode in the header: 1 if no server has opened the store, 2
+// as a server leaves it.
 void other_version(const Files &files, const QString &name, int found, Why reason,
-                   const QByteArray &line) {
+                   const QByteArray &line, char mode = 1) {
     require(read_copy(files, version) == SqlRows{{found}}, "PREREQUISITE: the version of the row");
-    require(files[1] || files[0]->sliced(18, 2) == QByteArray(2, 1),
-            "PREREQUISITE: no server has opened it");
+    require(files[1] || files[0]->sliced(18, 2) == QByteArray(2, mode),
+            "PREREQUISITE: the journal mode of the row");
     QStringList missing;
     for (const bool built : {false, true}) {
         const auto check = [&](bool passed, const char *what) {
@@ -346,7 +348,7 @@ void other_version(const Files &files, const QString &name, int found, Why reaso
             const auto &result = seen.result;
             check(result.status == Status::store_refused && !result.report && seen.activated == 0 &&
                       !r.wake && r.reads == 0 && r.delay == -1,
-                  "a refusal without a report, an activation, a clock or a wake");
+                  "a refusal without a report, an activation, a wake or a random value");
             check(result.operator_reason == line.toStdString() && result.message_id.empty(),
                   "its line");
             check(result.reason == reason, "its reason");
@@ -529,10 +531,11 @@ class RestoreTests final : public QObject {
                     "No restore");
             auto &history = after["subathon_migration_history"];
             require(history.size() == 36 && history.takeLast() == history_36, "One history row");
-            require(s.donor.rows("SELECT type,name,coalesce(sql,0) FROM sqlite_schema WHERE "
-                                 "tbl_name='subathon_restores' ORDER BY type DESC") ==
-                        SqlRows{{"table", "subathon_restores", table_36},
-                                {"index", "sqlite_autoindex_subathon_restores_1", 0}},
+            require(s.donor.rows("SELECT type,name,coalesce(sql,0),sql IS NULL FROM "
+                                 "sqlite_schema WHERE tbl_name='subathon_restores' ORDER BY type "
+                                 "DESC") ==
+                        SqlRows{{"table", "subathon_restores", table_36, 0},
+                                {"index", "sqlite_autoindex_subathon_restores_1", 0, 1}},
                     "The table and its index");
             after["sqlite_schema"].removeIf(
                 [](const auto &object) { return object[2] == "subathon_restores"; });
@@ -551,6 +554,48 @@ class RestoreTests final : public QObject {
                     "Nobody knows whether the commit landed");
             require(s.armed == StorageError::none, "The answer of the commit gets lost");
             require(!out.verification && s.opens == 1, "No second open");
+        });
+    }
+    // As its old server leaves a store: in WAL mode and without side files.
+    void U11_stopped_older_store() {
+        row([] {
+            Copy c(Copy::started);
+            read(c.db(), [](const auto &) {});
+            sql::corrupt(c.db(), to_35);
+            require(QDir(c.at).entryList(every) == QStringList{"store"},
+                    "PREREQUISITE: the store has no side files");
+            const auto files = files_of(c.db());
+            other_version(files, "plain", 35, Why::feature_not_implemented, older, 2);
+
+            // With any journal beside it the version is not read, and the ordinary start refuses.
+            QStringList wrong;
+            for (const bool built : {false, true}) {
+                Rig r;
+                folder(r.dir.filePath("plain"));
+                const auto db = r.dir.filePath("plain/store");
+                lay(files, db);
+                Rig::write(db + "-journal", {});
+                QByteArray said;
+                bool refused = false;
+                if (built) {
+                    const auto [code, out, err] = command(r, db);
+                    said = err;
+                    refused =
+                        code == 1 && out.isEmpty() && ('\n' + err).endsWith("\nstore.refused\n");
+                } else {
+                    const auto seen = serve(r, db);
+                    said = QByteArray::fromStdString(seen.result.operator_reason);
+                    refused = seen.result.status == Status::store_refused && seen.activated == 0;
+                }
+                const QString entry = built ? "program: " : "entry: ";
+                if (!refused)
+                    wrong << entry + "not refused";
+                for (const auto &line : {older, newer})
+                    if (said.contains(line))
+                        wrong << entry + "says " + QString::fromLatin1(line);
+            }
+            require(wrong.isEmpty(),
+                    "Part (a) passed. (b) with an empty journal: " + wrong.join("; "));
         });
     }
 
