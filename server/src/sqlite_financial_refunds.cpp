@@ -1222,6 +1222,23 @@ D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEnti
     return D::applied;
 }
 
+// Moves the balance that this credit went to. False for a missing balance or one out of its range.
+bool adjust_target(ApplicationStateSnapshot &state, const ApplicationComponent &component,
+                   Number increment) {
+    const auto balance = std::ranges::find_if(state.balances, [&](const auto &candidate) {
+        return int(candidate.kind) == int(component.kind) &&
+               candidate.target_ref == component.target_ref;
+    });
+    if (balance == state.balances.end())
+        return false;
+    const core::Exact value = core::Exact(balance->units) + increment;
+    if (value < std::numeric_limits<Number>::min() || value > maximum ||
+        (component.kind == CK::whole_count && value < 0))
+        return false;
+    balance->units = value.convert_to<Number>();
+    return true;
+}
+
 std::optional<Requests> prepare_requests(const FinancialEntitlement &p,
                                          const std::optional<RefundTimerOutcome> &timer,
                                          Policy policy, const RecordedApplicationBundle &source,
@@ -1260,17 +1277,8 @@ std::optional<Requests> prepare_requests(const FinancialEntitlement &p,
         if (!source_effect || source_effect->components.size() != 1)
             return {};
         const auto &component = source_effect->components.front();
-        auto balance = std::ranges::find_if(after.balances, [&](const auto &candidate) {
-            return int(candidate.kind) == int(component.kind) &&
-                   candidate.target_ref == component.target_ref;
-        });
-        if (balance == after.balances.end())
+        if (!adjust_target(after, component, link->requested_increment))
             return {};
-        const core::Exact value = core::Exact(balance->units) + link->requested_increment;
-        if (value < std::numeric_limits<Number>::min() || value > maximum ||
-            (component.kind == CK::whole_count && value < 0))
-            return {};
-        balance->units = value.convert_to<Number>();
         ApplicationEffect effect{};
         effect.requested_units = link->requested_increment;
         effect.components = {{component.kind, link->requested_increment, component.target_ref}};
@@ -1913,12 +1921,187 @@ void sum_timer(FinancialPaymentBalance &result, const FinancialPaymentHistory &h
     if (closure != history.resolutions.end())
         corrupt();
 }
+
+using Refusal = FinancialQuoteRefusal;
+
+// The incoming money, or why this checked balance cannot give it.
+std::variant<core::Exact, Refusal> incoming_money(const FinancialPaymentBalance &balance,
+                                                  const std::string &currency,
+                                                  const FinancialRefundAmount &amount) {
+    if (balance.remaining_money == 0)
+        return Refusal::exhausted;
+    const auto *money = std::get_if<core::ReceiptMoney>(&amount);
+    if (!money)
+        return balance.remaining_money;
+    try {
+        const auto incoming = core::parse_decimal(money->original_decimal).value();
+        if (incoming <= 0)
+            return Refusal::invalid_amount;
+        if (money->currency != currency)
+            return Refusal::wrong_currency;
+        if (incoming > balance.remaining_money)
+            return Refusal::exceeds_remaining;
+        return incoming;
+    } catch (const std::invalid_argument &) {
+        return Refusal::invalid_amount;
+    } catch (const std::length_error &) {
+        return Refusal::resource_limit;
+    }
+}
+
+// The next refund of a checked balance: grouped time first if there is any, then every direct
+// credit in original order. Acceptance checks the same calculation again. A finalizer beyond its
+// component limit throws std::length_error.
+std::variant<FinancialEntitlement, Refusal> propose_refund(const FinancialPaymentBalance &balance,
+                                                           const core::RefundAmounts &amounts,
+                                                           const RecordedApplicationBundle &source,
+                                                           ApplicationStateSnapshot state) {
+    const auto additions = time_additions(source.effects);
+    if (!checked_units(additions.main + additions.repaid))
+        return Refusal::original_time_overflow;
+    if (balance.position == maximum || balance.units.size() >= size_t(fs::collection_limit))
+        return Refusal::resource_limit;
+    const core::Exact accepted = amounts.previously_accepted + amounts.incoming;
+    FinancialEntitlement p{amounts.previously_accepted,  accepted, accepted / amounts.original,
+                           accepted == amounts.original, {},       {}};
+    const auto &original = source.intent.operation;
+    Number next = 1;
+    if (balance.time) {
+        const auto t = time_entitlement(amounts, additions, *balance.time);
+        p.time =
+            GroupedRefundEntitlement{{original, additions.ordinals.front(), CK::main_delta},
+                                     next++,
+                                     balance.position,
+                                     *balance.time,
+                                     {t.cumulative.main_ms, t.cumulative.debt_repayment_ms},
+                                     t.total.exact_entitlement,
+                                     t.total.rounding_residual,
+                                     t.requested_main_adjustment_ms,
+                                     t.requested_debt_restoration_ms,
+                                     {additions.ordinals.begin() + 1, additions.ordinals.end()}};
+    }
+    try {
+        (void)total_score(state);
+        for (const auto &units : balance.units) {
+            const auto *effect = find_effect(source.effects, units.request_ordinal);
+            if (!effect || effect->components.size() != 1 ||
+                effect->components.front().kind != units.kind)
+                corrupt();
+            const auto &credit = effect->components.front();
+            const auto e = core::calculate_refund_entitlement(amounts, effect->unit, credit.units,
+                                                              units.cumulative);
+            if (!adjust_target(state, credit, e.requested_increment))
+                return Refusal::target_out_of_range;
+            p.components.push_back({next++,
+                                    {original, units.request_ordinal, units.kind},
+                                    balance.position,
+                                    units.cumulative,
+                                    e.cumulative_units,
+                                    e.requested_increment,
+                                    e.cumulative_fraction,
+                                    e.exact_entitlement,
+                                    e.rounding_residual,
+                                    e.full_refund});
+        }
+        (void)total_score(state);
+    } catch (const std::overflow_error &) {
+        return Refusal::score_overflow;
+    }
+    return p;
+}
 } // namespace
+
+// The balance with what it was checked against, from one guarded read.
+struct SqliteFinancialRefundStore::Selection {
+    FinancialPaymentBalance balance;
+    core::Exact paid;
+    RecordedApplicationBundle source;
+    ApplicationStateSnapshot state;
+};
 
 std::optional<FinancialPaymentBalance>
 SqliteFinancialRefundStore::balance(const FinancialPaymentKey &payment, core::ContributionId cid,
                                     const core::ReceiptMoney &money, qsizetype max_entries) const {
-    return guarded(session_, [&]() -> std::optional<FinancialPaymentBalance> {
+    auto selected = select(payment, cid, money, max_entries);
+    if (!selected)
+        return {};
+    return std::move(selected->balance);
+}
+
+std::optional<FinancialRefundQuote>
+SqliteFinancialRefundStore::calculate(const FinancialPaymentKey &payment, core::ContributionId cid,
+                                      const core::ReceiptMoney &paid, qsizetype max_entries,
+                                      const FinancialRefundAmount &amount) const {
+    return guarded(session_, [&]() -> std::optional<FinancialRefundQuote> {
+        auto selected = select(payment, cid, paid, max_entries);
+        if (!selected)
+            return {};
+        const auto debt = selected->state.time_debt_ms;
+        FinancialRefundQuote quote{std::move(selected->balance), debt, Refusal::resource_limit};
+        const auto incoming = incoming_money(quote.balance, paid.currency, amount);
+        if (const auto *refusal = std::get_if<Refusal>(&incoming)) {
+            quote.proposal = *refusal;
+            return quote;
+        }
+        try {
+            quote.proposal = propose_refund(
+                quote.balance,
+                {selected->paid, quote.balance.accepted_money, std::get<core::Exact>(incoming)},
+                selected->source, std::move(selected->state));
+        } catch (const std::length_error &) {
+            quote.proposal = Refusal::resource_limit;
+        }
+        return quote;
+    });
+}
+
+FinancialRefundPreview preview_financial_refund(const FinancialRefundQuote &quote,
+                                                const std::optional<core::TimerState> &observed,
+                                                std::optional<Policy> choice) {
+    using Status = FinancialPreviewStatus;
+    using Projection = std::optional<FinancialTimerProjection>;
+    const auto *proposal = std::get_if<FinancialEntitlement>(&quote.proposal);
+    if (!proposal || !observed || observed->main_remaining_ms < 0 ||
+        (observed->lifecycle != Life::Active && observed->lifecycle != Life::Finished))
+        return {Status::unavailable};
+    if (choice && *choice != Policy::StopAtZero && *choice != Policy::CarryTimeDebt)
+        return {Status::unsupported_choice};
+    if (!proposal->time)
+        return {Status::determined};
+    // The precedence of acceptance: Finished, an earlier open request, then the timer itself.
+    const auto &time = *proposal->time;
+    const auto untouched = [&](TD disposition) {
+        return FinancialTimerProjection{{disposition, unapplied(time)}, quote.time_debt_ms};
+    };
+    if (observed->lifecycle == Life::Finished)
+        return {Status::determined, untouched(TD::finished)};
+    if (quote.balance.timer_open && (time.main_request || time.restoration_request))
+        return {Status::determined, untouched(TD::held)};
+    const auto applied = [&](Policy policy) -> Projection {
+        try {
+            const auto actual =
+                financial_live::timer_effect(time, *observed, quote.time_debt_ms, policy);
+            return FinancialTimerProjection{
+                {TD::applied, actual}, quote.time_debt_ms + actual.restored + actual.deficit_debt};
+        } catch (const std::overflow_error &) {
+            return {};
+        }
+    };
+    const bool shortfall = -time.main_request > observed->main_remaining_ms;
+    if (shortfall && !choice)
+        return {Status::choice_required,
+                {},
+                applied(Policy::StopAtZero),
+                applied(Policy::CarryTimeDebt)};
+    // Without a shortfall both policies have this same outcome.
+    auto outcome = applied(choice.value_or(Policy::StopAtZero));
+    return {outcome ? Status::determined : Status::debt_overflow, std::move(outcome)};
+}
+
+std::optional<SqliteFinancialRefundStore::Selection>
+SqliteFinancialRefundStore::select(const FinancialPaymentKey &payment, core::ContributionId cid,
+                                   const core::ReceiptMoney &money, qsizetype max_entries) const {
+    return guarded(session_, [&]() -> std::optional<Selection> {
         require_catalog(session_);
         if (!valid_payment(payment) || max_entries < 1 ||
             max_entries == std::numeric_limits<qsizetype>::max())
@@ -1930,12 +2113,12 @@ SqliteFinancialRefundStore::balance(const FinancialPaymentKey &payment, core::Co
         Access access(session_, {});
         access.immutable_reads_ = true;
         // The claim can match the contribution or the receipt alone; the eligibility compares both.
-        const auto claim = access.original_claim(
+        auto claim = access.original_claim(
             {ApplicationSubjectKind::contribution, payment.support_receipt, cid});
         if (!claim || claim->existing.intent.contribution_id != cid)
             return {};
         const auto &source = claim->existing;
-        const auto input = access.inputs(source.intent.plan, ApplicationSubjectKind::contribution);
+        auto input = access.inputs(source.intent.plan, ApplicationSubjectKind::contribution);
         if (!input.inputs || !input.inputs->current_contribution ||
             !eligible_original(source, *input.inputs, *support, cid) ||
             input.inputs->selected_plan.captured.event.facts != support->original_facts)
@@ -1961,7 +2144,8 @@ SqliteFinancialRefundStore::balance(const FinancialPaymentKey &payment, core::Co
         result->accepted_money = progress.accepted_money;
         result->remaining_money = *paid - progress.accepted_money;
         sum_timer(*result, progress);
-        return result;
+        return Selection{std::move(*result), *paid, std::move(claim->existing),
+                         std::move(input.inputs->current_state)};
     });
 }
 

@@ -1,4 +1,4 @@
-# SQLite financial refund entitlements — revision 4 draft
+# SQLite financial refund entitlements — revision 5 draft
 
 Tier A, ACCT-006 [#199](https://github.com/Kernol12/subathon-bot-ai/issues/199),
 [draft PR #726](https://github.com/Kernol12/subathon-bot-ai/pull/726). Stage 1,
@@ -273,6 +273,18 @@ Only a checked original with no payment head, journal, prior reversal or basis p
 Return the payment position, exact accepted money and exact original money less accepted money in the original currency. Require the accepted total to lie between zero and the original inclusive. Return cumulative requested Main and restoration and cumulative reversed units by original score or count occurrence. Include zero credits. An absent time basis stays absent.
 
 Count each timer request once. Use its resolution when present, otherwise its acceptance. Sum removed Main, restored repayment, new deficit debt and both unapplied legs separately. Identify whether any timer request remains open, even at full payment. Refunds and resolutions together must fit the caller’s history limit. Never return a prefix. Disclosure and execution still require separate current authority.
+
+## Calculating one refund
+
+Select the checked payment balance and its original in one caller-owned session. Quote either all money left or one positive exact amount in the original currency. Refuse an exhausted payment, invalid amount, wrong currency or excess. No balance gives no quote. Storage failures propagate. Neither calculation nor preview writes anything or grants authority.
+
+Use the same cumulative fraction and requested progress as acceptance, including held and unapplied requests. Group all actual time additions once under 33A. For new proposals number requests from one, grouped time first if present, then each nonnegative direct score or count credit in original ordinal order, including zero. Keep source ordinals distinct from these new positions.
+
+Return the checked balance separately from the proposal or its refusal reason. Refuse an unrepresentable original time total before taking any fraction. Check each resulting target and aggregate score. Never truncate, return a partial proposal or infer refundability from money left.
+
+Preview against a supplied fresh observation. Ready or unavailable facts give no actionable preview. Finished leaves both legs unapplied. Otherwise an earlier open timer request holds a later nonzero adjustment in full. Neither a zero adjustment nor exact exhaustion creates a deficit.
+
+Only a remaining Main shortfall calls for a choice. Without one show Stop at zero and Carry time debt separately, including any overflow, and require a choice before proceeding. Both restore original repayment independently. Never select a policy silently or substitute one when the selected outcome overflows. Live acceptance still requires explicit policy and fresh validation.
 
 ## Independent writer/service examples
 

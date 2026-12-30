@@ -225,134 +225,88 @@ void advanced(File &f, const FinancialRefundRecord &r, const std::vector<Number>
     journal(f, r.payment_position, r.entitlement.accepted_money);
 }
 
-// Temporary until the calculation exists: its names, and the old read in its place.
-struct AllRemainingMoney {};
-using FinancialRefundAmount = std::variant<AllRemainingMoney, core::ReceiptMoney>;
-enum class FinancialQuoteRefusal {
-    exhausted,
-    invalid_amount,
-    wrong_currency,
-    exceeds_remaining,
-    original_time_overflow,
-    target_out_of_range,
-    score_overflow,
-    resource_limit
-};
-enum class FinancialPreviewStatus {
-    unavailable,
-    unsupported_choice,
-    choice_required,
-    debt_overflow,
-    determined
-};
-template <class Quote>
-concept Calculated = requires(const Quote &q) { q.proposal; };
-
-template <class Quote> const FinancialPaymentBalance &balance_of(const Quote &q) {
-    if constexpr (Calculated<Quote>)
-        return q.balance;
-    else
-        return q;
-}
-
 // #2029: calculates a refund of the amount, or of all that is left, in a writer unit of its own.
 // It changes no stored row, also when it fails, and returns the balance of the plain read.
-template <class Store = SqliteFinancialRefundStore>
-auto calculated(File &f, const char *paid, const std::optional<core::ReceiptMoney> &amount = {},
-                qsizetype limit = 16, std::optional<core::ContributionId> other = {}) {
+std::optional<FinancialRefundQuote> calculated(File &f, const char *paid,
+                                               const std::optional<core::ReceiptMoney> &amount = {},
+                                               qsizetype limit = 16,
+                                               std::optional<core::ContributionId> other = {}) {
     const core::ReceiptMoney money{paid, "EUR"};
     const auto cid = other.value_or(f.cid);
-    const auto read = [&](const Store &store) {
-        if constexpr (requires { store.calculate(f.payment, cid, money, limit, money); })
-            return store.calculate(f.payment, cid, money, limit,
-                                   amount ? FinancialRefundAmount{*amount}
-                                          : FinancialRefundAmount{AllRemainingMoney{}});
-        else
-            return store.balance(f.payment, cid, money, limit);
-    };
     const auto before = stored(f);
-    decltype(read(std::declval<const Store &>())) result;
+    std::optional<FinancialRefundQuote> result;
     try {
-        f.write([&](const auto &s) { result = read(Store(s)); });
+        f.write([&](const auto &s) {
+            result = SqliteFinancialRefundStore(s).calculate(
+                f.payment, cid, money, limit,
+                amount ? FinancialRefundAmount{*amount}
+                       : FinancialRefundAmount{AllRemainingMoney{}});
+        });
     } catch (...) {
         require(stored(f) == before, "A failed calculation repairs nothing");
         throw;
     }
     require(stored(f) == before, "A calculation writes nothing");
     std::optional<FinancialPaymentBalance> plain;
-    f.write([&](const auto &s) { plain = Store(s).balance(f.payment, cid, money, limit); });
+    f.write([&](const auto &s) {
+        plain = SqliteFinancialRefundStore(s).balance(f.payment, cid, money, limit);
+    });
     const auto fields = [](const FinancialPaymentBalance &b) {
         return std::tie(b.position, b.accepted_money, b.remaining_money, b.time, b.units, b.timer,
                         b.timer_open);
     };
     require(result.has_value() == plain.has_value() &&
-                (!plain || fields(balance_of(*result)) == fields(*plain)),
+                (!plain || fields(result->balance) == fields(*plain)),
             "The calculation returns exactly the checked balance");
     return result;
 }
 
 // The proposal at this payment position with its projected accepted total.
-template <class Quote>
-FinancialEntitlement proposed(const std::optional<Quote> &q, Number position,
+FinancialEntitlement proposed(const std::optional<FinancialRefundQuote> &q, Number position,
                               const core::Exact &total,
                               std::source_location at = std::source_location::current()) {
-    require(q && balance_of(*q).position == position, "A balance at the payment position", at);
-    const auto projected = [&](const core::Exact &actual) {
-        require(actual == total,
-                "accepted total " + actual.str() + " instead of the projected " + total.str(), at);
-    };
-    if constexpr (Calculated<Quote>) {
-        const auto *p = std::get_if<FinancialEntitlement>(&q->proposal);
-        require(p, "The calculation accepts the refund", at);
-        projected(p->accepted_money);
-        return *p;
-    } else {
-        projected(q->accepted_money);
-        throw std::logic_error("The plain balance has no proposal");
-    }
+    require(q && q->balance.position == position, "A balance at the payment position", at);
+    const auto *p = std::get_if<FinancialEntitlement>(&q->proposal);
+    require(p, "The calculation accepts the refund", at);
+    require(p->accepted_money == total,
+            "accepted total " + p->accepted_money.str() + " instead of the projected " +
+                total.str(),
+            at);
+    return *p;
 }
 
-template <class Quote>
-void refuses(const std::optional<Quote> &q, FinancialQuoteRefusal reason, Number position,
-             const core::Exact &left, std::source_location at = std::source_location::current()) {
-    require(q && balance_of(*q).position == position && balance_of(*q).remaining_money == left,
+void refuses(const std::optional<FinancialRefundQuote> &q, FinancialQuoteRefusal reason,
+             Number position, const core::Exact &left,
+             std::source_location at = std::source_location::current()) {
+    require(q && q->balance.position == position && q->balance.remaining_money == left,
             "The checked balance stands beside the refusal", at);
-    if constexpr (Calculated<Quote>) {
-        const auto *actual = std::get_if<FinancialQuoteRefusal>(&q->proposal);
-        require(actual, "The proposed refund is refused", at);
-        require(*actual == reason,
-                QString("refusal %1, expected %2").arg(int(*actual)).arg(int(reason)), at);
-        require(preview_financial_refund(*q, core::TimerState{}, {}).status ==
-                    FinancialPreviewStatus::unavailable,
-                "A refused refund has no preview", at);
-    } else {
-        require(false, "The proposed refund is refused, but the balance read succeeds", at);
-    }
+    const auto *actual = std::get_if<FinancialQuoteRefusal>(&q->proposal);
+    require(actual, "The proposed refund is refused", at);
+    require(*actual == reason,
+            QString("refusal %1, expected %2").arg(int(*actual)).arg(int(reason)), at);
+    require(preview_financial_refund(*q, timer(Life::Active, 10), {}).status ==
+                FinancialPreviewStatus::unavailable,
+            "A refused refund has no preview", at);
 }
 
 // One timer outcome with the time debt after it. An absent alternative overflows the time debt.
 using Projected = std::optional<std::pair<RefundTimerOutcome, Number>>;
-template <class Quote>
-void previews(const std::optional<Quote> &q, const std::optional<core::TimerState> &observed,
-              std::optional<Policy> choice, FinancialPreviewStatus status,
-              const Projected &outcome = {}, const Projected &stop = {},
-              const Projected &carry = {},
+void previews(const std::optional<FinancialRefundQuote> &q,
+              const std::optional<core::TimerState> &observed, std::optional<Policy> choice,
+              FinancialPreviewStatus status, const Projected &outcome = {},
+              const Projected &stop = {}, const Projected &carry = {},
               std::source_location at = std::source_location::current()) {
-    if constexpr (Calculated<Quote>) {
-        const auto p = preview_financial_refund(q.value(), observed, choice);
-        const auto matches = [](const auto &actual, const Projected &expected) {
-            return actual.has_value() == expected.has_value() &&
-                   (!actual ||
-                    (actual->timer == expected->first && actual->time_debt_ms == expected->second));
-        };
-        require(p.status == status,
-                QString("preview %1, expected %2").arg(int(p.status)).arg(int(status)), at);
-        require(matches(p.outcome, outcome), "Exactly the selected or only outcome", at);
-        require(matches(p.stop, stop) && matches(p.carry, carry),
-                "Both alternatives only for a required choice", at);
-    } else {
-        throw std::logic_error("The plain balance has no preview");
-    }
+    const auto p = preview_financial_refund(q.value(), observed, choice);
+    const auto matches = [](const auto &actual, const Projected &expected) {
+        return actual.has_value() == expected.has_value() &&
+               (!actual ||
+                (actual->timer == expected->first && actual->time_debt_ms == expected->second));
+    };
+    require(p.status == status,
+            QString("preview %1, expected %2").arg(int(p.status)).arg(int(status)), at);
+    require(matches(p.outcome, outcome), "Exactly the selected or only outcome", at);
+    require(matches(p.stop, stop) && matches(p.carry, carry),
+            "Both alternatives only for a required choice", at);
 }
 
 // Every field of a proposal, with each link in its order.
@@ -1857,7 +1811,7 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
             f.file.reopen();
             const auto part = calculated(f.file, "4", core::ReceiptMoney{"0.10", "EUR"});
             const auto all = calculated(f.file, "4");
-            const auto &balance = balance_of(part.value());
+            const auto &balance = part.value().balance;
             require(balance.time == RefundTimeAllocation{3, 0} && balance.timer_open &&
                         balance.units == std::vector<FinancialReversedUnits>{{2, CK::score, 4}} &&
                         balance.timer == RefundTimerActual{0, 0, 0, 3, 0},
@@ -1919,7 +1873,7 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
             const auto p = proposed(q, 0, 1);
             same_proposal(p,
                           quote(0, 10, 10, true, {}, {link(CK::score, 1, 1, 0, 0, 1, 1, 1, true)}));
-            require(!balance_of(*q).time && p.components[0].requested_increment == -1 &&
+            require(!q->balance.time && p.components[0].requested_increment == -1 &&
                         p.components[0].rounding_residual == 0,
                     "Absent time stays absent beside one exact score link");
             previews(q, fits.file.head().timer, {}, FinancialPreviewStatus::determined);
@@ -1938,6 +1892,8 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
             refuses(of("-1"), invalid_amount, 1, 6);
             refuses(of("1,5"), invalid_amount, 1, 6);
             refuses(of("1", "CHF"), wrong_currency, 1, 6);
+            const auto digits = "0." + std::string(300, '1');
+            refuses(of(digits.c_str()), resource_limit, 1, 6);
             refuses(of("6.01"), exceeds_remaining, 1, 6);
             // Time 41/10 rounds to the previous 4. Score 41 removes 1. Count 82/25 waits for full.
             const auto p = proposed(of("0.10"), 1, fraction(41, 10));

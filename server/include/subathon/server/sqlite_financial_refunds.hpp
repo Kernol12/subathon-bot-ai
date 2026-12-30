@@ -157,6 +157,51 @@ struct FinancialPaymentBalance {
     bool timer_open;
 };
 
+// Everything that the balance has left, asked for explicitly.
+struct AllRemainingMoney {};
+using FinancialRefundAmount = std::variant<AllRemainingMoney, core::ReceiptMoney>;
+
+// Why one refund cannot be calculated from the stored credit.
+enum class FinancialQuoteRefusal {
+    exhausted,
+    invalid_amount, // Not a positive decimal.
+    wrong_currency,
+    exceeds_remaining,
+    original_time_overflow, // All original time additions together leave signed 64-bit range.
+    target_out_of_range,    // A credited balance is gone, or the refund leaves its range.
+    score_overflow,         // The total of all score balances leaves signed 64-bit range.
+    resource_limit          // Too many digits, credits or positions.
+};
+
+// One calculated refund. It is a proposal and grants no authority.
+struct FinancialRefundQuote {
+    FinancialPaymentBalance balance;
+    std::int64_t time_debt_ms; // Of the state read together with the balance.
+    std::variant<FinancialEntitlement, FinancialQuoteRefusal> proposal;
+};
+
+struct FinancialTimerProjection {
+    RefundTimerOutcome timer;
+    std::int64_t time_debt_ms;
+};
+
+enum class FinancialPreviewStatus {
+    unavailable, // No proposal, no observation or no started timer.
+    unsupported_choice,
+    choice_required,
+    debt_overflow, // The selected or only outcome does not fit the time debt.
+    determined
+};
+
+struct FinancialRefundPreview {
+    FinancialPreviewStatus status;
+    // Present when determined, except for a refund without a time basis.
+    std::optional<FinancialTimerProjection> outcome{};
+    // Both alternatives of a required choice. An absent one overflows the time debt.
+    std::optional<FinancialTimerProjection> stop{};
+    std::optional<FinancialTimerProjection> carry{};
+};
+
 enum class FinancialDisposition {
     applied,
     existing,
@@ -250,6 +295,11 @@ class SqliteFinancialRefundStore final {
                                                                  core::ContributionId,
                                                                  const core::ReceiptMoney &,
                                                                  qsizetype max_entries) const;
+    // Calculate one refund of this payment from the same single read as balance, and write nothing.
+    // No value means that there is no checked balance.
+    [[nodiscard]] std::optional<FinancialRefundQuote>
+    calculate(const FinancialPaymentKey &, core::ContributionId, const core::ReceiptMoney &paid,
+              qsizetype max_entries, const FinancialRefundAmount &) const;
     // The read limit bounds materialization of the selected payment's history.
     // It does not constrain what a payment can retain.
     [[nodiscard]] std::optional<FinancialPaymentHistory> history(const FinancialPaymentKey &,
@@ -261,8 +311,19 @@ class SqliteFinancialRefundStore final {
     [[nodiscard]] std::vector<FinancialTimerHold> active(const ApplicationHoldSubject &) const;
 
   private:
+    struct Selection;
+    [[nodiscard]] std::optional<Selection> select(const FinancialPaymentKey &, core::ContributionId,
+                                                  const core::ReceiptMoney &,
+                                                  qsizetype max_entries) const;
     SqliteWorkSession session_;
 };
+
+// What a calculated refund would do to a freshly observed timer. Without a choice, a Main shortfall
+// shows Stop at zero and Carry time debt separately. Acceptance needs its own policy and checks.
+[[nodiscard]] FinancialRefundPreview
+preview_financial_refund(const FinancialRefundQuote &,
+                         const std::optional<core::TimerState> &observed,
+                         std::optional<core::RefundDeficitPolicy> choice);
 
 // The service owns revalidation and composition on the supplied session. The
 // work owner commits once and passes only normal acknowledged typed work to publication.
