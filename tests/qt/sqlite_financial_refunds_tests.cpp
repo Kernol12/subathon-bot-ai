@@ -292,25 +292,16 @@ std::vector<SqlRows> stored(File &f) {
     return result;
 }
 
-// Until #2029 adds the balance, the same read of the real history.
-template <class Store>
-auto selected_balance(const Store &store, const FinancialPaymentKey &payment,
-                      core::ContributionId cid, const core::ReceiptMoney &money, qsizetype limit) {
-    if constexpr (requires { store.balance(payment, cid, money, limit); })
-        return store.balance(payment, cid, money, limit);
-    else
-        return store.history(payment, limit);
-}
-
 // One read in a writer unit of its own. It changes no committed row, also when it fails.
-auto read_balance(File &f, const FinancialPaymentKey &payment, core::ContributionId cid,
-                  const core::ReceiptMoney &money, qsizetype limit = 16) {
+std::optional<FinancialPaymentBalance> read_balance(File &f, const FinancialPaymentKey &payment,
+                                                    core::ContributionId cid,
+                                                    const core::ReceiptMoney &money,
+                                                    qsizetype limit = 16) {
     const auto before = stored(f);
-    decltype(selected_balance(SqliteFinancialRefundStore{std::declval<SqliteWorkSession>()},
-                              payment, cid, money, limit)) result;
+    std::optional<FinancialPaymentBalance> result;
     try {
         f.write([&](const auto &s) {
-            result = selected_balance(SqliteFinancialRefundStore(s), payment, cid, money, limit);
+            result = SqliteFinancialRefundStore(s).balance(payment, cid, money, limit);
         });
     } catch (...) {
         require(stored(f) == before, "A failed read repairs nothing");
@@ -331,22 +322,18 @@ template <class Read> void read_fails(SqliteBundleStorageReason expected, Read r
 }
 
 // Score is the original's request 2 and count its request 3. Time is Main, then restoration.
-template <class Read>
-void exact_balance(const std::optional<Read> &read, Number position, const core::Exact &accepted,
-                   const core::Exact &left, RefundTimeAllocation time, Number score, Number count,
-                   const RefundTimerActual &actual, bool open) {
+void exact_balance(const std::optional<FinancialPaymentBalance> &read, Number position,
+                   const core::Exact &accepted, const core::Exact &left, RefundTimeAllocation time,
+                   Number score, Number count, const RefundTimerActual &actual, bool open) {
     require(read.has_value(), "The original payment has a balance");
-    require(read->position == position && read->accepted_money == accepted,
-            "Exact payment position and accepted money");
-    if constexpr (requires { read->remaining_money; }) {
-        require(read->remaining_money == left, "Exact money left");
-        require(read->time == time &&
-                    read->units ==
-                        decltype(read->units){{2, CK::score, score}, {3, CK::whole_count, count}},
-                "Cumulative request of each original occurrence, including zero");
-        require(read->timer == actual && read->timer_open == open,
-                "Each timer request counts once with its effective outcome");
-    }
+    require(read->position == position && read->accepted_money == accepted &&
+                read->remaining_money == left,
+            "Exact payment position, accepted money and money left");
+    require(read->time == time && read->units == decltype(read->units){{2, CK::score, score},
+                                                                       {3, CK::whole_count, count}},
+            "Cumulative request of each original occurrence, including zero");
+    require(read->timer == actual && read->timer_open == open,
+            "Each timer request counts once with its effective outcome");
 }
 
 FinancialRefundRecord accept_quarter(File &f) {
