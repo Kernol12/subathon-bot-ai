@@ -458,9 +458,16 @@
     },
     {
       "id": "I18N-01",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": [
+        "tests/qt/desktop_client_tests.cpp",
+        "tests/qt/desktop_client_qml/tst_orbit.qml"
+      ],
+      "evidence": [
+        "https://github.com/Kernol12/subathon-bot-ai/issues/501",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1568"
+      ],
+      "scope": "The desktop program on Linux detects the language of the computer with English as fallback, switches between English and German at once and keeps an explicit choice in the preferences file (#501). Saving on Windows, translated server messages with all their parameters, web management and viewer labels stay open."
     },
     {
       "id": "I18N-02",
