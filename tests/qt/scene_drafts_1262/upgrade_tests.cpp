@@ -90,7 +90,8 @@ class Upgrade : public QObject {
             rig.stop();
             require(r.status == program::Status::store_refused &&
                         r.reason == MigrationReason::feature_not_implemented &&
-                        r.transaction == TransactionOutcome::not_started && !r.report &&
+                        r.transaction == TransactionOutcome::rolled_back && !r.report &&
+                        r.operator_reason == "This database needs its matching older server." &&
                         file.seal() == before,
                     "Program refuses the populated predecessor before writes");
             SqliteWriter writer;
