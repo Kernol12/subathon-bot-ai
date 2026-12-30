@@ -34,8 +34,8 @@ struct Startup {
     // With file_error: server_file_fault, safe to show. The application head check can also return
     // invalid_file after initialization. Its file_fault is a fixed message (#1781).
     std::string file_fault;
-    // Admission refusals have no transaction. A refusal by the version check reports the rollback of
-    // its own read. Preserve the actual outcome on completion.
+    // Admission refusals have no transaction. A refusal by the version check reports the rollback
+    // of its own read. Preserve the actual outcome on completion.
     MigrationReason reason{MigrationReason::none};
     TransactionOutcome transaction{TransactionOutcome::not_started};
     std::optional<MigrationReport> report;
