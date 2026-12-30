@@ -138,6 +138,25 @@ struct FinancialPaymentHistory {
     std::vector<FinancialTimerResolution> resolutions;
 };
 
+// Cumulative requested reversal of one original score or count occurrence.
+struct FinancialReversedUnits {
+    std::int64_t request_ordinal;
+    ApplicationComponentKind kind;
+    std::int64_t cumulative;
+    bool operator==(const FinancialReversedUnits &) const = default;
+};
+
+// What of one payment is refunded and what is left, in the original currency.
+struct FinancialPaymentBalance {
+    std::int64_t position;
+    core::Exact accepted_money;
+    core::Exact remaining_money;
+    std::optional<RefundTimeAllocation> time;  // Cumulative request, absent without a time basis.
+    std::vector<FinancialReversedUnits> units; // By original ordinal, including zero.
+    RefundTimerActual timer;                   // Sum of each request's effective outcome.
+    bool timer_open;
+};
+
 enum class FinancialDisposition {
     applied,
     existing,
@@ -225,6 +244,12 @@ class SqliteFinancialRefundNotImplemented final : public std::logic_error {
 class SqliteFinancialRefundStore final {
   public:
     explicit SqliteFinancialRefundStore(SqliteWorkSession session) : session_(std::move(session)) {}
+    // Read one checked balance under the same entry limit as history. No value means no proven
+    // match. Only checked pristine progress gives position zero. Storage failures propagate.
+    [[nodiscard]] std::optional<FinancialPaymentBalance> balance(const FinancialPaymentKey &,
+                                                                 core::ContributionId,
+                                                                 const core::ReceiptMoney &,
+                                                                 qsizetype max_entries) const;
     // The read limit bounds materialization of the selected payment's history.
     // It does not constrain what a payment can retain.
     [[nodiscard]] std::optional<FinancialPaymentHistory> history(const FinancialPaymentKey &,

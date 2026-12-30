@@ -1298,6 +1298,25 @@ void advance_basis(const SqliteWorkSession &s, const ApplicationOriginalComponen
         corrupt();
 }
 
+// The original is the applied, settled and confirmed monetary credit of this support receipt under
+// its claimed plan. Acceptance and the balance read share this check.
+bool eligible_original(const RecordedApplicationBundle &source,
+                       const ApplicationBundleInputs &selected, const core::ReceiptRecord &support,
+                       core::ContributionId cid) {
+    const auto &contribution = selected.current_contribution->contribution;
+    const auto &conditions = contribution.state.conditions;
+    const auto &paid = support.original_facts.money;
+    return source.intent.kind == ApplicationOperationKind::original &&
+           source.intent.receipt_id == support.id && source.intent.contribution_id == cid &&
+           same_plan(source.intent.plan, selected.plan) &&
+           contribution.original_receipt_id == support.id && contribution.id == cid &&
+           conditions.application == core::ContributionApplication::applied &&
+           selected.selected_plan.captured.event.facts.money == paid &&
+           conditions.valuation.monetary && conditions.valuation.original_money == paid &&
+           settlement_met(conditions) &&
+           contribution.state.payment_evidence == core::PaymentEvidence::confirmed;
+}
+
 FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefundCommand &command,
                                  const FinancialEntitlement &p, FinancialRefundAuthority &authority,
                                  EffectSource source_effects) {
@@ -1373,18 +1392,7 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
     if (current.timer.lifecycle == Life::Ready)
         return refused(D::prerequisite);
     const auto source = access.lookup(c.original);
-    if (!source || source->intent.kind != ApplicationOperationKind::original ||
-        source->intent.receipt_id != c.payment.support_receipt ||
-        source->intent.contribution_id != c.contribution ||
-        !same_plan(source->intent.plan, c.original_plan) ||
-        contribution.original_receipt_id != c.payment.support_receipt ||
-        contribution.id != c.contribution ||
-        contribution.state.conditions.application != core::ContributionApplication::applied ||
-        original.captured.event.facts.money != support->original_facts.money ||
-        !contribution.state.conditions.valuation.monetary ||
-        contribution.state.conditions.valuation.original_money != support->original_facts.money ||
-        !settlement_met(contribution.state.conditions) ||
-        contribution.state.payment_evidence != core::PaymentEvidence::confirmed)
+    if (!source || !eligible_original(*source, selected, *support, c.contribution))
         return refused(D::invalid_financial_input);
 
     if (head->position == 0 &&
@@ -1803,7 +1811,159 @@ FinancialWorkReply ordinary_resolution(const SqliteWorkSession &s,
         return refused(D::stale_hold);
     return refused(D::refused);
 }
+
+// The support receipt's positive amount if the receipt is exactly this payment's.
+std::optional<core::Exact> paid_amount(const core::ReceiptRecord &support,
+                                       const FinancialPaymentKey &payment,
+                                       const core::ReceiptMoney &money) {
+    const auto &facts = support.original_facts;
+    if (support.identity.origin != payment.origin || facts.payment_reference != payment.payment ||
+        facts.money != money || money.currency.empty())
+        return {};
+    try {
+        const auto amount = core::parse_decimal(money.original_decimal);
+        if (amount.value() > 0)
+            return amount.value();
+    } catch (const std::invalid_argument &) {
+    } catch (const std::length_error &) {
+    }
+    return {};
+}
+
+// Every original occurrence must have advanced with exactly the payment's refunds. Requests are
+// cumulative, so the last refund carries them. No value means an ordinary reversal.
+std::optional<FinancialPaymentBalance>
+checked_progress(const SqliteWorkSession &s, Access &access,
+                 const RecordedApplicationBundle &source,
+                 const std::vector<FinancialRefundRecord> &refunds) {
+    const auto &original = source.intent.operation;
+    const auto *last = refunds.empty() ? nullptr : &refunds.back();
+    FinancialPaymentBalance result{};
+    result.position = last ? last->payment_position : 0;
+    const auto check_head = [&](const ApplicationOriginalComponent &basis) {
+        const auto head = basis_head(s, basis);
+        if (head.position != result.position || head.last.has_value() != bool(last) ||
+            (last && !same(*head.last, last->command.operation)))
+            corrupt();
+    };
+    // An ordinary Main reversal (kind 0) of any time addition has a head and links. It excludes a
+    // balance.
+    const QString exists = "EXISTS(SELECT 1 FROM main.%1 WHERE original_scope=? AND "
+                           "original_operation=? AND original_component_kind=0)";
+    auto values = fs::operation_values(original);
+    values.append(fs::operation_values(original));
+    const auto rows = s.execute({"SELECT " + exists.arg("subathon_app_reversal_heads") + "+" +
+                                     exists.arg("subathon_app_reversals"),
+                                 std::move(values)});
+    const auto ordinary = integer(rows.front().front());
+    if (ordinary == 1 || (ordinary && last))
+        corrupt();
+    if (ordinary)
+        return {};
+    const auto additions = time_additions(source.effects);
+    for (const auto ordinal : additions.ordinals)
+        check_head({original, ordinal, CK::main_delta});
+    if (!additions.ordinals.empty())
+        result.time = last ? last->entitlement.time.value().cumulative : RefundTimeAllocation{};
+    for (const auto &effect : source.effects) {
+        if (effect.arithmetic_role != AR::direct || effect.components.front().units < 0)
+            continue;
+        const auto &credit = effect.components.front();
+        const ApplicationOriginalComponent basis{original, effect.request_ordinal, credit.kind};
+        check_head(basis);
+        const auto progress = access.progress(basis, credit.units);
+        if (!last && progress.position != 0)
+            return {};
+        // The progress checks its continuous links, so one link of each refund is all of them.
+        const auto linked = [&](const FinancialRefundRecord &refund) {
+            return std::ranges::any_of(refund.entitlement.components, [&](const auto &link) {
+                return link.original.request_ordinal == effect.request_ordinal;
+            });
+        };
+        if (progress.position != result.position || !std::ranges::all_of(refunds, linked) ||
+            (last && !same(progress.last.value().operation, last->command.operation)))
+            corrupt();
+        result.units.push_back({effect.request_ordinal, credit.kind, progress.cumulative});
+    }
+    return result;
+}
+
+// Count each timer request once: the resolution of a held one, otherwise its acceptance.
+void sum_timer(FinancialPaymentBalance &result, const FinancialPaymentHistory &history) {
+    const auto add = [](Number &sum, Number units) {
+        const auto next = checked_units(core::Exact(sum) + units);
+        if (!next)
+            corrupt();
+        sum = *next;
+    };
+    auto closure = history.resolutions.begin();
+    for (const auto &refund : history.refunds) {
+        if (!refund.timer)
+            continue;
+        const bool resolved = closure != history.resolutions.end() &&
+                              same(closure->held.refund_operation, refund.command.operation);
+        const auto &actual = resolved ? (closure++)->timer.actual : refund.timer->actual;
+        result.timer_open |= refund.hold && !resolved;
+        add(result.timer.main_removed, actual.main_removed);
+        add(result.timer.restored, actual.restored);
+        add(result.timer.deficit_debt, actual.deficit_debt);
+        add(result.timer.unapplied_main, actual.unapplied_main);
+        add(result.timer.unapplied_restoration, actual.unapplied_restoration);
+    }
+    if (closure != history.resolutions.end())
+        corrupt();
+}
 } // namespace
+
+std::optional<FinancialPaymentBalance>
+SqliteFinancialRefundStore::balance(const FinancialPaymentKey &payment, core::ContributionId cid,
+                                    const core::ReceiptMoney &money, qsizetype max_entries) const {
+    return guarded(session_, [&]() -> std::optional<FinancialPaymentBalance> {
+        require_catalog(session_);
+        if (!valid_payment(payment) || max_entries < 1 ||
+            max_entries == std::numeric_limits<qsizetype>::max())
+            throw std::invalid_argument("Invalid financial balance selector");
+        const auto support = read_receipt(session_, payment.support_receipt);
+        const auto paid = support ? paid_amount(*support, payment, money) : std::nullopt;
+        if (!paid)
+            return {};
+        Access access(session_, {});
+        access.immutable_reads_ = true;
+        // The claim can match the contribution or the receipt alone; the eligibility compares both.
+        const auto claim = access.original_claim(
+            {ApplicationSubjectKind::contribution, payment.support_receipt, cid});
+        if (!claim || claim->existing.intent.contribution_id != cid)
+            return {};
+        const auto &source = claim->existing;
+        const auto input = access.inputs(source.intent.plan, ApplicationSubjectKind::contribution);
+        if (!input.inputs || !input.inputs->current_contribution ||
+            !eligible_original(source, *input.inputs, *support, cid) ||
+            input.inputs->selected_plan.captured.event.facts != support->original_facts)
+            return {};
+        const auto &state = input.inputs->current_contribution->contribution.state;
+        auto recorded = history(payment, max_entries);
+        // Without history, only a present zero head of an unreversed contribution is pristine.
+        if (!recorded && (!payment_head(session_, payment) ||
+                          state.conditions.reversal != core::ContributionReversal::none))
+            return {};
+        const auto progress = recorded ? std::move(*recorded) : FinancialPaymentHistory{};
+        for (const auto &refund : progress.refunds) {
+            const auto &c = *refund.command.correlation;
+            if (c.contribution != cid || !same(c.original, source.intent.operation) ||
+                !same_plan(c.original_plan, source.intent.plan))
+                corrupt();
+        }
+        if (progress.accepted_money < 0 || progress.accepted_money > *paid)
+            corrupt();
+        auto result = checked_progress(session_, access, source, progress.refunds);
+        if (!result)
+            return {};
+        result->accepted_money = progress.accepted_money;
+        result->remaining_money = *paid - progress.accepted_money;
+        sum_timer(*result, progress);
+        return result;
+    });
+}
 
 std::optional<FinancialPaymentHistory>
 SqliteFinancialRefundStore::history(const FinancialPaymentKey &payment,

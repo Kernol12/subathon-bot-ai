@@ -1,4 +1,4 @@
-# SQLite financial refund entitlements — revision 3 draft
+# SQLite financial refund entitlements — revision 4 draft
 
 Tier A, ACCT-006 [#199](https://github.com/Kernol12/subathon-bot-ai/issues/199),
 [draft PR #726](https://github.com/Kernol12/subathon-bot-ai/pull/726). Stage 1,
@@ -263,6 +263,16 @@ alias selection belongs to its source authority. The financial journal exposes
 accepted money and fraction separately from existing effect and review summaries.
 In #201's live Stop/Carry composition the Main deficit rule applies only to the
 Main leg. Restore original repayment separately in the same checked unit.
+
+## Selected payment balance
+
+On one caller-owned writer session, read one payment without writing. Match the origin, scoped payment reference, support receipt, contribution, original claim and plan, and the original money including spelling and currency. Require a positive exact amount, applied monetary credit, confirmed payment and admitted settlement. A selector mismatch or unproven eligibility yields no balance.
+
+Only a checked original with no payment head, journal, prior reversal or basis progress starts at position zero with nothing accepted. Incompatible ordinary reversals give no balance, even at zero units. Otherwise require continuous matching history and consistent heads for all eligible occurrences. Selected damage fails the read.
+
+Return the payment position, exact accepted money and exact original money less accepted money in the original currency. Require the accepted total to lie between zero and the original inclusive. Return cumulative requested Main and restoration and cumulative reversed units by original score or count occurrence. Include zero credits. An absent time basis stays absent.
+
+Count each timer request once. Use its resolution when present, otherwise its acceptance. Sum removed Main, restored repayment, new deficit debt and both unapplied legs separately. Identify whether any timer request remains open, even at full payment. Refunds and resolutions together must fit the caller’s history limit. Never return a prefix. Disclosure and execution still require separate current authority.
 
 ## Independent writer/service examples
 
