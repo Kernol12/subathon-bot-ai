@@ -35,7 +35,7 @@ struct RestoreRow {
     [[nodiscard]] bool contradicts_itself() const { return !decided && !open; }
     bool operator==(const RestoreRow &) const = default;
 };
-// Absent without a row. It throws if the store is not exactly v36 or v37 or the row cannot be
+// Absent without a row. It throws if the store is not exactly v36, v37 or v38 or the row cannot be
 // read.
 [[nodiscard]] std::optional<RestoreRow> newest_restore(const SqliteWorkSession &session);
 

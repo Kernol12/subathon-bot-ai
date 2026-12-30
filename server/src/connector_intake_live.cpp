@@ -467,7 +467,8 @@ bool custody_available(const SqliteWorkSession &s) {
            server::detail::CatalogWriterAccess::verified_v34(s) ||
            server::detail::CatalogWriterAccess::verified_v35(s) ||
            server::detail::CatalogWriterAccess::verified_v36(s) ||
-           server::detail::CatalogWriterAccess::verified_v37(s);
+           server::detail::CatalogWriterAccess::verified_v37(s) ||
+           server::detail::CatalogWriterAccess::verified_v38(s);
 }
 
 // `stored` is set when this receipt is the original and gets its custody row.

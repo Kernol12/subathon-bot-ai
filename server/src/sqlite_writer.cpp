@@ -1777,6 +1777,11 @@ bool detail::CatalogWriterAccess::verified_v37(const SqliteWorkSession &session)
                           timer_adjustments_v37_identity);
 }
 
+bool detail::CatalogWriterAccess::verified_v38(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          scene_publications_v38_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

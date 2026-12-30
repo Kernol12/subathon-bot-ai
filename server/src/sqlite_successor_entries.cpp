@@ -515,6 +515,50 @@ constexpr V23SchemaObject v37_objects[]{
     {"trigger", "subathon_timer_adjustments_no_delete", "subathon_timer_adjustments", v37_statements[3]},
     {"trigger", "subathon_timer_adjustments_no_replace", "subathon_timer_adjustments", v37_statements[4]},
 };
+
+// #445, sqlite-scene-publications-v1.
+constexpr std::string_view v38_statements[]{
+R"sql(CREATE TABLE subathon_scene_publications(
+ ordinal INTEGER PRIMARY KEY NOT NULL CHECK(typeof(ordinal)='integer' AND ordinal>0),
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ scene_id BLOB NOT NULL CHECK(typeof(scene_id)='blob' AND length(scene_id) BETWEEN 1 AND 256),
+ publication_id BLOB NOT NULL CHECK(typeof(publication_id)='blob' AND length(publication_id) BETWEEN 1 AND 256),
+ revision_id BLOB NOT NULL CHECK(typeof(revision_id)='blob' AND length(revision_id) BETWEEN 1 AND 256),
+ route INTEGER NOT NULL CHECK(typeof(route)='integer' AND route IN (1,2)),
+ draft_id BLOB CHECK(draft_id IS NULL OR (typeof(draft_id)='blob' AND length(draft_id) BETWEEN 1 AND 256)),
+ source_id BLOB CHECK(source_id IS NULL OR (typeof(source_id)='blob' AND length(source_id) BETWEEN 1 AND 256 AND source_id<>publication_id)),
+ expected_id BLOB CHECK(expected_id IS NULL OR (typeof(expected_id)='blob' AND length(expected_id) BETWEEN 1 AND 256 AND expected_id<>publication_id)),
+ actor_ref BLOB NOT NULL CHECK(typeof(actor_ref)='blob' AND length(actor_ref) BETWEEN 1 AND 256),
+ operation_ref BLOB NOT NULL CHECK(typeof(operation_ref)='blob' AND length(operation_ref) BETWEEN 1 AND 256),
+ permission_revision BLOB NOT NULL CHECK(typeof(permission_revision)='blob' AND length(permission_revision)=8 AND permission_revision<>zeroblob(8)),
+ utc_ms INTEGER NOT NULL CHECK(typeof(utc_ms)='integer'),
+ projections INTEGER NOT NULL CHECK(typeof(projections)='integer' AND projections BETWEEN 0 AND 7),
+ byte_length INTEGER NOT NULL CHECK(typeof(byte_length)='integer' AND byte_length=length(frozen)),
+ sha256 BLOB NOT NULL CHECK(typeof(sha256)='blob' AND length(sha256)=32),
+ frozen BLOB NOT NULL CHECK(typeof(frozen)='blob' AND length(frozen) BETWEEN 1 AND 8388608),
+ UNIQUE(installation_ref,scene_id,ordinal),
+ UNIQUE(installation_ref,scene_id,publication_id),
+ UNIQUE(installation_ref,scene_id,publication_id,revision_id),
+ UNIQUE(installation_ref,actor_ref,route,operation_ref),
+ CHECK((route=1 AND draft_id IS NOT NULL AND source_id IS NULL) OR (route=2 AND draft_id IS NULL AND source_id IS NOT NULL AND expected_id IS NOT NULL)),
+ FOREIGN KEY(installation_ref,scene_id,revision_id) REFERENCES subathon_scene_revisions(installation_ref,scene_id,revision_id),
+ FOREIGN KEY(installation_ref,scene_id,draft_id,revision_id) REFERENCES subathon_scene_revisions(installation_ref,scene_id,draft_id,revision_id),
+ FOREIGN KEY(installation_ref,scene_id,expected_id) REFERENCES subathon_scene_publications(installation_ref,scene_id,publication_id),
+ FOREIGN KEY(installation_ref,scene_id,source_id,revision_id) REFERENCES subathon_scene_publications(installation_ref,scene_id,publication_id,revision_id)))sql",
+R"sql(CREATE TRIGGER subathon_scene_publications_no_update BEFORE UPDATE ON subathon_scene_publications BEGIN SELECT RAISE(ABORT,'scene publication update'); END)sql",
+R"sql(CREATE TRIGGER subathon_scene_publications_no_delete BEFORE DELETE ON subathon_scene_publications BEGIN SELECT RAISE(ABORT,'scene publication delete'); END)sql",
+R"sql(CREATE TRIGGER subathon_scene_publications_no_replace BEFORE INSERT ON subathon_scene_publications WHEN EXISTS(SELECT 1 FROM subathon_scene_publications WHERE ordinal=NEW.ordinal) OR EXISTS(SELECT 1 FROM subathon_scene_publications WHERE installation_ref=NEW.installation_ref AND scene_id=NEW.scene_id AND publication_id=NEW.publication_id) OR EXISTS(SELECT 1 FROM subathon_scene_publications WHERE installation_ref=NEW.installation_ref AND actor_ref=NEW.actor_ref AND route=NEW.route AND operation_ref=NEW.operation_ref) BEGIN SELECT RAISE(ABORT,'scene publication exists'); END)sql"
+};
+constexpr V23SchemaObject v38_objects[]{
+    {"table", "subathon_scene_publications", "subathon_scene_publications", v38_statements[0]},
+    {"index", "sqlite_autoindex_subathon_scene_publications_1", "subathon_scene_publications", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_scene_publications_2", "subathon_scene_publications", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_scene_publications_3", "subathon_scene_publications", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_scene_publications_4", "subathon_scene_publications", std::nullopt},
+    {"trigger", "subathon_scene_publications_no_update", "subathon_scene_publications", v38_statements[1]},
+    {"trigger", "subathon_scene_publications_no_delete", "subathon_scene_publications", v38_statements[2]},
+    {"trigger", "subathon_scene_publications_no_replace", "subathon_scene_publications", v38_statements[3]},
+};
 // clang-format on
 #endif
 
@@ -712,10 +756,18 @@ std::array<V23SchemaObject, 400> v37_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 408> v38_projection(const std::array<V23SchemaObject, 400> &p37) {
+    std::array<V23SchemaObject, 408> projection{};
+    const auto rest = std::ranges::copy(p37, projection.begin()).out;
+    std::ranges::copy(v38_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
 // v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616),
-// v35 (#1682), v36 (#1875), v37 (#1588). Limits and allowances sealed at N = 37 (#943 §4, §5, §8a
-// and K17).
+// v35 (#1682), v36 (#1875), v37 (#1588), v38 (#445). Limits and allowances sealed at N = 38 (#943
+// §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -731,6 +783,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p35 = v35_projection(p34);
     static const auto p36 = v36_projection(p35);
     static const auto p37 = v37_projection(p36);
+    static const auto p38 = v38_projection(p37);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -773,13 +826,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "9de4002c2e9f61880ce5f010c1cd21fd24b20a7324e0088ed9c03d153f875698"},
         {timer_adjustments_v37_identity.version, timer_adjustments_v37_identity.id, v37_statements,
          p37, timer_adjustments_v37_identity.step_sha256_hex,
-         "622c34b186951b396a1b3d88429f7de6fa9f03a152e6de1d59c938858fb8e649"}};
-    // K21: 12 inspection statements plus 50 DDL statements and 14 appends from v23.
-    // At v37 each inspection returns 440 rows and 466,772 value bytes.
-    // FS6: 4 + 3 + (195 + 37) + 6 statements, 2 extra rows and 23 extra bytes.
+         "622c34b186951b396a1b3d88429f7de6fa9f03a152e6de1d59c938858fb8e649"},
+        {scene_publications_v38_identity.version, scene_publications_v38_identity.id,
+         v38_statements, p38, scene_publications_v38_identity.step_sha256_hex,
+         "111aaf9a1aa19198c2ac77c9c16c75425ae6e17b91450ecb0bf3211d9e692bd5"}};
+    // K21: 12 inspection statements plus 54 DDL statements and 15 appends from v23.
+    // At v38 each inspection returns 449 rows and 476,261 value bytes.
+    // FS6: 4 + 3 + (199 + 38) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{37, 55, 400, 4'808'421}, {76, 3'564, 880, 933'544}},
-                                          SuccessorAllowance{245, 8'804, 442, 466'795}};
+                                          {{38, 55, 408, 5'024'409}, {81, 3'564, 898, 952'522}},
+                                          SuccessorAllowance{250, 8'804, 451, 476'284}};
     return catalog;
 }
 #endif

@@ -328,7 +328,8 @@ std::optional<Stored> read(const SqliteWorkSession &session, const QByteArray &i
     need((detail::CatalogWriterAccess::verified_v34(session) ||
           detail::CatalogWriterAccess::verified_v35(session) ||
           detail::CatalogWriterAccess::verified_v36(session) ||
-          detail::CatalogWriterAccess::verified_v37(session)) &&
+          detail::CatalogWriterAccess::verified_v37(session) ||
+          detail::CatalogWriterAccess::verified_v38(session)) &&
              session.execute({"SELECT 1 FROM main.subathon_account_installation WHERE "
                               "singleton=1 AND installation_ref=?",
                               {installation}})

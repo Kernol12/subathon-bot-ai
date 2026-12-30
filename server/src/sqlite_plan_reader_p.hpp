@@ -16,10 +16,11 @@ extern const QStringList rule_columns;
 extern const QStringList modifier_columns;
 extern const QStringList request_columns;
 
-// The v23 plan schema with the exact columns, at exactly the authenticated heads 23 to 37,
+// The v23 plan schema with the exact columns, at exactly the authenticated heads 23 to 38,
 // each by its own witness and never as a range (C4, 872.6, K19, 1046.14, #1387, #882,
-// #963, #1470, #1875, #1588). The one list for the plan store (sqlite_application_plans.cpp) and
-// the bundle audit (sqlite_application_bundle_access.cpp); a new head appends its witness there.
+// #963, #1470, #1875, #1588, #445). The one list for the plan store (sqlite_application_plans.cpp)
+// and the bundle audit (sqlite_application_bundle_access.cpp); a new head appends its witness
+// there.
 bool exact_plan_schema(const SqliteWorkSession &session);
 // The format tag of a stored plan row. A format 0 row with any exact cell filled reads as
 // the unknown tag 2 and is refused as invalid stored data. typeof() loads no payload, and a

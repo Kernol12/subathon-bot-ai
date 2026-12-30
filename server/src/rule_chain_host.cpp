@@ -58,8 +58,8 @@ Rules007Step rules007_step() {
 }
 
 // [65] §6 step 1: the verified head must be one of RULES-007, v26, v27, v28, v29, v30, v31, v32,
-// v33, v34, v35, v36, v37 and match the last entry in the successor list. Each later step adds its
-// own exact witness.
+// v33, v34, v35, v36, v37, v38 and match the last entry in the successor list. Each later step adds
+// its own exact witness.
 bool current_head(const SqliteWorkSession &session) {
     if (sd::CatalogWriterAccess::verified_rules007(session))
         return rules007_step().last;
@@ -88,6 +88,8 @@ bool current_head(const SqliteWorkSession &session) {
         head = &sd::restore_review_v36_identity;
     else if (sd::CatalogWriterAccess::verified_v37(session))
         head = &sd::timer_adjustments_v37_identity;
+    else if (sd::CatalogWriterAccess::verified_v38(session))
+        head = &sd::scene_publications_v38_identity;
     else
         return false;
     const auto entries = sd::sqlite_successor_catalog().entries;
@@ -2320,8 +2322,8 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
             (sd::CatalogWriterAccess::verified_v30(s) || sd::CatalogWriterAccess::verified_v31(s) ||
              sd::CatalogWriterAccess::verified_v32(s) || sd::CatalogWriterAccess::verified_v33(s) ||
              sd::CatalogWriterAccess::verified_v34(s) || sd::CatalogWriterAccess::verified_v35(s) ||
-             sd::CatalogWriterAccess::verified_v36(s) ||
-             sd::CatalogWriterAccess::verified_v37(s))) {
+             sd::CatalogWriterAccess::verified_v36(s) || sd::CatalogWriterAccess::verified_v37(s) ||
+             sd::CatalogWriterAccess::verified_v38(s))) {
             using connector_intake::owner::Credit;
             const auto credit =
                 connector_intake::owner::credit_for(s, receipt, bytes(st.installation));
