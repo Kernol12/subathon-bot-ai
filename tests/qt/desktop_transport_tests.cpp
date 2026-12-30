@@ -25,8 +25,14 @@
 #include <QHostAddress>
 #include <QMultiMap>
 #include <QPointer>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QSslKey>
+#include <QSslServer>
+#include <QSslSocket>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace subathon::desktop;
@@ -68,7 +74,6 @@ class Peer : public QTcpServer {
     bool start() { return listen(QHostAddress::LocalHost, 0); }
     QUrl origin() const { return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(serverPort())); }
 
-  private:
     void read(QTcpSocket *socket) {
         const auto bytes = socket->peek(socket->bytesAvailable());
         const auto end = bytes.indexOf("\r\n\r\n");
@@ -92,6 +97,36 @@ class Peer : public QTcpServer {
             socket->write(response(answers.takeFirst()));
             socket->disconnectFromHost();
         }
+    }
+};
+
+// #2042: the same peer behind TLS. `http` gets the decrypted bytes and never listens itself.
+class TlsPeer : public QSslServer {
+  public:
+    Peer http;
+    int handshakes = 0; // begun, whether or not they succeed
+    qint64 bytes = 0;   // stays 0 only if no decrypted byte arrived, not even a partial request
+    QPointer<QSslSocket> newest; // the socket of the last handshake begun
+
+    TlsPeer(const QSslCertificate &certificate, const QSslKey &key) {
+        auto settings = QSslConfiguration::defaultConfiguration();
+        settings.setLocalCertificate(certificate);
+        settings.setPrivateKey(key);
+        setSslConfiguration(settings);
+        connect(this, &QSslServer::startedEncryptionHandshake, this, [this](QSslSocket *socket) {
+            ++handshakes;
+            newest = socket;
+        });
+        connect(this, &QTcpServer::pendingConnectionAvailable, this, [this] {
+            while (auto *socket = nextPendingConnection()) {
+                const auto read = [this, socket] {
+                    bytes += socket->bytesAvailable();
+                    http.read(socket);
+                };
+                connect(socket, &QTcpSocket::readyRead, this, read);
+                read();
+            }
+        });
     }
 };
 
@@ -362,7 +397,51 @@ struct TwitchProgram : ElementsProgram {
 class DesktopTransportTests : public QObject {
     Q_OBJECT
 
+    QTemporaryDir certificates_; // #2042: made for this run, removed with it
+
+    QSslCertificate certificate(const QString &name) const {
+        return QSslCertificate::fromPath(certificates_.filePath(name + ".pem")).value(0);
+    }
+
   private slots:
+    // #2042: two test CAs, and two server certificates that the CA "trusted" signs.
+    void initTestCase() {
+#ifdef Q_OS_WIN
+        // Qt prefers OpenSSL where it is installed. A usual Windows computer has only Schannel.
+        QVERIFY(QSslSocket::setActiveBackend(QStringLiteral("schannel")));
+#endif
+        QVERIFY(certificates_.isValid());
+        QFile settings(certificates_.filePath("openssl.cnf"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write("[req]\ndistinguished_name = dn\n[dn]\n");
+        settings.close();
+        const QStringList ca{"basicConstraints=critical,CA:TRUE", "keyUsage=critical,keyCertSign"};
+        const QStringList server{"basicConstraints=critical,CA:FALSE",
+                                 "keyUsage=critical,digitalSignature,keyEncipherment",
+                                 "extendedKeyUsage=serverAuth"};
+        const QList<std::pair<QString, QStringList>> wanted{
+            {"trusted", ca},
+            {"other", ca},
+            {"address", server + QStringList{"subjectAltName=IP:127.0.0.1"}},
+            {"name", server + QStringList{"subjectAltName=DNS:wrong.invalid"}}};
+        for (const auto &[name, extensions] : wanted) {
+            QStringList arguments{"req",     "-x509",       "-config", "openssl.cnf",
+                                  "-newkey", "rsa:2048",    "-nodes",  "-sha256",
+                                  "-days",   "2",           "-subj",   "/CN=" + name,
+                                  "-keyout", name + ".key", "-out",    name + ".pem"};
+            for (const auto &extension : extensions)
+                arguments << "-addext" << extension;
+            if (extensions != ca)
+                arguments << "-CA" << "trusted.pem" << "-CAkey" << "trusted.key";
+            QProcess openssl;
+            openssl.setWorkingDirectory(certificates_.path());
+            openssl.start("openssl", arguments);
+            QVERIFY2(openssl.waitForFinished(20000), qPrintable(openssl.errorString()));
+            QCOMPARE(openssl.exitCode(), 0);
+            QVERIFY(!certificate(name).isNull());
+        }
+    }
+
     void B_guidedSetup_data() {
         QTest::addColumn<bool>("trial");
         QTest::newRow("status") << false;
@@ -1724,6 +1803,73 @@ class DesktopTransportTests : public QObject {
         QCOMPARE(connection.state(), ConnectionState::Offline);
         clock.advance(2s);
         QCOMPARE(connection.state(), ConnectionState::Reconnecting);
+    }
+
+    // #2042: only the trusted CA or the server's certificate differs between the rows.
+    void H_https_data() {
+        using Errors = QList<QSslError::SslError>;
+        QTest::addColumn<QString>("trusted");
+        QTest::addColumn<QString>("served");
+        QTest::addColumn<Errors>("reasons"); // empty: the connection is accepted
+        QTest::newRow("H1 trusted") << "trusted" << "address" << Errors{};
+        // OpenSSL and Schannel name an unknown issuer differently.
+        QTest::newRow("H2 unknown issuer")
+            << "other" << "address"
+            << Errors{QSslError::UnableToGetIssuerCertificate,
+                      QSslError::UnableToGetLocalIssuerCertificate,
+                      QSslError::UnableToVerifyFirstCertificate, QSslError::CertificateUntrusted};
+        QTest::newRow("H3 wrong name")
+            << "trusted" << "name" << Errors{QSslError::HostNameMismatch};
+        QTest::newRow("H4 trusted again") << "trusted" << "address" << Errors{};
+    }
+    void H_https() {
+        QFETCH(QString, trusted);
+        QFETCH(QString, served);
+        QFETCH(QList<QSslError::SslError>, reasons);
+        QFile key(certificates_.filePath(served + ".key"));
+        QVERIFY(key.open(QIODevice::ReadOnly));
+        TlsPeer peer(certificate(served), QSslKey(&key, QSsl::Rsa));
+        QVERIFY2(peer.listen(QHostAddress::LocalHost, 0), qPrintable(peer.errorString()));
+        peer.http.answers = {negotiatedEmpty()};
+
+        const auto before = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&before] { QSslConfiguration::setDefaultConfiguration(before); });
+        auto trust = before;
+        trust.setCaCertificates({certificate(trusted)});
+        QSslConfiguration::setDefaultConfiguration(trust);
+
+        QtHttpTransport transport(
+            QUrl(QStringLiteral("https://127.0.0.1:%1").arg(peer.serverPort())));
+        const auto result = transport.post("/api/v1/negotiate", example("negotiate-minimum.json"));
+        QVERIFY(peer.handshakes > 0);
+        if (reasons.isEmpty()) {
+            QVERIFY(std::holds_alternative<HttpReply>(result));
+            QCOMPARE(std::get<HttpReply>(result).status, 200);
+            QCOMPARE(peer.http.requests.size(), 1);
+            checkPost(peer.http.requests.first(), "/api/v1/negotiate");
+            QCOMPARE(QJsonDocument::fromJson(peer.http.requests.first().body),
+                     QJsonDocument::fromJson(example("negotiate-minimum.json")));
+            return;
+        }
+        QVERIFY(std::holds_alternative<TransportFailure>(result));
+        // Count only after the server has read everything up to the end of that connection.
+        QTRY_VERIFY(!peer.newest || peer.newest->state() == QAbstractSocket::UnconnectedState);
+        QCOMPARE(peer.bytes, 0);
+
+        // The transport hides the reason. A socket with the same settings names it.
+        QList<QSslError::SslError> errors;
+        QSslSocket probe;
+        connect(&probe, &QSslSocket::sslErrors, &probe, [&errors](const QList<QSslError> &found) {
+            for (const auto &error : found)
+                errors << error.error();
+        });
+        probe.connectToHostEncrypted("127.0.0.1", peer.serverPort());
+        QTRY_VERIFY(!errors.isEmpty());
+        if (reasons.size() == 1)
+            QCOMPARE(errors, reasons);
+        for (const auto error : std::as_const(errors))
+            QVERIFY2(reasons.contains(error), qPrintable(QSslError(error).errorString()));
     }
 
     void D24_composedLogin() {
