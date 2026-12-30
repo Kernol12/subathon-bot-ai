@@ -1,4 +1,4 @@
-# HTTP API — contribution review v1, revision 6
+# HTTP API — contribution review v1, revision 7
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
@@ -10,6 +10,7 @@ the list and their Reject. Revision 3 (#1847) adds their Accept with the choices
 changes for Twitch. Revision 4 (#1847) adds interrupted first automatic credits of both providers to
 the list and to Resume. Revision 5 (#1576) adds the Accept of a tip at the recorded rate in force.
 Revision 6 ([#1967](https://github.com/Kernol12/subathon-bot-ai/issues/1967)) adds a rate by hand.
+Revision 7 (#1986) adds the list of stopped credits. It also states §5 more exactly (#1992).
 
 ## 1. Routes and access
 
@@ -17,6 +18,7 @@ The owner lists the Twitch contributions and the StreamElements tips that the se
 previews one, accepts or rejects it and closes an attempt that was cut off. A held contribution
 credits nothing until its Accept. The Accept of a tip carries the choices in §2. The list also shows
 a contribution whose first automatic credit was cut off. It needs a Resume and no Accept (§5).
+The owner can also list support whose automatic credit stopped with no credit made (#1986).
 
 | Route | Request | 200 body |
 | --- | --- | --- |
@@ -60,9 +62,14 @@ Only Accept preview and decision may include `settle`. It is a nonempty JSON arr
 in that order in both requests. Omission means no choices. Twitch needs none. A completion that the
 owner accepts stays labelled as reported by the provider with unverified refund coverage.
 
+Send exactly one member to POST `/api/v1/review/list`. Send `after_receipt_id` for the ordinary list
+or `stopped_after_receipt_id` for stopped credits. Each is null for the first page, otherwise a
+receipt ID. An older server refuses the new member with 400 `invalid_primitive`. Never interpret that
+refusal as an empty list.
+
 ## 3. List and preview
 
-**List.** `after_receipt_id` is null for the first page, else a receipt id. The body has 0 to 16
+**List.** `after_receipt_id` is null for the first page, else a receipt id. The ordinary list has 0 to 16
 `items` with rising receipts and `next_after_receipt_id`: the last receipt when more follow, else
 null. Only whole rows within 65,536 bytes are sent, so a page can be shorter.
 
@@ -98,7 +105,30 @@ of the receipt. Today's rates and settings change none of them, and the transact
 shown. A tip above the decimal limits has no receipt and no row, and one that was recorded before
 tips could count has no row either.
 
-**Preview.** Nothing is written. The body repeats the pair and `intent`.
+**Stopped credits.** The second answer has exactly `stopped` and `next_after_receipt_id`. Inspect up to
+16 pending automatic originals after the cursor in rising receipt order. Return only their known stops
+in that order. If more candidates follow, the next cursor is the last receipt inspected, even for an
+empty array. Continue until null and start again to see earlier changes. Each page is one read of the
+current state and fits in 65,536 bytes.
+
+Each stopped row has exactly `contribution_id`, `receipt_id`, `provider` (`twitch` or
+`streamelements`) and `reason`. The pair uses §2. The server has proved that this original has no
+credit and no open attempt. A missing row proves neither success nor failure. An ordinary review, an
+interrupted attempt and a pending automatic retry are not stops.
+
+`no_root_capture` means the server cannot resolve the saved arrival for credit. `capacity` means the
+server had no room for it. `conflict` means the host classified a conflict and `begin_unavailable`
+means it could not begin. `paused` means a pause stopped the credit after receipt. `writer_rollback`
+means the retry allowance ran out without a commit. The underlying cause may be unknown. Never infer
+overflow or fault by a provider.
+
+The saved inputs and any attempts and closures survive a restart. The host does not save the stop
+reason. After a restart the server checks the inputs again and may try the credit again. The end of
+the last pause releases a pause stop. `no_root_capture` ends when the arrival can be resolved. Every
+other stop lasts until a restart. Listing never releases anything.
+
+**Preview.** Nothing is written. The body repeats the pair and `intent`. The preview shows the value
+now. The credit uses the clock and caps in force when it runs.
 
 | `status` | Meaning | `blockers` | `award` | `expected_revision` |
 | --- | --- | --- | --- | --- |
@@ -155,18 +185,19 @@ trial. When two operations meet, the first one decides and the other gets 409.
 ## 5. Resume
 
 An Accept that was cut off leaves an open unit. Resume closes only the named attempt, without a
-credit and without a decision, and requires a new preview and Accept. While the contribution is still
-held, the exact repeat answers the same. Another operation on a closed unit, or a unit that is not
-the open one, gives 409.
+credit and without a decision, and requires a new preview and Accept. While the reviewed pair remains
+held, an exact repeat of a verified Resume answers 200. A different operation on that unit or a wrong
+unit gives 409.
 
 A first automatic credit that was cut off leaves an open unit too. The server never repeats it by
 itself, also not after a restart or a pause. Its Resume permits one new attempt, which the server
 makes at its next turn under its usual checks. Before credit, an acknowledged closure or exact repeat
 returns 200 `resumed`. This confirms only the release for another attempt, and a pause delays the
 credit until the pause ends. A client that does not understand `automatic` must offer no Resume.
-A wrong unit on an open pair or another operation on the closed unit gives 409
-`conflict`. After credit every Resume gives 503 `unavailable` and the row is gone. An attempt that
-the server knows to have failed is not listed and has no Resume.
+For a verified automatic pair, an exact repeat on a resumed unit gives 200 and a different operation
+on it gives 409. Otherwise a wrong unit gives 409 while an attempt is open and 503 when none is open.
+A pair that cannot be verified gives 503. After credit every Resume gives 503 `unavailable` and the
+row is gone. A known failure offers no Resume. Only the separate list shows the stop while it lasts.
 
 ## 6. Failures
 
@@ -182,11 +213,11 @@ the server knows to have failed is not listed and has no Resume.
 | Outdated preview, also of the chosen rate | 409 `conflict` |
 | The operation belongs to another request | 409 `conflict` |
 | Another operation decided this pair, and its stored record is verified | 409 `conflict` |
-| Resume of a unit that is not open or was closed by another operation | 409 `conflict` |
+| Wrong unit or operation as specified in §5 | 409 `conflict` |
 | No running rule host with a Twitch setup or a StreamElements channel, then for every request that passes the checks of the transport | 503 `unavailable` |
 | Busy, or a changed pin | 503 `unavailable` |
 | The owner names a pair that does not exist, or one already decided for a preview or a Resume | 503 `unavailable` |
-| Preview or decision of an interrupted automatic credit, or a Resume without an open or resumed attempt of it | 503 `unavailable` |
+| Preview or decision of an interrupted automatic credit, or a Resume without an open or resumed attempt of it as specified in §5 | 503 `unavailable` |
 | A Resume that is known to be rolled back | 503 `unavailable`, and the unit stays open |
 | A first row above 65,536 bytes, damaged or unclear history | 503 `unavailable` |
 | A failed read after a credit | 503 `unavailable` |
@@ -209,6 +240,19 @@ client discards the request and never retries it. After 200, 409, 503 or a lost 
 reads the list once from the start, on reconnection if necessary. Only another confirmation on a
 listed attempt starts a new Resume with a new `operation_id`. The server does not queue a request
 that meets other work.
+
+**Stopped credits.** An unproved pair, unreadable history or exhausted read budget gives 503
+`unavailable` for the entire page.
+
+**Limits.** An open automatic U4294967295 has no successor. Its ordinary list page and Resume are
+unavailable. A reviewed unit already stored at this number remains readable and closable. C15
+establishes no general maximum. Reading 4,097 attempts and 4,096 closures in full needs 8,193 rows
+against 8,192. The three permission checks in the deciding transaction of Resume with 1,400 short
+graph rows need at least 4,200 statements against 4,096. General selection remains with #1625.
+
+**Changed by hand.** If both the root and receipt of an open attempt are changed by hand, the ordinary
+list can miss it and automatic credit can proceed without Resume. Deleting the attempt can have the
+same effect. The attempt itself credits nothing.
 
 ## 7. Examples of tips
 
@@ -291,6 +335,26 @@ decision of the owner, also after a restart, then no row and 503 for every Resum
 | C13 | A tip during a pause between two interrupted ones, Resume of the third | Three rows, the second with `paused` and without `automatic`. The third counts once, the others stay |
 | C15 | 17 interrupted tips of 5.04 USD, the 29 rates of T37, Resume of the last with 113 bytes | 16 rows and next "16", then 17 and null. 17 counts once at 5/6, then 16 rows and null |
 | C17 | T40 | An empty list, 503 for Resume, no new closure |
+| C18 | U1 names another valid receipt | No credit or closure. The ordinary list and Resume for U1 or U2 give 503 |
+| C19 | U1 names an unused root | No credit or closure. The ordinary list and Resume for U1 or U2 give 503 |
+
+Stopped credits. A row is (0, 1) with its provider and the reason named, next is null, the ordinary list
+is empty and Resume of U1 gives 503. "Both" is a Cheer and a tip. "Once" is as above, in the unit named.
+
+| ID | Given | Expected |
+| --- | --- | --- |
+| N01, N02 | A Cheer without its author, also after a restart. A tip without its author | `no_root_capture` and no attempt |
+| N03 | Both, with no room in the rule host, then a restart with room | `capacity` and no attempt, then once in U1 |
+| N04 | Both, the attempt cannot be stored twice, then a restart | No row after the first time, then `writer_rollback`, then once in U1 |
+| N05 | Both, the first unit conflicts | `conflict`, U1 closed and no U2. A disputed value is not shown |
+| N06 | Both, received while running, then a pause before the credit, its end and a restart | `paused` with U1 and U2 closed, then once in U3 and no row |
+| N07 | A Cheer that asks for 2^63 ms, then a pause that ends | `writer_rollback`, U1 and U2 closed, also after the pause |
+| N08 | 16 interrupted tips, a 17th stopped by a pause and an 18th during it | No row and next "16", then (16, 17) `paused` and null. The ordinary list has 1–16, then only 18. Another account: 403 |
+| N09 | Both members, none, a number, "0", "01" or another member | 400 `invalid_primitive` |
+| N10 | The stored U1 of an interrupted tip becomes U2, a restart | 503 `unavailable`, no write |
+| N11 | 17 Cheers stopped by a pause | Receipts 1–16 `paused` and next "16", then 17 and null |
+| N12 | A tip held as `paused`, then its stored intake phase becomes that of an automatic credit | An empty page, then 503 `unavailable`, no write |
+| N13 | The Cheer of N01, then the stored arrival time of its intake entry changes | `no_root_capture`, then 503 `unavailable`, no write |
 
 **Measured for B32.** Only this combination and its permission graph, which every action loads again.
 It is no maximum for other stores. Access alone took 26 statements, 28 result rows, 1,740 bytes in and

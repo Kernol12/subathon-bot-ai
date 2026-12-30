@@ -317,7 +317,9 @@ struct Owner final : ci::StartupProfileRegistry {
                                      history,
                                      std::move(capture),
                                      {},
-                                     {}};
+                                     [this](const auto &source, const auto &item) {
+                                         return std::get<Proof>(p.intake->validate(source, item));
+                                     }};
         acct_004_award::AwardPorts unused;
         auto ports = unused.ports();
         const ci::HandoffValidators validators{};
@@ -334,8 +336,8 @@ struct Owner final : ci::StartupProfileRegistry {
             {ApplicationPrincipalKind::automation, "I", "A"}};
         return awaitResult<Result>([&](auto done) { submit(owner, done); });
     }
-    // The delivery without a cut, which recorded every tip before #1587.
-    Verdict record(const std::string &frame) {
+    // The delivery without a cut, which recorded every tip before #1587. With one, that of #1587.
+    Verdict record(const std::string &frame, const rule_intake::Capture &cut = {}) {
         auto context = lanes.astro.value();
         context.arrival.server_timestamp_utc_ms = 1000;
         context.arrival.connection_ref = "astro-1";
@@ -345,9 +347,11 @@ struct Owner final : ci::StartupProfileRegistry {
                 .value();
         };
         const auto out = run<se::DeliveryOutcome>(capture, [&](auto &owner, auto done) {
-            require(se::deliver(owner, context, frame, 1, {"room-1", 1, "I", "astro"}, journal,
-                                done) == se::DeliveryAdmission{StorageError::none},
-                    "queued without a cut");
+            const astro::AcknowledgedRoute room{"room-1", 1, "I", "astro"};
+            require((cut ? se::deliver_live(owner, context, frame, 1, room, journal, cut, done)
+                         : se::deliver(owner, context, frame, 1, room, journal, done)) ==
+                        se::DeliveryAdmission{StorageError::none},
+                    "queued");
         });
         return out.verdict.value();
     }
@@ -359,11 +363,11 @@ struct Owner final : ci::StartupProfileRegistry {
     }
 };
 // The server ends directly after the receipt of a tip and `steps` more committed steps.
-void stopAfter(Providers &p, int steps, const std::string &frame = paid()) {
+void stopAfter(Providers &p, int steps, const std::string &frame = paid(), int receipt = 1) {
     Owner owner(p);
     p.astroSink(ws::Text{p.connection, frame});
     p.detach();
-    for (int i = 0; phase(p.c) == i && i < steps; ++i)
+    for (int i = 0; phase(p.c, receipt) == i && i < steps; ++i)
         owner.advance();
 }
 // #1877: the stopped store with one saved receipt becomes a restored copy. Its owner continues it,
@@ -788,6 +792,8 @@ QJsonObject suppressed() {
 {"milestone_ref":"6d31","target_micro_points":"1000000"},
 {"milestone_ref":"6d32","target_micro_points":"2000000"}]})");
 }
+// Without a running intake they use the rule host of `p.c`, which then runs the turns.
+RulePorts *hostOf(Providers &p) { return p.intake ? p.intake->idle_rules() : p.c.rules.get(); }
 struct Reviewing {
     Providers &p;
     SqliteReader reader{};
@@ -798,7 +804,7 @@ struct Reviewing {
     std::string post(const rv::Request &request, int status = 200) {
         const auto reply = rv::answer({*p.c.r.writer, p.c.r.session_clock, reader,
                                        [] { return true; }, StartRig::lookup(account), request},
-                                      [this] { return p.intake->idle_rules(); });
+                                      [this] { return hostOf(p); });
         if (reply.status != status)
             qInfo("status %d, expected %d: %s", int(reply.status), status, reply.body.c_str());
         require(reply.status == status, "the status of the reply");
@@ -1677,9 +1683,8 @@ void resumes(Reviewing &review, const QJsonObject &body = closing(), qint64 main
 }
 // The server alone credits the receipt, and `closures` are its earlier units.
 void credited(Providers &p, SqlRows closures, int receipt = 1) {
-    require(
-        QTest::qWaitFor([&] { return phase(p.c, receipt) == 4 && p.intake->idle_rules(); }, 5000),
-        "the next turn credits");
+    require(QTest::qWaitFor([&] { return phase(p.c, receipt) == 4 && hostOf(p); }, 5000),
+            "the next turn credits");
     closures.append(openUnit);
     history(p.c, closures, receipt);
     require(credits(p.c, receipt) == SqlRow{1, 1, 1, 1, 0, 0} &&
@@ -1688,6 +1693,12 @@ void credited(Providers &p, SqlRows closures, int receipt = 1) {
                               blob(receipt)) ==
                     SqlRows{{"U" + QByteArray::number(closures.size()), 0}},
             "one first pass");
+    const auto cid = encode_contribution_id({std::uint64_t(receipt) - 1});
+    require(p.c.r.inspect("SELECT c.subject_kind,c.subject_id,o.contribution_id FROM "
+                          "subathon_app_claims c JOIN subathon_app_operations o "
+                          "USING(operation_scope,operation_ref) WHERE o.receipt_id=" +
+                          blob(receipt)) == SqlRows{{0, cid, cid}},
+            "the claim names the contribution of this receipt");
 }
 // The tip of file M counts once, also after a restart, and nothing resumes it again.
 void once(Tip &tip, const SqlRows &closures, const QJsonArray &rows = {},
@@ -1709,6 +1720,119 @@ void once(Tip &tip, const SqlRows &closures, const QJsonArray &rows = {},
             tip.review->refuses(resuming(body), 503, "unavailable");
     }
 }
+
+// #1986: N01 to N11 are in section 7 of http-api-contribution-review-v1.md. The read of support
+// whose first automatic credit stopped, and its answer.
+rv::Request asking(const QJsonValue &after = QJsonValue::Null) {
+    return sent(rv::Route::list, {{"stopped_after_receipt_id", after}});
+}
+QJsonObject stopRow(const Pair &pair, const char *provider, const char *reason) {
+    auto row = about(pair);
+    row["provider"] = provider;
+    row["reason"] = reason;
+    return row;
+}
+QJsonObject stopPage(const QJsonArray &rows = {}, const QJsonValue &next = QJsonValue::Null) {
+    return {{"stopped", rows}, {"next_after_receipt_id", next}};
+}
+// The rule host knows this stop, after `closures` attempts. Nothing is credited.
+void halted(Providers &p, const std::string &reason, int closures, int receipt = 1) {
+    cutOff(p.c, SqlRows(closures, rolledBack), receipt);
+    require(p.c.follows(80000) && !p.c.r.count("subathon_app_effects"), "no time and no score");
+    const auto *rules = hostOf(p);
+    const auto held = rules->held().held.value();
+    const auto item = std::ranges::find(
+        held, std::optional(core::ReceiptId{std::uint64_t(receipt)}), &rs::HeldItem::receipt);
+    if (reason == "capacity") // Only the turn shows it.
+        return require(item == held.end(), "no item of the review");
+    const bool stop = reason != "no_root_capture";
+    std::optional<rs::StopCause> cause;
+    if (stop)
+        cause = reason == "conflict" ? rs::StopCause::conflict : rs::StopCause::writer_rollback;
+    require(item != held.end() && item->cause == cause &&
+                item->reason == (stop ? rs::HoldReason::automatic_attempts_stopped
+                                      : rs::HoldReason::no_root_capture) &&
+                rules->has_paused() == (reason == "paused"),
+            "the stop is " + reason);
+}
+// Receipt 1 has this stop. Only the new read shows it.
+void stops(Providers &p, const char *provider, const char *reason, int closures) {
+    halted(p, reason, closures);
+    Reviewing review(p);
+    listed(review, {});
+    review.refuses(resuming(), 503, "unavailable");
+    review.reads(asking(), stopPage({stopRow(firstTip, provider, reason)}));
+}
+// Changes exactly one stored value, by hand in the running store and without a turn.
+void alters(Providers &p, const QString &table, const QString &change) {
+    const auto before = p.c.r.image();
+    p.c.work(
+        [&](auto &s) { (void)s.execute({"UPDATE subathon_" + table + " SET " + change, {}}); });
+    const auto after = p.c.r.image();
+    require(after.size() == before.size(), "the same tables");
+    int changed = 0;
+    for (std::size_t t = 0; t < after.size(); ++t) {
+        require(after[t].size() == before[t].size(), "the same rows");
+        for (qsizetype n = 0; n < after[t].size(); ++n)
+            for (qsizetype i = 0; i < after[t][n].size(); ++i)
+                changed += after[t][n][i] != before[t][n][i];
+    }
+    require(changed == 1, "one stored value changed");
+}
+// Originals of one provider, planned while the timer runs and before their first turn. No intake
+// runs, so each turn is asked for.
+struct Planned {
+    const bool twitch;
+    Providers p;
+    explicit Planned(bool cheer, int cheers = 1, const StorageLimits &writer = limits,
+                     const QByteArray &file = providerFile(true, false))
+        : twitch(cheer), p(cheer ? file : tipFile()) {
+        if (twitch) {
+            p.detach();
+            restart(writer);
+            Cheer lane(p.c, true);
+            if (!cheers) // One without its author.
+                missingAuthor(lane);
+            for (int n = 1; n <= cheers; ++n)
+                lane.ready(n);
+        } else {
+            require(p.activate() && p.ack(), "connected");
+            stopAfter(p, 2);
+            host();
+        }
+    }
+    void restart(const StorageLimits &writer = limits) {
+        p.c.rules.reset();
+        p.c.r.stop();
+        p.c.launch(writer);
+        host();
+    }
+    void host(const rs::ChainStoreLimits &chain = {}) {
+        p.c.rules =
+            std::make_unique<RulePorts>(*p.c.r.program, "I", "A", ProgramMilestones{}, chain);
+        require(p.c.enter().status == rs::ChainRefusal::none, "the rule host runs");
+    }
+    void turns(std::initializer_list<Outcome> expected) {
+        for (const auto outcome : expected)
+            require(p.c.turn(outcome), "the outcome of the turn");
+    }
+    void shows(const char *reason, int closures) {
+        stops(p, twitch ? "twitch" : "streamelements", reason, closures);
+    }
+    // The next turn credits it once, after `closures` attempts, and a restart changes nothing.
+    void recovers(int closures) {
+        for (const auto outcome : {Outcome::committed, Outcome::idle}) {
+            if (outcome == Outcome::idle)
+                restart();
+            turns({outcome});
+            credited(p, SqlRows(closures, rolledBack));
+            twitch ? require(p.c.follows(85000), "5,000 ms more") : earned(p.c, 1, closures + 1);
+            Reviewing review(p);
+            listed(review, {});
+            review.reads(asking(), stopPage());
+        }
+    }
+};
 
 // #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
 // support event waits in the Qt event loop, as a delivery of either provider does.
@@ -5646,6 +5770,7 @@ class IntakeTests final : public QObject {
                 QVERIFY(repeated());
                 p.drive();
                 cutOff(p.c);
+                listed(review, {row});
                 resumes(review);
                 stands();
                 listed(review, {});
@@ -5810,8 +5935,9 @@ class IntakeTests final : public QObject {
             tip.restart();
             if (stored) {
                 tip.loses();
-                QCOMPARE(parsed(tip.review->post(resuming(), 503))["code"].toString(),
-                         QString("outcome_unknown"));
+                QCOMPARE(parsed(tip.review->post(resuming(), 503)),
+                         (QJsonObject{{"code", "outcome_unknown"},
+                                      {"correlation_id", QJsonValue::Null}}));
                 tip.review->refuses(resuming(), 503, "unavailable");
                 tip.reopen(limits, true);
             } else {
@@ -5841,6 +5967,28 @@ class IntakeTests final : public QObject {
             tip.restart();
             auto &review = *tip.review;
             const Pair missing{{9}, {9}};
+            // Every field that these requests decode to.
+            const auto first = sent(rv::Route::list, {{"after_receipt_id", QJsonValue::Null}});
+            QVERIFY(!std::get<rv::ListRequest>(first).after &&
+                    !std::get<rv::ListRequest>(first).stopped);
+            for (const auto &pair : {firstTip, missing}) {
+                const auto names = [&pair](const Pair &subject) {
+                    return subject.cid == pair.cid && subject.receipt == pair.receipt;
+                };
+                for (const char *unit : {"U1", "U2"}) {
+                    const auto r = std::get<rv::ResumeRequest>(resuming(closing(pair, unit)));
+                    QVERIFY(names(r.subject) && r.unit == unit && r.operation_id == "r");
+                }
+                for (const auto intent : {accept, reject}) {
+                    const Consent c{"", pair, intent == accept ? "accept" : "reject"};
+                    const auto v = std::get<rv::PreviewRequest>(c.preview());
+                    const auto d = std::get<rv::DecisionRequest>(c.decision());
+                    QVERIFY(names(v.subject) && v.intent == intent && v.settle == d.settle);
+                    QVERIFY(names(d.subject) && d.intent == intent && d.operation_id == "a" &&
+                            d.expected_revision == rv::credit::Basis{} && d.reason == "checked" &&
+                            d.settle == rv::credit::Settle{});
+                }
+            }
             review.refuses(resuming(closing(firstTip, "U2")), 409, "conflict");
             review.refuses(resuming(closing(missing)), 503, "unavailable");
             for (const auto &pair : {firstTip, missing})
@@ -5935,6 +6083,246 @@ class IntakeTests final : public QObject {
             tip.review->refuses(resuming(), 503, "unavailable");
             history(p.c, {rolledBack});
             conflicted(p);
+        });
+    }
+    // #1986: the owner reads support whose first automatic credit stopped.
+    void N01_cheer_without_author() {
+        row([] {
+            Planned o(true, 0);
+            for (const bool restart : {false, true}) {
+                if (restart)
+                    o.restart();
+                o.turns({Outcome::idle});
+                o.shows("no_root_capture", 0);
+            }
+        });
+    }
+    void N02_tip_without_author() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            Owner owner(p);
+            QCOMPARE(owner.record(paid(), [](const auto &) { return rule_intake::Cut{false, {}}; }),
+                     Verdict::admitted);
+            p.detach();
+            owner.advance();
+            owner.advance();
+            QCOMPARE(p.c.r.inspect("SELECT receipt_id FROM subathon_intake_payment_keys"),
+                     (SqlRows{{encode_receipt_uint64(1)}}));
+            p.c.enter();
+            QVERIFY(p.c.turn(Outcome::idle));
+            stops(p, "streamelements", "no_root_capture", 0);
+        });
+    }
+    void N03_no_room_data() { lanes(); }
+    void N03_no_room() {
+        QFETCH(bool, twitch);
+        row([&] {
+            Planned o(twitch);
+            rs::ChainStoreLimits chain;
+            chain.profile.owned_bytes = 1;
+            o.host(chain);
+            o.turns({Outcome::held, Outcome::idle});
+            o.shows("capacity", 0);
+            o.restart();
+            o.recovers(0);
+        });
+    }
+    // The writer rolls back the attempt itself, so no unit is stored.
+    void N04_attempt_rolled_back_data() { lanes(); }
+    void N04_attempt_rolled_back() {
+        QFETCH(bool, twitch);
+        row([&] {
+            Planned o(twitch);
+            // Only on the connection of this writer, while it is the only one.
+            const auto run = [](const char *sql) {
+                const auto open = QSqlDatabase::connectionNames();
+                QSqlQuery query(QSqlDatabase::database(open.value(0), false));
+                require(open.size() == 1 && query.exec(sql), "one statement of the fixture");
+                return query.next() ? query.value(0).toInt() : -1;
+            };
+            const char *const left = "SELECT count(*) FROM temp.sqlite_schema WHERE name='lose'";
+            run("CREATE TEMP TRIGGER lose BEFORE INSERT ON main.subathon_rule_chain_attempts "
+                "BEGIN SELECT RAISE(ABORT,'N04'); END");
+            QCOMPARE(run(left), 1);
+            o.turns({Outcome::rolled_back});
+            const std::string text = R"({"stopped_after_receipt_id":null})";
+            rv::Request request;
+            std::string early; // Asserted after the second rollback.
+            if (!rv::decode(rv::Route::list, std::as_bytes(std::span(text)), request))
+                early = Reviewing(o.p).post(request);
+            o.turns({Outcome::rolled_back, Outcome::idle});
+            o.shows("writer_rollback", 0);
+            QCOMPARE(parsed(early), stopPage());
+            run("DROP TRIGGER temp.lose");
+            QCOMPARE(run(left), 0);
+            o.restart();
+            o.recovers(0);
+        });
+    }
+    void N05_conflict_data() { lanes(); }
+    void N05_conflict() {
+        QFETCH(bool, twitch);
+        row([&] {
+            if (twitch) {
+                Planned o(true);
+                rs::ChainStoreLimits chain;
+                chain.capture_bytes = 1;
+                o.host(chain);
+                o.turns({Outcome::conflict, Outcome::idle});
+                return o.shows("conflict", 1);
+            }
+            Converting c(fileIn("EUR"));
+            stopAfter(c.p, 2, paid("one", "success", "USD", "5.04"));
+            // The change of C17: its plan names GBP at 2/3 instead of EUR at 5/6.
+            const auto part = [](const char *currency, char top, char bottom) {
+                return QByteArray("\0\0\0\3", 4) + currency + QByteArray("\0\0\0\1", 4) + top +
+                       QByteArray("\0\0\0\1", 4) + bottom;
+            };
+            auto document =
+                c.p.c.r.inspect("SELECT exact_document FROM subathon_plan_revisions")[0][0]
+                    .toByteArray();
+            QCOMPARE(document.count(part("EUR", '5', '6')), 1);
+            document.replace(part("EUR", '5', '6'), part("GBP", '2', '3'));
+            c.p.relaunch(
+                {"UPDATE subathon_plan_revisions SET exact_document=X'" + document.toHex() + "'"});
+            conflicted(c.p);
+            stops(c.p, "streamelements", "conflict", 1);
+        });
+    }
+    void N06_paused_data() { lanes(); }
+    void N06_paused() {
+        QFETCH(bool, twitch);
+        row([&] {
+            Planned o(twitch);
+            o.p.c.manual(true);
+            o.turns({Outcome::rolled_back, Outcome::rolled_back, Outcome::idle});
+            o.shows("paused", 2);
+            o.p.c.manual(false);
+            o.recovers(2);
+        });
+    }
+    void N07_overflow() {
+        row([] {
+            Planned o(true, 1, limits, // 2^63 ms
+                      edit(providerFile(true, false), R"("5000")", R"("9223372036854775808")"));
+            o.turns({Outcome::rolled_back, Outcome::rolled_back, Outcome::idle});
+            o.shows("writer_rollback", 2);
+            o.p.c.manual(true);
+            o.p.c.manual(false);
+            o.turns({Outcome::idle});
+            o.shows("writer_rollback", 2);
+        });
+    }
+    // N08 and N11 are at the writer limits of the server program.
+    void N08_beside_other_tips() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            tip.reopen(production_profile.writer);
+            std::vector<std::string> frames;
+            QJsonArray open;
+            for (std::uint64_t n = 1; n <= 16; ++n) {
+                frames.push_back(paid("t" + std::to_string(n)));
+                open.append(automatic(tipRow({{n - 1}, {n}}, "")));
+            }
+            cutTips(p, frames);
+            tip.reopen(production_profile.writer);
+            stopAfter(p, 2, paid("t17"), 17);
+            p.c.manual(true);
+            p.opens = 0;
+            p.attach();
+            tip.connect();
+            QVERIFY(p.final(paid("t18"), 1, Verdict::admitted));
+            halted(p, "paused", 2, 17);
+            auto &review = *tip.review;
+            listed(review, open, {}, "16");
+            listed(review, {tipRow({{17}, {18}}, "paused")}, "16");
+            review.reads(asking(), stopPage({}, "16"));
+            review.reads(asking("16"),
+                         stopPage({stopRow({{16}, {17}}, "streamelements", "paused")}));
+            review.account = 'B';
+            review.refuses(asking(), 403, "not_authorized");
+        });
+    }
+    void N09_invalid_cursors() {
+        row([] {
+            for (const std::string text :
+                 {R"({"after_receipt_id":null,"stopped_after_receipt_id":null})",
+                  R"({"after_receipt_id":"16","stopped_after_receipt_id":"16"})", "{}",
+                  R"({"stopped_after_receipt_id":16})", R"({"stopped_after_receipt_id":"0"})",
+                  R"({"stopped_after_receipt_id":"01"})",
+                  R"({"stopped_after_receipt_id":null,"limit":"1"})"}) {
+                const auto body = std::as_bytes(std::span(text));
+                rv::Request out;
+                const auto cause = rv::decode(rv::Route::list, body, out);
+                const auto *fresh = std::get_if<rv::ListRequest>(&out);
+                require(cause == auth_body::BodyCause::invalid_primitive &&
+                            rv::routes()[std::size_t(rv::Route::list)].check(body) == cause &&
+                            fresh && !fresh->after && !fresh->stopped,
+                        "refused by both checks: " + text);
+            }
+        });
+    }
+    void N10_damaged_history() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            cutTips(p);
+            p.c.work([](auto &s) {
+                (void)s.execute({"UPDATE subathon_rule_chain_attempts SET unit_ref=X'5532'", {}});
+            });
+            tip.restart();
+            QCOMPARE(p.c.r.inspect("SELECT unit_ref FROM subathon_rule_chain_attempts"),
+                     (SqlRows{{QByteArray("U2")}}));
+            unpaid(p.c, 0);
+            tip.review->refuses(rv::ListRequest{}, 503, "unavailable");
+            tip.review->refuses(asking(), 503, "unavailable");
+        });
+    }
+    void N11_full_page() {
+        row([] {
+            Planned o(true, 17, production_profile.writer);
+            o.p.c.manual(true);
+            for (int turn = 0; turn < 34; ++turn)
+                o.turns({Outcome::rolled_back});
+            o.turns({Outcome::idle});
+            QJsonArray rows;
+            for (std::uint64_t n = 1; n <= 17; ++n) {
+                halted(o.p, "paused", 2, int(n));
+                rows.append(stopRow({{n - 1}, {n}}, "twitch", "paused"));
+            }
+            const QJsonArray last{rows.takeAt(16)};
+            Reviewing review(o.p);
+            listed(review, {});
+            review.reads(asking(), stopPage(rows, "16"));
+            review.reads(asking("16"), stopPage(last));
+        });
+    }
+    // A tip that waits for the owner is no automatic credit, whatever its phase says.
+    void N12_held_as_automatic() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p, Pause::stays, tipRow(firstTip, "paused"));
+            tip.review->reads(asking(), stopPage());
+            QCOMPARE(phase(p.c), 3);
+            alters(p, "rule_intake", "phase=2");
+            QCOMPARE(phase(p.c), 2);
+            tip.review->refuses(asking(), 503, "unavailable");
+        });
+    }
+    void N13_entry_of_another_time() {
+        row([] {
+            Planned o(true, 0);
+            o.turns({Outcome::idle});
+            o.shows("no_root_capture", 0);
+            const auto arrival = [&] {
+                return o.p.c.r.inspect("SELECT arrival_ms FROM subathon_intake_entries");
+            };
+            const auto was = arrival();
+            alters(o.p, "intake_entries", "arrival_ms=arrival_ms+1");
+            QCOMPARE(arrival(), (SqlRows{{was[0][0].toLongLong() + 1}}));
+            Reviewing(o.p).refuses(asking(), 503, "unavailable");
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.

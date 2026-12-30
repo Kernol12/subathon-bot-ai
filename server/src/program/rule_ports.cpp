@@ -17,6 +17,8 @@
 #include <subathon/server/sqlite_financial_refunds.hpp>
 #include <subathon/server/sqlite_rate_overrides.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
+#include <subathon/server/streamelements_intake_profile.hpp>
+#include <subathon/server/twitch_intake_profile.hpp>
 
 namespace subathon::server::program {
 namespace rs = chain_state;
@@ -1263,7 +1265,55 @@ RulePorts::Held RulePorts::owned_original(const SqliteWorkSession &s, std::strin
     auto source = state_->arrivals.automatic(s, installation, subject.cid, subject.receipt);
     auto attempts = state_->host.first_attempts(s, source.arrival);
     review_detail::require(!state_->stopped && attempts);
+    // Nothing could follow a Resume of the last number (#1992).
+    review_detail::require(!attempts->open || attempts->count != UINT32_MAX);
     return {std::move(source), std::move(*attempts), true};
+}
+std::vector<RulePorts::Stopped>
+RulePorts::known_stops(const SqliteWorkSession &s, std::string_view installation,
+                       std::span<const rc::Selector> subjects) const {
+    using review_detail::require;
+    using Kind = ApplicationSubjectKind;
+    require(!state_->stopped && state_->host.running());
+    const SqliteApplicationBundleStore bundles(s);
+    std::vector<Stopped> out;
+    for (const auto &subject : subjects) {
+        const auto id = subject.receipt;
+        require(id.value != 0);
+        // It needs no review, and its intake entry agrees with the receipt, as in the lookup of an
+        // automatic original. The arrival below verifies the capture and the stored input.
+        const auto original = s.execute(
+            {"SELECT o.provider FROM main.subathon_rule_intake r "
+             "JOIN main.subathon_contributions c ON c.contribution_id=r.contribution_id "
+             "AND c.original_receipt_id=r.receipt_id AND c.application=0 AND c.review=? "
+             "JOIN main.subathon_receipts o ON o.receipt_id=r.receipt_id "
+             "JOIN main.subathon_intake_entries e ON e.receipt_id=r.receipt_id "
+             "AND e.attempt_ordinal=r.attempt_ordinal AND e.installation=r.installation "
+             "AND e.contribution_id=r.contribution_id AND e.phase=3 AND e.disposition=0 "
+             "AND e.provider=o.provider AND e.account=o.source_account "
+             "AND e.configuration_ref=o.configuration_ref "
+             "AND e.modifier_context_ref=o.modifier_context_ref "
+             "AND e.arrival_ms=o.server_timestamp_utc_ms "
+             "AND ((e.provider=? AND e.stream=?) OR (e.provider=? AND e.stream=?)) "
+             "WHERE r.receipt_id=? AND r.installation=? AND r.contribution_id=? AND r.phase=2 "
+             "AND r.attempt_ordinal=1 AND NOT EXISTS(SELECT 1 FROM main.subathon_review_entries d "
+             "WHERE d.contribution_id=r.contribution_id AND d.decision_kind IS NOT NULL)",
+             {qint64(core::ContributionReview::not_required),
+              review_detail::bytes(twitch_intake::provider),
+              review_detail::bytes(twitch_intake::stream),
+              review_detail::bytes(streamelements_intake::provider),
+              review_detail::bytes(streamelements_intake::stream), encode_receipt_uint64(id.value),
+              review_detail::bytes(installation), encode_contribution_id(subject.cid)}});
+        require(original.size() == 1);
+        auto provider = original.front()[0].toByteArray().toStdString();
+        require(!bundles.lookup_original_claim({Kind::contribution, id, subject.cid}) &&
+                !bundles.lookup_original_claim({Kind::receipt, id, {}}));
+        const auto arrival = state_->arrivals.page_after(s, {id.value - 1});
+        require(arrival.size() == 1 && arrival.front().receipt == id);
+        if (const auto stop = state_->host.first_stop(s, arrival.front()))
+            out.push_back({subject, std::move(provider), *stop});
+    }
+    return out;
 }
 bool RulePorts::stopped() const { return state_->stopped; }
 void RulePorts::on_credit_resumed(std::function<void()> wake) {

@@ -99,6 +99,18 @@ Reply ok(std::string body) {
     return {
         200, {public_reply::no_store, public_reply::json, public_reply::nosniff}, std::move(body)};
 }
+Reply reply(const StopPage &page) {
+    static constexpr const char *reasons[]{"no_root_capture",   "capacity", "conflict",
+                                           "begin_unavailable", "paused",   "writer_rollback"};
+    const auto rows = array(page.stopped, [](const RulePorts::Stopped &row) {
+        auto out = about(row.subject);
+        out.emplace_back("provider", quote(row.provider));
+        out.emplace_back("reason", quote(reasons[std::size_t(row.reason)]));
+        return object(out);
+    });
+    return ok(object(
+        {{"stopped", rows}, {"next_after_receipt_id", page.next ? number(*page.next) : "null"}}));
+}
 template <class T> Reply either(const Result<T> &result, auto encode) {
     const auto *why = std::get_if<Failure>(&result);
     return why ? reply(*why) : encode(std::get<T>(result));
@@ -107,6 +119,9 @@ template <class T> Reply either(const Result<T> &result, auto encode) {
 
 Reply answer(const Call &call, std::function<RulePorts *()> rules) {
     Service service({call.writer, call.clock, call.reader, call.current, std::move(rules)});
+    if (const auto *r = std::get_if<ListRequest>(&call.request); r && r->stopped)
+        return either(service.stopped(call.session, r->after),
+                      [](const StopPage &page) { return reply(page); });
     if (const auto *r = std::get_if<ListRequest>(&call.request))
         return either(service.list(call.session, r->after),
                       [](const Page &page) { return reply(page); });

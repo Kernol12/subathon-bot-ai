@@ -418,6 +418,15 @@ struct FirstAttempts {
     bool open{};
     std::string last_resume;
 };
+// Why the server stopped the first automatic credit of a receipt without one (#1986).
+enum class FirstStop {
+    no_root_capture,
+    capacity,
+    conflict,
+    begin_unavailable,
+    paused,
+    writer_rollback
+};
 struct HostPorts {
     ArrivalPort &arrivals;
     ActionOwner &actions;
@@ -514,6 +523,13 @@ class RuleChainHost {
                      const core::RuleExplicitValuation *by_hand = nullptr) const;
     // Empty for a rooted, credited or stopped receipt and for rows outside the format.
     std::optional<FirstAttempts> first_attempts(const SqliteWorkSession &, const Arrival &) const;
+    // Started, and not stopped until a restart.
+    [[nodiscard]] bool running() const;
+    // The known stop of an automatic original, only for the owner's list (#1986). It proves the
+    // history as first_attempts() does, also of a stopped receipt. Empty with an open attempt or
+    // without a stop. Throws on an unproved history or cause. Changes nothing.
+    [[nodiscard]] std::optional<FirstStop> first_stop(const SqliteWorkSession &,
+                                                      const Arrival &) const;
     // The rows of a prepared unit in the transaction of its trial, from the actions of that trial.
     // The contribution is accepted. Any throw rolls the whole work back.
     void publish_first(const SqliteWorkSession &, const FirstCredit &, ActionOwner &) const;

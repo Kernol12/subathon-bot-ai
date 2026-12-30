@@ -129,6 +129,17 @@ class RulePorts final {
     // As held_original, or in phase 2 one original of an automatic credit.
     [[nodiscard]] Held owned_original(const SqliteWorkSession &, std::string_view installation,
                                       reviewed_credit::Selector) const;
+    // The known stop of each given automatic original, in their order (#1986). Leaves out one with
+    // an open attempt or without a stop. It proves that each has no credit, and throws otherwise,
+    // also for an empty list without a running rule host. Changes nothing.
+    struct Stopped {
+        reviewed_credit::Selector subject;
+        std::string provider;
+        chain_state::FirstStop reason{};
+    };
+    [[nodiscard]] std::vector<Stopped>
+    known_stops(const SqliteWorkSession &, std::string_view installation,
+                std::span<const reviewed_credit::Selector>) const;
     [[nodiscard]] bool stopped() const;
     // After a committed credit: the live clock, then the milestone progress from the reader, both
     // within this call. Whether both reads worked.

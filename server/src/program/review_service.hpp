@@ -33,6 +33,9 @@
 // the receipt and the intake entry name the same one. If only one side says so, the original is
 // selected and fails its check. The stored record of a Reject is not read here, but whenever its
 // decision is used again.
+// stopped: the automatic originals after the cursor whose credit stopped without one, and why
+// (#1986). One read of at most 16 originals, ended by its rollback. `next` is the last one read
+// when more follow, also without any row. One unproved original: unavailable for the whole page.
 // preview: ready, held, finished, needs_resume or unsupported, with the details and basis of
 // reviewed_credit.hpp. No write. The Accept of a tip carries the owner's choices (credit::Settle).
 // Only a ready Accept preview with an explicit rate choice shows the conversion. The owner can ask
@@ -45,9 +48,11 @@
 // head and arms its wake from it, and then the milestone progress is read from that head, all in
 // the same turn. `done` runs once, after both and before decide returns, and may be empty. One
 // failed read: unavailable. The credit stays, and the same request later returns the stored result.
-// resume: closes only the named open unit of a pair, without any credit. It needs a new preview.
-// While the pair is still held, repeating it answers the same, and another operation on a closed
-// unit, or a unit that is not the open one, is conflict. After a decision: unavailable.
+// resume: closes only the named open unit of a pair, reviewed or automatic, without any credit.
+// Only a reviewed Accept needs another preview after Resume.
+// Until the credit or decision, an exact repeat answers the same and another operation on that unit
+// is conflict. A wrong unit is conflict for a reviewed pair, and for an automatic one while an
+// attempt is open, else unavailable. After a decision, or for an unproved pair: unavailable.
 // A known rollback or an abnormal end after a COMMIT is unavailable, an unknown COMMIT or ROLLBACK
 // of a command outcome_unknown. After an unknown or abnormal end the rule host stays stopped until
 // a restart. For an automatic row it lets the server credit the original by itself, in a turn after
@@ -70,7 +75,8 @@
 //   Given an attempt U1 that was cut off, expected the row with resume_unit U1, a preview
 //     needs_resume without a basis, and after its Resume an Accept in U2 with new consent.
 //   Given a tip whose first automatic credit was cut off in U1, expected its `automatic` row
-//     without a reason. After the Resume the server alone credits it once in U2, then no row.
+//     without a reason. The timer is still paused. After Resume the server credits the tip once
+//     after the pause, at the clock and caps of that time. Then no row.
 //   Given 500 bits by Ada at 1234 ms, contribution 7, receipt 12 and the open unit U1, expected
 //     body() of one row: {"items":[{"contribution_id":"7","receipt_id":"12","kind":"cheer",
 //     "amount":"500","arrival_utc_ms":"1234","supporter_name":"Ada","needs_resume":true,
@@ -107,6 +113,11 @@ struct Page {
 // \" and \\, and \u00xx below 0x20.
 std::string body(const Page &);
 
+struct StopPage {
+    std::vector<RulePorts::Stopped> stopped;
+    std::optional<std::uint64_t> next;
+};
+
 struct Totals {
     std::int64_t main_added_ms{}, debt_repaid_ms{}, cap_loss_ms{}, micro_points{};
     bool operator==(const Totals &) const = default;
@@ -140,6 +151,7 @@ class Service final {
   public:
     explicit Service(Ports ports) : ports_(std::move(ports)) {}
     Result<Page> list(const SessionLookupRequest &, std::optional<std::uint64_t> after = {});
+    Result<StopPage> stopped(const SessionLookupRequest &, std::optional<std::uint64_t> after);
     Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
                                     credit::Settle = {});
     void decide(const Decide &, std::function<void(Result<Decided>)> done);
