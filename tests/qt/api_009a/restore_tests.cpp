@@ -529,10 +529,10 @@ class RestoreTests final : public QObject {
                     "No restore");
             auto &history = after["subathon_migration_history"];
             require(history.size() == 36 && history.takeLast() == history_36, "One history row");
-            require(s.donor.rows("SELECT type,name,sql FROM sqlite_schema WHERE "
+            require(s.donor.rows("SELECT type,name,coalesce(sql,0) FROM sqlite_schema WHERE "
                                  "tbl_name='subathon_restores' ORDER BY type DESC") ==
                         SqlRows{{"table", "subathon_restores", table_36},
-                                {"index", "sqlite_autoindex_subathon_restores_1", QVariant()}},
+                                {"index", "sqlite_autoindex_subathon_restores_1", 0}},
                     "The table and its index");
             after["sqlite_schema"].removeIf(
                 [](const auto &object) { return object[2] == "subathon_restores"; });
