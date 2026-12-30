@@ -199,9 +199,9 @@ AdjustResult correct(Program &program, const std::string &installation,
     const auto *live = std::get_if<detail::LiveCut>(&projected);
     if (!live || !agrees(*live, *cut))
         return Failure::unavailable;
-    const adjustment::Correction correction{
-        cut->revision + 1, adjustment::project(bound, command, rights.revision(), timer,
-                                               cut->head.time_debt_ms, live->segments)};
+    adjustment::Correction correction{0,
+                                      adjustment::project(bound, command, rights.revision(), timer,
+                                                          cut->head.time_debt_ms, live->segments)};
     const auto &data = correction.data;
     if (data.disposition != core::TimerEditorialDisposition::accepted)
         return answer(data);
@@ -217,6 +217,7 @@ AdjustResult correct(Program &program, const std::string &installation,
                                 adjustment::state_purpose, after.timer, after.time_debt_ms,
                                 live->segments}))
         return Failure::unavailable;
+    correction.root = cut->revision + 1; // stage has checked the counters
     adjustment::insert(session, bound, correction);
     staged = true;
     return answer(data);

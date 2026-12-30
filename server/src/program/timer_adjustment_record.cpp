@@ -323,7 +323,18 @@ std::optional<Correction> find(const SqliteWorkSession &session, const Bound &bo
 }
 
 std::optional<Correction> latest(const SqliteWorkSession &session, const Bound &bound) {
-    return proved(session, bound, "ORDER BY root_revision DESC LIMIT 1", timer_key(bound));
+    auto found = proved(session, bound, "ORDER BY root_revision DESC LIMIT 1", timer_key(bound));
+    // The newest record may be gone or say another timer. Its clock root still tells. The index
+    // holds the roots by operation scope, so this reads those of the corrections only.
+    const auto above = session.execute(
+        {"SELECT 1 FROM main.subathon_clock_evidence INDEXED BY subathon_clock_operation_once "
+         "WHERE kind=0 AND installation_ref=? AND operation_scope=? AND timer_ref=? AND "
+         "revision>? LIMIT 1",
+         {bytes(bound.installation), QByteArray(operation_scope), bytes(bound.timer),
+          found ? found->root : qint64(0)}});
+    if (!above.isEmpty())
+        detail::CatalogWriterAccess::refuse_closure(session);
+    return found;
 }
 
 void insert(const SqliteWorkSession &session, const Bound &bound, const Correction &correction) {

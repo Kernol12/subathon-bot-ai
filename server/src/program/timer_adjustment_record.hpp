@@ -45,6 +45,7 @@ project(const Bound &bound, const Command &command, std::uint64_t permission,
 [[nodiscard]] std::optional<Correction> find(const SqliteWorkSession &session, const Bound &bound,
                                              const std::string &actor,
                                              const std::string &operation);
+// Also refuses when a correction root of this timer lies above the latest record, or above none.
 [[nodiscard]] std::optional<Correction> latest(const SqliteWorkSession &session,
                                                const Bound &bound);
 // After LiveClockStore::stage has written root `correction.root` in the same work. Reads it back.
