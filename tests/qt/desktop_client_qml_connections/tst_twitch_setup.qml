@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1698: the card for the Twitch application in the shipped window. Cases Q1-Q4 are the examples of
-// the pull request, Q5 is the link (#1707) and Q6-Q10 are linking (#1702). Every server answer is
-// scripted, every ID, secret and address made up. No browser is opened.
+// the pull request, Q5 is the link (#1707), Q6-Q10 are linking (#1702) and Q11 is what both cards say
+// together (#1712). Every server answer is scripted, every ID, secret and address made up. No browser
+// is opened.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -13,6 +14,8 @@ TestCase {
     property var win
     // What the next reads answer: a state, a status or nothing.
     property string now: ""
+    // What the next reads of both services answer, as serviceReply takes it; the known example if empty.
+    property var services: []
     readonly property string clientId: "i".repeat(32)
     readonly property string secret: "x".repeat(64)
     readonly property string address: "https://timer.example/twitch"
@@ -113,6 +116,7 @@ TestCase {
 
     function cleanup() {
         win = null
+        services = []
         orbit.close()
     }
     function enter(state, capabilities = served) {
@@ -133,7 +137,7 @@ TestCase {
     function settle() {
         wait(0)
         if (orbit.providersPending())
-            orbit.answerProviders(true)
+            verify(services.length ? orbit.serviceReply(...services) : orbit.answerProviders(true))
         if (orbit.elementsPending())
             orbit.elementsRead("none 1")
         if (now && orbit.twitchPending())
@@ -777,5 +781,62 @@ TestCase {
         fill()
         win = null
         compare(orbit.closeFilled(["twitchAddress"]), [])
+    }
+
+    // Q11 (#1712). The two cards of one page never contradict each other: the upper one speaks of the
+    // stored application, the lower one of the return address, whether it comes from the server file or
+    // from the server itself. a: no application yet; b: one with a linked channel; c: no return address;
+    // d: no answer about the application; e: not the owner.
+    function test_Q11_cards_data() {
+        const rows = [
+            {tag: "a", state: "none", answer: "none 7", services: ["setup_required", "setup_required"],
+             twitch: [["Yes", "No", "Setup required"], ["Ja", "Nein", "Einrichtung erforderlich"]], elements: [["Yes", "No"], ["Ja", "Nein"]]},
+            {tag: "b", state: "ready", answer: "ready 7 with linked - example_login", services: ["connected", "setup_required"],
+             twitch: [["Yes", "Yes", "Connected"], ["Ja", "Ja", "Verbunden"]], elements: [["Yes", "No"], ["Ja", "Nein"]]},
+            {tag: "c", state: "missing", answer: "missing", services: ["unknown"],
+             twitch: [["No", "Unknown", "Unknown"], ["Nein", "Unbekannt", "Unbekannt"]], elements: [["No", "Unknown"], ["Nein", "Unbekannt"]]},
+            {tag: "d", state: "503", answer: "503 unavailable", services: ["address"],
+             twitch: [["Yes", "Unknown", "Unknown"], ["Ja", "Unbekannt", "Unbekannt"]], elements: [["No", "Unknown"], ["Nein", "Unbekannt"]]},
+            {tag: "e", state: "403", answer: "403 not_authorized", services: ["403"]}]
+        return rows.reduce((all, row) => all.concat([0, 1].map(language => Object.assign({}, row, {tag: row.tag + ["-en-light", "-de-dark"][language], language}))), [])
+    }
+    function test_Q11_cards(row) {
+        const say = wordsIn(row.language), pick = pair => pair[row.language]
+        // One part of the page as a person reads it: every line of it drawn, legible and whole.
+        const look = (part, root, lines) => {
+            win.reveal(root)
+            settle()
+            const seen = orbit.survey(root)
+            compare([seen.problems, lines.filter(line => !seen.drawn.includes(line))], ["", []], part)
+            verify(orbit.captureCards(row.tag + "-" + part), "picture")
+        }
+        services = row.services
+        enter(row.answer)
+        choose(["en", "de"][row.language], row.language === 1)
+        const link = row.state === "ready" ? [say.linked, say.login, "example_login"] : undefined
+        until(() => says(card(say, row.state, [], false, link)))
+        const upper = texts(), panel = shown("providerPanel"), lower = texts(panel)
+        compare(upper, ["Twitch"].concat(card(say, row.state, [], false, link)))
+        if (!row.twitch) {
+            compare(lower, [pick(["Only the signed-in owner can view provider status.", "Nur der angemeldete Inhaber kann den Anbieterstatus sehen."])])
+            verify(hidden("connectionSummary") && !panel.guide, "no facts and no steps")
+        } else {
+            const [address, linked, health] = pick(row.twitch), [entered, stored] = pick(row.elements)
+            compare(lower.slice(0, 7), ["Twitch", pick(["Return address set", "Rücksprungadresse vorhanden"]), address,
+                                        pick(["Broadcaster linked", "Kanal verknüpft"]), linked, pick(["Connection", "Verbindung"]), health])
+            const from = lower.indexOf("StreamElements"), old = pick(["Configured", "Konfiguriert"])
+            verify(from > 0 && !lower.slice(0, from).includes(old), "Twitch says it otherwise")
+            compare(lower.slice(from, from + 5), ["StreamElements", old, entered, pick(["Token stored", "Token gespeichert"]), stored])
+        }
+        look("upper", shown("twitchPanel"), upper)
+        look("lower", panel, lower.slice(0, 7))
+        if (row.state !== "none")
+            return
+        // The two steps of the guide that name the lower card's line.
+        const leads = root => root.lead ? [root] : Array.from(root.children).reduce((found, child) => found.concat(leads(child)), [])
+        for (const step of [1, 10]) {
+            const entry = leads(panel.guide).find(entry => entry.lead.text.startsWith(step + ". "))
+            look("step-" + step, entry, texts(entry))
+        }
     }
 }

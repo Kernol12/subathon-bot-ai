@@ -593,6 +593,20 @@ class OrbitScenario final : public MilestoneScenario {
                plain.match(name).hasMatch() && !QFileInfo::exists(path) && savePicture(path);
     }
 
+    // #1712: the same for the two Twitch cards and the guide.
+    Q_INVOKABLE bool captureCards(const QString &name) {
+        static const auto folder = qEnvironmentVariable("ORBIT_CARDS_CAPTURE_DIR");
+        if (folder.isEmpty())
+            return true;
+        static const bool fresh = folder.contains("/build/evidence/1712/author-") &&
+                                  QFileInfo(folder).canonicalFilePath() == folder &&
+                                  QFileInfo(folder).isDir() && QDir(folder).isEmpty();
+        static const QRegularExpression plain("^[a-z0-9-]+$");
+        const auto path = QDir(folder).filePath(name + ".png");
+        return fresh && QGuiApplication::platformName() == u"offscreen" &&
+               plain.match(name).hasMatch() && !QFileInfo::exists(path) && savePicture(path);
+    }
+
     // The answer to this and every later timer read; "hold" leaves reads unanswered.
     Q_INVOKABLE void timer(const QString &state) {
         using test::active, test::reply;
@@ -978,10 +992,16 @@ class OrbitScenario final : public MilestoneScenario {
                                 : test::refusedTrial(answer));
     }
     // The known example with these two connection states, why StreamElements refused and the
-    // channel it named; alone "unknown" or a status. After "live" (#1924) both are linked and in
-    // one state; once connected, StreamElements has the gap of the example instead of Twitch.
+    // channel it named; alone "unknown", "address" (the same with a return address for Twitch) or a
+    // status. After "live" (#1924) both are linked and in one state; once connected, StreamElements
+    // has the gap of the example instead of Twitch.
     Q_INVOKABLE bool serviceReply(const QString &twitch, const QString &elements = {},
                                   const QString &refusal = {}, const QString &channel = {}) {
+        if (twitch == u"address") {
+            auto reply = test::providers(false); // Twitch's `configured` is the first false
+            reply.body.replace(reply.body.indexOf("false"), 5, "true");
+            return shell->server.deliver(reply);
+        }
         if (elements.isEmpty())
             return shell->server.deliver(twitch == u"unknown" ? test::providers(false)
                                          : twitch == u"503"   ? test::unavailable()

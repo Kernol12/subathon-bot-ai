@@ -1323,14 +1323,14 @@
       <translation>When you are finished · Close the private browser window and clear the clipboard. Then leave the server account.</translation>
     </message>
     <message id="provider.guide.shared1.expected">
-      <source>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.</source>
+      <source>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or “Return address set” shows “Yes” under Twitch, leave the server running and go to step 11.</source>
       <extracomment>Server console guide, shared1 expected.</extracomment>
-      <translation>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.</translation>
+      <translation>Look for &quot;revision&quot;: 2 and a providers section. If the Twitch entry of step 5 is already correct or “Return address set” shows “Yes” under Twitch, leave the server running and go to step 11.</translation>
     </message>
     <message id="provider.guide.shared1.help">
-      <source>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</source>
+      <source>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If the return address is still missing then, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared1 help.</extracomment>
-      <translation>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.</translation>
+      <translation>The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If the return address is still missing then, stop and ask the administrator.</translation>
     </message>
     <message id="provider.guide.shared1.instruction">
       <source>1. In a terminal on the server, in your normal account, look at the server file.</source>
@@ -1338,14 +1338,14 @@
       <translation>1. In a terminal on the server, in your normal account, look at the server file.</translation>
     </message>
     <message id="provider.guide.shared10.expected">
-      <source>Under Twitch, Configured shows “Yes”. Leave the server running.</source>
+      <source>Under Twitch, look for “Yes” next to “Return address set”. Leave the server running.</source>
       <extracomment>Server console guide, shared10 expected.</extracomment>
-      <translation>Under Twitch, Configured shows “Yes”. Leave the server running.</translation>
+      <translation>Under Twitch, look for “Yes” next to “Return address set”. Leave the server running.</translation>
     </message>
     <message id="provider.guide.shared10.help">
-      <source>For “No”, check the entry of step 5. For “Unknown”, stop and ask the administrator.</source>
+      <source>For “No”, check the entry of step 5. If the line is missing, stop and ask the administrator.</source>
       <extracomment>Server console guide, shared10 help.</extracomment>
-      <translation>For “No”, check the entry of step 5. For “Unknown”, stop and ask the administrator.</translation>
+      <translation>For “No”, check the entry of step 5. If the line is missing, stop and ask the administrator.</translation>
     </message>
     <message id="provider.guide.shared10.instruction">
       <source>10. Sign in to this desktop again.</source>
@@ -1836,6 +1836,11 @@
       <source>Restart</source>
       <extracomment>Desktop provider panel, restart.</extracomment>
       <translation>Restart</translation>
+    </message>
+    <message id="provider.return_address">
+      <source>Return address set</source>
+      <extracomment>Desktop program, whether the server has a return address for Twitch.</extracomment>
+      <translation>Return address set</translation>
     </message>
     <message id="provider.revoked">
       <source>Access revoked</source>

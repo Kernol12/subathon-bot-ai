@@ -125,7 +125,7 @@ Column {
             Caption { text: qsTrId("guided.link") }
             Caption { visible: setup.providerFacts; text: qsTrId("guided.check") }
             Caption { text: qsTrId("provider.twitch") }
-            Pair { titleId: "provider.configured"; valueId: setup.facts.twitch ?? "" }
+            Pair { titleId: "provider.return_address"; valueId: setup.facts.twitch ?? "" }
             Pair { titleId: "provider.linked"; valueId: setup.facts.linked ?? "" }
             Caption { text: qsTrId("provider.streamelements") }
             Pair { titleId: "provider.configured"; valueId: setup.facts.elements ?? "" }

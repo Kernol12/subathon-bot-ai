@@ -76,7 +76,7 @@ TestCase {
                           "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, kann sich StreamElements einmal neu verbinden, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen."]
         const en = known()
         compare(en.split("\n").filter(line => line.includes("16 ")), [coverage[0]])
-        ordered(en, ["Twitch", "Configured\nYes", "Broadcaster linked\nYes", "Connection\nConnected",
+        ordered(en, ["Twitch", "Return address set\nYes", "Broadcaster linked\nYes", "Connection\nConnected",
                      "Missing permissions\nNone missing", "History\nUnknown", "Gap replay\nUnsupported",
                      "Refunds\nUnknown", "Application registration\nSupported", "API key setup\nUnknown",
                      "Webhook setup\nUnknown", "Browser link\nSupported", "Public client setup\nUnsupported",
@@ -92,12 +92,12 @@ TestCase {
         verify(milestoneScenario.languageModel().setLanguage("de"))
         milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         verify(win.dark)
-        ordered(read(), ["Konfiguriert\nJa", "Verbindung\nVerbunden", "Neustart", "Token gespeichert\nNein",
+        ordered(read(), ["Rücksprungadresse vorhanden\nJa", "Verbindung\nVerbunden", "Neustart", "Konfiguriert\nJa", "Token gespeichert\nNein",
                          "Verbindung\nNicht eingerichtet", coverage[1], "Bevor Sie beginnen", "Twitch 1.", "StreamElements 1."])
         tryVerify(() => milestoneScenario.providersPending())
         verify(milestoneScenario.answerProviders(false))
         const de = read()
-        ordered(de, ["Konfiguriert\nNein", "Verbindung\nUnbekannt", "StreamElements", "Konfiguriert\nNein",
+        ordered(de, ["Rücksprungadresse vorhanden\nNein", "Verbindung\nUnbekannt", "StreamElements", "Konfiguriert\nNein",
                      "Token gespeichert\nUnbekannt", "Bevor Sie beginnen"])
         verify(!de.includes("1000"))
     }
@@ -110,15 +110,16 @@ TestCase {
             const lines = all.split("\n"), first = lines.indexOf("sudo cat /etc/subathon/server/server.json"), third = lines.findIndex(line => line.startsWith("Twitch 3."))
             return [lines[first + 1], lines[first + 3], lines[third + 1]]
         }
-        compare(guide(text), ['Look for "revision": 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11.',
-                              "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator.",
+        compare(guide(text), ['Look for "revision": 2 and a providers section. If the Twitch entry of step 5 is already correct or “Return address set” shows “Yes” under Twitch, leave the server running and go to step 11.',
+                              "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If the return address is still missing then, stop and ask the administrator.",
                               "Under OAuth Redirect URLs enter the exact return address shown in Connections or confirmed by the administrator. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications."])
         ordered(text, ["Before you begin", "1. In a terminal on the server", '"revision": 2', "If the Twitch entry of step 5 is already correct",
                        "2. Only before the first timer Start", "3. Check that both services have stopped.",
                        "4. Open the server file", "5. For Twitch", "6. For StreamElements, leave the existing entry and its settlement_policy alone.",
                        "Keep tokens and other secrets out of this file.",
                        "7. Check that a comma", "8. Go through the checks", "9. Only if the start failed",
-                       "configuration.changed-after-start", "10. Sign in", "Under Twitch, Configured shows “Yes”.", "11. Open a private terminal",
+                       "configuration.changed-after-start", "10. Sign in", "Under Twitch, look for “Yes” next to “Return address set”. Leave the server running.",
+                       "For “No”, check the entry of step 5. If the line is missing, stop and ask the administrator.", "11. Open a private terminal",
                        "12. Check the account.", "13. Set the library path", "14. Set the plugin path",
                        "15. Learn how to paste", "Ctrl+Shift+V", "Ctrl+Shift+C", "wait silently",
                        "\nIf a command fails, stop before entering anything else.", "Never repeat a write just to check.",
@@ -150,8 +151,11 @@ TestCase {
             compare(milestoneScenario.copiedLine(), expected[i])
         })
         verify(milestoneScenario.languageModel().setLanguage("de"))
-        compare(guide(read()), ['Suchen Sie nach "revision": 2 und einem Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits oder steht bei Twitch unter „Konfiguriert“ „Ja“, lassen Sie den Server laufen und gehen Sie zu Schritt 11.',
-                                "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Steht sie in dieser Datei, zählen vor der ersten Verknüpfung mit Twitch auch keine Tips. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Ist Twitch dann noch nicht konfiguriert, halten Sie an und fragen Sie den Administrator.",
+        const de = read()
+        ordered(de, ["10. ", "Achten Sie bei Twitch auf „Ja“ neben „Rücksprungadresse vorhanden“. Lassen Sie den Server laufen.",
+                     "Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5. Fehlt die Zeile, halten Sie an und fragen Sie den Administrator.", "11. "])
+        compare(guide(de), ['Suchen Sie nach "revision": 2 und einem Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits oder steht bei Twitch neben „Rücksprungadresse vorhanden“ ein „Ja“, lassen Sie den Server laufen und gehen Sie zu Schritt 11.',
+                                "Der Server kann die Rücksprungadresse auch ohne Twitch-Eintrag bereitstellen. Steht sie in dieser Datei, zählen vor der ersten Verknüpfung mit Twitch auch keine Tips. Ändern Sie nach dem ersten Start kein einziges Byte. Sonst startet der Server womöglich nicht mehr. Fehlt die Rücksprungadresse dann noch, halten Sie an und fragen Sie den Administrator.",
                                 "Tragen Sie unter OAuth Redirect URLs die genaue Rücksprungadresse aus „Verbindungen“ oder die vom Administrator bestätigte Adresse ein. Wählen Sie Add, bestätigen Sie, dass Sie ein Mensch sind, und wählen Sie Create. Suchen Sie die App unter Developer Applications."])
     }
 

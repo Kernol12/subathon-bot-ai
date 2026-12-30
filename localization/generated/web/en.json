@@ -1861,14 +1861,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Look for \"revision\": 2 and a providers section. If the Twitch entry of step 5 is already correct or Twitch shows Configured “Yes”, leave the server running and go to step 11."
+        "text": "Look for \"revision\": 2 and a providers section. If the Twitch entry of step 5 is already correct or “Return address set” shows “Yes” under Twitch, leave the server running and go to step 11."
       }
     },
     "provider.guide.shared1.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If Twitch is still unconfigured then, stop and ask the administrator."
+        "text": "The server can supply the return address without a Twitch entry. If the address is in this file, tips do not count before the first Twitch link either. After the first Start, leave every byte unchanged. A change can prevent startup. If the return address is still missing then, stop and ask the administrator."
       }
     },
     "provider.guide.shared1.instruction": {
@@ -1882,14 +1882,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Under Twitch, Configured shows “Yes”. Leave the server running."
+        "text": "Under Twitch, look for “Yes” next to “Return address set”. Leave the server running."
       }
     },
     "provider.guide.shared10.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "For “No”, check the entry of step 5. For “Unknown”, stop and ask the administrator."
+        "text": "For “No”, check the entry of step 5. If the line is missing, stop and ask the administrator."
       }
     },
     "provider.guide.shared10.instruction": {
@@ -2578,6 +2578,13 @@
       "plural": null,
       "forms": {
         "text": "Restart"
+      }
+    },
+    "provider.return_address": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Return address set"
       }
     },
     "provider.revoked": {

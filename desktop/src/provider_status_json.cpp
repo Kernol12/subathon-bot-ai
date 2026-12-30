@@ -138,7 +138,7 @@ bool appendProvider(QVariantList &rows, const QJsonObject &provider, bool twitch
         (refusal.toString() != "channel_mismatch" || !shown.match(channel.toString()).hasMatch()))
         return false;
     rows.append(QVariantMap{{"value", "provider." + name}});
-    rows.append(metric("configured", flag(configured)));
+    rows.append(metric(twitch ? "return_address" : "configured", flag(configured)));
     rows.append(metric(twitch ? "linked" : "stored", flag(linked)));
     if (health == "unknown" || (twitch && health == "setup_required"))
         rows.append(metric("connection", health));

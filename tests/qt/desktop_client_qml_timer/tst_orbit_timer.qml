@@ -935,7 +935,7 @@ OrbitCase {
                              ["Verlauf", "Nachlieferung fehlender Ereignisse", "Rückerstattungen", "Anwendungsregistrierung", "Einrichtung per API-Schlüssel", "Webhook-Einrichtung",
                               "Verknüpfung im Browser", "Einrichtung eines öffentlichen Clients", "Chatnachrichten senden"])
         const service = (name, link, health, grants, support, coverage) =>
-            [name, say("Configured", "Konfiguriert"), yes, link, yes, say("Connection", "Verbindung"), health, say("Missing permissions", "Fehlende Berechtigungen"), grants]
+            [name, name === "Twitch" ? say("Return address set", "Rücksprungadresse vorhanden") : say("Configured", "Konfiguriert"), yes, link, yes, say("Connection", "Verbindung"), health, say("Missing permissions", "Fehlende Berechtigungen"), grants]
                 .concat(...features.map((feature, i) => [feature, support[i]]), coverage)
         const noGaps = say(["Coverage gaps", "Unknown", "Total gaps", "Unknown"], ["Erfassungslücken", "Unbekannt", "Lücken insgesamt", "Unbekannt"])
         const stands = (health, twitch, elements) => {
