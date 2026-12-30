@@ -225,6 +225,186 @@ void advanced(File &f, const FinancialRefundRecord &r, const std::vector<Number>
     journal(f, r.payment_position, r.entitlement.accepted_money);
 }
 
+// Temporary until the calculation exists: its names, and the old read in its place.
+struct AllRemainingMoney {};
+using FinancialRefundAmount = std::variant<AllRemainingMoney, core::ReceiptMoney>;
+enum class FinancialQuoteRefusal {
+    exhausted,
+    invalid_amount,
+    wrong_currency,
+    exceeds_remaining,
+    original_time_overflow,
+    target_out_of_range,
+    score_overflow,
+    resource_limit
+};
+enum class FinancialPreviewStatus {
+    unavailable,
+    unsupported_choice,
+    choice_required,
+    debt_overflow,
+    determined
+};
+template <class Quote>
+concept Calculated = requires(const Quote &q) { q.proposal; };
+
+template <class Quote> const FinancialPaymentBalance &balance_of(const Quote &q) {
+    if constexpr (Calculated<Quote>)
+        return q.balance;
+    else
+        return q;
+}
+
+// #2029: calculates a refund of the amount, or of all that is left, in a writer unit of its own.
+// It changes no stored row, also when it fails, and returns the balance of the plain read.
+template <class Store = SqliteFinancialRefundStore>
+auto calculated(File &f, const char *paid, const std::optional<core::ReceiptMoney> &amount = {},
+                qsizetype limit = 16, std::optional<core::ContributionId> other = {}) {
+    const core::ReceiptMoney money{paid, "EUR"};
+    const auto cid = other.value_or(f.cid);
+    const auto read = [&](const Store &store) {
+        if constexpr (requires { store.calculate(f.payment, cid, money, limit, money); })
+            return store.calculate(f.payment, cid, money, limit,
+                                   amount ? FinancialRefundAmount{*amount}
+                                          : FinancialRefundAmount{AllRemainingMoney{}});
+        else
+            return store.balance(f.payment, cid, money, limit);
+    };
+    const auto before = stored(f);
+    decltype(read(std::declval<const Store &>())) result;
+    try {
+        f.write([&](const auto &s) { result = read(Store(s)); });
+    } catch (...) {
+        require(stored(f) == before, "A failed calculation repairs nothing");
+        throw;
+    }
+    require(stored(f) == before, "A calculation writes nothing");
+    std::optional<FinancialPaymentBalance> plain;
+    f.write([&](const auto &s) { plain = Store(s).balance(f.payment, cid, money, limit); });
+    const auto fields = [](const FinancialPaymentBalance &b) {
+        return std::tie(b.position, b.accepted_money, b.remaining_money, b.time, b.units, b.timer,
+                        b.timer_open);
+    };
+    require(result.has_value() == plain.has_value() &&
+                (!plain || fields(balance_of(*result)) == fields(*plain)),
+            "The calculation returns exactly the checked balance");
+    return result;
+}
+
+// The proposal at this payment position with its projected accepted total.
+template <class Quote>
+FinancialEntitlement proposed(const std::optional<Quote> &q, Number position,
+                              const core::Exact &total,
+                              std::source_location at = std::source_location::current()) {
+    require(q && balance_of(*q).position == position, "A balance at the payment position", at);
+    const auto projected = [&](const core::Exact &actual) {
+        require(actual == total,
+                "accepted total " + actual.str() + " instead of the projected " + total.str(), at);
+    };
+    if constexpr (Calculated<Quote>) {
+        const auto *p = std::get_if<FinancialEntitlement>(&q->proposal);
+        require(p, "The calculation accepts the refund", at);
+        projected(p->accepted_money);
+        return *p;
+    } else {
+        projected(q->accepted_money);
+        throw std::logic_error("The plain balance has no proposal");
+    }
+}
+
+template <class Quote>
+void refuses(const std::optional<Quote> &q, FinancialQuoteRefusal reason, Number position,
+             const core::Exact &left, std::source_location at = std::source_location::current()) {
+    require(q && balance_of(*q).position == position && balance_of(*q).remaining_money == left,
+            "The checked balance stands beside the refusal", at);
+    if constexpr (Calculated<Quote>) {
+        const auto *actual = std::get_if<FinancialQuoteRefusal>(&q->proposal);
+        require(actual, "The proposed refund is refused", at);
+        require(*actual == reason,
+                QString("refusal %1, expected %2").arg(int(*actual)).arg(int(reason)), at);
+        require(preview_financial_refund(*q, core::TimerState{}, {}).status ==
+                    FinancialPreviewStatus::unavailable,
+                "A refused refund has no preview", at);
+    } else {
+        require(false, "The proposed refund is refused, but the balance read succeeds", at);
+    }
+}
+
+// One timer outcome with the time debt after it. An absent alternative overflows the time debt.
+using Projected = std::optional<std::pair<RefundTimerOutcome, Number>>;
+template <class Quote>
+void previews(const std::optional<Quote> &q, const std::optional<core::TimerState> &observed,
+              std::optional<Policy> choice, FinancialPreviewStatus status,
+              const Projected &outcome = {}, const Projected &stop = {},
+              const Projected &carry = {},
+              std::source_location at = std::source_location::current()) {
+    if constexpr (Calculated<Quote>) {
+        const auto p = preview_financial_refund(q.value(), observed, choice);
+        const auto matches = [](const auto &actual, const Projected &expected) {
+            return actual.has_value() == expected.has_value() &&
+                   (!actual ||
+                    (actual->timer == expected->first && actual->time_debt_ms == expected->second));
+        };
+        require(p.status == status,
+                QString("preview %1, expected %2").arg(int(p.status)).arg(int(status)), at);
+        require(matches(p.outcome, outcome), "Exactly the selected or only outcome", at);
+        require(matches(p.stop, stop) && matches(p.carry, carry),
+                "Both alternatives only for a required choice", at);
+    } else {
+        throw std::logic_error("The plain balance has no preview");
+    }
+}
+
+// Every field of a proposal, with each link in its order.
+void same_proposal(const FinancialEntitlement &p, const FinancialEntitlement &expected,
+                   std::source_location at = std::source_location::current()) {
+    const auto original_of = [](const ApplicationOriginalComponent &o) {
+        return std::tie(o.operation.operation_scope, o.operation.operation_ref, o.request_ordinal,
+                        o.component_kind);
+    };
+    const auto money = [](const FinancialEntitlement &e) {
+        return std::tie(e.previous_money, e.accepted_money, e.fraction, e.full);
+    };
+    const auto grouped_time = [&](const GroupedRefundEntitlement &t) {
+        return std::tuple_cat(original_of(t.original),
+                              std::tie(t.request_ordinal, t.expected_basis_position, t.previous,
+                                       t.cumulative, t.exact_cumulative, t.residual, t.main_request,
+                                       t.restoration_request, t.additional_ordinals));
+    };
+    const auto component = [&](const ApplicationReversalLink &l) {
+        return std::tuple_cat(original_of(l.original),
+                              std::tie(l.request_ordinal, l.expected_prior_position,
+                                       l.expected_prior_cumulative, l.cumulative,
+                                       l.requested_increment, l.cumulative_fraction,
+                                       l.exact_entitlement, l.rounding_residual, l.full_refund));
+    };
+    require(money(p) == money(expected), "Previous and accepted money, fraction and full", at);
+    require(p.time.has_value() == expected.time.has_value() &&
+                (!p.time || grouped_time(*p.time) == grouped_time(*expected.time)),
+            "The complete grouped time request", at);
+    require(std::ranges::equal(p.components, expected.components, {}, component, component),
+            "Every score and count link with its new and its original position", at);
+}
+
+// The €4 of `spread` in refunds of 2, 1 and 1. Time 3, 9/2, 6 rounds to 3, 4, 6.
+// Score 7/2, 21/4, 7 rounds to 4, 5, 7.
+FinancialEntitlement spread_quote(std::size_t i) {
+    const std::array quotes{
+        quote(0, 20, 40, false, time(0, {}, {3, 0}, 3, -3, 0),
+              {link(CK::score, 2, 2, 0, 0, 4, fraction(1, 2), fraction(7, 2), false)}),
+        quote(20, 30, 40, false, time(1, {3, 0}, {4, 0}, fraction(9, 2), -1, 0),
+              {link(CK::score, 2, 2, 1, 4, 5, fraction(3, 4), fraction(21, 4), false)}),
+        quote(30, 40, 40, true, time(2, {4, 0}, {5, 1}, 6, -1, 1),
+              {link(CK::score, 2, 2, 2, 5, 7, 1, 7, true)})};
+    const std::array time_residual{fraction(0), fraction(1, 2), fraction(0)};
+    const std::array score_residual{fraction(-1, 2), fraction(1, 4), fraction(0)};
+    const auto &p = quotes.at(i);
+    require(p.time->residual == time_residual[i] &&
+                p.components[0].rounding_residual == score_residual[i],
+            "Residuals by hand");
+    return covering(p);
+}
+
 struct OrderedPrefix {
     Fixture f{ordered};
     std::array<FinancialTimerHold, 3> holds;
@@ -1597,6 +1777,196 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
             require(payload(f.file, false, c.operation) == document && f.input.calls == 1,
                     "Identical payload bytes and one observation overall");
             advanced(f.file, r, {});
+        });
+    }
+
+    void d1CalculatesThreePartialRefundsAcrossTwoRules() {
+        check([] {
+            Fixture f(spread, spread_seed("second-rule"));
+            spread_original(f.file, "second-rule");
+            f.input.cap = 5;
+            f.input.policy = Policy::StopAtZero;
+            struct Step {
+                const char *amount;
+                RefundTimerActual actual;
+                Number total, main, debt, score;
+            };
+            constexpr std::array<Step, 3> steps{
+                {{"2", {3}, 2, 2, 0, 3}, {"1", {1}, 3, 1, 0, 2}, {nullptr, {1, 1}, 4, 0, 1, 0}}};
+            for (std::size_t i = 0; i < steps.size(); ++i) {
+                const auto &[amount, actual, total, main, debt, score] = steps[i];
+                const auto all = !amount;
+                const auto q = calculated(f.file, "4",
+                                          all ? std::nullopt
+                                              : std::optional{core::ReceiptMoney{amount, "EUR"}});
+                const auto p = proposed(q, Number(i), total);
+                same_proposal(p, spread_quote(i));
+                previews(q, f.file.head().timer, {}, FinancialPreviewStatus::determined,
+                         std::pair{RefundTimerOutcome{TD::applied, actual}, debt});
+                const auto r = fresh(
+                    f, f.command("calculated-" + std::to_string(i), all ? "1" : amount, Number(i)),
+                    p);
+                same_refund(r, spread_quote(i), Number(i + 1));
+                advanced(f.file, r);
+                f.file.check_head(main, debt, score, 0, all ? Life::Finished : Life::Active);
+                if (i == 0)
+                    f.file.reopen();
+            }
+        });
+    }
+
+    void d2ShowsBothChoicesForAShortfall() {
+        check([] {
+            using enum FinancialPreviewStatus;
+            const auto applied = [](RefundTimerActual actual, Number debt) {
+                return Projected{{RefundTimerOutcome{TD::applied, actual}, debt}};
+            };
+            Fixture f(grouped, {.debt_after = 7});
+            f.main("earlier-elapsed", 4);
+            const auto q = calculated(f.file, "10");
+            same_proposal(proposed(q, 0, 10), full_quote(10, 6, 4, 100, 8));
+            const auto timer = f.file.head().timer;
+            const auto stop = applied({4, 4, 0, 2, 0}, 11), carry = applied({4, 4, 2, 0, 0}, 13);
+            previews(q, timer, {}, choice_required, {}, stop, carry);
+            previews(q, timer, Policy::StopAtZero, determined, stop);
+            previews(q, timer, Policy::CarryTimeDebt, determined, carry);
+            previews(q, timer, Policy::RequireReview, unsupported_choice);
+            previews(q, {}, {}, unavailable);
+            auto ready = timer;
+            ready.lifecycle = Life::Ready;
+            previews(q, ready, Policy::StopAtZero, unavailable);
+
+            Fixture range(grouped, {.debt_after = maximum - 5});
+            range.main("before-overflow", 4);
+            const auto last = calculated(range.file, "10");
+            same_proposal(proposed(last, 0, 10), full_quote(10, 6, 4, 100, 8));
+            const auto limit = range.file.head().timer;
+            const auto fits = applied({4, 4, 0, 2, 0}, maximum - 1);
+            previews(last, limit, {}, choice_required, {}, fits);
+            previews(last, limit, Policy::StopAtZero, determined, fits);
+            previews(last, limit, Policy::CarryTimeDebt, debt_overflow);
+        });
+    }
+
+    void d3ConsumesAHeldRequestOnce() {
+        check([] {
+            Fixture f(spread, spread_seed("second-rule"));
+            f.main("main-to-two", 2);
+            const auto held = fresh(f, f.command("held-half", "2", 0), spread_quote(0));
+            (void)require_hold(held, HoldReason::deficit, 1, -3, 0);
+            f.file.reopen();
+            const auto part = calculated(f.file, "4", core::ReceiptMoney{"0.10", "EUR"});
+            const auto all = calculated(f.file, "4");
+            const auto &balance = balance_of(part.value());
+            require(balance.time == RefundTimeAllocation{3, 0} && balance.timer_open &&
+                        balance.units == std::vector<FinancialReversedUnits>{{2, CK::score, 4}} &&
+                        balance.timer == RefundTimerActual{0, 0, 0, 3, 0},
+                    "The held request is progress without removed Main");
+            const auto p = proposed(part, 1, fraction(21, 10));
+            same_proposal(p, covering(quote(20, 21, 40, false,
+                                            time(1, {3, 0}, {3, 0}, fraction(63, 20), 0, 0),
+                                            {link(CK::score, 2, 2, 1, 4, 4, fraction(21, 40),
+                                                  fraction(147, 40), false)})));
+            require(p.time->residual == fraction(3, 20) &&
+                        p.components[0].rounding_residual == fraction(-13, 40),
+                    "Residuals by hand");
+            same_proposal(proposed(all, 1, 4),
+                          covering(quote(20, 40, 40, true, time(1, {3, 0}, {5, 1}, 6, -2, 1),
+                                         {link(CK::score, 2, 2, 1, 4, 7, 1, 7, true)})));
+            const auto timer = f.file.head().timer;
+            const auto finished =
+                core::advance_timer(timer, {End::Immediate, 19, Reuse::Fresh, 100}, {0, 100, true})
+                    .state;
+            require(timer.main_remaining_ms == 2 && finished.lifecycle == Life::Finished,
+                    "Main would cover the rest; the hard end finishes the timer");
+            using enum FinancialPreviewStatus;
+            const RefundTimerActual rest{0, 0, 0, 2, 1};
+            previews(part, timer, {}, determined,
+                     std::pair{RefundTimerOutcome{TD::applied, {}}, 0});
+            previews(all, timer, {}, determined, std::pair{RefundTimerOutcome{TD::held, rest}, 0});
+            previews(all, finished, {}, determined,
+                     std::pair{RefundTimerOutcome{TD::finished, rest}, 0});
+        });
+    }
+
+    void d4RefusesATimeTotalBeyondSigned64() {
+        check([] {
+            // The original added maximum Main and repaid 1 ms: 9223372036854775808 ms.
+            Fixture f(spread, {.extra_time = {{maximum, maximum, 0}}});
+            f.file.check_head(maximum, 0, 7, 0);
+            using enum FinancialQuoteRefusal;
+            refuses(calculated(f.file, "4", core::ReceiptMoney{"1", "EUR"}), original_time_overflow,
+                    0, 4);
+            refuses(calculated(f.file, "4"), original_time_overflow, 0, 4);
+        });
+    }
+
+    void d5RefusesAnAggregateScoreBeyondSigned64() {
+        check([] {
+            const OriginalCredit point{
+                .amount = "1", .requested = 0, .main = 0, .cap_tail = 0, .score = 1, .count = 0};
+            Fixture overflow(
+                point,
+                {.main_before = 15, .score_before = -1, .other_score = minimum, .omit_time = true});
+            const auto balances = overflow.file.head().balances;
+            require(balances[0].units == minimum && balances[1].units == 0,
+                    "Both slots after the refund fit; their sum is one below the minimum");
+            refuses(calculated(overflow.file, "1"), FinancialQuoteRefusal::score_overflow, 0, 1);
+
+            Fixture fits(point, {.main_before = 15, .other_score = minimum, .omit_time = true});
+            require(fits.file.head().balances[1].units == 1, "The control removes the only point");
+            const auto q = calculated(fits.file, "1");
+            const auto p = proposed(q, 0, 1);
+            same_proposal(p,
+                          quote(0, 10, 10, true, {}, {link(CK::score, 1, 1, 0, 0, 1, 1, 1, true)}));
+            require(!balance_of(*q).time && p.components[0].requested_increment == -1 &&
+                        p.components[0].rounding_residual == 0,
+                    "Absent time stays absent beside one exact score link");
+            previews(q, fits.file.head().timer, {}, FinancialPreviewStatus::determined);
+        });
+    }
+
+    void d6RefusesBadMoneyAndExhaustion() {
+        check([] {
+            Fixture f(ordered);
+            (void)fresh(f, f.command("first-four", "4", 0), order_quote(0));
+            using enum FinancialQuoteRefusal;
+            const auto of = [&](const char *amount, const char *currency = "EUR") {
+                return calculated(f.file, "10", core::ReceiptMoney{amount, currency});
+            };
+            refuses(of("0"), invalid_amount, 1, 6);
+            refuses(of("-1"), invalid_amount, 1, 6);
+            refuses(of("1,5"), invalid_amount, 1, 6);
+            refuses(of("1", "CHF"), wrong_currency, 1, 6);
+            refuses(of("6.01"), exceeds_remaining, 1, 6);
+            // Time 41/10 rounds to the previous 4. Score 41 removes 1. Count 82/25 waits for full.
+            const auto p = proposed(of("0.10"), 1, fraction(41, 10));
+            same_proposal(p, order_quote(1));
+            require(p.fraction == fraction(41, 100) && p.time->main_request == 0 &&
+                        p.time->residual == fraction(1, 10) &&
+                        p.components.at(0).requested_increment == -1 &&
+                        p.components.at(1).cumulative == 0 &&
+                        p.components.at(1).rounding_residual == fraction(82, 25),
+                    "A rounded zero is no exhaustion");
+            OrderedPrefix paid(false);
+            refuses(calculated(paid.f.file, "10"), exhausted, 4, 0);
+        });
+    }
+
+    void d7KeepsAbsenceAndTheHistoryLimit() {
+        check([] {
+            Fixture f(ordered);
+            require(!calculated(f.file, "10", {}, 16, core::ContributionId{f.file.cid.value + 1}),
+                    "Another contribution on the same support receipt gives nothing");
+            OrderedPrefix paid(false);
+            std::optional<SqliteBundleStorageReason> reason;
+            try {
+                (void)calculated(paid.f.file, "10", {}, 3);
+            } catch (const SqliteBundleStorageFailure &error) {
+                reason = error.reason();
+            }
+            require(reason == SqliteBundleStorageReason::result_limit,
+                    "Four refunds do not fit three entries, and no prefix is returned");
         });
     }
 
