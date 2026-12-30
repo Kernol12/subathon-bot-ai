@@ -66,7 +66,7 @@ Append v31 `overlay-grants-v1` under the [successor catalog](sqlite-successor-ca
 Each block below is one exact statement without the final line feed.
 Preserve every earlier object, row and history byte. Include the two
 implicit primary-key indexes with NULL SQL. Fresh startup creates the
-whole prefix or verifies v37 (v31 before #1262, v32 before #1574, v33 before #1616, v34 before #1682, v35 before #1875, v36 before #1588). Production refuses populated earlier heads.
+whole prefix or verifies v38 (v31 before #1262, v32 before #1574, v33 before #1616, v34 before #1682, v35 before #1875, v36 before #1588, v37 before #445). Production refuses populated earlier heads.
 Only the guarded test advance exercises the upgrade here.
 
 ```sql
@@ -93,7 +93,7 @@ CREATE TABLE subathon_overlay_grant_audit(
 
 ## 4. Execution and outcomes
 
-On the single writer FIFO, require the exact authenticated v31, v32, v33, v34, v35, v36 or v37 head and
+On the single writer FIFO, require the exact authenticated v31, v32, v33, v34, v35, v36, v37 or v38 head and
 bound installation. Read the grant row, the newest row of the audit
 table of §3 and the newest account row of the three categories of §5 for the same
 overlay. No grant and neither row means never made. Otherwise the grant row must
