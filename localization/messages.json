@@ -3845,6 +3845,136 @@
       }
     },
     {
+      "id": "restore.access",
+      "description": "Page of a restored event: what the restore changed for everyone who signs in.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server is waiting for you to continue. Accounts, roles and passwords are back to their settings in the backup. Everyone must sign in again. A link you replaced may work again."},
+        "de": {"text": "Der Server wartet auf Ihre Bestätigung. Konten, Rollen und Passwörter entsprechen wieder dem Stand der Sicherung. Alle müssen sich neu anmelden. Ein ersetzter Link kann wieder funktionieren."}
+      }
+    },
+    {
+      "id": "restore.ask",
+      "description": "Question on the page of a restored event before it continues.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Continue with the restored event? The server will restart."},
+        "de": {"text": "Mit dem wiederhergestellten Event fortfahren? Der Server startet neu."}
+      }
+    },
+    {
+      "id": "restore.changed",
+      "description": "Page of a restored event: the server refused the Continue because its facts changed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The event has changed. Check the latest details before continuing."},
+        "de": {"text": "Das Event hat sich geändert. Prüfen Sie vor dem Fortfahren die aktuellen Angaben."}
+      }
+    },
+    {
+      "id": "restore.check",
+      "description": "Button on the page of a restored event: asks the server again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check server"},
+        "de": {"text": "Server prüfen"}
+      }
+    },
+    {
+      "id": "restore.done",
+      "description": "Page of a restored event: the server confirmed the Continue.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server has recorded the decision to continue."},
+        "de": {"text": "Der Server hat die Entscheidung zum Fortfahren gespeichert."}
+      }
+    },
+    {
+      "id": "restore.gap",
+      "description": "Page of a restored event: the time since the clock was saved is unknown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "We don’t know how much time has passed since the clock was saved. The wait here doesn’t count. Any hard end still applies. After you continue, anyone with permission can correct the time by hand."},
+        "de": {"text": "Wie viel Zeit seit dem Speichern des Timers vergangen ist, ist unbekannt. Die Wartezeit hier zählt nicht. Ein festes Ende gilt weiterhin. Wer die nötige Berechtigung hat, kann die Zeit nach dem Fortfahren von Hand korrigieren."}
+      }
+    },
+    {
+      "id": "restore.go",
+      "description": "Button on the page of a restored event: asks whether to continue.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Continue from the saved clock"},
+        "de": {"text": "Mit dem gespeicherten Timerstand fortfahren"}
+      }
+    },
+    {
+      "id": "restore.pauses",
+      "description": "Page of a restored event, before the saved reasons for a pause.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Saved pauses"},
+        "de": {"text": "Gespeicherte Pausen"}
+      }
+    },
+    {
+      "id": "restore.restored",
+      "description": "Page of a restored event, before the date of the restore.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Restored at"},
+        "de": {"text": "Wiederhergestellt am"}
+      }
+    },
+    {
+      "id": "restore.saved",
+      "description": "Page of a restored event, before the date of the saved clock.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Clock saved at"},
+        "de": {"text": "Timer gespeichert am"}
+      }
+    },
+    {
+      "id": "restore.support",
+      "description": "Page of a restored event: missed, pending and held work.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server is disconnected from Twitch and StreamElements. Support during the wait isn’t recorded. Add any support missed since the backup by hand. After restart, the server credits pending support from the backup once under the usual rules. Old messages, alerts and automatic actions stay on hold and won’t be repeated."},
+        "de": {"text": "Der Server ist von Twitch und StreamElements getrennt. Während der Wartezeit erfasst er keine Unterstützung. Tragen Sie seit der Sicherung verpasste Unterstützung von Hand nach. Nach dem Neustart wird gespeicherte, noch offene Unterstützung nach den üblichen Regeln einmal gutgeschrieben. Alte Nachrichten, Benachrichtigungen und automatische Aktionen bleiben gesperrt und werden nicht wiederholt."}
+      }
+    },
+    {
+      "id": "restore.title",
+      "description": "Menu entry and title of the page of a restored event.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Restored event"},
+        "de": {"text": "Wiederherstellung"}
+      }
+    },
+    {
+      "id": "restore.unreadable",
+      "description": "Page of a restored event without usable facts.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The restored event could not be read."},
+        "de": {"text": "Das wiederhergestellte Event konnte nicht gelesen werden."}
+      }
+    },
+    {
       "id": "review.accept",
       "description": "Button on the preview of held support: accepts it as calculated.",
       "parameters": {},

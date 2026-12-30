@@ -10,6 +10,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
+#include "desktop_restore_fixture.hpp"
 #include "desktop_review_fixture.hpp"
 #include "desktop_rules_setup_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
@@ -184,6 +185,7 @@ class MilestoneScenario : public QObject {
                     test::RulesPeer,
                     test::TargetsPeer,
                     test::ReviewPeer,
+                    RestoreTransport,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -209,6 +211,17 @@ class MilestoneScenario : public QObject {
             timerLate = commandLate ? timerWrite : timerRead;
             timerRead = timerWrite = {};
         }
+        // #1878: a part of its own, because other peers use the same names.
+        test::RestorePeer restore;
+        void readRestore(const QByteArray &authorization,
+                         RestoreTransport::Completion completion) override {
+            restore.readRestore(authorization, std::move(completion));
+        }
+        void continueRestore(const QByteArray &authorization, const QByteArray &body,
+                             RestoreTransport::Completion completion) override {
+            restore.continueRestore(authorization, body, std::move(completion));
+        }
+        void cancelRestore() override { restore.cancelRestore(); }
     };
     struct Shell {
         Server server;
@@ -548,6 +561,20 @@ class OrbitScenario final : public MilestoneScenario {
         if (folder.isEmpty())
             return true;
         static const bool fresh = folder.contains("/build/evidence/416/author-") &&
+                                  QFileInfo(folder).canonicalFilePath() == folder &&
+                                  QFileInfo(folder).isDir() && QDir(folder).isEmpty();
+        static const QRegularExpression plain("^[a-z0-9-]+$");
+        const auto path = QDir(folder).filePath(name + ".png");
+        return fresh && QGuiApplication::platformName() == u"offscreen" &&
+               plain.match(name).hasMatch() && !QFileInfo::exists(path) && savePicture(path);
+    }
+
+    // #1878: the same for the page of a restored event.
+    Q_INVOKABLE bool captureRestore(const QString &name) {
+        static const auto folder = qEnvironmentVariable("ORBIT_RESTORE_CAPTURE_DIR");
+        if (folder.isEmpty())
+            return true;
+        static const bool fresh = folder.contains("/build/evidence/1878/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -1113,6 +1140,51 @@ class OrbitScenario final : public MilestoneScenario {
         return opened.count(test::kAttempt) == opened.size() ? int(opened.size()) : -1;
     }
     Q_INVOKABLE void breakBrowser() { shell->server.browserWorks = false; }
+    // #1878: the reads of the restored event, the digit of each revision that a Continue sent and
+    // whether one of them waits, as "2 0 a waits".
+    Q_INVOKABLE QString restoreSent() const {
+        const auto &peer = shell->server.restore;
+        QStringList sent{QString::number(peer.reads)};
+        for (const auto &body : peer.writes) {
+            const QByteArray digits(64, body.right(3).at(0));
+            sent << (body == "{\"expected_revision\":\"" + digits + "\"}" ? digits.first(1)
+                                                                          : QByteArray("?"));
+        }
+        if (peer.pending)
+            sent << "waits";
+        return peer.valid ? sent.join(' ') : QString("invalid");
+    }
+    // Answers the request that waits: M of the fixture, "M reached" with another revision, M in its
+    // "grace" period, an event "before" its Start, a "conflict", "continued", "lost" or a status.
+    Q_INVOKABLE bool restoreAnswer(const QString &name) {
+        using test::example, test::reply, test::restoreM;
+        const QByteArrayList renewed{QByteArray(64, '0'), QByteArray(64, 'a')};
+        const QHash<QString, TransportResult> replies{
+            {"M", reply(200, restoreM())},
+            {"M reached", reply(200, restoreM(test::kReached + renewed))},
+            {"grace",
+             reply(200, restoreM({R"("phase":"main")", R"("phase":"grace")", R"("90000")", R"("0")",
+                                  R"("120000")", R"("1250")", R"(["manual","schedule"])", "[]",
+                                  R"("60000")", "null"}))},
+            {"before", reply(200, example("restore-review.json"))},
+            {"conflict", reply(409, example("failure-conflict.json"))},
+            {"continued", reply(200, example("restore-continued.json"))},
+            {"401", reply(401, example("failure-not-authorized.json"))},
+            {"403", reply(403, example("failure-not-authorized.json"))},
+            {"503", test::unavailable()},
+            {"lost", TransportFailure{}}};
+        const auto to = std::exchange(shell->server.restore.pending, {});
+        if (!to || !replies.contains(name))
+            return false;
+        to(replies.value(name));
+        return true;
+    }
+    // The session that the next sign-in opens.
+    Q_INVOKABLE void account(int digit) {
+        auto &peer = shell->server;
+        peer.loginReplies = {test::loginAgain(char('0' + digit))};
+        peer.restore.bearer = peer.signOutBearer = test::bearerAgain(char('0' + digit));
+    }
     // Takes the window down, as the end of the program does, and names every one of these filled
     // inputs that kept its text.
     Q_INVOKABLE QStringList closeFilled(const QStringList &inputs) {

@@ -484,6 +484,8 @@ class DesktopTransportTests : public QObject {
         desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
         QCoreApplication::processEvents();
         QCOMPARE(peer.requests.size(), 2);
+        checkPost(peer.requests[0], "/api/v1/negotiate");
+        checkPost(peer.requests[1], "/api/v1/login");
         auto *restore = desktop.restore();
         restore->enter();
         QCOMPARE(restore->statusId(), "overlay.running");

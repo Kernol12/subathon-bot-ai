@@ -1922,6 +1922,71 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="restore.access">
+      <source>The server is waiting for you to continue. Accounts, roles and passwords are back to their settings in the backup. Everyone must sign in again. A link you replaced may work again.</source>
+      <extracomment>Page of a restored event: what the restore changed for everyone who signs in.</extracomment>
+      <translation>Der Server wartet auf Ihre Bestätigung. Konten, Rollen und Passwörter entsprechen wieder dem Stand der Sicherung. Alle müssen sich neu anmelden. Ein ersetzter Link kann wieder funktionieren.</translation>
+    </message>
+    <message id="restore.ask">
+      <source>Continue with the restored event? The server will restart.</source>
+      <extracomment>Question on the page of a restored event before it continues.</extracomment>
+      <translation>Mit dem wiederhergestellten Event fortfahren? Der Server startet neu.</translation>
+    </message>
+    <message id="restore.changed">
+      <source>The event has changed. Check the latest details before continuing.</source>
+      <extracomment>Page of a restored event: the server refused the Continue because its facts changed.</extracomment>
+      <translation>Das Event hat sich geändert. Prüfen Sie vor dem Fortfahren die aktuellen Angaben.</translation>
+    </message>
+    <message id="restore.check">
+      <source>Check server</source>
+      <extracomment>Button on the page of a restored event: asks the server again.</extracomment>
+      <translation>Server prüfen</translation>
+    </message>
+    <message id="restore.done">
+      <source>The server has recorded the decision to continue.</source>
+      <extracomment>Page of a restored event: the server confirmed the Continue.</extracomment>
+      <translation>Der Server hat die Entscheidung zum Fortfahren gespeichert.</translation>
+    </message>
+    <message id="restore.gap">
+      <source>We don’t know how much time has passed since the clock was saved. The wait here doesn’t count. Any hard end still applies. After you continue, anyone with permission can correct the time by hand.</source>
+      <extracomment>Page of a restored event: the time since the clock was saved is unknown.</extracomment>
+      <translation>Wie viel Zeit seit dem Speichern des Timers vergangen ist, ist unbekannt. Die Wartezeit hier zählt nicht. Ein festes Ende gilt weiterhin. Wer die nötige Berechtigung hat, kann die Zeit nach dem Fortfahren von Hand korrigieren.</translation>
+    </message>
+    <message id="restore.go">
+      <source>Continue from the saved clock</source>
+      <extracomment>Button on the page of a restored event: asks whether to continue.</extracomment>
+      <translation>Mit dem gespeicherten Timerstand fortfahren</translation>
+    </message>
+    <message id="restore.pauses">
+      <source>Saved pauses</source>
+      <extracomment>Page of a restored event, before the saved reasons for a pause.</extracomment>
+      <translation>Gespeicherte Pausen</translation>
+    </message>
+    <message id="restore.restored">
+      <source>Restored at</source>
+      <extracomment>Page of a restored event, before the date of the restore.</extracomment>
+      <translation>Wiederhergestellt am</translation>
+    </message>
+    <message id="restore.saved">
+      <source>Clock saved at</source>
+      <extracomment>Page of a restored event, before the date of the saved clock.</extracomment>
+      <translation>Timer gespeichert am</translation>
+    </message>
+    <message id="restore.support">
+      <source>The server is disconnected from Twitch and StreamElements. Support during the wait isn’t recorded. Add any support missed since the backup by hand. After restart, the server credits pending support from the backup once under the usual rules. Old messages, alerts and automatic actions stay on hold and won’t be repeated.</source>
+      <extracomment>Page of a restored event: missed, pending and held work.</extracomment>
+      <translation>Der Server ist von Twitch und StreamElements getrennt. Während der Wartezeit erfasst er keine Unterstützung. Tragen Sie seit der Sicherung verpasste Unterstützung von Hand nach. Nach dem Neustart wird gespeicherte, noch offene Unterstützung nach den üblichen Regeln einmal gutgeschrieben. Alte Nachrichten, Benachrichtigungen und automatische Aktionen bleiben gesperrt und werden nicht wiederholt.</translation>
+    </message>
+    <message id="restore.title">
+      <source>Restored event</source>
+      <extracomment>Menu entry and title of the page of a restored event.</extracomment>
+      <translation>Wiederherstellung</translation>
+    </message>
+    <message id="restore.unreadable">
+      <source>The restored event could not be read.</source>
+      <extracomment>Page of a restored event without usable facts.</extracomment>
+      <translation>Das wiederhergestellte Event konnte nicht gelesen werden.</translation>
+    </message>
     <message id="review.accept">
       <source>Accept</source>
       <extracomment>Button on the preview of held support: accepts it as calculated.</extracomment>

@@ -2699,6 +2699,97 @@
         "text": "Ja"
       }
     },
+    "restore.access": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server wartet auf Ihre Bestätigung. Konten, Rollen und Passwörter entsprechen wieder dem Stand der Sicherung. Alle müssen sich neu anmelden. Ein ersetzter Link kann wieder funktionieren."
+      }
+    },
+    "restore.ask": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Mit dem wiederhergestellten Event fortfahren? Der Server startet neu."
+      }
+    },
+    "restore.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Event hat sich geändert. Prüfen Sie vor dem Fortfahren die aktuellen Angaben."
+      }
+    },
+    "restore.check": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Server prüfen"
+      }
+    },
+    "restore.done": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Entscheidung zum Fortfahren gespeichert."
+      }
+    },
+    "restore.gap": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wie viel Zeit seit dem Speichern des Timers vergangen ist, ist unbekannt. Die Wartezeit hier zählt nicht. Ein festes Ende gilt weiterhin. Wer die nötige Berechtigung hat, kann die Zeit nach dem Fortfahren von Hand korrigieren."
+      }
+    },
+    "restore.go": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Mit dem gespeicherten Timerstand fortfahren"
+      }
+    },
+    "restore.pauses": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gespeicherte Pausen"
+      }
+    },
+    "restore.restored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wiederhergestellt am"
+      }
+    },
+    "restore.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer gespeichert am"
+      }
+    },
+    "restore.support": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server ist von Twitch und StreamElements getrennt. Während der Wartezeit erfasst er keine Unterstützung. Tragen Sie seit der Sicherung verpasste Unterstützung von Hand nach. Nach dem Neustart wird gespeicherte, noch offene Unterstützung nach den üblichen Regeln einmal gutgeschrieben. Alte Nachrichten, Benachrichtigungen und automatische Aktionen bleiben gesperrt und werden nicht wiederholt."
+      }
+    },
+    "restore.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wiederherstellung"
+      }
+    },
+    "restore.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das wiederhergestellte Event konnte nicht gelesen werden."
+      }
+    },
     "review.accept": {
       "parameters": {},
       "plural": null,

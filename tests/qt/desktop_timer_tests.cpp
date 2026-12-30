@@ -1082,6 +1082,8 @@ class DesktopTimerTests : public QObject {
         QTest::newRow("503") << 503 << test::example("failure-unavailable.json");
         QTest::newRow("probe: extra") << 200 << QByteArray(R"({"state":"continued","at":null})");
         QTest::newRow("probe: broken 409") << 409 << QByteArray(R"({"code":"conflict"})");
+        QTest::newRow("oversized")
+            << 200 << test::example("restore-continued.json").leftJustified(65537);
     }
     void RestoreA7_lostDecision() {
         QFETCH(int, status);

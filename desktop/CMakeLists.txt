@@ -116,6 +116,7 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 # Static QML module; consumers link subathon_desktop_shellplugin and import the plugin. The QML
 # files are aliased to the module root so they see the module's C++ types (Connection).
 foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps
+        RestoreView
         OverlayLinksView TwitchSetupView ElementsView PasswordQuestion SideMenu
         NextMilestone MilestoneBar MilestoneList MilestoneSetupView ReviewView TimeSetupView RulesSetupView ServiceLines OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
@@ -135,6 +136,7 @@ qt_add_qml_module(subathon_desktop_shell
               qml/MilestoneView.qml qml/ProviderView.qml qml/ProviderSteps.qml
               qml/OverlayLinksView.qml qml/TwitchSetupView.qml qml/ElementsView.qml qml/SideMenu.qml
               qml/PasswordQuestion.qml
+              qml/RestoreView.qml
               qml/NextMilestone.qml qml/MilestoneBar.qml qml/MilestoneList.qml qml/ServiceLines.qml
               qml/TimeSetupView.qml qml/RulesSetupView.qml qml/MilestoneSetupView.qml qml/ReviewView.qml
               qml/OrbitButton.qml qml/OrbitCard.qml qml/OrbitDial.qml qml/OrbitField.qml

@@ -54,6 +54,10 @@ The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads
 Milestones, Connections, Held support, Overlay links, Time, Rules and Server; all but Connections and Server only if
 the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded.
+While a restored event waits for its owner (#1878), the server offers `api.restore-review.v1` and "Restored
+event" is the only entry. It shows the saved clock as the server says it, and reads once after a sign-in and once
+for each press on Check server. Only a loss that nobody asked about is followed by one read by itself. Continue
+stands behind a question and is never repeated by itself. After it the server offers the usual pages again.
 Rules and saved milestones update only while open. Held support reads one page on entry, on Next page or on
 Refresh from start. It shows held Twitch support and StreamElements tips. An
 automatic credit that was cut off can be resumed after a confirmation, which allows one more attempt.
