@@ -247,9 +247,11 @@ TestCase {
     // for Twitch only, and StreamElements is optional.
     function test_G1_link_data() {
         return [{tag: "en", state: "At least one service is configured",
+                 facts: ["Twitch", "Return address set", "Yes", "Broadcaster linked", "Unknown", "StreamElements", "Configured", "No", "Token stored", "Unknown"],
                  link: "Check Connections to link Twitch. If that option is missing, use the server console. StreamElements is optional. If Connections offers it, you can enter the token there.",
                  help: "If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, a message or a log. In the desktop app, use only the dedicated field."},
                 {tag: "de", state: "Mindestens ein Dienst ist eingerichtet",
+                 facts: ["Twitch", "Rücksprungadresse vorhanden", "Ja", "Kanal verknüpft", "Unbekannt", "StreamElements", "Konfiguriert", "Nein", "Token gespeichert", "Unbekannt"],
                  link: "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen. Fehlt diese Option, verwenden Sie die Serverkonsole. StreamElements ist optional. Wird es unter „Verbindungen“ angeboten, können Sie das Token dort eingeben.",
                  help: "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, Nachrichten oder Protokolle ein. Verwenden Sie in der Desktop-App nur das dafür vorgesehene Feld."}]
     }
@@ -261,6 +263,8 @@ TestCase {
         click("setupToggle")
         const page = texts(item("guidedSetup"))
         compare([row.state, row.link].map(text => page.includes(text)), [true, true])
+        const from = page.indexOf("Twitch") // #1712: the same words as on Connections
+        compare(page.slice(from, from + row.facts.length), row.facts)
         win.reveal(item("consoleJump"))
         verify(orbit.capture("guide-setup-" + row.tag), "picture")
         click("consoleJump")
