@@ -1085,6 +1085,50 @@ class RestoreTests final : public QObject {
             keeps(c.rows(columns));
         });
     }
+    // #445: a stored publication keeps every byte in a backup and in the restored copy.
+    void P7_publications() {
+        row([] {
+            const QString table = "subathon_scene_publications",
+                          one = "1,X'49',X'53',X'50',X'41',1,X'44',NULL,NULL,X'55',X'58',"
+                                "X'0000000000000001',-1,0,3,X'" +
+                                QString(64, u'0') + "',X'616263'";
+            QStringList names;
+            const auto keeps = [&](const SqlRows &rows) {
+                require(rows == SqlRows{{one}}, "One publication, every type and byte");
+            };
+            const auto columns = [&] {
+                return "SELECT quote(" + names.join(")||','||quote(") + ") FROM " + table;
+            };
+            Copy c(real_backup(true, [&](Rig &r) {
+                require(
+                    r.inspect("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='" +
+                              table + "'") == SqlRows{{1}},
+                    "The store has the table of publications");
+                for (const auto &name :
+                     r.inspect("SELECT name FROM pragma_table_info('" + table + "')"))
+                    names << name[0].toString();
+                sql::Observer store(r.db);
+                for (const QString &sql :
+                     {QString("PRAGMA foreign_keys=ON"), QString("BEGIN"),
+                      QString("INSERT INTO subathon_scene_revisions "
+                              "VALUES(X'49',X'53',X'41',X'44',NULL,X'01')"),
+                      QString("INSERT INTO subathon_scene_drafts "
+                              "VALUES(X'49',X'53',X'44',X'41',NULL)"),
+                      QString("COMMIT"), "INSERT INTO " + table + " VALUES(" + one + ')'})
+                    (void)store.rows(sql);
+                keeps(store.rows(columns()));
+            }));
+            keeps(c.rows(columns()));
+            c.mark();
+            keeps(c.rows(columns()));
+            require(c.rows(identity) == SqlRows{{"epoch-a", "revision-a"}} &&
+                        c.rows(newest).size() == 1,
+                    "A new epoch and one restore that waits");
+            c.publish();
+            refused(c.r, c.db(), restore_waiting);
+            keeps(c.rows(columns()));
+        });
+    }
     void R11_the_controls_start() {
         row([] {
             for (const auto source : {Copy::fresh, Copy::started}) {
