@@ -339,13 +339,11 @@ void exact_balance(const std::optional<Read> &read, Number position, const core:
     require(read->position == position && read->accepted_money == accepted,
             "Exact payment position and accepted money");
     if constexpr (requires { read->remaining_money; }) {
-        require(read->remaining_money == left, "Exact money left in the original currency");
-        require(read->time == time, "Cumulative requested Main and restoration");
-        require(read->units.size() == 2 && read->units[0].request_ordinal == 2 &&
-                    read->units[0].kind == CK::score && read->units[0].cumulative == score &&
-                    read->units[1].request_ordinal == 3 && read->units[1].kind == CK::whole_count &&
-                    read->units[1].cumulative == count,
-                "Cumulative reversed units of each original occurrence, including zero");
+        require(read->remaining_money == left, "Exact money left");
+        require(read->time == time &&
+                    read->units ==
+                        decltype(read->units){{2, CK::score, score}, {3, CK::whole_count, count}},
+                "Cumulative request of each original occurrence, including zero");
         require(read->timer == actual && read->timer_open == open,
                 "Each timer request counts once with its effective outcome");
     }
@@ -1497,11 +1495,10 @@ class SqliteFinancialRefundsTests final : public QObject {
             const core::ReceiptMoney money{"20.0000", "EUR"};
             exact_balance(read_balance(f, f.payment, f.cid, money, 1), 1, 5, 15, {75000, 0},
                           10000000, 0, {75000}, false);
-            auto receipt = f.payment;
+            auto receipt = f.payment, reference = f.payment;
             receipt.support_receipt = r.refund_receipt.id;
-            require(!read_balance(f, receipt, f.cid, money), "The refund receipt is no support");
-            auto reference = f.payment;
             reference.payment.opaque_id = "p2";
+            require(!read_balance(f, receipt, f.cid, money), "The refund receipt is no support");
             require(!read_balance(f, reference, f.cid, money), "Another payment has no balance");
             require(!read_balance(f, f.payment, f.cid, {"20.0000", "CHF"}),
                     "Another currency has no balance");
@@ -1512,14 +1509,11 @@ class SqliteFinancialRefundsTests final : public QObject {
 
     void a3FullRefundWithOpenThenResolvedTimer() {
         check([] {
-            File f(OriginalCredit{.amount = "8",
-                                  .requested = 6,
-                                  .main = 3,
-                                  .repayment = 3,
-                                  .cap_tail = 0,
-                                  .score = 40000000,
-                                  .count = 7});
-            const core::ReceiptMoney money{"8", "EUR"};
+            // Money, requested time, Main, repaid debt, cap loss, score and count.
+            File f(OriginalCredit{"8", 6, 3, 3, 0, 40000000, 7});
+            const auto balance = [&](qsizetype limit = 16) {
+                return read_balance(f, f.payment, f.cid, {"8", "EUR"}, limit);
+            };
             Effects effects;
             auto cent = entitlement(0, fraction(1, 100), fraction(1, 800), false, 0, {}, {},
                                     fraction(3, 400), fraction(3, 400), 0, 0);
@@ -1529,19 +1523,17 @@ class SqliteFinancialRefundsTests final : public QObject {
                           fraction(7, 800))};
             effects.apply(0, 0, {});
             (void)f.accept(refund(f, "cent", "0.01", 0), cent, effects);
-            exact_balance(read_balance(f, f.payment, f.cid, money), 1, fraction(1, 100),
-                          fraction(799, 100), {}, 50000, 0, {}, false);
-
+            exact_balance(balance(), 1, fraction(1, 100), fraction(799, 100), {}, 50000, 0, {},
+                          false);
             f.move_main("elapsed-to-1", 1);
             auto rest = entitlement(fraction(1, 100), 8, 1, true, 1, {}, {3, 3}, 6, 0, -3, 3);
             rest.components = {
                 component(CK::score, 1, 50000, 40000000, -39950000, 1, 40000000, true),
                 component(CK::whole_count, 1, 0, 7, -7, 1, 7, true)};
-            const auto r = f.accept(refund(f, "rest", "7.99", 1), rest, effects);
-            const auto hold = held(f, r, FinancialTimerHoldReason::deficit, 2, -3, 3);
+            const auto hold = held(f, f.accept(refund(f, "rest", "7.99", 1), rest, effects),
+                                   FinancialTimerHoldReason::deficit, 2, -3, 3);
             f.reopen();
-            exact_balance(read_balance(f, f.payment, f.cid, money), 2, 8, 0, {3, 3}, 40000000, 7,
-                          {0, 0, 0, 3, 3}, true);
+            exact_balance(balance(), 2, 8, 0, {3, 3}, 40000000, 7, {0, 0, 0, 3, 3}, true);
             const auto recorded = [&](size_t resolutions) {
                 const auto h = f.history();
                 require(h && h->refunds.size() == 2 && h->resolutions.size() == resolutions,
@@ -1552,29 +1544,20 @@ class SqliteFinancialRefundsTests final : public QObject {
                 return *h;
             };
             (void)recorded(0);
-
             effects.apply(-3, 3, {1, 3, 2}, Policy::CarryTimeDebt);
             (void)resolve(f, f.continuation("carry", hold, {hold.locator}, Policy::CarryTimeDebt),
                           effects, {TD::applied, {1, 3, 2}});
             f.check_head(0, 5, 0, 0);
             require(recorded(1).resolutions[0].timer == RefundTimerOutcome{TD::applied, {1, 3, 2}},
                     "The resolution keeps its own outcome");
-            read_fails(SqliteBundleStorageReason::result_limit,
-                       [&] { return read_balance(f, f.payment, f.cid, money, 2); });
-            exact_balance(read_balance(f, f.payment, f.cid, money, 3), 2, 8, 0, {3, 3}, 40000000, 7,
-                          {1, 3, 2}, false);
+            read_fails(SqliteBundleStorageReason::result_limit, [&] { return balance(2); });
+            exact_balance(balance(3), 2, 8, 0, {3, 3}, 40000000, 7, {1, 3, 2}, false);
         });
     }
 
     void a4OrdinaryReversalOfALaterTimeAddition() {
         check([] {
-            File f(OriginalCredit{.amount = "4",
-                                  .requested = 1,
-                                  .main = 0,
-                                  .repayment = 1,
-                                  .cap_tail = 0,
-                                  .score = 7,
-                                  .count = 0},
+            File f(OriginalCredit{"4", 1, 0, 1, 0, 7, 0},
                    {.maximum_main = 5, .extra_time = {{8, 5, 3}, {0, 0, 0}}});
             const auto ordinary = f.legacy_reversal("ordinary", CK::main_delta, false, 3);
             f.write([&](const auto &s) {
@@ -1596,11 +1579,9 @@ class SqliteFinancialRefundsTests final : public QObject {
             File f;
             (void)accept_quarter(f);
             f.write([](const auto &s) {
-                (void)s.execute(
-                    {"UPDATE subathon_financial_bases SET position=2 WHERE original_scope=? AND "
-                     "original_operation=? AND original_ordinal=1 AND kind=?",
-                     {bytes(original.operation_scope), bytes(original.operation_ref),
-                      int(CK::main_delta)}});
+                (void)s.execute({"UPDATE subathon_financial_bases SET position=2 WHERE "
+                                 "original_ordinal=1 AND kind=0",
+                                 {}});
                 require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}},
                         "The damage touches one time basis only");
             });
