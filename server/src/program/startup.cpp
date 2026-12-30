@@ -3,14 +3,19 @@
 #include "program.hpp"
 #include "restore.hpp"
 #include "setup_sections.hpp"
+#include "sqlite_catalog_inspection.hpp"
+#include "sqlite_connection.hpp"
 #include "sqlite_successor_catalog.hpp"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QMap>
+#include <QSqlRecord>
+#include <cerrno>
 #include <sodium.h>
 #include <subathon/server/sqlite_account_sessions.hpp>
 #include <subathon/server/sqlite_application_bundle.hpp>
+#include <sys/stat.h>
 
 namespace subathon::server::program {
 namespace {
@@ -81,6 +86,117 @@ const char *refused_restore(const SqliteWorkSession &session, const RestoreFolde
     return restore_decided(session, folder.restore_ref) ? nullptr : restore_waiting;
 }
 
+// storage-008-upgrade-v1: a store that this program proves to be of another version.
+struct OtherVersion {
+    const char *line; // It names no path.
+    MigrationReason reason;
+};
+
+// Whether the main file is the whole store: no journal and no WAL frames. Absent: it is empty, or a
+// file is unsafe or cannot be judged.
+std::optional<bool> stands_alone(const QByteArray &store) {
+    bool alone = true;
+    for (const std::string_view end : {"", "-journal", "-wal", "-shm"}) {
+        struct stat info{};
+        if (::lstat((store + end.data()).constData(), &info) != 0) {
+            if (errno != ENOENT || end.empty())
+                return {};
+            continue;
+        }
+        if (!S_ISREG(info.st_mode) || (end.empty() && info.st_size == 0))
+            return {};
+        if (end == "-journal" || (end == "-wal" && info.st_size != 0))
+            alone = false;
+    }
+    return alone;
+}
+
+// Inside the read transaction of other_version(), within the sealed allowance of one session. It
+// throws or returns nothing if the version is ours or nothing is proved.
+std::optional<OtherVersion> proved_version(detail::Connection &db,
+                                           const detail::CompiledSuccessorCatalog &catalog) {
+    auto left = catalog.allowance;
+    const auto need = [](bool passed, MigrationReason otherwise) {
+        if (!passed)
+            throw MigrationFailure(otherwise);
+    };
+    const auto read = [&](const QString &sql) {
+        need(detail::consume(left.statements, 1) &&
+                 sql.toUtf8().size() <= left.statement_utf8_bytes,
+             MigrationReason::resource_limit);
+        QSqlQuery query(db.database());
+        query.setForwardOnly(true);
+        need(query.exec(sql), MigrationReason::inspection_failed);
+        SqlRows rows;
+        const int columns = query.record().count();
+        while (query.next()) {
+            need(detail::consume(left.result_rows, 1), MigrationReason::resource_limit);
+            SqlRow row;
+            for (int column = 0; column < columns; ++column) {
+                row.append(query.value(column));
+                need(detail::consume_value(left.result_value_bytes, row.back()),
+                     MigrationReason::resource_limit);
+            }
+            rows.append(std::move(row));
+        }
+        need(!query.lastError().isValid(), MigrationReason::inspection_failed);
+        return rows;
+    };
+    const auto newest = read("SELECT version FROM main.subathon_migration_history ORDER BY version "
+                             "DESC LIMIT 1");
+    if (newest.size() != 1 || !detail::integer_value(newest[0][0]))
+        return {};
+    const auto found = newest[0][0].toLongLong();
+    const auto ours = catalog.manifest.steps.size();
+    if (found == ours)
+        return {};
+    try {
+        const auto proved = detail::inspect_store(
+            catalog.manifest, catalog.hashes,
+            [&](detail::ClockProbeQuery, const auto &sql) { return read(sql); });
+        if (proved == found && found > 0 && found < ours)
+            return OtherVersion{"This database needs its matching older server.",
+                                MigrationReason::feature_not_implemented};
+    } catch (const MigrationFailure &failure) {
+        // The first row beyond ours is well formed, and every row before it is ours.
+        if (failure.reason() == MigrationReason::unsupported_version && found > ours)
+            return OtherVersion{"This database needs a newer server.", failure.reason()};
+    }
+    return {};
+}
+
+// Under the store lock and before the writer opens the store. It never writes to the database or
+// its WAL, and its connection is closed when it returns. Without a result, also if nothing could be
+// read, the start goes on with all its own checks.
+std::optional<OtherVersion> other_version(const QString &database) {
+    const auto path = QFileInfo(database).canonicalFilePath();
+    const auto *catalog =
+        std::get_if<detail::CompiledSuccessorCatalog>(&detail::compiled_successor_catalog());
+    const auto alone = stands_alone(QFile::encodeName(path));
+    if (!catalog || !alone)
+        return {};
+    detail::Connection db;
+    if (!(*alone ? db.open_immutable(path) : db.open(path, true)))
+        return {};
+    for (const auto &[setting, value] : // MEMORY is 2.
+         {std::pair{"PRAGMA query_only", 1},
+          {"PRAGMA trusted_schema", 0},
+          {"PRAGMA temp_store", 2}})
+        if (detail::control(db, QString("%1=%2").arg(setting).arg(value)) != StorageError::none ||
+            !detail::pragma_equals(db, setting, value))
+            return {};
+    if (detail::control(db, "BEGIN DEFERRED") != StorageError::none)
+        return {};
+    std::optional<OtherVersion> other;
+    try {
+        other = proved_version(db, *catalog);
+    } catch (...) { // Nothing is proved.
+    }
+    if (detail::control(db, "ROLLBACK") != StorageError::none)
+        return {};
+    return other;
+}
+
 std::string fresh_ref() {
     std::string ref(32, '\0');
     randombytes_buf(ref.data(), ref.size());
@@ -147,6 +263,13 @@ void Program::open_store(bool verifying) {
     const bool restored = restore_folder(database_).kind == RestoreFolder::Kind::restored;
     if (restored)
         startup_.operator_reason = restore_wrong_folder;
+    if (const auto other = verifying ? std::optional<OtherVersion>() : other_version(database_)) {
+        startup_.transaction = TransactionOutcome::rolled_back;
+        startup_.reason = other->reason;
+        if (!restored)
+            startup_.operator_reason = other->line; // main.cpp adds store.refused.
+        return finish(Status::store_refused);
+    }
     if (writer_.open(database_, limits_) != StorageError::none)
         return finish(Status::store_refused);
 

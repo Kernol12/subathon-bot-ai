@@ -655,7 +655,7 @@ class RestoreTests final : public QObject {
                 db = c.named("restored-") + "/store";
                 require(QFile::link(c.db(), db), "A link to the moved store");
             }
-            if (kind == 17) { // The first start may change the journal mode, but no content.
+            if (kind == 17) { // The version check refuses it before any change (U05).
                 require(content(db).sliced(18, 2) == QByteArray(2, 1), "No server has opened it");
                 const auto before = c.everything();
                 const auto seen = serve(c.r, db);
