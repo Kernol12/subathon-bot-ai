@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <subathon/core/timer_editorial_commands.hpp>
 #include <subathon/server/timer_command_authority.hpp>
 #include <vector>
 
@@ -80,6 +81,26 @@ class ProviderGate final {
     std::vector<Connect> waiting_;
 };
 
+// #1588: the answer to a manual correction, the complete result of timer-editorial-commands-api-v1
+// without any timer value, and what refuses one. Only outcome_unknown leaves open whether it was
+// saved; the same operation then finds out.
+struct Adjusted {
+    core::TimerEditorialDisposition disposition;
+    core::TimerEditorialPrerequisite prerequisite;
+    core::TimerEditorialAdjustment adjustment;
+    std::optional<core::TimerCapWarning> warning; // never set for a correction
+};
+enum class AdjustFailure : std::uint8_t {
+    unauthenticated,
+    forbidden, // no single current grant covers the request and its actual effect
+    invalid_command,
+    conflict, // the operation is stored with another intent
+    revision_conflict,
+    unavailable,
+    outcome_unknown
+};
+using AdjustResult = std::variant<Adjusted, AdjustFailure>;
+
 // The timer family's trusted ports (timer_lifecycle::Ports) on a running program, for the
 // requests of one resolved session (`session`, from the access step's command). `session_clock`
 // is the current session clock (production: the Host's); it serves admit_timer_start's
@@ -93,6 +114,8 @@ class ProviderGate final {
 //   (#1771) -> COMMIT acknowledged -> LiveClock::started(), then the ProviderGate opens and
 //   `done` gets StartCommitted. A refusal or failure writes nothing and keeps the gate closed.
 // - clock_unavailable / set_manual_pause: the program's LiveClock (TL §4).
+// - adjust (#1588): one work of sqlite-timer-adjustments-v1.md. An exact repeat answers the stored
+//   result and writes nothing. Not a route: part D owns the HTTP side.
 class TimerPorts final : public timer_lifecycle::Ports {
   public:
     TimerPorts(Program &program, SessionLookupRequest session, CurrentSessionClock &session_clock);
@@ -104,6 +127,8 @@ class TimerPorts final : public timer_lifecycle::Ports {
                std::function<void(timer_lifecycle::StartResult)> done) override;
     [[nodiscard]] std::optional<detail::LiveUnavailable> clock_unavailable() const override;
     void set_manual_pause(bool on, detail::LiveClockStore::Done done) override;
+    void adjust(core::TimerSignedDelta delta, std::string operation, std::string expected_revision,
+                std::optional<std::string> reason, std::function<void(AdjustResult)> done);
 
   private:
     Program &program_;

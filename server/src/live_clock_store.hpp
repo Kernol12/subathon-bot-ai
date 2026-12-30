@@ -102,6 +102,15 @@ struct LiveStoredCut {
     std::optional<core::TimerClockStep> heartbeat;
     core::PauseState pause;
     bool pending{false};
+    std::string timer_lineage; // of the event, kept over restarts, unlike clock_lineage
+};
+// #1588: a semantic write of another owner, with its own operation, token purpose and debt.
+struct LiveEdit {
+    ApplicationOperationKey operation;
+    std::string purpose;
+    core::TimerState timer;
+    qint64 debt{0};
+    std::vector<core::TimerClockStep> segments; // from the head to the observation, in order
 };
 // #1877: the saved clock that a restored copy shows, with its heartbeat.
 struct LiveSaved {
@@ -196,6 +205,21 @@ class LiveClockStore final {
                                                         const std::string &installation,
                                                         const std::string &timer_ref,
                                                         const LiveConfig &);
+    // #1588, on the caller's session: the cut that a command may edit. Absent without a head and a
+    // slot. Everything else that sound() refuses, a pending pair too, ends the session as
+    // sql_failure.
+    [[nodiscard]] static std::optional<LiveStoredCut> editable(const SqliteWorkSession &,
+                                                               const std::string &installation,
+                                                               const std::string &timer_ref,
+                                                               const LiveConfig &);
+    // Writes `edit` over that cut as set_manual_pause writes: S(g, r) -> S(g+1, r+1), with the
+    // pause and the balances kept. False without a write when live_checks refuse or the document
+    // is too large. The caller commits, and tells the clock after the acknowledged COMMIT.
+    [[nodiscard]] static bool stage(const SqliteWorkSession &, const LiveStoredCut &,
+                                    const LiveConfig &, const LiveObservation &, const LiveEdit &);
+    // A committed state by its token, typed. A missing one ends the session as sql_failure.
+    [[nodiscard]] static ApplicationStateSnapshot state(const SqliteWorkSession &,
+                                                        const std::string &token);
 
     // Writer refusals (wrong_thread, busy, ...) are returned unchanged. An unknown outcome
     // (lost COMMIT acknowledgement) is fail-closed by the writer; the caller reopens and

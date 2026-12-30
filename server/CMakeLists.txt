@@ -918,6 +918,7 @@ endif()
 if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
         AND TARGET subathon_combined_permissions)
     add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp
+        src/program/timer_adjustment.cpp src/program/timer_adjustment_record.cpp
         src/program/restore_review.cpp)
     target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
         subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium
