@@ -13,6 +13,7 @@ int main(int argc, char **argv) {
     if (!limitDiskCaches(nativePlatform))
         return 1;
     QGuiApplication app(argc, argv);
+    useBuiltInFont(); // The program also opens without it.
     QString settings;
 #ifdef Q_OS_LINUX
     QCoreApplication::setApplicationName(QStringLiteral("subathon-desktop"));

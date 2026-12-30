@@ -19,9 +19,15 @@ native profile's exact correction patches are tracked. System tools are not redi
 | TypeScript 7.0.2 / Vite 8.4.4 | Overlay page build (`web/overlay/`, #451) | Apache-2.0 / MIT; exact pins and sha512 integrity of every package in `web/overlay/package-lock.json`; build only, the pages contain only first-party code |
 | Node.js 26.15.0 (LTS) | Overlay build and tests | MIT; official linux-x64 tarball checked against nodejs.org's SHASUMS256.txt; build and test only, not bundled, no production Node.js service |
 | Vitest/Playwright | Browser tests | Overlay: Vitest 5.1.2 (MIT) and @playwright/test 1.66.0 (Apache-2.0), pinned in `web/overlay/package-lock.json`; tests only, not bundled. The Chromium headless shell is the build that the locked Playwright version names, downloaded in CI, not bundled. Playwright's install also fetches its ffmpeg build with Chromium; the tests do not use it and it is not bundled. Management/viewer: selected, manifests await frontend foundation task |
-| Noto Sans | Default fonts | Selected; no font files bundled yet |
+| Noto Sans Regular and Bold 2.015 | Built-in font of the desktop program (#2049) | Bundled unchanged in `assets/fonts/noto-sans/` and in the program under `:/fonts/`; SIL Open Font License 1.1, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic); origin and pins below |
 | Caddy | Default deployment HTTPS | 2.10.2 official release binary admitted for the account edge (`deploy/caddy/`, pins below); Apache License 2.0; not bundled |
 | Python 3 >=3.12 | Edge-host runtime of `deploy/caddy/launch` and `ready` | Standard library only; system interpreter, not bundled (owner PP = A) |
+
+Noto Sans: every distribution of the program carries the readable copyright and licence, `assets/fonts/noto-sans/OFL.txt`
+from https://github.com/notofonts/latin-greek-cyrillic at the tag `NotoSans-v2.015`. The two fonts are the files of the
+system package `noto-fonts`; their Git blobs equal those in https://github.com/notofonts/notofonts.github.io at commit
+`28b15b4b43b7bed62b5cf6e6b0b5ff5846270535`, folder `fonts/NotoSans/hinted/ttf`. The build checks size and SHA-256
+(pins in `desktop/CMakeLists.txt`). These sums are our own, not the publisher's.
 
 GoogleTest optional source pin: 063de7e9578f82b369302001269680b4b1553359 (v1.18.0).
 

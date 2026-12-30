@@ -167,6 +167,29 @@ set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)
 target_link_libraries(subathon_desktop_runtime PUBLIC subathon_desktop_shell Qt6::Network)
 subathon_target_options(subathon_desktop_runtime)
 
+# The built-in font (#2049) with its licence: exactly these files, embedded under :/fonts. The sums
+# are our own; THIRD_PARTY_NOTICES.md names the origin.
+set(sbt_font_files)
+foreach(sbt_pin IN ITEMS
+        "NotoSans-Regular.ttf 621572 478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823"
+        "NotoSans-Bold.ttf 631484 1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913"
+        "OFL.txt 4396 cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a")
+    separate_arguments(sbt_pin)
+    list(GET sbt_pin 0 sbt_font)
+    set(sbt_path "${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans/${sbt_font}")
+    file(SIZE "${sbt_path}" sbt_size)
+    file(SHA256 "${sbt_path}" sbt_sum)
+    if(NOT "${sbt_font};${sbt_size};${sbt_sum}" STREQUAL "${sbt_pin}")
+        message(FATAL_ERROR "assets/fonts/noto-sans/${sbt_font} is not the pinned file")
+    endif()
+    list(APPEND sbt_font_files "${sbt_path}")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${sbt_font_files})
+qt_add_resources(subathon_desktop_runtime subathon_desktop_fonts
+    PREFIX /fonts
+    BASE "${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans"
+    FILES ${sbt_font_files})
+
 add_executable(subathon_desktop src/main.cpp)
 set_target_properties(subathon_desktop PROPERTIES EXCLUDE_FROM_ALL FALSE)
 target_link_libraries(subathon_desktop PRIVATE subathon_desktop_runtime subathon_desktop_shellplugin)
