@@ -53,7 +53,7 @@ still using synthetic data and supplied policy/authority facts.
 | Required Qt CI (`session-resolution-debug`) | `-L '^session-resolution$'` | SESSION-003 (#264) pure rows, built with `SUBATHON_BUILD_SESSION_003_TESTS` into the same executable: 28 rows (`session_egress_tests.cpp`), the closed auth failure replies of session-transport-v1 and BF correction 23 (status, header order, challenge and reauthenticate lines, body) and the execution-time access step (a changed policy answers 503 `unavailable`). The label then counts 114 (86 + 28). |
 | `sqlite-writer-debug` | `-L '^sqlite-writer$'` | 25 controlled writer/ownership cases using real Qt SQL |
 | `sqlite-work-debug` | `-L '^sqlite-work$'` | 25 caller-owned synchronous transaction/work cases |
-| `sqlite-migrations-debug` | `-L '^sqlite-migrations$'` | 24 catalog/identity/prefix-transaction cases |
+| `sqlite-migrations-debug` | `-L '^sqlite-migrations$'` | 33 catalog/identity/prefix-transaction cases plus 2 Qt hooks in the main suite; the engine witness stands apart |
 | `sqlite-retained-debug` | `-L '^sqlite-retained$'` | 16 immutable configuration/context cases |
 | `sqlite-receipt-debug` | `-L '^sqlite-receipt$'` | 22 identified-receipt storage cases |
 | `sqlite-contribution-debug` | `-L '^sqlite-contribution$'` | 24 contribution evidence storage cases |
