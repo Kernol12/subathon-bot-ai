@@ -2656,6 +2656,17 @@ class DesktopClientTests : public QObject {
         appearance.setAppearance(Appearance::Dark);
         QVERIFY(!appearance.saveFailed());
         QCOMPARE(fileBytes(path), QByteArray("[General]\nappearance=dark\nlanguage=de\n"));
+        // Without a saved theme too, and what stands below a key of that name stays.
+        const QByteArray below = "[appearance]\ncustom=keep\n";
+        QVERIFY(seedFile(sub + "/file", below));
+        QVERIFY(QFile::setPermissions(sub, QFile::ReadOwner | QFile::ExeOwner));
+        appearance.setAppearance(Appearance::Light);
+        QVERIFY(appearance.saveFailed());
+        QCOMPARE(fileBytes(path), below);
+        QVERIFY(QFile::setPermissions(sub, usual));
+        QVERIFY(language->setLanguage("en") && !language->saveFailed());
+        QVERIFY(fileBytes(path).contains(below));
+        QCOMPARE(AppearanceModel(Qt::ColorScheme::Light, path).appearance(), Appearance::System);
     }
 #endif
 
