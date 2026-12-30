@@ -83,6 +83,8 @@ inline constexpr SuccessorIdentity setup_sections_v35_identity{
     35, "setup-sections-v1", "9a2649f51477c164dae0c4feb879608e10a21e8edeb38b9ab97dd9e23edb8ffd"};
 inline constexpr SuccessorIdentity restore_review_v36_identity{
     36, "restore-review-v1", "4ad6add516325518ea47012a59927e4cdcfefda342d4ab7655cb8ce1fe29be7b"};
+inline constexpr SuccessorIdentity timer_adjustments_v37_identity{
+    37, "timer-adjustments-v1", "8ee1a8bfe2abbf95074d6a2167ff299c70dd6973320cd3381df63ca7cab2cf9c"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

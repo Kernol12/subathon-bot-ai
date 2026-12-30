@@ -69,7 +69,7 @@ struct SqlIdentityProducers::Impl {
     std::shared_ptr<CurrentSessionClock> clock;
     std::string operation; // P14: the bound execution's one operation reference, once drawn
     const PermissionGraphTrust trust = reference_permission_graph_trust();
-    // The bound session carries the v27 tables at heads 27 through 36. Return nullptr
+    // The bound session carries the v27 tables at heads 27 through 37. Return nullptr
     // while unbound or below v27. CatalogWriterAccess throws on a
     // stale ticket (propagated, GE G11).
     const SqliteWorkSession *v27() const {
@@ -82,7 +82,8 @@ struct SqlIdentityProducers::Impl {
                            detail::CatalogWriterAccess::verified_v33(*session) ||
                            detail::CatalogWriterAccess::verified_v34(*session) ||
                            detail::CatalogWriterAccess::verified_v35(*session) ||
-                           detail::CatalogWriterAccess::verified_v36(*session))
+                           detail::CatalogWriterAccess::verified_v36(*session) ||
+                           detail::CatalogWriterAccess::verified_v37(*session))
                    ? &*session
                    : nullptr;
     }
