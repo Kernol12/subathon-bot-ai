@@ -423,9 +423,9 @@ void write_semantic(const SqliteWorkSession &s, LiveShared &st, const Cut &cut,
     clock.observation_ref = observation.observation_ref;
     clock.observed_utc_ms = observation.utc_ms;
     clock.segments = next.segments;
-    const auto n =
-        clock_head::move_head(s, st, cut.o, next.timer, next.edit ? next.edit->debt : cut.o.debt,
-                              op, {}, clock, next.edit ? next.edit->purpose : live_purpose);
+    const auto n = clock_head::move_head(
+        s, st, cut.o, next.timer, next.edit ? next.edit->debt : cut.o.debt, op, {}, clock,
+        next.edit ? next.edit->purpose : std::string(live_purpose));
 
     const auto scope = bytes(op.operation_scope);
     const auto operation = bytes(op.operation_ref);

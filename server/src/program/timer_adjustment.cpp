@@ -166,8 +166,8 @@ AdjustResult correct(Program &program, const std::string &installation,
 
     const detail::LiveConfig config{file.configuration_ref, file.timer.config};
     const auto cut = LiveClockStore::editable(session, installation, timer_ref, config);
-    const adjustment::Bound bound{installation, timer_ref, cut ? cut->timer_lineage : "", config,
-                                  file.timer.maximum_main_ms};
+    const adjustment::Bound bound{installation, timer_ref, cut ? cut->timer_lineage : std::string(),
+                                  config, file.timer.maximum_main_ms};
     // An exact repeat comes before the present revision and never samples the time.
     if (const auto stored = adjustment::find(session, bound, command.actor, command.operation)) {
         const auto &was = stored->data.input.command;
@@ -184,7 +184,8 @@ AdjustResult correct(Program &program, const std::string &installation,
     const auto latest = adjustment::latest(session, bound);
     const auto timer = cut ? cut->head.timer : core::TimerState{};
     const auto mask = cut ? adjustment::pause_mask(cut->pause.reasons) : std::uint8_t{0};
-    if (command.revision != adjustment::revision(bound, timer, mask, latest ? latest->root : 0))
+    if (command.revision !=
+        adjustment::revision(bound, timer, mask, latest ? latest->root : qint64(0)))
         return Failure::revision_conflict;
     if (timer.lifecycle != core::TimerLifecycle::Active)
         return Adjusted{core::TimerEditorialDisposition::prerequisite_not_ready,

@@ -253,8 +253,9 @@ std::optional<Correction> proved(const SqliteWorkSession &session, const Bound &
         session.execute({QString("SELECT root_revision ") + of_timer +
                              "AND root_revision<? ORDER BY root_revision DESC LIMIT 1",
                          timer_key(bound) + QList<QVariant>{correction.root}});
-    sound(command.revision == revision(bound, before.timer, mask,
-                                       prior.isEmpty() ? 0 : prior.front().front().toLongLong()));
+    sound(command.revision ==
+          revision(bound, before.timer, mask,
+                   prior.isEmpty() ? qint64(0) : prior.front().front().toLongLong()));
     correction.data = project(bound, command, qFromBigEndian<quint64>(permission.constData()),
                               before.timer, before.time_debt_ms, steps);
     const auto &result = correction.data.accepted_after;
@@ -297,7 +298,7 @@ Data project(const Bound &bound, const Command &command, std::uint64_t permissio
                      command.delta};
     input.access = {core::TimerEditorialAccessState::allowed, std::to_string(permission)};
     input.observations = steps;
-    input.final_utc_ms = steps.empty() ? 0 : steps.back().utc_now_ms;
+    input.final_utc_ms = steps.empty() ? std::int64_t{0} : steps.back().utc_now_ms;
     core::TimerEditorialLimits limits;
     limits.reference_bytes = 256;
     auto data = core::project_timer_editorial_command(input, limits).data();
