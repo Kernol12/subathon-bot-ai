@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1616 cases C2-C8 and D1-D4, sqlite-rate-sync-state-v1.md §§3-5. Wire composes the expected bytes
 // from the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v37_entry.hpp"
+#include "../storage_035/v38_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_rate_sync.hpp"
@@ -526,24 +526,27 @@ class RateSyncTests final : public QObject {
             same(db.resolve({}, full()), index ? wanted : "applied");
         });
     }
-    // #1682, #1875 and #1588. The state of an older store keeps its bytes, and v37 reads, extends
-    // and settles it.
+    // #1682, #1875, #1588 and #445. The state of an older store keeps its bytes, and v38 reads,
+    // extends and settles it.
     void upgraded_data() {
         QTest::addColumn<int>("start");
         QTest::newRow("v34") << 34;
         QTest::newRow("v36") << 36;
+        QTest::newRow("v37") << 37;
     }
     void upgraded() {
         QFETCH(int, start);
         row([this, start] {
             s3::DisposableFile donor;
             v34_.copy_to(donor);
-            if (start == 36)
+            if (start >= 36)
                 timer_adjustments_v37::build_v36(donor, 34);
+            if (start == 37)
+                scene_publications_v38::build_v37(donor, 36);
             Db db(donor);
             const auto first = full(), second = next(full(), "work-10");
             same(db.save(0, first), "staged");
-            s3::expect_current(advance(*db.writer), 37, 37 - start);
+            s3::expect_current(advance(*db.writer), 38, 38 - start);
             db.open();
             db.holds(wire(first));
             same(db.read(), wire(first));

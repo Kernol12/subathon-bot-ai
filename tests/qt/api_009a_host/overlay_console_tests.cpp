@@ -61,7 +61,7 @@ class OverlayConsoleTests final : public QObject {
     void H01() {
         Local r;
         r.startDeployed();
-        QCOMPARE(r.count("subathon_migration_history"), 37);
+        QCOMPARE(r.count("subathon_migration_history"), 38);
         auto result = r.invoke();
         QVERIFY(result.link("timer"));
         struct stat st{};
