@@ -324,8 +324,11 @@ struct Corrections {
         for (const auto &one : expected)
             db->run(one.insert());
         db.reset();
-        s.open();
-        connect();
+        SqliteWriter again;
+        require(again.open(s.path(), s3::setup_profile) == StorageError::none,
+                "A new writer opens it");
+        s3::shutdown_writer(again);
+        db = std::make_unique<Raw>(s.path());
         holds(expected);
         SqlRows wanted;
         for (const auto &r : results)
