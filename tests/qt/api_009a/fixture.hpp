@@ -16,7 +16,7 @@ namespace sql = account_sessions_fixture;
 using Tx = TransactionOutcome;
 using Why = MigrationReason;
 using Off = sd::LiveUnavailable;
-constexpr int head = 36; // Current sealed head after #1875 (v36).
+constexpr int head = 37; // Current sealed head after #1588 (v37).
 
 struct Rig final : ReferenceClockSampler, ReferenceEntropy, sd::LiveScheduler {
     QTemporaryDir dir;

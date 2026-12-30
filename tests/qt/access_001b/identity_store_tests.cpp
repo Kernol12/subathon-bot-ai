@@ -13,7 +13,7 @@
 #include "../access_001a/v27_entry.hpp"
 #include "../api_014/fixture.hpp"
 #include "../session_016/v26_entry.hpp"
-#include "../storage_035/v36_entry.hpp"
+#include "../storage_035/v37_entry.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -628,8 +628,8 @@ class Access001bTests : public QObject {
         });
     }
     // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances directly to v36 or takes the frozen steps to v31, v32, v33, v34
-    // or v35 and optionally advances to v36. At each the bound producers answer as at v27 (R01,
+    // one stored key advances directly to v37 or takes the frozen steps to v31, v32, v33, v34,
+    // v35 or v36 and optionally advances to v37. At each the bound producers answer as at v27 (R01,
     // R03), never unavailable as at v26 (R06): the stored key is found with its exact entry and a
     // near-miss key is missing.
     void R20_upgraded_v31() { producerUpgrade(31); }
@@ -638,6 +638,7 @@ class Access001bTests : public QObject {
     void R20_upgraded_v34() { producerUpgrade(34); }
     void R20_upgraded_v35() { producerUpgrade(35); }
     void R20_upgraded_v36() { producerUpgrade(36); }
+    void R20_upgraded_v37() { producerUpgrade(37); }
     void R20_upgraded_from_v29() { producerUpgrade(29); }
 
   private:
@@ -654,7 +655,7 @@ class Access001bTests : public QObject {
             s.key("streamer", A, "bind-a", "rev-a");
             upgrade(s, from);
             s.open();
-            require(storage_035_fixture::head(*s.writer) == (from == 29 ? 36 : from),
+            require(storage_035_fixture::head(*s.writer) == (from == 29 ? 37 : from),
                     "Reopened at exact head");
             id::SqlIdentityProducers p;
             std::optional<Answer> found, near_miss;
@@ -675,6 +676,7 @@ class Access001bTests : public QObject {
     void R14_host_upgraded_v34() { hostUpgrade(34); }
     void R14_host_upgraded_v35() { hostUpgrade(35); }
     void R14_host_upgraded_v36() { hostUpgrade(36); }
+    void R14_host_upgraded_v37() { hostUpgrade(37); }
     void R14_host_upgraded_from_v29() { hostUpgrade(29); }
 
   private:
@@ -702,12 +704,12 @@ class Access001bTests : public QObject {
             refuses(s.path, "At upgraded head host start is still operation_refused/unavailable");
         });
     }
-    // 29 advances the v29 store itself, 36 the frozen v35 store; 31 to 35 stay frozen heads.
+    // 29 advances the v29 store itself, 37 the frozen v36 store; 31 to 36 stay frozen heads.
     static void upgrade(V27Store &s, int from) {
         if (from == 29) {
             const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
-            storage_003_fixture::expect_current(advanced, 36, 7);
+            storage_003_fixture::expect_current(advanced, 37, 8);
             return;
         }
         s.stop();
@@ -727,12 +729,15 @@ class Access001bTests : public QObject {
         if (from >= 35)
             session_016_v26::apply_step(s.file, setup_sections_v35::statements, 35,
                                         setup_sections_v35::id, setup_sections_v35::digest);
-        if (from == 36) {
+        if (from >= 36)
+            session_016_v26::apply_step(s.file, restore_review_v36::statements, 36,
+                                        restore_review_v36::id, restore_review_v36::digest);
+        if (from == 37) {
             s.open();
-            require(storage_035_fixture::head(*s.writer) == 35, "Authenticated v35");
+            require(storage_035_fixture::head(*s.writer) == 36, "Authenticated v36");
             const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
-            storage_003_fixture::expect_current(advanced, 36, 1);
+            storage_003_fixture::expect_current(advanced, 37, 1);
         }
     }
   private slots:

@@ -841,10 +841,10 @@ class BackupCheckTests final : public QObject {
         row([] {
             auto a = fresh();
             change(a,
-                   {"DROP TABLE subathon_restores",
-                    "DELETE FROM subathon_migration_history WHERE version=36"},
-                   "(SELECT max(version)=35 FROM subathon_migration_history) AND NOT EXISTS(SELECT "
-                   "1 FROM sqlite_schema WHERE tbl_name='subathon_restores')");
+                   {"DROP TABLE subathon_timer_adjustments",
+                    "DELETE FROM subathon_migration_history WHERE version=37"},
+                   "(SELECT max(version)=36 FROM subathon_migration_history) AND NOT EXISTS(SELECT "
+                   "1 FROM sqlite_schema WHERE tbl_name='subathon_timer_adjustments')");
             refused_inside(a, version);
         });
     }
@@ -852,8 +852,8 @@ class BackupCheckTests final : public QObject {
         row([] {
             auto a = fresh();
             change(a,
-                   {"INSERT INTO subathon_migration_history VALUES(37,'next-test',zeroblob(32))"},
-                   "(SELECT max(version)=37 FROM subathon_migration_history)");
+                   {"INSERT INTO subathon_migration_history VALUES(38,'next-test',zeroblob(32))"},
+                   "(SELECT max(version)=38 FROM subathon_migration_history)");
             refused_inside(a, version);
         });
     }
@@ -1127,9 +1127,9 @@ QByteArray changed_backup(int row, const std::function<void(Rig &)> &before) {
                "CHECK constraint failed in subathon_retained_configurations");
     else if (row == 67)
         change(b,
-               {"DROP TABLE subathon_restores",
-                "DELETE FROM subathon_migration_history WHERE version=36"},
-               "(SELECT max(version)=35 FROM subathon_migration_history)");
+               {"DROP TABLE subathon_timer_adjustments",
+                "DELETE FROM subathon_migration_history WHERE version=37"},
+               "(SELECT max(version)=36 FROM subathon_migration_history)");
     else if (row == 84)
         b.image.replace(18, 2, "\2\2");
     else if (row == 85)
