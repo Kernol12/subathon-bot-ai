@@ -26,12 +26,20 @@ inline bool savePreference(const QString &path, const QString &key, const QStrin
         (file.exists() && (!file.isFile() || !file.isReadable() || !file.isWritable())) ||
         !QDir().mkpath(file.absolutePath()) || !QFileInfo(file.absolutePath()).isWritable())
         return false;
+    // Takes the errors of lines that Qt cannot read, so that `settings` reports the writing alone.
+    const QSettings lines(path, QSettings::IniFormat);
+    (void)lines.allKeys();
     QSettings settings(path, QSettings::IniFormat);
     if (!settings.isWritable())
         return false;
+    const auto before = settings.value(key);
     settings.setValue(key, value);
     settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (settings.status() == QSettings::NoError)
+        return true;
+    // Qt would write the refused choice with the next save of another one.
+    before.isValid() ? settings.setValue(key, before) : settings.remove(key);
+    return false;
 }
 
 } // namespace subathon::desktop
