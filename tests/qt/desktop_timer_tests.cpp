@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1178 fixture-only examples and oracles: tests/fixtures/desktop/timer/README.md.
+#include "desktop_restore_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/timer_command_preview_model.hpp"
 #include "subathon/desktop/timer_status_model.hpp"
@@ -910,6 +911,268 @@ class DesktopTimerTests : public QObject {
         const QList expectedPreviews{start, pause};
         QCOMPARE(fake.previews, expectedPreviews);
         QCOMPARE(fake.results, QList{start});
+    }
+
+    // #1878 part A: the review of a restored event and Continue (http-api-restore-v1).
+    void RestoreA0_ordinaryServer() {
+        test::RestoreRig rig("api.restore-review.v10");
+        rig.model.enter();
+        QCOMPARE(rig.pushed(), "0 0 1 1");
+    }
+
+    void RestoreA1_beforeStart() {
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::example("restore-review.json")));
+        const QVariantMap facts{{"restored", "1 January 1970, 05:45:02 (UTC+5:45)"}};
+        QCOMPARE(rig.model.facts(), facts);
+        rig.model.confirm();
+        rig.model.ask();
+        QCOMPARE(rig.state(), "facts asking check offered 1 0 1 1");
+        rig.model.dismiss();
+        rig.model.confirm();
+        QCOMPARE(rig.state(), "facts ask check offered 1 0 1 1");
+        QVERIFY(rig.send());
+        QVERIFY(rig.wire.writes[0] == test::compactExample("restore-continue.json"));
+        QCOMPARE(rig.state(), "overlay.running offered pending 1 1 1 1");
+        QString during;
+        rig.base.server.onPost = [&] { during = rig.model.statusId(); };
+        rig.base.server.replies = {test::negotiatedLogin()};
+        QVERIFY(rig.answer(200, test::example("restore-continued.json")));
+        QCOMPARE(during, "restore.done");
+        QCOMPARE(rig.pushed(), "1 1 2 1");
+    }
+
+    void RestoreA2_clock_data() {
+        QTest::addColumn<QByteArrayList>("changes");
+        QTest::addColumn<QString>("facts");
+        const QByteArray holds = R"("manual","schedule")", main = R"("main",)",
+                         grace = R"("grace",)";
+        const QByteArray waits = R"("awaiting_confirmation":)";
+        const QString inGrace = "active grace 0:00:00 0:00:01.250 waiting false";
+        QTest::newRow("M") << QByteArrayList{} << test::restoreFacts();
+        QTest::newRow("Grace") << QByteArrayList{main, grace, "90000", "0", "120000", "1250"} +
+                                      QByteArrayList{holds, "", R"("60000")", "null"}
+                               << test::restoreFacts(inGrace, "", " false");
+        QTest::newRow("finished")
+            << QByteArrayList{"active", "finished", main, grace, "90000", "0", "120000", "0"} +
+                   test::kReached
+            << test::restoreFacts("finished grace 0:00:00 0:00:00 waiting false").chopped(5) +
+                   "true";
+        QTest::newRow("awaiting confirmation")
+            << QByteArrayList{"90000", "0", holds, "", waits + "false", waits + "true"}
+            << test::restoreFacts("active main 0:00:00 0:02:00 waiting true", "");
+        QTest::newRow("probe: largest")
+            << QByteArrayList{"90000", "9223372036854775807", R"("schedule")",
+                              R"("schedule","stream_offline","designated_client_disconnected",)"
+                              R"("recovery_review","stream_status_unknown")"}
+            << test::restoreFacts(
+                   "active main 2562047788015:12:55.807 0:02:00 waiting false",
+                   "timer.reason.manual,timer.reason.schedule,timer.reason.stream_offline,"
+                   "timer.reason.designated_client_disconnected,timer.reason.recovery_review,"
+                   "timer.reason.stream_status_unknown");
+    }
+    void RestoreA2_clock() {
+        QFETCH(QByteArrayList, changes);
+        QFETCH(QString, facts);
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::restoreM(changes)));
+        QCOMPARE(test::restoreLine(rig.model.facts()), facts);
+        for (auto *clock : {&rig.base.wake, &rig.base.session, &rig.base.reconnect})
+            clock->advance(45s);
+        QCOMPARE(test::restoreLine(rig.model.facts()), facts);
+        rig.model.ask();
+        QCOMPARE(rig.state(), "facts asking check offered 1 0 1 1");
+    }
+
+    void RestoreA3_damaged_data() {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QByteArray>("type");
+        const QByteArray json = "application/json", M = test::restoreM();
+        const auto row = [&](const char *name, const QByteArray &from, const QByteArray &to) {
+            QTest::newRow(name) << test::restoreM({from, to}) << json;
+        };
+        row("unknown state", R"("waiting")", R"("paused")");
+        row("uppercase revision", QByteArray(64, '0'), QByteArray(64, 'A'));
+        row("extra member", R"("timer":)", R"("extra":null,"timer":)");
+        row("duplicate member", R"("phase":"main",)", R"("phase":"main","phase":"main",)");
+        const auto timer = M.indexOf(R"(,"timer")");
+        row("no timer", M.sliced(timer, M.size() - timer - 1), {});
+        row("numeric Main", R"("90000")", "90000");
+        row("negative Grace", "120000", "-1");
+        row("UTC above Signed64", R"("2000")", R"("9223372036854775808")");
+        row("saved -0", R"("1000")", R"("-0")");
+        row("saved -1", R"("1000")", R"("-1")");
+        row("reached as text", R"("hard_end_reached":false)", R"("hard_end_reached":"false")");
+        row("unknown reason", "schedule", "weather");
+        row("repeated reason", "schedule", "manual");
+        row("reversed reasons", R"("manual","schedule")", R"("schedule","manual")");
+        row("no end but reached", R"("60000","hard_end_reached":false)",
+            R"(null,"hard_end_reached":true)");
+        QTest::newRow("wrong type") << M << QByteArray("text/plain");
+        QTest::newRow("too large") << M.leftJustified(65537) << json;
+    }
+    void RestoreA3_damaged() {
+        QFETCH(QByteArray, body);
+        QFETCH(QByteArray, type);
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, body, type));
+        QCOMPARE(rig.pushed(), "restore.unreadable check offered 1 0 1 1");
+        if (type != "application/json") {
+            rig.model.check();
+            QCOMPARE(rig.state(), "overlay.running offered pending 2 0 2 1");
+            QVERIFY(rig.answer(200, test::restoreM()));
+            QCOMPARE(test::restoreLine(rig.model.facts()), test::restoreFacts());
+            QCOMPARE(rig.state(), "facts ask check offered 2 0 2 1");
+        }
+    }
+
+    void RestoreA4_endPasses() {
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::restoreM()) && rig.send());
+        QVERIFY(rig.answer(409, test::example("failure-conflict.json")));
+        QCOMPARE(rig.state(), "overlay.running restore.changed offered pending 2 1 1 1");
+        QVERIFY(
+            rig.answer(200, test::restoreM(test::kReached + QByteArrayList{QByteArray(64, '0'),
+                                                                           QByteArray(64, 'a')})));
+        QVERIFY(rig.model.facts()["reached"].toBool());
+        rig.model.confirm();
+        QCOMPARE(rig.state(), "restore.changed facts ask check offered 2 1 1 1");
+        QVERIFY(rig.send('a'));
+        QVERIFY(rig.answer(200, test::example("restore-continued.json")));
+        QCOMPARE(rig.pushed(), "restore.done check offered 2 2 2 1");
+    }
+
+    // A5 is an answer without a body, A6 one with the code.
+    void RestoreA5A6_refused_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("code"); // of the answer to a Continue
+        QTest::addColumn<QString>("state");
+        QTest::newRow("A5 401 read") << 401 << QByteArray() << "out 1 0 1 1";
+        QTest::newRow("A5 403 read")
+            << 403 << QByteArray() << "elements.denied check offered 1 0 1 1";
+        QTest::newRow("A5 401 Continue") << 401 << QByteArray("-") << "out 1 1 1 1";
+        QTest::newRow("A5 403 Continue")
+            << 403 << QByteArray("-") << "elements.denied check offered 1 1 1 1";
+        QTest::newRow("A6 400") << 400 << QByteArray("invalid_primitive")
+                                << "time.invalid check offered 1 1 1 1";
+        QTest::newRow("A6 413") << 413 << QByteArray("resource_limit")
+                                << "time.invalid check offered 1 1 1 1";
+    }
+    void RestoreA5A6_refused() {
+        QFETCH(int, status);
+        QFETCH(QByteArray, code);
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        if (!code.isEmpty())
+            QVERIFY(rig.answer(200, test::restoreM()) && rig.send());
+        QVERIFY(code.size() < 2
+                    ? rig.answer(status, {}, {})
+                    : rig.answer(status, "{\"code\":\"" + code + "\",\"correlation_id\":null}"));
+        QTEST(rig.pushed(), "state");
+    }
+
+    void RestoreA7_lostDecision_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("lost") << 0 << QByteArray();
+        QTest::newRow("503") << 503 << test::example("failure-unavailable.json");
+        QTest::newRow("probe: extra") << 200 << QByteArray(R"({"state":"continued","at":null})");
+        QTest::newRow("probe: broken 409") << 409 << QByteArray(R"({"code":"conflict"})");
+    }
+    void RestoreA7_lostDecision() {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::restoreM()) && rig.send());
+        QVERIFY(rig.answer(status, body));
+        QCOMPARE(rig.pushed(), "overlay.running timer.command.unconfirmed offered pending 2 1 2 1");
+        QVERIFY(rig.answer(200, test::restoreM()));
+        QCOMPARE(test::restoreLine(rig.model.facts()), test::restoreFacts());
+        rig.model.confirm();
+        rig.model.ask();
+        QCOMPARE(rig.state(), "facts asking check offered 2 1 2 1");
+    }
+
+    void RestoreA8_restart() {
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::restoreM()) && rig.send());
+        rig.base.server.replies.clear();
+        QVERIFY(rig.answer(0));
+        rig.base.server.replies = {test::negotiatedLogin()};
+        rig.base.reconnect.advance(1999ms);
+        QCOMPARE(rig.base.connection.state(), ConnectionState::Offline);
+        QCOMPARE(rig.pushed(), "timer.command.unconfirmed offered 1 1 2 1");
+        QStringList said;
+        connect(&rig.model, &RestoreModel::changed, this, [&] { said << rig.model.statusId(); });
+        rig.base.reconnect.advance(1ms);
+        QVERIFY(!said.isEmpty() && !said.contains("restore.done"));
+        QCOMPARE(rig.pushed(), "1 1 3 1");
+    }
+
+    void RestoreA9_signedInAgain() {
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        rig.base.login.signOut();
+        QVERIFY(rig.signOut.answerSignOut(test::reply(200, "{}")));
+        QCOMPARE(rig.pushed(), "out 1 0 1 1");
+        rig.base.server.loginReplies = {test::loginAgain()};
+        rig.wire.bearer = rig.signOut.signOutBearer = test::bearerAgain();
+        rig.base.signIn();
+        rig.model.enter();
+        QVERIFY(rig.wire.cancelled == 1 && rig.wire.late);
+        rig.wire.late(test::reply(401, {}, {}));
+        QCOMPARE(rig.state(), "overlay.running offered pending 2 0 1 2");
+        QVERIFY(rig.answer(200, test::restoreM()));
+        QCOMPARE(test::restoreLine(rig.model.facts()), test::restoreFacts());
+        // A sign-out takes the question back, which stays closed without a clear end.
+        rig.model.ask();
+        QVERIFY(rig.model.asking());
+        rig.base.login.signOut();
+        QCOMPARE(rig.pushed(), "facts offered 2 0 1 2");
+        QVERIFY(rig.signOut.answerSignOut(test::reply(500, {})));
+        QCOMPARE(rig.pushed(), "facts check offered 2 0 1 2");
+    }
+    void RestoreA9_detached() {
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::restoreM()) && rig.send());
+        rig.model.detach();
+        QVERIFY(rig.wire.cancelled == 1 && rig.wire.late);
+        rig.wire.late(test::reply(200, test::example("restore-continued.json")));
+        QCOMPARE(rig.pushed(), "1 1 1 1");
+    }
+
+    void RestoreA10_shutdown_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("503") << 503 << test::example("failure-unavailable.json");
+        QTest::newRow("lost") << 0 << QByteArray();
+        QTest::newRow("continued") << 200 << test::restoreM({R"("waiting")", R"("continued")"});
+    }
+    void RestoreA10_shutdown() {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        test::RestoreRig rig;
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(status, body));
+        if (status == 200) {
+            QCOMPARE(rig.pushed(), "restore.done check offered 1 0 2 1");
+            rig.base.server.replies = {test::negotiatedLogin()};
+            rig.model.check();
+            QCOMPARE(rig.pushed(), "1 0 3 1");
+            return;
+        }
+        QCOMPARE(rig.state(), "overlay.running offered pending 2 0 2 1");
+        QVERIFY(rig.answer(status, body));
+        QCOMPARE(rig.pushed(), "restore.unreadable check offered 2 0 3 1");
+        rig.model.check();
+        QCOMPARE(rig.state(), "overlay.running offered pending 3 0 4 1");
     }
 
   private:

@@ -11,6 +11,7 @@
 #include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
+#include "desktop_restore_fixture.hpp"
 #include "desktop_review_fixture.hpp"
 #include "desktop_rules_setup_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
@@ -469,6 +470,47 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
         r.fields.insert("content-type", "application/json"); // the rest as for a POST
         QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/milestones HTTP/1.1", peer.serverPort()));
+    }
+
+    // #1878 AX: a restored event is read and continued by the program itself.
+    void RestoreAX_continue() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kRestore}), loginSuccess(),
+                        reply(200, example("restore-review.json")),
+                        reply(200, example("restore-continued.json")), negotiatedLogin()};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        auto *restore = desktop.restore();
+        restore->enter();
+        QCOMPARE(restore->statusId(), "overlay.running");
+        QVERIFY(QTest::qWaitFor([&] { return restore->canAsk(); }, 2000));
+        bool done = false;
+        connect(restore, &RestoreModel::changed, &peer,
+                [&] { done |= restore->statusId() == u"restore.done"; });
+        restore->ask();
+        restore->confirm();
+        restore->confirm();
+        QVERIFY(QTest::qWaitFor([&] { return !restore->offered(); }, 2000));
+        QVERIFY(done);
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QCOMPARE(peer.requests.size(), 5);
+        checkPost(peer.requests[4], "/api/v1/negotiate");
+        auto read = peer.requests[2], write = peer.requests[3];
+        QVERIFY(read.body.isEmpty() && !read.fields.contains("content-type"));
+        QVERIFY(write.body == compactExample("restore-continue.json"));
+        read.fields.insert("content-type", "application/json"); // the rest as for a POST
+        const auto port = peer.serverPort();
+        QVERIFY(protectedEnvelope(read, "GET /api/v1/restore/review HTTP/1.1", port));
+        QVERIFY(protectedEnvelope(write, "POST /api/v1/restore/continue HTTP/1.1", port));
+        for (const auto &r : {read, write}) {
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+        }
     }
 
     // #416 AX: the review list is a read by POST.

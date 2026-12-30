@@ -7,6 +7,7 @@
 #include "provider_http.hpp"
 #include "rules_setup_http.hpp"
 #include "sign_out_http.hpp"
+#include "subathon/desktop/restore_model.hpp"
 #include "subathon/desktop/review_model.hpp"
 #include "time_setup_http.hpp"
 #include "twitch_setup_http.hpp"
@@ -295,6 +296,37 @@ class ReviewHttp final : public ReviewTransport {
     QNetworkAccessManager network_;
 };
 
+class RestoreHttp final : public RestoreTransport {
+  public:
+    explicit RestoreHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~RestoreHttp() override { cancelRestore(); }
+
+    void readRestore(const QByteArray &authorization, Completion completion) override {
+        request("GET", "/api/v1/restore/review", authorization, {}, std::move(completion));
+    }
+    void continueRestore(const QByteArray &authorization, const QByteArray &body,
+                         Completion completion) override {
+        request("POST", "/api/v1/restore/continue", authorization, body, std::move(completion));
+    }
+    void cancelRestore() override { cancelProtected(pending_); }
+
+  private:
+    void request(const char *method, const char *path, const QByteArray &authorization,
+                 const QByteArray &body, Completion completion) {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, method,
+                                   path, {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 class TimeSetupHttp final : public TimeSetupTransport {
   public:
     explicit TimeSetupHttp(const QUrl &origin) : origin_(origin) {
@@ -529,6 +561,9 @@ std::unique_ptr<MilestoneSetupTransport> makeMilestoneSetupHttp(const QUrl &orig
 
 std::unique_ptr<ReviewTransport> makeReviewHttp(const QUrl &origin) {
     return std::make_unique<ReviewHttp>(origin);
+}
+std::unique_ptr<RestoreTransport> makeRestoreHttp(const QUrl &origin) {
+    return std::make_unique<RestoreHttp>(origin);
 }
 std::unique_ptr<TimeSetupTransport> makeTimeSetupHttp(const QUrl &origin) {
     return std::make_unique<TimeSetupHttp>(origin);
