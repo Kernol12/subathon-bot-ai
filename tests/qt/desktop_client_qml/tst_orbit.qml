@@ -341,9 +341,9 @@ TestCase {
     readonly property string detected: orbit.germanSystem() ? "de" : "en"
 
     // Opens the smallest window with this preferences file, on request signed in.
-    function start(path, signedIn = false) {
+    function start(path, signedIn = false, capabilities = both) {
         orbit.close()
-        win = orbit.launchAt(both, path)
+        win = orbit.launchAt(capabilities, path)
         verify(!!win)
         win.width = 940
         win.height = 600
@@ -368,6 +368,7 @@ TestCase {
         keyClick(Qt.Key_Return)
         tryVerify(() => !choice.popup.visible)
         chosen(code)
+        verify(waitForPolish(win))
     }
     function chosen(code, theme = orbit.appearanceModel().appearance) {
         compare([orbit.languageModel().language, item("languageChoice").currentIndex, orbit.appearanceModel().appearance],
@@ -434,7 +435,7 @@ TestCase {
     function test_S4_themeNotSaved() {
         for (const signedIn of [false, true]) {
             verify(orbit.newProfile([], true))
-            start(orbit.inProfile("blocked/preferences.ini"), signedIn)
+            start(orbit.inProfile("blocked/preferences.ini"), signedIn, everything)
             chosen(detected, AppearanceModel.System)
             press("appearanceDark")
             chosen(detected, AppearanceModel.Dark)
@@ -444,6 +445,18 @@ TestCase {
                 enter()
                 noticed(detected)
             }
+            // The page with the setup is longer than the window. It moves away, the notice does not.
+            tryVerify(() => orbit.setupPending())
+            verify(orbit.setupReply(0))
+            press("menuServer")
+            const title = shown("pageTitle")
+            let view = title
+            while (view.contentY === undefined)
+                view = view.parent
+            keyClick(Qt.Key_PageDown)
+            settle()
+            verify(title.mapToItem(view, 0, title.height).y <= 0, "scrolled")
+            verify(orbit.inView(shown("saveNotice")), "in view on a scrolled page")
         }
         verify(orbit.unblock())
         press("appearanceLight")
