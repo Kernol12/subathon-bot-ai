@@ -92,8 +92,8 @@ struct OtherVersion {
     MigrationReason reason;
 };
 
-// Whether the main file is the whole store: no journal and no WAL frames. Absent: it is empty, or a
-// file is unsafe or cannot be judged.
+// Whether the main file is the whole store, without WAL frames. Absent: there is any journal, the
+// main file is empty, or a file is unsafe or cannot be judged.
 std::optional<bool> stands_alone(const QByteArray &store) {
     bool alone = true;
     for (const std::string_view end : {"", "-journal", "-wal", "-shm"}) {
@@ -103,9 +103,9 @@ std::optional<bool> stands_alone(const QByteArray &store) {
                 return {};
             continue;
         }
-        if (!S_ISREG(info.st_mode) || (end.empty() && info.st_size == 0))
+        if (!S_ISREG(info.st_mode) || end == "-journal" || (end.empty() && info.st_size == 0))
             return {};
-        if (end == "-journal" || (end == "-wal" && info.st_size != 0))
+        if (end == "-wal" && info.st_size != 0)
             alone = false;
     }
     return alone;
@@ -166,13 +166,15 @@ std::optional<OtherVersion> proved_version(detail::Connection &db,
 }
 
 // Under the store lock and before the writer opens the store. It never writes to the database or
-// its WAL, and its connection is closed when it returns. Without a result, also if nothing could be
-// read, the start goes on with all its own checks.
+// its WAL and creates neither: the ordinary read, which could create a WAL, needs one with frames.
+// Its connection is closed when it returns. Without a result, also if nothing could be read, the
+// start goes on with all its own checks.
 std::optional<OtherVersion> other_version(const QString &database) {
     const auto path = QFileInfo(database).canonicalFilePath();
     const auto *catalog =
         std::get_if<detail::CompiledSuccessorCatalog>(&detail::compiled_successor_catalog());
-    const auto alone = stands_alone(QFile::encodeName(path));
+    const auto store = QFile::encodeName(path);
+    const auto alone = stands_alone(store);
     if (!catalog || !alone)
         return {};
     detail::Connection db;
@@ -193,6 +195,10 @@ std::optional<OtherVersion> other_version(const QString &database) {
     } catch (...) { // Nothing is proved.
     }
     if (detail::control(db, "ROLLBACK") != StorageError::none)
+        return {};
+    db.close();
+    // An immutable read sees no WAL that has appeared meanwhile.
+    if (*alone && stands_alone(store) != alone)
         return {};
     return other;
 }
