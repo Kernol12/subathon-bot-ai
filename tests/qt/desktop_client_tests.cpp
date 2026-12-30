@@ -56,6 +56,7 @@
 // language-*             detected/saved/explicit language       saved wins, else detected, else en;
 //                                                               live Connected/Verbunden and
 //                                                               Disconnected/Nicht verbunden
+// L1-L6 (#501)           preferences file x choice              only an explicit choice is saved
 //
 // Readings. Note §2 gives a bounded retry count and an injected clock but no values; the tests
 // pass synthetic policies.
@@ -82,10 +83,12 @@
 #include "subathon/desktop/connection_model.hpp"
 #include "subathon/desktop/language_model.hpp"
 
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -161,6 +164,13 @@ QByteArray savedValue(const QByteArray &bytes, const QByteArray &key) {
             return parts.last().trimmed();
     }
     return {};
+}
+
+// #501: the language, the appearance and the other key that the file holds now.
+QByteArrayList savedKeys(const QString &path) {
+    const auto bytes = fileBytes(path);
+    return {savedValue(bytes, "language"), savedValue(bytes, "appearance"),
+            savedValue(bytes, "other")};
 }
 
 // #1762: a first read on its way, and what TimeRig::at says for the contract's examples G and N.
@@ -2452,6 +2462,157 @@ class DesktopClientTests : public QObject {
         QCOMPARE(spy.count(), 1);
         QCOMPARE(qtTrId("connection.status.disconnected"), QStringLiteral("Nicht verbunden"));
         QCOMPARE(QLocale().name(), before.name());
+    }
+
+    // #501, L1-L6: the language in the preferences file. L1: a saved choice overrides the device.
+    void savedLanguage_data() {
+        QTest::addColumn<QString>("detected");
+        QTest::addColumn<QString>("saved");
+        QTest::addColumn<QString>("connected");
+        QTest::newRow("L1-en") << "de_DE" << "en" << "Connected";
+        QTest::newRow("L1-de") << "en_US" << "de" << "Verbunden";
+    }
+
+    void savedLanguage() {
+        QFETCH(QString, detected);
+        QFETCH(QString, saved);
+        QFETCH(QString, connected);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        const QByteArray seed =
+            "[General]\nlanguage=" + saved.toLatin1() + "\nappearance=dark\nother=keep\n";
+        QVERIFY(seedFile(path, seed));
+        const AppearanceModel appearance(Qt::ColorScheme::Light, path);
+        const auto model = LanguageModel::fromPreferences(detected, path);
+        QCOMPARE(model->language(), saved);
+        QCOMPARE(qtTrId("connection.status.connected"), connected);
+        QCOMPARE(appearance.appearance(), Appearance::Dark);
+        QCOMPARE(fileBytes(path), seed);
+    }
+
+    // L2: choosing the detected language is a choice; detecting or refusing one is not.
+    void detectedLanguageChosen() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("profile/preferences.ini");
+        {
+            const auto model = LanguageModel::fromPreferences("de_CH", path);
+            QSignalSpy spy(model.get(), &LanguageModel::languageChanged);
+            QCOMPARE(model->language(), QStringLiteral("de"));
+            QVERIFY(!model->setLanguage("de_CH"));
+            QVERIFY(!QFile::exists(dir.filePath("profile")));
+            QVERIFY(model->setLanguage("de"));
+            QCOMPARE(spy.count(), 0);
+            QCOMPARE(savedKeys(path), QByteArrayList({"de", "", ""}));
+        }
+        QCOMPARE(LanguageModel::fromPreferences("en_US", path)->language(), QStringLiteral("de"));
+    }
+
+    // L3: the file changes under both models; each saves its own key and keeps the others.
+    void languageKeepsAppearance() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        const QByteArray seed = "[General]\nappearance=light\n";
+        QVERIFY(seedFile(path, seed));
+        const QLocale before;
+        AppearanceModel appearance(Qt::ColorScheme::Light, path);
+        const auto model = LanguageModel::fromPreferences("fr_FR", path);
+        QCOMPARE(model->language(), QStringLiteral("en"));
+        QCOMPARE(fileBytes(path), seed);
+        QVERIFY(seedFile(path, "[General]\nappearance=sepia\nother=keep\n"));
+        QSignalSpy spy(model.get(), &LanguageModel::languageChanged);
+        QVERIFY(model->setLanguage("de"));
+        QCOMPARE(model->language(), QStringLiteral("de"));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(qtTrId("connection.status.connected"), QStringLiteral("Verbunden"));
+        QCOMPARE(QLocale().name(), before.name());
+        QCOMPARE(savedKeys(path), QByteArrayList({"de", "sepia", "keep"}));
+        appearance.setAppearance(Appearance::Dark);
+        QCOMPARE(savedKeys(path), QByteArrayList({"de", "dark", "keep"}));
+    }
+
+    // L4: the other order, with a language that the program does not know.
+    void appearanceKeepsLanguage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        const QByteArray seed = "[General]\nlanguage=de_CH\nappearance=dark\n";
+        QVERIFY(seedFile(path, seed));
+        AppearanceModel appearance(Qt::ColorScheme::Dark, path);
+        const auto model = LanguageModel::fromPreferences("en_US", path);
+        QCOMPARE(model->language(), QStringLiteral("en"));
+        QCOMPARE(fileBytes(path), seed);
+        QVERIFY(seedFile(path, "[General]\nlanguage=fr\nappearance=dark\nother=keep\n"));
+        appearance.setAppearance(Appearance::Light);
+        QCOMPARE(savedKeys(path), QByteArrayList({"fr", "light", "keep"}));
+        QVERIFY(model->setLanguage("de"));
+        QCOMPARE(savedKeys(path), QByteArrayList({"de", "light", "keep"}));
+    }
+
+    // L5: without a usable file the choice holds for this session. A rewrite drops the comment.
+    void languageWithoutFile_data() {
+        QTest::addColumn<QString>("path"); // a leading slash stands for the temporary directory
+        QTest::addColumn<QByteArray>("seed");
+        const QByteArray sentinel = "; comment\n[General]\nlanguage=de\n";
+        QTest::newRow("L5-damaged") << "/file" << QByteArray("[unfinished\n");
+        QTest::newRow("L5-blocked") << "/file/child" << QByteArray("regular file");
+        QTest::newRow("L5-empty") << "" << sentinel;
+        QTest::newRow("L5-relative") << "file" << sentinel;
+    }
+
+    void languageWithoutFile() {
+        QFETCH(QString, path);
+        QFETCH(QByteArray, seed);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        if (path.startsWith('/'))
+            path.prepend(dir.path());
+        const auto restore =
+            qScopeGuard([before = QDir::currentPath()] { QDir::setCurrent(before); });
+        QVERIFY(QDir::setCurrent(dir.path()));
+        const auto file = dir.filePath("file");
+        QVERIFY(seedFile(file, seed));
+        const auto model = LanguageModel::fromPreferences("fr_FR", path);
+        QCOMPARE(model->language(), QStringLiteral("en"));
+        QCOMPARE(fileBytes(file), seed);
+        QSignalSpy spy(model.get(), &LanguageModel::languageChanged);
+        QVERIFY(model->setLanguage("de"));
+        QCOMPARE(model->language(), QStringLiteral("de"));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(qtTrId("connection.status.connected"), QStringLiteral("Verbunden"));
+        if (path == file)
+            QVERIFY(!fileBytes(file).isEmpty());
+        else
+            QCOMPARE(fileBytes(file), seed);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot),
+                 QStringList{"file"});
+    }
+
+    // L6: two profiles on one machine.
+    void independentLanguages() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto a = dir.filePath("a.ini");
+        const auto b = dir.filePath("b.ini");
+        QByteArray bytes;
+        {
+            const auto model = LanguageModel::fromPreferences("de_DE", a);
+            QVERIFY(!QFile::exists(a));
+            QVERIFY(model->setLanguage("en"));
+            bytes = fileBytes(a);
+            QCOMPARE(savedValue(bytes, "language"), QByteArray("en"));
+        }
+        {
+            const auto model = LanguageModel::fromPreferences("en_US", b);
+            QVERIFY(!QFile::exists(b));
+            QVERIFY(model->setLanguage("de"));
+            QCOMPARE(savedValue(fileBytes(b), "language"), QByteArray("de"));
+            QCOMPARE(fileBytes(a), bytes);
+        }
+        QCOMPARE(LanguageModel::fromPreferences("de_DE", a)->language(), QStringLiteral("en"));
+        QCOMPARE(LanguageModel::fromPreferences("en_US", b)->language(), QStringLiteral("de"));
     }
 
     // #1801, #1817: the whole texts about StreamElements as an optional service (C1), the check of

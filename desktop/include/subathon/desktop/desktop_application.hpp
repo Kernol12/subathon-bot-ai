@@ -31,6 +31,8 @@ class DesktopApplication final : public QObject {
                        std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~DesktopApplication() override;
 
+    // Reads the appearance and the language from the file `preferences` and saves there what the
+    // user chooses (see the two models). An empty or relative name keeps both in memory only.
     bool loadShell(QQmlApplicationEngine &engine, const QString &preferences = {});
     // False rejects the address before sending anything. An accepted address starts negotiation.
     Q_INVOKABLE bool connectToServer(const QString &address);

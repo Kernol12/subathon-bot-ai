@@ -294,6 +294,44 @@ TestCase {
         }
     }
 
+    SignalSpy { id: picked; signalName: "activated" }
+
+    // U1 (#501). Choosing by keyboard saves the language, also the one that is shown already.
+    function test_A_savedLanguage() {
+        const rows = [[0, "English", "en", "Language"], [1, "Deutsch", "de", "Sprache"]]
+        const [detected, other] = orbit.germanSystem() ? rows.reverse() : rows
+        const check = ([index, text, code, name], file = "[General]\nlanguage=" + code + "\n") => {
+            const choice = shown("languageChoice")
+            compare([choice.currentIndex, choice.currentText, orbit.languageModel().language, orbit.nameOf(choice)],
+                    [index, text, code, name])
+            compare(orbit.preferencesFile(), file)
+        }
+        const show = fresh => {
+            win = orbit.openWithPreferences(fresh)
+            verify(!!win)
+            win.requestActivate()
+            tryVerify(() => win.active)
+        }
+        const chosen = () => picked.signalArguments.map(values => values[0])
+        show(true)
+        check(detected, "no file")
+        const choice = picked.target = shown("languageChoice")
+        press("languageChoice")
+        tryVerify(() => choice.popup.opened)
+        compare(choice.highlightedIndex, detected[0])
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !choice.popup.visible)
+        compare(chosen(), [detected[0]])
+        check(detected)
+        press("languageChoice", detected[0] ? Qt.Key_Up : Qt.Key_Down)
+        compare(chosen(), [detected[0], other[0]])
+        check(other)
+        picked.target = null
+        orbit.close()
+        show(false)
+        check(other)
+    }
+
     // B. The card tells the actual connection state only; every way on stays reachable.
     function test_B_connect() {
         open()

@@ -14,8 +14,8 @@ namespace subathon::desktop {
 // Interface language: "en" or "de". A saved choice wins; otherwise the detected locale's
 // language is used, falling back to English. The model installs the generated catalog for the
 // language as an application QTranslator (looked up with qtTrId) and swaps it live. It never
-// changes the number/date locale (specification §12). Persisting the choice is outside
-// DESKTOP-001A. The translator is removed again when the model is destroyed.
+// changes the number/date locale (specification §12). Only fromPreferences() keeps the choice in
+// a file. The translator is removed again when the model is destroyed.
 class LanguageModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
@@ -25,6 +25,12 @@ class LanguageModel : public QObject {
     LanguageModel(const QString &detectedLocale, std::optional<QString> savedLanguage,
                   QObject *parent = nullptr);
     ~LanguageModel() override;
+
+    // Starts with the language saved in the file `path`, else with the detected one, and saves
+    // nothing. Later each accepted setLanguage() is saved there, also for the language in use. With
+    // an empty or relative path, or after a failed save, the choice lasts only for this session.
+    static std::unique_ptr<LanguageModel> fromPreferences(const QString &detectedLocale,
+                                                          const QString &path);
 
     QString language() const;
 
@@ -36,6 +42,7 @@ class LanguageModel : public QObject {
 
   private:
     QString language_;
+    QString preferences_;
     std::unique_ptr<QTranslator> translator_;
 };
 

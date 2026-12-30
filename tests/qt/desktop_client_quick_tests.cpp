@@ -243,6 +243,16 @@ class MilestoneScenario : public QObject {
             return nullptr;
         return load(profile->filePath("preferences.ini"));
     }
+    // The text of that file as it is on the disk, read without QSettings.
+    Q_INVOKABLE QString preferencesFile() const {
+        QFile file(profile->filePath("preferences.ini"));
+        return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll())
+                                                                : QStringLiteral("no file");
+    }
+    // What this computer says, asked without the language model.
+    Q_INVOKABLE bool germanSystem() const {
+        return QLocale::system().language() == QLocale::German;
+    }
     Q_INVOKABLE QObject *openProviders() { return load({}, true); }
     Q_INVOKABLE bool providersPending() const { return bool(shell->server.current); }
     Q_INVOKABLE bool answerProviders(bool known) {
@@ -309,8 +319,8 @@ class MilestoneScenario : public QObject {
     }
     Q_INVOKABLE void close() { shell.reset(); }
 
-    // Qt 6.12.0 exposes var values from the window's other QML engine, whose memory
-    // close() frees (QTBUG-60984). Read them here and keep the models owned by C++.
+    // In Qt 6.12.0 already reading a var of the window's other QML engine can crash, before
+    // close() (QTBUG-60984). Read them here and keep the models owned by C++.
     Q_INVOKABLE QObject *appearanceModel() const { return windowModel("appearance"); }
     Q_INVOKABLE QObject *languageModel() const { return windowModel("language"); }
     Q_INVOKABLE QObject *rulesSetup() const { return windowModel("rulesSetup"); }
