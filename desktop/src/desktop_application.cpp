@@ -51,6 +51,8 @@ QString preferencesPath(DesktopPlatform platform, const QString &program, const 
                                        : QStringLiteral("preferences.ini"));
 }
 
+bool useBuiltInFont(const QString &) { return false; }
+
 struct DesktopApplication::Models {
     std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone;
     std::unique_ptr<LanguageModel> language;

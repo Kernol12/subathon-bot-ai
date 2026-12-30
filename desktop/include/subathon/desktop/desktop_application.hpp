@@ -31,6 +31,11 @@ bool limitDiskCaches(DesktopPlatform platform);
 // absolute. Empty without the one that this system uses; there is no second place.
 QString preferencesPath(DesktopPlatform platform, const QString &program, const QString &settings);
 
+// Makes the built-in Noto Sans the font of the program. Runs once, after the QGuiApplication and
+// before the first QML engine. False: a font did not load, the font of the system stays and one
+// line in the log says so. Only a test names another file for the bold one.
+bool useBuiltInFont(const QString &bold = QStringLiteral(":/fonts/NotoSans-Bold.ttf"));
+
 // The application outlives the shell. The injected transport and clock are borrowed. `zone`
 // says in which time zone the hard end is shown; as a rule it is this computer's.
 class DesktopApplication final : public QObject {

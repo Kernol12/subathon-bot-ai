@@ -489,6 +489,71 @@ TestCase {
         compare([linux, windows, host], ["unset, shaders", "aot, no shaders", Qt.platform.os === "windows" ? "aot, no shaders" : usual])
     }
 
+    // F1, F2, F5 (#2049): the built-in font. The examples table is in the pull request. The sums are our own.
+    readonly property var pinned: ({
+        "NotoSans-Regular.ttf": "621572 478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823",
+        "NotoSans-Bold.ttf": "631484 1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913",
+        "OFL.txt": "4396 cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"})
+
+    function test_F1_builtInFont() {
+        open()
+        for (const name in pinned)
+            compare(orbit.fontFile(name), pinned[name], name)
+        const [system, failed, usual] = startupFonts
+        compare(failed.slice(0, 3), [false, system[1], 0], "one font is missing: nothing has changed")
+        verify(failed[3].length === 1 && /^[^\n\/]+$/.test(failed[3][0]), "one line without a path: " + failed[3])
+        compare([usual[0], usual[2], usual[3]], [true, 2, []])
+        for (const [name, weight] of [["NotoSans-Regular.ttf", 400], ["NotoSans-Bold.ttf", 700]]) {
+            const face = orbit.selectedFace(weight)
+            compare(face.slice(0, 2), ["Noto Sans", String(weight)])
+            compare(face, orbit.builtInFace(name), name)
+        }
+    }
+
+    function test_F2_drawnFont() {
+        const regular = ["Noto Sans", "400", "ec92e0c65c4dbe91f5e7874b83c81eef8aedc263d7ba7d1c2123352bdfe3dcfb"]
+        const bold = ["Noto Sans", "700", "78ef67d8a33589f5d0432b2531accbcfc18b8c8de3084bbe147e0c338f695061"]
+        const check = () => {
+            compare(orbit.drawnFaces(shown("addressLabel")), bold.concat("14"))
+            compare(orbit.drawnFaces(shown("address")), regular.concat("16"))
+            compare(orbit.drawnFaces(shown("appearanceDark").contentItem), bold.concat("14"))
+        }
+        const before = orbit.registeredFonts()
+        for (const time of ["first", "again"]) {
+            open(both, 940, 600)
+            item("address").text = origin
+            check()
+            choose("de", true)
+            compare([shown("addressLabel").text, shown("appearanceDark").text], ["Serveradresse", "Dunkel"])
+            check()
+            verify(orbit.capture("built-in-font-" + time), "picture")
+            orbit.close()
+        }
+        compare(orbit.registeredFonts(), before)
+    }
+
+    // F5. The theme buttons alone, in every whole width with room for the words, two gaps of 6 and 2 at each side of a word.
+    Component { id: themeButtons; AppearanceSelector {} }
+    function test_F5_wholeWords() {
+        const row = createTemporaryObject(themeButtons, this), faults = []
+        for (const code of ["en", "de"]) {
+            verify(languageModel.setLanguage(code))
+            const drawn = Array.from(row.children).filter(child => child.contentItem).map(button => button.contentItem)
+            compare(drawn.map(label => label.text), code === "de" ? ["System", "Hell", "Dunkel"] : ["System", "Light", "Dark"])
+            const least = drawn.reduce((sum, label) => sum + Math.ceil(label.implicitWidth) + 4, 12)
+            verify(least <= 240, "at least one width")
+            for (let room = Math.max(199, least); room <= 240; ++room) {
+                row.room = room
+                verify(waitForPolish(row))
+                faults.push(...drawn.filter(label => label.lineCount !== 1).map(label => [room, label.text, code].join(" ")))
+                if (row.width > room)
+                    faults.push(room + " too wide " + code)
+            }
+        }
+        languageModel.setLanguage("en")
+        compare(faults.join(", "), "")
+    }
+
     // B. The card tells the actual connection state only; every way on stays reachable.
     function test_B_connect() {
         open()
