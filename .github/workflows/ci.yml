@@ -1180,13 +1180,13 @@ jobs:
       - name: Run API-009a server startup acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error
       - name: Run API-009a-3 first Start, timer port and provider gate acceptance (#1468)
-        # One suite of 73 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
+        # One suite of 94 cases and two hooks (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-3$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 691 rows in nine Qt suites.
+        # 706 rows in nine Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 9 || { echo "Expected exactly 9 API-009a-4 suites, found $count"; exit 1; }
