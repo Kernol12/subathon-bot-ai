@@ -64,10 +64,11 @@ RestoreFolder restore_folder(const QString &database) {
 }
 
 std::optional<RestoreRow> newest_restore(const SqliteWorkSession &session) {
-    if (!detail::CatalogWriterAccess::verified_v36(session) &&
+    if (!detail::CatalogWriterAccess::verified_release(session) &&
+        !detail::CatalogWriterAccess::verified_v36(session) &&
         !detail::CatalogWriterAccess::verified_v37(session) &&
         !detail::CatalogWriterAccess::verified_v38(session))
-        throw std::runtime_error("The store is not v36, v37 or v38");
+        throw std::runtime_error("The store is not release 1, v36, v37 or v38");
     // Opening the store has checked the constraints of the table and its reference to the marker.
     const auto rows = session.execute(
         {"SELECT ordinal,restore_ref,restored_utc_ms,highest_receipt,highest_group,"

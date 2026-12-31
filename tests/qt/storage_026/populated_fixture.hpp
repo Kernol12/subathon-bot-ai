@@ -55,7 +55,12 @@ struct Populated {
     Populated(const finance::FreshHead &fresh, std::int64_t main, std::int64_t debt,
               std::int64_t score, std::int64_t count, const HeadEncoding &encode = {})
         : db(CatalogFile::Empty{}) {
-        require(fresh.store(db.writer()) == 38, "The fresh store reaches head 38");
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
+        constexpr int head = 38; // The temporary old list (#738).
+#else
+        constexpr int head = 1; // Release 1 of catalog format 2 (#738).
+#endif
+        require(fresh.store(db.writer()) == head, "The fresh store reaches its head");
         // The fresh store closes the writer (X01); reopen as in storage_035 X14/X15.
         db.reopen();
         const ApplicationStateSnapshot start{

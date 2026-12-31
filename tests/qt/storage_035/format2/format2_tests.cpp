@@ -42,6 +42,8 @@ MigrationResult guarded(SqliteWriter &writer, const Log &log, std::optional<Read
 void require_governing(SqliteWriter &writer, int head) {
     in_session(writer, [head](const auto &session) {
         require(sd::CatalogWriterAccess::governing(session), "The session is governing");
+        require(!sd::CatalogWriterAccess::verified_release(session),
+                "Another list of format 2 is not release 1, also at head 1");
         SqlRows expected;
         for (int i = 0; i < head; ++i)
             expected.append({s3::integer(i + 1), text(steps[i].id),

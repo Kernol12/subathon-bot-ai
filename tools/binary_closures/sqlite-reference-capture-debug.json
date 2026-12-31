@@ -705,6 +705,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_refresh": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_setup": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_sqlite_store": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_sqlite_store_old_store": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_store_outcome": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001c/server_twitch_001c_adapter": "observed-a0e6aed91bd5",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001c/server_twitch_001c_erasure": "observed-a0e6aed91bd5",

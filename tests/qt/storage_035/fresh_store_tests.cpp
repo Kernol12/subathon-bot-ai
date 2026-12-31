@@ -30,7 +30,19 @@
 
 namespace {
 using namespace storage_035_fixture;
+namespace v25 = rules_007_v25;
+namespace v26 = acct_012_v26;
+namespace v27 = access_001a_v27;
+namespace v28 = api_882_v28;
+namespace v29 = twitch_963_v29;
+namespace v30 = rule_intake_v30;
+namespace v31 = overlay_v31;
+namespace v32 = scene_v32;
 namespace v33 = history_v33;
+namespace v34 = rate_state_v34;
+namespace v35 = setup_sections_v35;
+namespace v36 = restore_review_v36;
+namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
 
 #ifdef SUBATHON_OLD_STORE_CASES
@@ -40,8 +52,6 @@ SqlRows sealed_history() { return v38::history38(); }
 constexpr qint32 head_n = 1;
 SqlRows sealed_history() { return frozen_v38::release_history(); }
 #endif
-// What the rows without a new expectation still get from their setup until the switch.
-constexpr qint32 setup_n = 38;
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 
@@ -585,7 +595,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([&] {
             Store s;
             s.open();
-            s3::expect_current(fresh(s.writer), setup_n, setup_n);
+            s3::expect_current(fresh(s.writer), head_n, head_n);
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             db.run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
@@ -652,7 +662,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([&] {
             Store s;
             s.open();
-            s3::expect_current(fresh(s.writer), setup_n, setup_n);
+            s3::expect_current(fresh(s.writer), head_n, head_n);
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             db.run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
@@ -707,7 +717,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([&] {
             Store s;
             s.open();
-            s3::expect_current(fresh(s.writer), setup_n, setup_n);
+            s3::expect_current(fresh(s.writer), head_n, head_n);
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             const QString parent = values.startsWith("zeroblob(4096)") ? "zeroblob(4096)" : "X'49'";
@@ -770,7 +780,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([&] {
             Store s;
             s.open();
-            s3::expect_current(fresh(s.writer), setup_n, setup_n);
+            s3::expect_current(fresh(s.writer), head_n, head_n);
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             const QString parent = values.startsWith("zeroblob(4096)") ? "zeroblob(4096)" : "X'49'";
@@ -835,7 +845,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([&] {
             Store s;
             s.open();
-            s3::expect_current(fresh(s.writer), setup_n, setup_n);
+            s3::expect_current(fresh(s.writer), head_n, head_n);
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             db.run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
@@ -1177,6 +1187,9 @@ class Storage035FreshStoreTests final : public QObject {
                 require(!sd::CatalogWriterAccess::verified_v22(session) &&
                             !sd::CatalogWriterAccess::verified_v23(session),
                         "verified_v22 and verified_v23 are false");
+                require(sd::CatalogWriterAccess::verified_release(session) &&
+                            !sd::CatalogWriterAccess::verified_v38(session),
+                        "Release 1 has its own witness and not that of v38");
             });
             expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
                       "W1 initial staging at the fresh head");

@@ -78,6 +78,11 @@ class TwitchSqliteStore : public QObject {
         (void)twitch_audit::fresh_head(head);
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     // Control: the copy, key and #270 repository round-trip a value under the contract scope.
     void C1_ctrl_repository_round_trip() {
         Store s(migrated);
@@ -455,6 +460,13 @@ class TwitchSqliteStore : public QObject {
     }
 
     // #963 rows (twitch-management-audit-v1.md; bodies and their row comments in audit_rows.hpp).
+    void AU_m6_below_head() { twitch_audit_rows::m6_below_head(migrated); }
+    void AU_m6_composed_below_head() { twitch_audit_rows::m6_composed_below_head(migrated); }
+#ifdef SUBATHON_OLD_STORE_CASES
+  private:
+#else
+  private slots:
+#endif
     void AU_x1_session_configure() { twitch_audit_rows::x1_session_configure(head); }
     void AU_x5_session_grant_rows_data() { twitch_audit_rows::x5_session_grant_rows_data(); }
     void AU_x5_session_grant_rows() { twitch_audit_rows::x5_session_grant_rows(head); }
@@ -490,7 +502,6 @@ class TwitchSqliteStore : public QObject {
     void AU_m5_relation_checks_data() { twitch_audit_rows::m5_relation_checks_data(); }
     void AU_m5_relation_checks() { twitch_audit_rows::m5_relation_checks(head); }
     void AU_m5_duplicate_key() { twitch_audit_rows::m5_duplicate_key(head); }
-    void AU_m6_below_head() { twitch_audit_rows::m6_below_head(migrated); }
     void AU_a1_composed_first_setup() { twitch_audit_rows::a1_composed_first_setup(head); }
     void AU_a4_composed_change_data() { twitch_audit_rows::a4_composed_change_data(); }
     void AU_a4_composed_change() { twitch_audit_rows::a4_composed_change(head); }
@@ -511,7 +522,6 @@ class TwitchSqliteStore : public QObject {
     void AU_a14_composed_lost_commit() { twitch_audit_rows::a14_composed_lost_commit(head); }
     void AU_a17_composed_service_no_row() { twitch_audit_rows::a17_composed_service_no_row(head); }
     void AU_b17_canaries() { twitch_audit_rows::b17_canaries(head); }
-    void AU_m6_composed_below_head() { twitch_audit_rows::m6_composed_below_head(migrated); }
 };
 
 QTEST_GUILESS_MAIN(TwitchSqliteStore)

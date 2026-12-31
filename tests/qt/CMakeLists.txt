@@ -2,7 +2,7 @@ include("${PROJECT_SOURCE_DIR}/cmake/AcceptanceRegistration.cmake")
 
 # #738: builds the source of a suite a second time, with its libraries, labels and time limit. The
 # definition leaves only the functions on old stores in the second program; the first has all others.
-# storage_035/plain links the second one to the plain list.
+# storage_035/plain or storage_035/old links the second one to its list.
 function(subathon_add_old_store_suite target name source)
     get_target_property(libraries ${target} LINK_LIBRARIES)
     get_test_property(${name}.suite LABELS labels)
@@ -1360,3 +1360,4 @@ endif()
 
 # #738: last, because it links programs of the folders above.
 add_subdirectory(storage_035/plain)
+add_subdirectory(storage_035/old)

@@ -7045,7 +7045,7 @@ class IntakeTests final : public QObject {
                     j.p.c.r.inspect("SELECT * FROM subathon_migration_history ORDER BY version")};
             };
             const auto first = schema();
-            QCOMPARE(first.second.last().first(), QVariant(38));
+            QCOMPARE(first.second.last().first(), QVariant(1));
             j.p.detach();
             const auto kept = j.stored();
             j.commits();

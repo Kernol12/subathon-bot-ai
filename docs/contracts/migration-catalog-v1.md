@@ -104,10 +104,11 @@ here.
 ## Catalog format 2
 
 Format 2 (#738) keeps this file's tables, framing, digests, projections and store checks. Only its header value and its list differ: the versions belong to a
-sealed internal list of their own that starts at 1 (sqlite-successor-catalog-v1 §8b). A manifest names one format, and a store belongs to it only when its
+sealed internal list of their own that starts at 1 (sqlite-successor-catalog-v1 §8b). The program ships this format. A manifest names one format, and a store belongs to it only when its
 header holds the same value. That comparison comes before every history and version decision and refuses with `unsupported_catalog_format`. The same number
 under two formats never means the same version, and no store is converted. `SqliteMigrationRunner` accepts format 1 only and refuses a format-2 manifest with
-`invalid_manifest`. The shipped format-2 list is empty: the program creates and recognizes format 1 and refuses every format-2 store without a write.
+`invalid_manifest`. The shipped list has one step, `release-bootstrap-v1`, with the starts 0 and 1: the program creates and recognizes release 1 of format 2 and
+refuses every store of format 1 without a write. Such a store stays with its matching older server (storage-008-upgrade-v1).
 
 ## Canonical migration content and schema projection
 

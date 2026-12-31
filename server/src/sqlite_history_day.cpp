@@ -179,7 +179,8 @@ auto checked(auto step) {
 void require_store(const SqliteWorkSession &session, const HistoryDayKey &key) {
     need(key.installation.size() <= 4096, Refusal::limit);
     need(!key.installation.isEmpty());
-    need((detail::CatalogWriterAccess::verified_v33(session) ||
+    need((detail::CatalogWriterAccess::verified_release(session) ||
+          detail::CatalogWriterAccess::verified_v33(session) ||
           detail::CatalogWriterAccess::verified_v34(session) ||
           detail::CatalogWriterAccess::verified_v35(session) ||
           detail::CatalogWriterAccess::verified_v36(session) ||

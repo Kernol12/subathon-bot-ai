@@ -73,7 +73,8 @@ struct SqlIdentityProducers::Impl {
     // while unbound or below v27. CatalogWriterAccess throws on a
     // stale ticket (propagated, GE G11).
     const SqliteWorkSession *v27() const {
-        return session && (detail::CatalogWriterAccess::verified_v27(*session) ||
+        return session && (detail::CatalogWriterAccess::verified_release(*session) ||
+                           detail::CatalogWriterAccess::verified_v27(*session) ||
                            detail::CatalogWriterAccess::verified_v28(*session) ||
                            detail::CatalogWriterAccess::verified_v29(*session) ||
                            detail::CatalogWriterAccess::verified_v30(*session) ||

@@ -16,7 +16,7 @@ extern const QStringList rule_columns;
 extern const QStringList modifier_columns;
 extern const QStringList request_columns;
 
-// The v23 plan schema with the exact columns, at exactly the authenticated heads 23 to 38,
+// The v23 plan schema with the exact columns, at exactly the heads 23 to 38 and release 1,
 // each by its own witness and never as a range (C4, 872.6, K19, 1046.14, #1387, #882,
 // #963, #1470, #1875, #1588, #445). The one list for the plan store (sqlite_application_plans.cpp)
 // and the bundle audit (sqlite_application_bundle_access.cpp); a new head appends its witness

@@ -1067,7 +1067,6 @@ class Api006PolicyTests final : public QObject {
         });
     }
 
-#else
     void exactReceiptIdentityAndUnprovedOverlap() {
         check([] {
             Fixture f(fresh_head_fixture::production());
@@ -1145,8 +1144,6 @@ class Api006PolicyTests final : public QObject {
         }
     }
 
-#endif
-#ifdef SUBATHON_OLD_STORE_CASES
     void aggregateLaneCannotCreateIndividualSupport() {
         check([] {
             Fixture f;

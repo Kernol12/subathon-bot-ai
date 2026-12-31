@@ -2,7 +2,8 @@
 # #738: the programs whose stores have versions 1 to 23 or come from the generic runner. They compile
 # the leaf with the plain list of this folder, ahead of the archives, so the leaf with the shipped
 # list is never linked (B3 and K18 of sqlite-successor-catalog-v1.md). This folder comes first in
-# the include order. A preset builds only some of them.
+# the include order. A name that no tree builds is no error, because each preset builds only some: a
+# program with a wrong name gets the shipped list, which refuses its stores of format 1.
 function(subathon_link_plain_catalog)
     foreach(target IN LISTS ARGN)
         if(TARGET ${target})
@@ -53,7 +54,7 @@ subathon_link_plain_catalog(
     server_storage_027_stage1_catalog server_storage_027_stage1_commands
     server_storage_027_stage1_readers server_storage_033_stage1 server_storage_041_admission
     server_storage_041_resolution server_storage_047_latch server_storage_836_runtime
-    server_storage_836_store sqlite_live_financial_refunds_tests server_api_006_policy_old_store
+    server_storage_836_store sqlite_live_financial_refunds_tests
     server_api_006_streamelements_hold_old_store server_api_882_overflow_old_store
     server_api_882_repeat_old_store)
 # These need the native host selection.

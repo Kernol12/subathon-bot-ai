@@ -114,6 +114,8 @@ class CatalogWriterAccess final {
     [[nodiscard]] static bool verified_v36(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v37(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v38(const SqliteWorkSession &);
+    // #738: exact release 1 of catalog format 2, which has every relation of v38 (L5).
+    [[nodiscard]] static bool verified_release(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 

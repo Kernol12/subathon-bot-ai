@@ -16,7 +16,11 @@ namespace sql = account_sessions_fixture;
 using Tx = TransactionOutcome;
 using Why = MigrationReason;
 using Off = sd::LiveUnavailable;
-constexpr int head = 38; // Current sealed head after #445 (v38).
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
+constexpr int head = 38; // The temporary old list (#738).
+#else
+constexpr int head = 1; // Release 1 of catalog format 2 (#738).
+#endif
 
 struct Rig final : ReferenceClockSampler, ReferenceEntropy, sd::LiveScheduler {
     QTemporaryDir dir;
