@@ -68,4 +68,4 @@ subathon_link_plain_catalog(
     server_api_040_ordered server_api_040_stop server_api_host_acceptance
     server_session_002_host server_session_012_budget server_session_012_dual
     server_session_012_gap server_session_clock_acceptance server_storage_047_host_latch
-    server_access_001b_old_store)
+    server_access_001b_old_store session_012_edge_host api_host_probe)
