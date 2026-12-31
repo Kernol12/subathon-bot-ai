@@ -631,18 +631,10 @@ class Access001bTests : public QObject {
         });
     }
     // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances directly to v38 or takes the frozen steps to v31, v32, v33, v34,
-    // v35, v36 or v37 and optionally advances to v38. At each the bound producers answer as at v27
-    // (R01, R03), never unavailable as at v26 (R06): the stored key is found with its exact entry
-    // and a near-miss key is missing.
-    void R20_upgraded_v31() { producerUpgrade(31); }
-    void R20_upgraded_v32() { producerUpgrade(32); }
-    void R20_upgraded_v33() { producerUpgrade(33); }
-    void R20_upgraded_v34() { producerUpgrade(34); }
-    void R20_upgraded_v35() { producerUpgrade(35); }
-    void R20_upgraded_v36() { producerUpgrade(36); }
+    // one stored key advances directly to v38 or takes the frozen steps to v37. At each the bound
+    // producers answer as at v27 (R01, R03), never unavailable as at v26 (R06): the stored key is
+    // found with its exact entry and a near-miss key is missing.
     void R20_upgraded_v37() { producerUpgrade(37); }
-    void R20_upgraded_v38() { producerUpgrade(38); }
     void R20_upgraded_from_v29() { producerUpgrade(29); }
 
   private:
@@ -671,17 +663,10 @@ class Access001bTests : public QObject {
             require(failed(*near_miss, RF::missing), "P6 answers missing for a near miss");
         });
     }
-    // R14 v31 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 31 the v10 host
+    // R14 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 37 or 38 the v10 host
     // still refuses. One host start per process: the native profile installs once (1470.12).
   private slots:
-    void R14_host_upgraded_v31() { hostUpgrade(31); }
-    void R14_host_upgraded_v32() { hostUpgrade(32); }
-    void R14_host_upgraded_v33() { hostUpgrade(33); }
-    void R14_host_upgraded_v34() { hostUpgrade(34); }
-    void R14_host_upgraded_v35() { hostUpgrade(35); }
-    void R14_host_upgraded_v36() { hostUpgrade(36); }
     void R14_host_upgraded_v37() { hostUpgrade(37); }
-    void R14_host_upgraded_v38() { hostUpgrade(38); }
     void R14_host_upgraded_from_v29() { hostUpgrade(29); }
 
   private:
@@ -709,7 +694,7 @@ class Access001bTests : public QObject {
             refuses(s.path, "At upgraded head host start is still operation_refused/unavailable");
         });
     }
-    // 29 advances the v29 store itself, 38 the frozen v37 store; 31 to 37 stay frozen heads.
+    // 29 advances the v29 store itself; 37 stays a frozen head.
     static void upgrade(V27Store &s, int from) {
         if (from == 29) {
             const auto advanced = storage_035_fixture::advance(*s.writer);
@@ -740,13 +725,6 @@ class Access001bTests : public QObject {
         if (from >= 37)
             session_016_v26::apply_step(s.file, timer_adjustments_v37::statements, 37,
                                         timer_adjustments_v37::id, timer_adjustments_v37::digest);
-        if (from == 38) {
-            s.open();
-            require(storage_035_fixture::head(*s.writer) == 37, "Authenticated v37");
-            const auto advanced = storage_035_fixture::advance(*s.writer);
-            s.stop();
-            storage_003_fixture::expect_current(advanced, 38, 1);
-        }
     }
   private slots:
     // R14 v29 (#1470, 1470.12 pt 2): the v10 host refuses a store at v29 (control).

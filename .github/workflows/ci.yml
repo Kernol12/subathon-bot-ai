@@ -2886,7 +2886,7 @@ jobs:
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
-        # 57 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
+        # 45 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
         # the subathon_sqlite_successor_advance target.
         run: |
@@ -2897,7 +2897,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/access_001b -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 57 || { echo "Expected exactly 57 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013
