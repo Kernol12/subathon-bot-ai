@@ -21,7 +21,7 @@ Column {
     Line {
         text: qsTrId("milestone.upcoming")
         font.pixelSize: 13
-        font.weight: Font.DemiBold
+        font.weight: Font.Bold
         color: palette.placeholderText
     }
     Line {

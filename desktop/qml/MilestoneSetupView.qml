@@ -137,7 +137,7 @@ Column {
                     border { width: notice.activeFocus ? 2 : 0; color: palette.highlight }
                 }
             }
-            TimeSetupView.Line { text: list.nameOf(panel.subject); font.weight: Font.DemiBold }
+            TimeSetupView.Line { text: list.nameOf(panel.subject); font.weight: Font.Bold }
             TimeSetupView.Fact { visible: panel.subject >= 0; name: qsTrId("rules.points"); value: panel.facts.targets?.[panel.subject] ?? "" }
             Flow {
                 visible: !!panel.model?.canEdit
@@ -153,7 +153,7 @@ Column {
             Hint { visible: panel.typing; text: qsTrId("milestone.points_hint") }
             Entry { id: title; name: "milestoneName"; label: qsTrId("rules.name") }
             Hint { visible: panel.typing; text: qsTrId("milestone.name_hint") }
-            TimeSetupView.Line { visible: panel.drafting && !panel.typing && text.length > 0; text: panel.draft.name || (panel.draft.compared ? "" : list.nameOf(panel.draft.index ?? -1)); font.weight: Font.DemiBold }
+            TimeSetupView.Line { visible: panel.drafting && !panel.typing && text.length > 0; text: panel.draft.name || (panel.draft.compared ? "" : list.nameOf(panel.draft.index ?? -1)); font.weight: Font.Bold }
             TimeSetupView.Fact { visible: panel.drafting && !panel.typing; name: qsTrId("rules.points"); value: panel.draft.points ?? "" }
             Hint { visible: panel.draft.kind === "remove" && !panel.draft.compared; text: qsTrId("milestone.remove_hint") }
             Flow {

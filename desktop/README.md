@@ -23,9 +23,9 @@ line counts as one without a choice. If the file cannot be written, the choice l
 and a notice at the top of the page says so until a later save of the same choice works.
 
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
-`assets/fonts/noto-sans/`. A half-bold request gets Bold. Codes and commands keep a fixed-width font of the system,
-which also supplies the signs that Noto Sans lacks. If a built-in font does not load, the program opens with the font
-of the system and writes one line to the log.
+`assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
+Qt may use that one. Codes and commands keep a fixed-width font of the system, which also supplies the signs that Noto
+Sans lacks. If a built-in font does not load, the program opens with the font of the system and writes one line to the log.
 
 DESKTOP-001 (#412) adds a Qt Network client and local sign-in when the server advertises
 `api.login.v1`. The address and session stay in memory. Build `subathon_desktop` in the

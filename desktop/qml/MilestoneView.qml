@@ -38,7 +38,7 @@ Column {
             horizontalAlignment: Text.AlignRight
             wrapMode: Text.Wrap
             font.pixelSize: 14
-            font.weight: Font.DemiBold
+            font.weight: Font.Bold
         }
     }
 
@@ -56,7 +56,7 @@ Column {
 
     Line {
         text: qsTrId("milestone.title")
-        font.weight: Font.DemiBold
+        font.weight: Font.Bold
         font.pixelSize: 13
         color: palette.placeholderText
     }

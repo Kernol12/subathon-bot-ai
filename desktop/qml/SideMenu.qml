@@ -146,7 +146,7 @@ Rectangle {
                         width: parent.width - x - (entry.marked ? 24 : 6)
                         text: entry.text
                         font.pixelSize: 14
-                        font.weight: entry.open ? Font.DemiBold : Font.Normal
+                        font.weight: entry.open ? Font.Bold : Font.Normal
                     }
                     Rectangle {
                         objectName: entry.marked ? "menuAttention" : ""
@@ -184,7 +184,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 text: stateId ? qsTrId(stateId) : qsTrId("page.time_unknown")
                 font.pixelSize: 13
-                font.weight: Font.DemiBold
+                font.weight: Font.Bold
                 color: stateId === "timer.status.running" ? palette.link
                      : stateId === "timer.status.paused" ? menu.warn
                      : stateId ? palette.windowText : palette.placeholderText

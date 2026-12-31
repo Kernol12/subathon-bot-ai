@@ -52,7 +52,7 @@ Column {
         wrapMode: Text.Wrap
         text: entry.label
         font.pixelSize: 14
-        font.weight: Font.DemiBold
+        font.weight: Font.Bold
     }
     Grid {
         id: line
