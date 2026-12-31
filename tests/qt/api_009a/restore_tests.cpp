@@ -7,6 +7,7 @@
 // built program. U01, U02, U03, U05 and each part of U11 run once through each, on separate
 // copies. Only damage is written by hand into subathon_restores.
 #include "../storage_035/v37_sql.hpp"
+#include "../storage_035/v38_sql.hpp"
 #include "../support/credential_key_fixture.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
@@ -28,6 +29,7 @@
 using namespace api_009a;
 namespace keys = credential_test_support;
 namespace adjustments = timer_adjustments_v37;
+namespace scenes = scene_publications_v38;
 using subathon::server::testing::SqliteWriterWorkAccess;
 using subathon::server::testing::WorkControlFault;
 
@@ -281,8 +283,11 @@ const QByteArray pair = R"({"interval_hours":"6","keep":"2"})";
 
 // #328. The main file and the WAL of a stopped store. An absent one stays absent.
 using Files = std::array<std::optional<QByteArray>, 2>;
-// From version 37 to 36, and further to 35.
-const QStringList to_36{"DROP TABLE subathon_timer_adjustments",
+// From version 38 to 37, and further to 36 and 35.
+const QStringList to_37{"DROP TABLE subathon_scene_publications",
+                        "DELETE FROM subathon_migration_history WHERE version=38"};
+const QStringList to_36 =
+    to_37 + QStringList{"DROP TABLE subathon_timer_adjustments",
                         "DELETE FROM subathon_migration_history WHERE version=37"};
 const QStringList to_35 =
     to_36 + QStringList{"DROP TABLE subathon_restores",
@@ -382,7 +387,7 @@ struct Advance {
     StorageError armed = StorageError::not_open;
 
     explicit Advance(int start) : from(start) {
-        sql::corrupt(donor.db(), from == 35 ? to_35 : to_36);
+        sql::corrupt(donor.db(), from == 35 ? to_35 : from == 36 ? to_36 : to_37);
         donor.move(donor.r.dir.filePath("plain"));
         folder(into);
         require(
@@ -428,9 +433,11 @@ const QString table_36 = R"sql(CREATE TABLE subathon_restores(
  CHECK((decision_ref IS NULL)=(actor_ref IS NULL) AND (decision_ref IS NULL)=(decided_utc_ms IS NULL)),
  FOREIGN KEY(restore_ref) REFERENCES subathon_restore_markers(marker_ref)))sql";
 QString text(std::string_view sql) { return QString::fromUtf8(sql.data(), qsizetype(sql.size())); }
-const QString corrections = text(adjustments::table);
+const QString corrections = text(adjustments::table), publications = text(scenes::table);
 const SqlRow history_37{37, text(adjustments::id),
                         QByteArray::fromHex(QByteArray(adjustments::digest.data(), 64))};
+const SqlRow history_38{38, text(scenes::id),
+                        QByteArray::fromHex(QByteArray(scenes::digest.data(), 64))};
 const QString added = "SELECT type,name,coalesce(sql,0),sql IS NULL FROM sqlite_schema WHERE "
                       "tbl_name='%1' ORDER BY type DESC,name";
 // Every column of one accepted correction (ED06) after its root and its timer, as quote() spells
@@ -446,6 +453,7 @@ class RestoreTests final : public QObject {
         QTest::addColumn<int>("from");
         QTest::newRow("v35") << 35;
         QTest::newRow("v36") << 36;
+        QTest::newRow("v37") << 37;
     }
 
   private slots:
@@ -469,24 +477,24 @@ class RestoreTests final : public QObject {
 
     void U01_older_store() {
         row([] {
-            other_version(started_with(to_36), "plain", 36, Why::feature_not_implemented, older);
+            other_version(started_with(to_37), "plain", 37, Why::feature_not_implemented, older);
         });
     }
     void U02_newer_store() {
         row([] {
             const auto files =
-                started_with({"INSERT INTO subathon_migration_history VALUES(38,'future',X'" +
+                started_with({"INSERT INTO subathon_migration_history VALUES(39,'future',X'" +
                               QString::fromLatin1(QByteArray(32, 7).toHex()) + "')"});
-            other_version(files, "plain", 38, Why::unsupported_version, newer);
+            other_version(files, "plain", 39, Why::unsupported_version, newer);
         });
     }
     void U03_older_store_in_the_wal() {
         row([] {
             Copy c(Copy::started);
-            const auto files = in_wal(c.db(), to_36);
-            require(read_copy({files[0], {}}, version) == SqlRows{{37}},
-                    "PREREQUISITE: the main file alone has version 37");
-            other_version(files, "plain", 36, Why::feature_not_implemented, older);
+            const auto files = in_wal(c.db(), to_37);
+            require(read_copy({files[0], {}}, version) == SqlRows{{38}},
+                    "PREREQUISITE: the main file alone has version 38");
+            other_version(files, "plain", 37, Why::feature_not_implemented, older);
         });
     }
     void U04_installation_in_the_wal() {
@@ -503,16 +511,16 @@ class RestoreTests final : public QObject {
             const auto seen = serve(r, r.db);
             const auto &report = seen.result.report;
             require(seen.result.status == Status::ready && seen.activated == 1, "It starts");
-            require(report && report->state == CatalogState::current && report->version == 37 &&
-                        report->target_version == 37 && report->applied == 0,
+            require(report && report->state == CatalogState::current && report->version == 38 &&
+                        report->target_version == 38 && report->applied == 0,
                     "The current version, and nothing is applied");
             require(r.inspect(identity) == saved, "The same installation");
         });
     }
     void U05_older_restored_copy() {
         row([] {
-            other_version(started_with(to_36),
-                          "restored-" + QString::fromLatin1(ref_of('a').toHex()), 36,
+            other_version(started_with(to_37),
+                          "restored-" + QString::fromLatin1(ref_of('a').toHex()), 37,
                           Why::feature_not_implemented, restore_wrong_folder);
         });
     }
@@ -530,9 +538,11 @@ class RestoreTests final : public QObject {
                         read_copy(files, "SELECT count(*),min(version),max(version),(SELECT "
                                          "count(*) FROM sqlite_schema WHERE tbl_name="
                                          "'subathon_restores'),(SELECT count(*) FROM sqlite_schema "
-                                         "WHERE tbl_name='subathon_timer_adjustments') FROM "
+                                         "WHERE tbl_name='subathon_timer_adjustments'),(SELECT "
+                                         "count(*) FROM sqlite_schema WHERE tbl_name="
+                                         "'subathon_scene_publications') FROM "
                                          "subathon_migration_history") ==
-                            SqlRows{{from, 1, from, from == 35 ? 0 : 2, 0}},
+                            SqlRows{{from, 1, from, from == 35 ? 0 : 2, from == 37 ? 6 : 0, 0}},
                     "The versions up to the older one and no newer table");
         });
     }
@@ -546,20 +556,32 @@ class RestoreTests final : public QObject {
             const auto out = s.run();
             require(out.end == Step::End::verified && s.opens == 2, "Verified by a second open");
             for (const auto &[run, applied] :
-                 {std::pair{out.advance, 37 - from}, {out.verification, 0}})
+                 {std::pair{out.advance, 38 - from}, {out.verification, 0}})
                 require(run && run->work.transaction == Tx::committed &&
                             run->work.error == WorkError::none && run->reason == Why::none &&
                             run->report && run->report->state == CatalogState::current &&
-                            run->report->version == 37 && run->report->target_version == 37 &&
+                            run->report->version == 38 && run->report->target_version == 38 &&
                             run->report->applied == applied,
-                        "An acknowledged commit of version 37");
+                        "An acknowledged commit of version 38");
             s.donor.at = QFileInfo(s.db).path(); // From here on the rows of the copy.
             require(QDir(s.donor.at).entryList(every) == QStringList{"store"}, "One file");
             auto after = s.donor.everything();
-            require(after.contains(corrections) && after.take(corrections).isEmpty(),
-                    "No correction");
+            require(after.contains(publications) && after.take(publications).isEmpty(),
+                    "No publication");
             auto &history = after["subathon_migration_history"];
-            require(history.size() == 37 && history.takeLast() == history_37, "One history row");
+            require(history.size() == 38 && history.takeLast() == history_38, "One history row");
+            require(
+                s.donor.rows(added.arg(publications)) ==
+                    SqlRows{
+                        {"trigger", publications + "_no_delete", text(scenes::statements[2]), 0},
+                        {"trigger", publications + "_no_replace", text(scenes::statements[3]), 0},
+                        {"trigger", publications + "_no_update", text(scenes::statements[1]), 0},
+                        {"table", publications, text(scenes::statements[0]), 0},
+                        {"index", "sqlite_autoindex_" + publications + "_1", 0, 1},
+                        {"index", "sqlite_autoindex_" + publications + "_2", 0, 1},
+                        {"index", "sqlite_autoindex_" + publications + "_3", 0, 1},
+                        {"index", "sqlite_autoindex_" + publications + "_4", 0, 1}},
+                "The table of publications, its four indexes and its three triggers");
             const auto sql = [](int i) { return text(adjustments::statements[i]); };
             require(s.donor.rows(added.arg(corrections)) ==
                         SqlRows{{"trigger", corrections + "_no_delete", sql(3), 0},
@@ -573,7 +595,13 @@ class RestoreTests final : public QObject {
                         SqlRows{{"table", "subathon_restores", table_36, 0},
                                 {"index", "sqlite_autoindex_subathon_restores_1", 0, 1}},
                     "The table of restores and its index");
-            QStringList fresh{corrections};
+            QStringList fresh{publications};
+            if (from < 37) {
+                fresh << corrections;
+                require(after.contains(corrections) && after.take(corrections).isEmpty(),
+                        "No correction");
+                require(history.takeLast() == history_37, "The history row of version 37");
+            }
             if (from == 35) {
                 fresh << "subathon_restores";
                 require(after.contains("subathon_restores") &&
@@ -607,11 +635,11 @@ class RestoreTests final : public QObject {
         row([] {
             Copy c(Copy::started);
             read(c.db(), [](const auto &) {});
-            sql::corrupt(c.db(), to_36);
+            sql::corrupt(c.db(), to_37);
             require(QDir(c.at).entryList(every) == QStringList{"store"},
                     "PREREQUISITE: the store has no side files");
             const auto files = files_of(c.db());
-            other_version(files, "plain", 36, Why::feature_not_implemented, older, 2);
+            other_version(files, "plain", 37, Why::feature_not_implemented, older, 2);
 
             // With any journal beside it the version is not read, and the ordinary start refuses.
             QStringList wrong;
@@ -651,7 +679,7 @@ class RestoreTests final : public QObject {
             for (const int applied : {head, 0}) {
                 const auto seen = serve(r, r.db);
                 require(seen.result.status == Status::ready && seen.activated == 1 &&
-                            seen.result.report && seen.result.report->version == 37 &&
+                            seen.result.report && seen.result.report->version == 38 &&
                             seen.result.report->applied == applied,
                         "The ordinary start");
             }
@@ -714,7 +742,7 @@ class RestoreTests final : public QObject {
             if (kind == 6) // A server has used it before, like every store of an older version.
                 read(db, [](const auto &) {});
             if (kind == 6 || kind == 17)
-                sql::corrupt(db, to_36);
+                sql::corrupt(db, to_37);
             if (kind == 10 || kind == 16) // 16 as after a real decision (#1877).
                 sql::corrupt(db, {decide});
             if (kind == 11 || kind == 16) // 11: undecided and cleared contradicts itself.
@@ -1083,6 +1111,50 @@ class RestoreTests final : public QObject {
             c.publish();
             refused(c.r, c.db(), restore_waiting);
             keeps(c.rows(columns));
+        });
+    }
+    // #445: a stored publication keeps every byte in a backup and in the restored copy.
+    void P7_publications() {
+        row([] {
+            const QString table = "subathon_scene_publications",
+                          one = "1,X'49',X'53',X'50',X'41',1,X'44',NULL,NULL,X'55',X'58',"
+                                "X'0000000000000001',-1,0,3,X'" +
+                                QString(64, u'0') + "',X'616263'";
+            QStringList names;
+            const auto keeps = [&](const SqlRows &rows) {
+                require(rows == SqlRows{{one}}, "One publication, every type and byte");
+            };
+            const auto columns = [&] {
+                return "SELECT quote(" + names.join(")||','||quote(") + ") FROM " + table;
+            };
+            Copy c(real_backup(true, [&](Rig &r) {
+                require(
+                    r.inspect("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='" +
+                              table + "'") == SqlRows{{1}},
+                    "The store has the table of publications");
+                for (const auto &name :
+                     r.inspect("SELECT name FROM pragma_table_info('" + table + "')"))
+                    names << name[0].toString();
+                sql::Observer store(r.db);
+                for (const QString &sql :
+                     {QString("PRAGMA foreign_keys=ON"), QString("BEGIN"),
+                      QString("INSERT INTO subathon_scene_revisions "
+                              "VALUES(X'49',X'53',X'41',X'44',NULL,X'01')"),
+                      QString("INSERT INTO subathon_scene_drafts "
+                              "VALUES(X'49',X'53',X'44',X'41',NULL)"),
+                      QString("COMMIT"), "INSERT INTO " + table + " VALUES(" + one + ')'})
+                    (void)store.rows(sql);
+                keeps(store.rows(columns()));
+            }));
+            keeps(c.rows(columns()));
+            c.mark();
+            keeps(c.rows(columns()));
+            require(c.rows(identity) == SqlRows{{"epoch-a", "revision-a"}} &&
+                        c.rows(newest).size() == 1,
+                    "A new epoch and one restore that waits");
+            c.publish();
+            refused(c.r, c.db(), restore_waiting);
+            keeps(c.rows(columns()));
         });
     }
     void R11_the_controls_start() {

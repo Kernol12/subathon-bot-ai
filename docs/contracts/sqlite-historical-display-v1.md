@@ -83,7 +83,7 @@ rejects them. Its exact decimal spelling, order and references come back unchang
 
 ## 4. Execution and outcomes
 
-Both functions run on the caller's active `SqliteWorkSession` and require the exact v33, v34, v35, v36 or v37 head and the installation in
+Both functions run on the caller's active `SqliteWorkSession` and require the exact v33, v34, v35, v36, v37 or v38 head and the installation in
 singleton 1 (else `unavailable`). They never commit. The caller publishes only after a normal commit and settles an
 unknown outcome with a new lookup. A `SqliteWorkFailure` passes through.
 
@@ -98,10 +98,10 @@ A read checks types and lengths and the remaining capacity before it fetches the
 
 ## 5. Startup and catalog values
 
-Production creates the whole prefix only on proved empty or verifies v37 (v33 before #1616, v34 before #1682, v35 before #1875, v36 before #1588). Only tests perform guarded advance and
+Production creates the whole prefix only on proved empty or verifies v38 (v33 before #1616, v34 before #1682, v35 before #1875, v36 before #1588, v37 before #445). Only tests perform guarded advance and
 reopen on populated older heads. Deployment remains #855. Every reader of
 [scene drafts §7](sqlite-scene-drafts-v1.md#7-reader-inventory-and-catalog-controls) and the image reader of #320
-retain their results at v33 to v37. Each gate adds the exact `verified_v33`, #1616 `verified_v34`, #1682 `verified_v35`, #1875 `verified_v36` and #1588 `verified_v37`, never a range.
+retain their results at v33 to v38. Each gate adds the exact `verified_v33`, #1616 `verified_v34`, #1682 `verified_v35`, #1875 `verified_v36`, #1588 `verified_v37` and #445 `verified_v38`, never a range.
 
 Step digest `14089ebb1f6769fae537bee5b739c39b1042eb7029066e5cd2954667a9836fe3`, prefix
 `2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5`. Limits {33, 55, 388, 3,986,689}, allowance

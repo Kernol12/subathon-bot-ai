@@ -578,12 +578,13 @@ class Handover final : public QObject {
         QTest::newRow("rate-state") << 34;
         QTest::newRow("setup-sections") << 35;
         QTest::newRow("restore-review") << 36;
+        QTest::newRow("timer-adjustments") << 37;
     }
     void M05_upgrade_and_resume() {
         QFETCH(int, start);
         check([start] {
-            require(sd::sqlite_successor_catalog().entries.back().version == 37,
-                    "Timer-adjustment migration available for the custody upgrade");
+            require(sd::sqlite_successor_catalog().entries.back().version == 38,
+                    "Scene-publication migration available for the custody upgrade");
             const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
                 // Prepare a stopped predecessor by removing exactly the empty additive delta.
                 storage_003_fixture::shutdown_writer(db.writer());
@@ -592,7 +593,13 @@ class Handover final : public QObject {
                     c.setDatabaseName(db.path());
                     require(c.open() && c.transaction(), "Open disposable predecessor");
                     QSqlQuery q(c);
-                    require(q.exec("DROP TABLE subathon_timer_adjustments") &&
+                    require(q.exec("DROP TABLE subathon_scene_publications") &&
+                                q.exec("DELETE FROM subathon_migration_history WHERE version=38") &&
+                                q.numRowsAffected() == 1,
+                            "Remove scene-publication delta");
+                    if (start < 37)
+                        require(
+                            q.exec("DROP TABLE subathon_timer_adjustments") &&
                                 q.exec("DELETE FROM subathon_migration_history WHERE version=37") &&
                                 q.numRowsAffected() == 1,
                             "Remove timer-adjustment delta");
@@ -643,8 +650,8 @@ class Handover final : public QObject {
                 require(storage_035_fixture::head(db.writer()) == start,
                         "Authenticated custody head");
                 prepare();
-                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 37,
-                                                    37 - start);
+                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 38,
+                                                    38 - start);
                 db.reopen(profile);
             };
             Rig r;

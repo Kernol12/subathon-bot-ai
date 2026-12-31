@@ -325,7 +325,7 @@ bool sqlite_row_values::exact_plan_schema(const SqliteWorkSession &session) {
            Catalog::verified_v31(session) || Catalog::verified_v32(session) ||
            Catalog::verified_v33(session) || Catalog::verified_v34(session) ||
            Catalog::verified_v35(session) || Catalog::verified_v36(session) ||
-           Catalog::verified_v37(session);
+           Catalog::verified_v37(session) || Catalog::verified_v38(session);
 }
 const QString sqlite_row_values::checked_format =
     "CASE WHEN valuation_format=0 AND (typeof(exact_format_ref)<>'null' OR "

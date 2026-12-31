@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "owning_port_fixture.hpp"
 #ifdef SUBATHON_RATES_015_V24
-#include "../storage_035/v37_entry.hpp"
+#include "../storage_035/v38_entry.hpp"
 #endif
 
 namespace {
@@ -146,7 +146,7 @@ void owning_port_controls(Fixture &f) {
 // baseline 776.96 (K17, 872.18): since RULES-007's v25 the head-24 rows build the sealed v24
 // head (rates_015::build_v24) and the mechanism rows run the shipped v23 -> N advance through
 // SuccessorAdvanceAccess; since ACCT-012's v26 (1046.14) N = 26, since ACCESS-001a's v27
-// (#1387) N = 27, since API-882's v28 (#882, 882.11) N = 28, and since #1588 N = 37.
+// (#1387) N = 27, since API-882's v28 (#882, 882.11) N = 28, and since #445 N = 38.
 // R7-R13 are storage_036's S24 cells.
 namespace v24 = rates_015;
 namespace v25 = rules_007_v25;
@@ -162,6 +162,7 @@ namespace v34 = rate_state_v34;
 namespace v35 = setup_sections_v35;
 namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
+namespace v38 = scene_publications_v38;
 namespace s35 = storage_035_fixture;
 using RecognitionCharge = std::array<qsizetype, 5>;
 
@@ -181,7 +182,7 @@ void build_head24(Fixture &f) {
     v24::build_v24(f.file);
 }
 
-// Commits f's v23 rebuild, then runs the successor advance on f's writer (v23 -> v37).
+// Commits f's v23 rebuild, then runs the successor advance on f's writer (v23 -> v38).
 MigrationResult to_v25(Fixture &f) {
     commit_v23(f);
     return s35::advance(f.writer);
@@ -193,9 +194,9 @@ void require_v24(const DisposableFile &file) {
 }
 
 void require_v25(const DisposableFile &file, const MigrationResult &advanced) {
-    expect_current(advanced, 37, 14);
-    expect_rows(read_stopped(file, select_history, 38), v37::history37(),
-                "History gains exactly the v24 through v37 rows");
+    expect_current(advanced, 38, 15);
+    expect_rows(read_stopped(file, select_history, 39), v38::history38(),
+                "History gains exactly the v24 through v38 rows");
 }
 
 // Every table's rows by name, and the schema as (type, name, tbl_name, sql).
@@ -320,7 +321,7 @@ void populated_advance(Fixture &f) {
     SqlRows schema;
     qsizetype added = 0, added_v25 = 0, added_v26 = 0, added_v27 = 0, added_v28 = 0, added_v29 = 0,
               added_v30 = 0, added_v31 = 0, added_v32 = 0, added_v33 = 0, added_v34 = 0,
-              added_v35 = 0, added_v36 = 0, added_v37 = 0;
+              added_v35 = 0, added_v36 = 0, added_v37 = 0, added_v38 = 0;
     for (const auto &row : after.at("sqlite_schema")) {
         if (v25::v25_table(row[2].toString())) {
             ++added_v25;
@@ -336,6 +337,10 @@ void populated_advance(Fixture &f) {
         }
         if (v28::v28_table(row[2].toString())) {
             ++added_v28;
+            continue;
+        }
+        if (v38::owns(row[2].toString())) {
+            ++added_v38;
             continue;
         }
         if (v37::owns(row[2].toString())) {
@@ -390,11 +395,11 @@ void populated_advance(Fixture &f) {
             !v29::v29_table(it->first) && it->first != v24::qtext(v30::table) &&
             !v31::owns(it->first) && !v32::owns(it->first) && !v33::owns(it->first) &&
             !v34::owns(it->first) && !v35::owns(it->first) && !v36::owns(it->first) &&
-            !v37::owns(it->first)) {
+            !v37::owns(it->first) && !v38::owns(it->first)) {
             ++it;
             continue;
         }
-        require(it->second.isEmpty(), "Every v25 through v37 table is empty");
+        require(it->second.isEmpty(), "Every v25 through v38 table is empty");
         it = after.erase(it);
     }
     for (auto *rows : {&before, &after})
@@ -424,6 +429,7 @@ void populated_advance(Fixture &f) {
     require(added_v35 == v35::objects, "v35 adds two schema objects");
     require(added_v36 == v36::objects, "v36 adds two schema objects");
     require(added_v37 == v37::objects, "v37 adds six schema objects");
+    require(added_v38 == v38::objects, "v38 adds eight schema objects");
     require(added_v29 == v29::objects, "v29 adds its 2 schema objects");
     require_v25(f.file, advanced);
 }
@@ -464,31 +470,32 @@ void precommit_retry(Fixture &f) {
             row[2].toString() != v24::qtext(v30::table) && !v31::owns(row[2].toString()) &&
             !v32::owns(row[2].toString()) && !v33::owns(row[2].toString()) &&
             !v34::owns(row[2].toString()) && !v35::owns(row[2].toString()) &&
-            !v36::owns(row[2].toString()) && !v37::owns(row[2].toString()))
+            !v36::owns(row[2].toString()) && !v37::owns(row[2].toString()) &&
+            !v38::owns(row[2].toString()))
             schema.append(row);
     require(after.at("sqlite_schema").size() ==
                     schema.size() + 3 + v25::objects + v26::objects + v27::objects + v28::objects +
                         v29::objects + v30::objects + v31::objects + v32::objects + v33::objects +
-                        v34::objects + v35::objects + v36::objects + v37::objects &&
+                        v34::objects + v35::objects + v36::objects + v37::objects + v38::objects &&
                 after.contains(table) && after.at(table).isEmpty(),
             "The retry creates the empty table, its two autoindexes, the 41 v25 objects, the 8 "
             "v26 objects, the 11 v27 objects, the 7 v28 objects and the 2 v29 and 5 v30 and 4 v31 "
-            "and 5 v32 and 8 v33 and 2 v34 and 2 v35 and 2 v36 and 6 v37 objects "
+            "and 5 v32 and 8 v33 and 2 v34 and 2 v35 and 2 v36 and 6 v37 and 8 v38 objects "
             "exactly once");
     expect_rows(schema, before.at("sqlite_schema"), "Every earlier schema object is unchanged");
     require_v25(f.file, retried);
 }
 
 // Control (2), R2 and R3's gate: after the completion returns, the same SqliteWriter reopens
-// the store through the normal open path, verifies head 37, reads plans through the
-// {23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37} gate and refuses W1 staging
+// the store through the normal open path, verifies head 38, reads plans through the
+// {23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38} gate and refuses W1 staging
 // without writing.
 void same_writer_reopen(Fixture &f) {
     seed_owning_ports(f);
     const auto advanced = to_v25(f);
     require(f.writer.open(f.file.path(), setup_profile) == StorageError::none,
             "The writer that ran the advance reopens the store");
-    require(s35::head(f.writer) == 37, "The reopened writer verifies head 37");
+    require(s35::head(f.writer) == 38, "The reopened writer verifies head 38");
     committed_work(f.writer, [](auto s) { plan_port(s, 3, false); });
     const auto before = f.file_state();
     const auto staged = attempt_w1(f.writer);
@@ -496,7 +503,7 @@ void same_writer_reopen(Fixture &f) {
     shutdown_writer(f.writer);
     require(std::get_if<WorkError>(&staged) &&
                 std::get<WorkError>(staged) == WorkError::invalid_statement,
-            "R2: clock initial staging returns invalid_statement at v37");
+            "R2: clock initial staging returns invalid_statement at v38");
     require_v25(f.file, advanced);
 }
 
@@ -531,7 +538,7 @@ void runner_entries(Fixture &f, bool via31) {
     if (via31) {
         seed_owning_ports(f);
         commit_and_stop_v23(f, 131); // 128 donor revisions plus three revisions of plan P.
-        v37::upgrade(f.file);
+        v38::upgrade(f.file);
     } else
         build_head24(f);
     const auto before = f.file.seal();
@@ -573,7 +580,7 @@ void runner_entries(Fixture &f, bool via31) {
     if (!via31)
         require_v24(f.file);
     else
-        expect_rows(read_stopped(f.file, select_history, 38), v37::history37(),
+        expect_rows(read_stopped(f.file, select_history, 39), v38::history38(),
                     "Full scene history");
 }
 
@@ -584,7 +591,7 @@ void clock_and_private(Fixture &f, bool via31) {
     if (via31) {
         seed_owning_ports(f);
         commit_and_stop_v23(f, 131);
-        v37::upgrade(f.file);
+        v38::upgrade(f.file);
     } else
         build_head24(f);
     const auto before = f.file.seal();
@@ -612,7 +619,7 @@ void clock_and_private(Fixture &f, bool via31) {
     if (!via31)
         require_v24(f.file);
     else
-        expect_rows(read_stopped(f.file, select_history, 38), v37::history37(),
+        expect_rows(read_stopped(f.file, select_history, 39), v38::history38(),
                     "Full scene history");
 }
 
@@ -626,7 +633,7 @@ void exact_ports(Fixture &f, bool via31) {
     if (via31) {
 
         commit_and_stop_v23(f, 131);
-        v37::upgrade(f.file);
+        v38::upgrade(f.file);
     } else
         build_head24(f);
     const auto tags = [](const DisposableFile &file, const char *expected) {
@@ -665,7 +672,7 @@ void exact_ports(Fixture &f, bool via31) {
     if (!via31)
         require_v24(f.file);
     else
-        expect_rows(read_stopped(f.file, select_history, 38), v37::history37(),
+        expect_rows(read_stopped(f.file, select_history, 39), v38::history38(),
                     "Full scene history");
 }
 
@@ -679,7 +686,7 @@ void full_find_budget(Fixture &f) {
     const auto advanced = s35::advance(owner);
     release(owner);
     // The plan gate now holds at the #1470 head too (verified heads {23, 24, 25, 26, 27, 28, 29,
-    // 30, 31, 32, 33, 34, 35, 36, 37}, K19, 1046.14, #1387, #882, #963); the label keeps its
+    // 30, 31, 32, 33, 34, 35, 36, 37, 38}, K19, 1046.14, #1387, #882, #963); the label keeps its
     // v25 name.
     full_find_at(f.file, "v25");
     require_v25(f.file, advanced);
@@ -689,7 +696,7 @@ void v24_controls(auto run) {
     run("v32 populated plans", [](Fixture &f) {
         seed_owning_ports(f);
         commit_and_stop_v23(f, 131);
-        v37::upgrade(f.file);
+        v38::upgrade(f.file);
         full_find_at(f.file, "v32");
         install_exact(f.file, 2, true);
         SqliteWriter owner;

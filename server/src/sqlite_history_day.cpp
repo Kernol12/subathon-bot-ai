@@ -183,7 +183,8 @@ void require_store(const SqliteWorkSession &session, const HistoryDayKey &key) {
           detail::CatalogWriterAccess::verified_v34(session) ||
           detail::CatalogWriterAccess::verified_v35(session) ||
           detail::CatalogWriterAccess::verified_v36(session) ||
-          detail::CatalogWriterAccess::verified_v37(session)) &&
+          detail::CatalogWriterAccess::verified_v37(session) ||
+          detail::CatalogWriterAccess::verified_v38(session)) &&
              session.execute({"SELECT 1 FROM main.subathon_account_installation WHERE "
                               "singleton=1 AND installation_ref=?",
                               {key.installation}})

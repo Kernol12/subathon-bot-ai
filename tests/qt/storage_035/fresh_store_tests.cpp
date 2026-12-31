@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1304 STORAGE fresh store (advisor 1304.1): rows X01-X15 of
 // docs/contracts/sqlite-successor-catalog-v1.md §10 for the fresh-store entry of §8a, on the
-// production list (N = 37). Expected values come from the contract, the examples table and the
+// production list (N = 38). Expected values come from the contract, the examples table and the
 // independent sealed literals (STORAGE-003's v1-v22 digests, the 609.9 v23 literals, RATES-015's
-// v24, RULES-007's v25, ACCT-012's v26, ACCESS-001a's v27, API-882's v28, #963's v29 and #1588's
-// v37 test literals), never from the implementation. X05 and X06 evaluate FS6's formulas over the
-// shipped statements and projections after checking that every step hashes to its independent
-// digest, and pin the 609.16 empty-store values at N = 37: statements 245, rows 442, value bytes
-// 466,795, bound values 45 B, width 8,804 (<= 65,536).
+// v24, RULES-007's v25, ACCT-012's v26, ACCESS-001a's v27, API-882's v28, #963's v29, #1588's v37
+// and #445's v38 test literals), never from the implementation. X05 and X06 evaluate FS6's formulas
+// over the shipped statements and projections after checking that every step hashes to its
+// independent digest, and pin the 609.16 empty-store values at N = 38: statements 250, rows 451,
+// value bytes 476,284, bound values 45 B, width 8,804 (<= 65,536).
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
-#include "../storage_035/v37_entry.hpp"
+#include "../storage_035/v38_entry.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
@@ -42,8 +42,9 @@ namespace v34 = rate_state_v34;
 namespace v35 = setup_sections_v35;
 namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
+namespace v38 = scene_publications_v38;
 
-constexpr qint32 head_n = 37;
+constexpr qint32 head_n = 38;
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 
@@ -127,8 +128,8 @@ std::vector<SchemaRow> projection_of(const sd::SuccessorEntry &entry) {
 }
 
 std::vector<SchemaRow> sealed_projection() {
-    require(production().entries.size() == 14, "The production list ends at its last entry, v37");
-    return projection_of(production().entries[13]);
+    require(production().entries.size() == 15, "The production list ends at its last entry, v38");
+    return projection_of(production().entries[14]);
 }
 
 std::vector<SchemaRow> stored_schema(Raw &db) {
@@ -201,13 +202,14 @@ FreshSchedule derived_schedule() {
     manifest.steps.append(to_step(sd::sqlite_v23_step_data()));
     for (const auto &entry : production().entries)
         manifest.steps.append(to_step(entry));
-    require(manifest.steps.size() == head_n, "The production list is v1-v37");
+    require(manifest.steps.size() == head_n, "The production list is v1-v38");
     const QByteArray digests[]{
         QByteArray(s3::v23_digest), literal(rates_015::digest), literal(v25::digest),
         literal(v26::digest),       literal(v27::digest),       literal(v28::digest),
         literal(v29::digest),       literal(v30::digest),       literal(v31::digest),
         literal(v32::digest),       literal(v33::digest),       literal(v34::digest),
-        literal(v35::digest),       literal(v36::digest),       literal(v37::digest)};
+        literal(v35::digest),       literal(v36::digest),       literal(v37::digest),
+        literal(v38::digest)};
     for (qsizetype i = 22; i < head_n; ++i)
         require(migration_content_sha256(manifest.steps[i]).toHex() == digests[i - 22],
                 QString("Step %1 hashes to its independent digest").arg(i + 1));
@@ -237,11 +239,13 @@ FreshSchedule derived_schedule() {
     return s;
 }
 
-// #1588 B01-B08, sqlite-timer-adjustments-v1.md. One row, its columns in the order of the table and
-// its values as quote() spells them, which shows the type and every byte.
+// #1588 B01-B08, sqlite-timer-adjustments-v1.md, and #445. One row, its columns in the order of
+// the table and its values as quote() spells them, which shows the type and every byte.
 struct Correction {
     QStringList names, values;
-    explicit Correction(const QString &row) {
+    QString table;
+    explicit Correction(const QString &row, const QString &into = "subathon_timer_adjustments")
+        : table(into) {
         for (const auto &column : row.split(' ')) {
             names << column.section('=', 0, 0);
             values << column.section('=', 1);
@@ -255,8 +259,8 @@ struct Correction {
         return changed;
     }
     QString insert(const QString &verb = "INSERT") const {
-        return verb + " INTO subathon_timer_adjustments(" + names.join(',') + ") VALUES(" +
-               values.join(',') + ')';
+        return verb + " INTO " + table + '(' + names.join(',') + ") VALUES(" + values.join(',') +
+               ')';
     }
 };
 // ED02: +8 on an active Main 100 with Grace 73, debt 5 and cap 60, no time elapsed.
@@ -338,6 +342,97 @@ struct Corrections {
                         wanted, "The recorded result");
     }
 };
+
+// #445 P2-P6, sqlite-scene-publications-v1.md. The bytes "abc", the empty digest and the actors U
+// and V are opaque SQL controls, never an accepted scene.
+const Correction
+    first("ordinal=1 installation_ref=X'49' scene_id=X'53' publication_id=X'50' "
+          "revision_id=X'41' route=1 draft_id=X'44' source_id=NULL expected_id=NULL "
+          "actor_ref=X'55' operation_ref=X'58' permission_revision=X'0000000000000001' "
+          "utc_ms=-1 projections=0 byte_length=3 sha256=X'" +
+              QString(64, u'0') + "' frozen=X'616263'",
+          "subathon_scene_publications");
+// P, then Q for revision B, then R restores A from P.
+const auto second = first.with("ordinal=2 publication_id=X'51' revision_id=X'42' "
+                               "expected_id=X'50' operation_ref=X'59'"),
+           third = first.with("ordinal=3 publication_id=X'52' route=2 draft_id=NULL "
+                              "source_id=X'50' expected_id=X'51'");
+
+// A fresh store with installation I and the scene S, whose draft D is at revision B after A.
+struct Publications {
+    Store s;
+    std::unique_ptr<Raw> db;
+    Publications() {
+        s.open();
+        s3::expect_commit(fresh(s.writer).work);
+        require(Raw(s.path()).run("SELECT count(*) FROM sqlite_schema WHERE type='table' AND "
+                                  "name='subathon_scene_publications'")[0][0] == 1,
+                "The fresh store has the table of publications");
+        s.open();
+        s3::shutdown_writer(s.writer);
+        connect();
+        db->run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
+        draft("X'53'", "X'44'", "X'41'");
+        db->run("INSERT INTO subathon_scene_revisions "
+                "VALUES(X'49',X'53',X'42',X'44',X'41',X'02')");
+        db->run("UPDATE subathon_scene_drafts SET head_id=X'42'");
+    }
+    void reopen() {
+        db.reset();
+        SqliteWriter again;
+        require(again.open(s.path(), s3::setup_profile) == StorageError::none,
+                "A new writer opens it");
+        s3::shutdown_writer(again);
+        connect();
+    }
+    // Only while every writer is stopped.
+    void connect() {
+        db = std::make_unique<Raw>(s.path());
+        db->run("PRAGMA foreign_keys=ON");
+        require(db->run("PRAGMA foreign_keys")[0][0] == 1, "Foreign keys are enforced");
+    }
+    void draft(const QString &scene, const QString &draft, const QString &revision) {
+        const auto key = "X'49'," + scene + ',';
+        db->run("BEGIN");
+        db->run("INSERT INTO subathon_scene_revisions VALUES(" + key + revision + ',' + draft +
+                ",NULL,X'01')");
+        db->run("INSERT INTO subathon_scene_drafts VALUES(" + key + draft + ',' + revision +
+                ",NULL)");
+        db->run("COMMIT");
+    }
+    void store(const QList<Correction> &rows) {
+        for (const auto &one : rows)
+            db->run(one.insert());
+    }
+    void holds(const QList<Correction> &expected) {
+        SqlRows rows;
+        for (const auto &one : expected)
+            rows << SqlRow(one.values.begin(), one.values.end());
+        require(db->run("SELECT quote(" + first.names.join("),quote(") +
+                        ") FROM subathon_scene_publications ORDER BY ordinal") == rows,
+                "Exactly these rows with every type and byte");
+    }
+    // The pairs that a read finds, as "PA" for publication P of revision A.
+    QStringList pairs(const QString &where) {
+        QStringList found;
+        for (const auto &one : db->run("SELECT publication_id||revision_id FROM "
+                                       "subathon_scene_publications WHERE installation_ref=X'49' "
+                                       "AND " +
+                                       where))
+            found << one[0].toString();
+        return found;
+    }
+    QStringList live(const QString &scene = "X'53'") {
+        return pairs("scene_id=" + scene + " ORDER BY ordinal DESC LIMIT 1");
+    }
+    QStringList before(int ordinal) {
+        return pairs(QString("scene_id=X'53' AND ordinal<%1 ORDER BY ordinal DESC").arg(ordinal));
+    }
+    QStringList result(const QString &actor, int route) {
+        return pairs(
+            QString("actor_ref=%1 AND route=%2 AND operation_ref=X'58'").arg(actor).arg(route));
+    }
+};
 } // namespace
 
 #ifdef SUBATHON_SNAPSHOT_CASES
@@ -356,10 +451,10 @@ class Storage035FreshStoreTests final : public QObject {
         const auto result = fresh(s.writer);
         s3::expect_current(result, head_n, head_n);
         require_closed_unstopped(s.writer);
-        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 38), v37::history37(),
-                        "History rows 1-37 carry the sealed version, ID and digest");
+        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
+                        "History rows 1-38 carry the sealed version, ID and digest");
         require(stored_schema(s.path()) == sealed_projection(),
-                "The schema equals the sealed v37 projection");
+                "The schema equals the sealed v38 projection");
     }
 
 #ifdef SUBATHON_SNAPSHOT_CASES
@@ -900,6 +995,160 @@ class Storage035FreshStoreTests final : public QObject {
         });
     }
 
+    // #445. The greatest ordinal of a scene is live, and a restore adds a new row.
+    void P2_first_selection() {
+        row([] {
+            Publications p;
+            p.store({first});
+            p.reopen();
+            p.holds({first});
+            require(p.live() == QStringList{"PA"} && p.result("X'55'", 1) == QStringList{"PA"},
+                    "Only P with A is live, and the operation finds it");
+        });
+    }
+    void P3_restore_appends() {
+        row([] {
+            Publications p;
+            p.store({first, second, third});
+            p.reopen();
+            p.holds({first, second, third});
+            require(p.live() == QStringList{"RA"}, "The restore is live");
+            require(p.before(4) == QStringList{"RA", "QB", "PA"} &&
+                        p.before(2) == QStringList{"PA"},
+                    "The history keeps every entry");
+            require(p.result("X'55'", 1) == QStringList{"PA"} &&
+                        p.result("X'55'", 2) == QStringList{"RA"},
+                    "The route is part of the operation");
+            require(p.db->run("SELECT hex(head_id) FROM subathon_scene_drafts") == SqlRows{{"42"}},
+                    "The draft stays at B");
+        });
+    }
+    void P4_each_constraint() {
+        row([] {
+            Publications p;
+            p.store({first});
+            const auto refuse = [&](const Correction &sound, const QString &changes,
+                                    const QString &constraint) {
+                for (const auto &change : changes.split(' ')) {
+                    p.db->refused(sound.with(QString(change).replace('&', ' ')).insert(),
+                                  QString(constraint).replace("%1", change.section('=', 0, 0)));
+                    p.holds({first});
+                }
+            };
+            const QString check = "CHECK constraint failed: ";
+            for (const QString name : {"installation_ref", "scene_id", "publication_id",
+                                       "revision_id", "actor_ref", "operation_ref"}) {
+                const auto most = name == "installation_ref" ? 4097 : 257;
+                refuse(second, QString("%1=X'' %1=zeroblob(%2) %1='A'").arg(name).arg(most),
+                       check + "typeof(%1)=");
+            }
+            refuse(second,
+                   "ordinal=0 ordinal=-1 route=0 route=3 route='x' permission_revision=zeroblob(8) "
+                   "permission_revision=X'01' permission_revision=1 utc_ms=0.5 utc_ms='now' "
+                   "projections=-1 projections=8 projections=0.5 byte_length=2 byte_length=4 "
+                   "byte_length='x' sha256=zeroblob(31) sha256=zeroblob(33) "
+                   "sha256=hex(zeroblob(16)) frozen='abc' frozen=X''&byte_length=0 "
+                   "frozen=zeroblob(8388609)&byte_length=8388609",
+                   check + "typeof(%1)=");
+            const auto restore = third.with("ordinal=2 expected_id=X'50' operation_ref=X'59'");
+            // Empty, too long, no BLOB, or the publication itself.
+            const QString optional = "%1=X'' %1=zeroblob(257) %1='A'";
+            refuse(second, QString(optional).replace("%1", "draft_id"), check + "%1 IS NULL OR (");
+            refuse(second, QString(optional + " %1=X'51'").replace("%1", "expected_id"),
+                   check + "%1 IS NULL OR (");
+            refuse(restore, QString(optional + " %1=X'52'").replace("%1", "source_id"),
+                   check + "%1 IS NULL OR (");
+            const QString route = check + "(route=1 AND draft_id IS NOT NULL";
+            refuse(second, "draft_id=NULL source_id=X'50' route=2", route);
+            refuse(restore, "source_id=NULL draft_id=X'44' expected_id=NULL route=1", route);
+            for (const auto &name : first.names) // A missing ordinal gets a new number.
+                if (!QString("ordinal draft_id source_id expected_id").contains(name))
+                    refuse(second, name + "=NULL",
+                           "NOT NULL constraint failed: subathon_scene_publications.%1");
+            p.store(
+                {second.with("frozen=X'61' byte_length=1"),
+                 second.with("ordinal=3 publication_id=zeroblob(256) expected_id=X'51' "
+                             "actor_ref=zeroblob(256) operation_ref=zeroblob(256) projections=7 "
+                             "frozen=zeroblob(8388608) byte_length=8388608")});
+            require(p.db->run("SELECT length(frozen),byte_length FROM subathon_scene_publications "
+                              "ORDER BY ordinal") == SqlRows{{3, 3}, {1, 1}, {8388608, 8388608}},
+                    "The shortest and the longest text are accepted");
+        });
+    }
+    void P5_a_stored_publication_stays() {
+        row([] {
+            Publications p;
+            p.draft("X'53'", "X'45'", "X'43'"); // Draft E of the same scene, at revision C.
+            p.draft("X'54'", "X'44'", "X'41'"); // The scene T with its own D and A.
+            const auto other = first.with("ordinal=2 scene_id=X'54' publication_id=X'4F' "
+                                          "operation_ref=X'5A'");
+            p.store({first, other});
+            const auto sound = second.with("ordinal=3");
+            const auto refuse = [&](const QString &sql, const QString &reason) {
+                p.db->refused(sql, reason);
+                p.holds({first, other});
+            };
+            for (const auto &row :
+                 {sound.with("revision_id=X'5A'"), sound.with("revision_id=X'43'"),
+                  sound.with("expected_id=X'4F'"),
+                  third.with("expected_id=X'50' revision_id=X'42'")})
+                refuse(row.insert(), "FOREIGN KEY constraint failed");
+            refuse("UPDATE subathon_scene_publications SET utc_ms=0", "scene publication update");
+            refuse("DELETE FROM subathon_scene_publications", "scene publication delete");
+            for (const auto &row :
+                 {sound.with("ordinal=1"), sound.with("publication_id=X'50' expected_id=NULL"),
+                  sound.with("operation_ref=X'58'")})
+                for (const QString verb : {"INSERT", "INSERT OR REPLACE"}) {
+                    refuse(row.insert(verb), "scene publication exists");
+                    refuse(row.insert(verb).replace("(ordinal,", "(rowid,"),
+                           "scene publication exists");
+                }
+            p.store({sound});
+            p.holds({first, other, sound});
+        });
+    }
+    void P6_lookup_and_order() {
+        row([] {
+            Publications p;
+            p.draft("X'54'", "X'44'", "X'41'");
+            // One operation of two accounts around another scene, with falling UTC times.
+            p.store({first.with("utc_ms=900"),
+                     first.with("ordinal=2 scene_id=X'54' publication_id=X'4F' operation_ref=X'59' "
+                                "utc_ms=500"),
+                     second.with("ordinal=3 actor_ref=X'56' operation_ref=X'58' utc_ms=100")});
+            const auto unchanged = [&] {
+                return p.live() == QStringList{"QB"} && p.live("X'54'") == QStringList{"OA"} &&
+                       p.before(3) == QStringList{"PA"} &&
+                       p.db->run("SELECT count(*) FROM subathon_scene_publications")[0][0] == 3;
+            };
+            require(p.result("X'55'", 1) == QStringList{"PA"} &&
+                        p.result("X'56'", 1) == QStringList{"QB"},
+                    "Each account finds its own result");
+            require(unchanged(), "The ordinal orders one scene, not the time");
+            p.db->run("BEGIN");
+            p.store({third.with("ordinal=4")});
+            require(p.live() == QStringList{"RA"}, "The new row is live before the commit");
+            p.db->run("ROLLBACK");
+            require(unchanged(), "The earlier publication is live again");
+            const QString scene = "installation_ref=X'49' AND scene_id=X'53'",
+                          last = " ORDER BY ordinal DESC LIMIT 1";
+            const auto plan = [&](const QString &where, int index, const QString &terms) {
+                const auto steps = p.db->run(
+                    "EXPLAIN QUERY PLAN SELECT * FROM subathon_scene_publications WHERE " + where);
+                require(steps.size() == 1, "One step, so no temporary sort");
+                QCOMPARE(steps[0].last(), QString("SEARCH subathon_scene_publications USING INDEX "
+                                                  "sqlite_autoindex_subathon_scene_publications_%1 "
+                                                  "(installation_ref=? AND %2)")
+                                              .arg(index)
+                                              .arg(terms));
+            };
+            plan("installation_ref=X'49' AND actor_ref=X'55' AND route=1 AND operation_ref=X'58'",
+                 4, "actor_ref=? AND route=? AND operation_ref=?");
+            plan(scene + last, 1, "scene_id=?");
+            plan(scene + " AND ordinal<3" + last, 1, "scene_id=? AND ordinal<?");
+        });
+    }
+
     void x01_new_path() {
         row([this] {
             Store s;
@@ -923,15 +1172,15 @@ class Storage035FreshStoreTests final : public QObject {
             expect_x01(s);
             require(s.writer.open(s.path(), s3::setup_profile) == StorageError::none,
                     "open() returns none");
-            require(head(s.writer) == head_n, "Head 37, governing");
+            require(head(s.writer) == head_n, "Head 38, governing");
             in_session(s.writer, [](const auto &session) {
                 require(!sd::CatalogWriterAccess::verified_v22(session) &&
                             !sd::CatalogWriterAccess::verified_v23(session),
                         "verified_v22 and verified_v23 are false");
             });
             expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
-                      "W1 initial staging at the fresh head 37");
-            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 37 after W1");
+                      "W1 initial staging at the fresh head 38");
+            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 38 after W1");
             (void)s3::owner_pragmas(s.writer, probe_batch); // a governed batch commits
         });
     }
@@ -948,7 +1197,7 @@ class Storage035FreshStoreTests final : public QObject {
             const auto log = std::make_shared<QList<MigrationProgress>>();
             s3::expect_current(fresh(s.writer, recording(log)), head_n, head_n);
             // The runner's checkpoints, not the v23 job's: before_begin first, before_commit last,
-            // and one before_statement per compiled statement of v1-v37 in version order.
+            // and one before_statement per compiled statement of v1-v38 in version order.
             const auto order = checkpoints(*log);
             qsizetype statements = 0;
             qint32 version = 0;
@@ -959,9 +1208,9 @@ class Storage035FreshStoreTests final : public QObject {
                     ++statements;
                 }
             require(!order.isEmpty() && order.front() == MigrationCheckpoint::before_begin &&
-                        order.back() == MigrationCheckpoint::before_commit && statements == 195 &&
+                        order.back() == MigrationCheckpoint::before_commit && statements == 199 &&
                         version == head_n,
-                    "Runner checkpoints: before_begin, 195 statements of v1-v37, before_commit");
+                    "Runner checkpoints: before_begin, 199 statements of v1-v38, before_commit");
             require(s3::cancelled_main_bytes(s.path()).size() >= 100,
                     "The stopped main file's header says WAL (read and write versions 2)");
             s.open();
@@ -975,9 +1224,9 @@ class Storage035FreshStoreTests final : public QObject {
     void x05_meter_reading() {
         row([] {
             const auto derived = derived_schedule();
-            require(derived.statements == 245 && derived.rows == 442 && derived.values == 466'795 &&
+            require(derived.statements == 250 && derived.rows == 451 && derived.values == 476'284 &&
                         derived.bindings == 45 && derived.width == 8'804 && derived.width <= 65'536,
-                    "FS6 at N = 37 equals the 609.16 empty-store values");
+                    "FS6 at N = 38 equals the 609.16 empty-store values");
             Store s;
             s.open();
             std::optional<sd::SuccessorMeterReading> reading;
@@ -1003,7 +1252,7 @@ class Storage035FreshStoreTests final : public QObject {
             const sd::SuccessorAllowance expected{derived.statements, derived.width, derived.rows,
                                                   derived.values};
             require(production().fresh.has_value() && same(*production().fresh, expected),
-                    "The production list carries the fresh seal {245, 8,804, 442, 466,795}");
+                    "The production list carries the fresh seal {250, 8,804, 451, 476,284}");
             for (const auto &outcome :
                  {sd::compile_successor_catalog(production()), sd::compiled_successor_catalog()}) {
                 const auto *compiled = std::get_if<sd::CompiledSuccessorCatalog>(&outcome);
@@ -1026,7 +1275,7 @@ class Storage035FreshStoreTests final : public QObject {
             const auto before = file_state(s.path());
             s3::expect_current(fresh(s.writer), head_n, 0);
             require(file_state(s.path()) == before, "Main file and WAL unchanged");
-            require(head(s.writer) == head_n, "The writer stays open at head 37");
+            require(head(s.writer) == head_n, "The writer stays open at head 38");
         });
     }
 
@@ -1255,10 +1504,10 @@ class Storage035FreshStoreTests final : public QObject {
             // A clean retry gives X01.
             s3::expect_current(fresh(s.writer), head_n, head_n);
             require_closed_unstopped(s.writer);
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 38), v37::history37(),
-                            "The retry writes history rows 1-37 once");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
+                            "The retry writes history rows 1-38 once");
             require(stored_schema(s.path()) == sealed_projection(),
-                    "The retry's schema equals the sealed v37 projection");
+                    "The retry's schema equals the sealed v38 projection");
         });
     }
 
@@ -1283,7 +1532,7 @@ class Storage035FreshStoreTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
                         head(next) == head_n,
-                    "A new writer opens head 37");
+                    "A new writer opens head 38");
             s3::expect_current(fresh(next), head_n, 0); // verify-only
             s3::shutdown_writer(next);
         });
@@ -1303,8 +1552,8 @@ class Storage035FreshStoreTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
                         head(next) == head_n,
-                    "A new writer opens head 37");
-            s3::expect_rows(history(next), v37::history37(), "History rows 1-37 persisted");
+                    "A new writer opens head 38");
+            s3::expect_rows(history(next), v38::history38(), "History rows 1-38 persisted");
             s3::shutdown_writer(next);
         });
     }

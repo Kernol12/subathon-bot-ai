@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The console command make-backup (#1831) and its daily run by the server (#1873). Most rows run
-// the built program on a real v37 store. The rows for the decision of --every call it on records
+// the built program on a real v38 store. The rows for the decision of --every call it on records
 // laid out by hand, and those for the schedule start a helper as the child process. #1887 also
 // starts the server. The backups are opened with #1593 and synthetic pairs. Offsets, sizes and
 // hashes are derived here from the contracts in backup_make.hpp and backup_envelope.hpp. No row

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../api_009a/fixture.hpp"
-#include "../storage_035/v37_entry.hpp"
+#include "../storage_035/v38_entry.hpp"
 #include "../storage_035/w1_heads.hpp"
 #include "fixture.hpp"
 
@@ -18,8 +18,10 @@ void populated(const s3::DisposableFile &file, int version = 31) {
         setup_sections_v35::build_v34(file, 33);
     if (version >= 35)
         restore_review_v36::build_v35(file, 34);
-    if (version == 36)
+    if (version >= 36)
         timer_adjustments_v37::build_v36(file, 35);
+    if (version == 37)
+        scene_publications_v38::build_v37(file, 36);
     account_sessions_fixture::Observer(file.path())
         .rows("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
 }
@@ -46,8 +48,8 @@ class Upgrade : public QObject {
             const auto first = rig.launch();
             const auto euro = rig.program->configuration();
             require(first.status == program::Status::ready && first.report &&
-                        first.report->version == 37 && first.report->applied == 37,
-                    "A new store runs v1-v37");
+                        first.report->version == 38 && first.report->applied == 38,
+                    "A new store runs v1-v38");
             require(euro && euro->currency == "EUR", "The file's EUR applies");
             rig.stop();
             const auto installation = [&] {
@@ -68,7 +70,7 @@ class Upgrade : public QObject {
             emptyPastDays(rig.db);
             account_sessions_fixture::Observer db(rig.db);
             require(db.rows("SELECT * FROM subathon_app_head").empty(), "No application head");
-            s3::expect_rows(db.rows(s3::select_history), timer_adjustments_v37::history37(),
+            s3::expect_rows(db.rows(s3::select_history), scene_publications_v38::history38(),
                             "Exact history");
         });
     }
@@ -80,6 +82,7 @@ class Upgrade : public QObject {
         QTest::newRow("rate-state") << 34;
         QTest::newRow("setup-sections") << 35;
         QTest::newRow("restore-review") << 36;
+        QTest::newRow("timer-adjustments") << 37;
     }
     void program() {
         QFETCH(int, start);
@@ -101,11 +104,11 @@ class Upgrade : public QObject {
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none &&
                         head(writer) == start,
                     "Authenticated predecessor");
-            s3::expect_current(advance(writer), 37, 37 - start);
+            s3::expect_current(advance(writer), 38, 38 - start);
             const auto restarted = rig.launch();
             rig.stop();
             require(restarted.status == program::Status::ready && restarted.report &&
-                        restarted.report->version == 37 && restarted.report->applied == 0,
+                        restarted.report->version == 38 && restarted.report->applied == 0,
                     "Verify upgraded installation at restart");
             require(rig.program->configuration()->currency == "EUR", "The file currency applies");
             emptyPastDays(file.path());
@@ -124,8 +127,9 @@ class Upgrade : public QObject {
                    [&](auto done) { return Fixture::enqueue(writer, {}, done); });
         });
     }
-    // #1574 B and C, #1616 B1, #1682, #1875 and #1588 on an older store with one edited draft.
-    void drafts_data() { starts({32, 33, 34, 35, 36}); }
+    // #1574 B and C, #1616 B1, #1682, #1875, #1588 and #445 on an older store with one edited draft
+    // without a base, and one in the scene T whose base names a publication that no table holds.
+    void drafts_data() { starts({32, 33, 34, 35, 36, 37}); }
     void drafts() {
         QFETCH(int, start);
         row([start] {
@@ -136,12 +140,17 @@ class Upgrade : public QObject {
             before.open();
             before.call(scene_sql::create()).expect(scene_sql::accepted("A"));
             before.call(scene_sql::edit()).expect(scene_sql::accepted("B"));
+            const CreateSceneDraft named{{"T"}, {"D"}, scene_sql::live, scene_sql::empty("A", "T")};
+            const auto based = [](std::string id, bool replay) {
+                return scene_sql::accepted(std::move(id), replay, scene_sql::live, "T");
+            };
+            before.call(named).expect(based("A", false));
             const auto rows = before.rows();
             s3::shutdown_writer(before.writer);
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
                     "Open the predecessor");
-            s3::expect_current(advance(writer), 37, 37 - start);
+            s3::expect_current(advance(writer), 38, 38 - start);
             scene_sql::Store after;
             after.path = file.path();
             after.open();
@@ -149,9 +158,14 @@ class Upgrade : public QObject {
                     "Draft and revision rows keep their bytes");
             after.read({scene_sql::empty("B"), {"D"}, SceneRevisionId{"A"}});
             after.call(scene_sql::edit("B", "C")).expect(scene_sql::accepted("C"));
+            after.call(named).expect(based("A", true), scene_sql::Tx::rolled_back);
+            after.call(EditSceneDraft{{"T"}, {"D"}, {"A"}, scene_sql::empty("B", "T")})
+                .expect(based("B", false));
+            require(after.sql("SELECT * FROM subathon_scene_publications").empty(),
+                    "The named base makes no publication");
         });
     }
-    void forgedStep_data() { starts({32, 33, 34, 35, 36}); }
+    void forgedStep_data() { starts({32, 33, 34, 35, 36, 37}); }
     void forgedStep() {
         QFETCH(int, start);
         row([start] {
@@ -169,9 +183,13 @@ class Upgrade : public QObject {
             else if (start == 35)
                 session_016_v26::apply_step(file, restore_review_v36::statements, 36,
                                             restore_review_v36::id, setup_sections_v35::digest);
-            else
+            else if (start == 36)
                 session_016_v26::apply_step(file, timer_adjustments_v37::statements, 37,
                                             timer_adjustments_v37::id, restore_review_v36::digest);
+            else
+                session_016_v26::apply_step(file, scene_publications_v38::statements, 38,
+                                            scene_publications_v38::id,
+                                            timer_adjustments_v37::digest);
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
                     "Open for refusal");
@@ -179,7 +197,7 @@ class Upgrade : public QObject {
                    [&](auto done) { return Fixture::enqueue(writer, {}, done); });
         });
     }
-    void cancelledStep_data() { starts({32, 33, 34, 35, 36}); }
+    void cancelledStep_data() { starts({32, 33, 34, 35, 36, 37}); }
     void cancelledStep() {
         QFETCH(int, start);
         row([start] {
@@ -190,14 +208,15 @@ class Upgrade : public QObject {
                                  : start == 33 ? history_v33::history33()
                                  : start == 34 ? rate_state_v34::history34()
                                  : start == 35 ? setup_sections_v35::history35()
-                                               : restore_review_v36::history36();
+                                 : start == 36 ? restore_review_v36::history36()
+                                               : timer_adjustments_v37::history37();
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
                     "Open the predecessor");
             bool reached = false;
             const auto result =
                 advance(writer, {}, {[&](const MigrationProgress &p) {
-                            return reached = p.version == 37 &&
+                            return reached = p.version == 38 &&
                                              p.checkpoint == MigrationCheckpoint::before_commit;
                         }});
             require(reached, "The last step reaches its commit");
@@ -207,11 +226,12 @@ class Upgrade : public QObject {
                             "('subathon_reporting_currency','subathon_manual_history',"
                             "'subathon_history_days','subathon_rate_sync_state',"
                             "'subathon_setup_sections','subathon_restores',"
-                            "'subathon_timer_adjustments')")
+                            "'subathon_timer_adjustments','subathon_scene_publications')")
                                 .size() == (start > 32 ? history_v33::objects : 0) +
                                                (start > 33 ? rate_state_v34::objects : 0) +
                                                (start > 34 ? setup_sections_v35::objects : 0) +
-                                               (start > 35 ? restore_review_v36::objects : 0) &&
+                                               (start > 35 ? restore_review_v36::objects : 0) +
+                                               (start > 36 ? timer_adjustments_v37::objects : 0) &&
                         db.rows("SELECT * FROM subathon_account_installation").size() == 1,
                     "No object of a cancelled step remains and the installation stays");
             s3::expect_rows(db.rows(s3::select_history), history, "Identical history");
