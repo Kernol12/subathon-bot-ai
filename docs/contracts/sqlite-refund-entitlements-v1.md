@@ -1,4 +1,4 @@
-# SQLite financial refund entitlements — revision 6 draft
+# SQLite financial refund entitlements — revision 7 draft
 
 Tier A, ACCT-006 [#199](https://github.com/Kernol12/subathon-bot-ai/issues/199),
 [draft PR #726](https://github.com/Kernol12/subathon-bot-ai/pull/726). Stage 1,
@@ -282,6 +282,10 @@ Use the same cumulative fraction and requested progress as acceptance, including
 
 Return the checked balance separately from the proposal or its refusal reason. Refuse an unrepresentable original time total before taking any fraction. Check each resulting target and aggregate score. Never truncate, return a partial proposal or infer refundability from money left.
 
+For a new refund, check the work of recording the whole request before offering any amount. If it exceeds the supported work budget, return the checked balance with `resource_limit`, no receipt text and no actionable preview. This refusal applies to every amount at this position. Preserve earlier refusal reasons and the separate limit on reading history. A failed storage read remains a failure.
+
+Recording a new request uses the same calculation and work check on fresh facts. An exact repeat keeps its original result and disclosure checks. Within one writer transaction the same fully checked original may supply several links. Check each link and its current progress separately. Recheck the written application and journal before commit.
+
 Preview against a supplied fresh observation. Ready or unavailable facts give no actionable preview. Finished leaves both legs unapplied. Otherwise an earlier open timer request holds a later nonzero adjustment in full. Neither a zero adjustment nor exact exhaustion creates a deficit.
 
 Only a remaining Main shortfall calls for a choice. Without one show Stop at zero and Carry time debt separately, including any overflow, and require a choice before proceeding. Both restore original repayment independently. Never select a policy silently or substitute one when the selected outcome overflows. Live acceptance still requires explicit policy and fresh validation.
@@ -296,7 +300,7 @@ Show contribution and receipt numbers, kind, arrival in UTC milliseconds and act
 
 For a confirmed StreamElements tip include the source spelling and currency and the exact value in the comparison currency of the credited plan, including after review. Keep the settlement label. Show checked payment position, accepted money, money left, cumulative requests, actual timer outcomes, open status and unused credits. An incompatible reversal gives no balance. If history exceeds the read budget, show the checked credit with history unavailable. Omit all progress and offers in either case.
 
-Calculate the full remainder before offering it. Zero left is exhausted. Keep a refusal and its reason specific to the amount checked. If no exact receipt can express that amount, refuse it with `resource_limit` and allow a smaller amount to be checked separately. Never round. Use the same checked receipt spelling when recording.
+Calculate the full remainder before offering it. Zero left is exhausted. Keep a refusal and its reason specific to the amount checked. If no exact receipt can express that amount, refuse it with `resource_limit` and allow a smaller amount to be checked separately. Never round. Use the same checked receipt spelling when recording. A refusal for the work of recording the refund also withholds the offer, even if the amount can be spelled exactly.
 
 Preview with a fresh observation and no selected policy. Report a shortfall with both choices and any overflow. Ready or absent observations give no offer. A quote is neither permission nor execution. Recording always requires an explicit Stop or Carry and fresh checks of payment position, state, authority and effects.
 

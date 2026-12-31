@@ -236,6 +236,10 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
         Plan source;
         std::array<qint64, 5> counts{};
     };
+    // Only while one refund is recorded: its original, read and checked in this unit. No write
+    // changes its rows, so each link of that refund uses it instead of another read. Progress is
+    // never part of it. The acceptance owns it and takes it back.
+    const Fixed *borrowed_original_{nullptr};
     std::optional<Fixed> fixed(const ApplicationOperationKey &k, bool metadata);
     terminal_partition::Mask partition(const Fixed &f);
     template <class F>
@@ -266,6 +270,9 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
                                          bool account = true);
     ApplicationReversalBasisResult basis_from(const Fixed &f, const ApplicationOriginalComponent &o,
                                               bool account);
+    // The basis of one link, from `checked` if that is its original, otherwise from a new read.
+    ApplicationReversalBasisResult link_basis(const ApplicationOriginalComponent &o,
+                                              const Fixed *checked);
     std::optional<bundle_detail::GroupedTimeEffect> grouped_time(const ApplicationOperationKey &k);
     bool financial_basis(const ApplicationOriginalComponent &original);
     void validate_stored_bundle(const PreparedApplicationBundle &prepared,

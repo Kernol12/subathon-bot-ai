@@ -8054,8 +8054,9 @@ class ProfileIntakeTests final : public QObject {
 };
 QTEST_GUILESS_MAIN(ProfileIntakeTests)
 #else
-// INTAKE_PART runs one half of the rows, in their order here: `first` up to the last row before
-// B01_accepts, `review` from there on. Without it the program runs every row (#1967).
+// INTAKE_PART runs one part of the rows, in their order here: `refund` those that begin with
+// refund_ (#2066), `first` the others up to the last row before B01_accepts, `review` the others
+// from there on. Without it the program runs every row (#1967).
 int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     IntakeTests tests;
@@ -8063,8 +8064,8 @@ int main(int argc, char *argv[]) {
     auto arguments = app.arguments();
     if (qEnvironmentVariableIsSet("INTAKE_PART")) {
         const auto part = qgetenv("INTAKE_PART");
-        if (part != "first" && part != "review")
-            qFatal("INTAKE_PART is first or review");
+        if (part != "first" && part != "review" && part != "refund")
+            qFatal("INTAKE_PART is first, review or refund");
         const auto before = arguments.size();
         const auto *rows = tests.metaObject();
         bool review = false;
@@ -8074,7 +8075,9 @@ int main(int argc, char *argv[]) {
             review = review || name == "B01_accepts";
             if (row.methodType() == QMetaMethod::Slot && row.access() == QMetaMethod::Private &&
                 !row.parameterCount() && !name.endsWith("_data") && name != "init" &&
-                review == (part == "review"))
+                part == (name.startsWith("refund_") ? "refund"
+                         : review                   ? "review"
+                                                    : "first"))
                 arguments += QString::fromLatin1(name);
         }
         if (arguments.size() == before)

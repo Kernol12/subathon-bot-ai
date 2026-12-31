@@ -978,6 +978,7 @@ std::vector<FinancialTimerHold> active_financial(const SqliteWorkSession &s,
 struct PaymentHead {
     Number position{};
     core::Exact accepted{};
+    std::optional<FinancialRefundRecord> latest{}; // the refund at this position, fully checked
 };
 std::optional<PaymentHead> payment_head(const SqliteWorkSession &s,
                                         const FinancialPaymentKey &payment) {
@@ -1011,11 +1012,13 @@ std::optional<PaymentHead> payment_head(const SqliteWorkSession &s,
     }
     if (!last || integer(*last, last_position) != integer(*head, head_position))
         corrupt();
-    const auto latest = read_refund(s, row_key(*last, last_key));
+    auto latest = read_refund(s, row_key(*last, last_key));
     if (!latest || latest->command.correlation->payment != payment ||
         latest->payment_position != integer(*head, head_position))
         corrupt();
-    return PaymentHead{latest->payment_position, latest->entitlement.accepted_money};
+    PaymentHead result{latest->payment_position, latest->entitlement.accepted_money};
+    result.latest = std::move(latest);
+    return result;
 }
 
 std::vector<ApplicationHoldVersionLocator>
@@ -1135,7 +1138,9 @@ void add_request(Requests &out, const core::CapturedPlanRevision &original, Numb
 
 D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEntitlement &p,
                  const core::RefundAmounts &amounts, const VerifiedRefundCorrelation &correlation,
-                 const RecordedApplicationBundle &source, Number payment_position) {
+                 const Access::Fixed &original, const PaymentHead &payment) {
+    const auto &source = original.record;
+    const auto payment_position = payment.position;
     if (p.components.size() >= size_t(fs::collection_limit))
         return D::invalid_financial_input;
     std::set<std::tuple<Number, CK>> selected;
@@ -1166,7 +1171,12 @@ D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEnti
         }
         RefundTimeAllocation previous{};
         if (head.last) {
-            const auto last = read_refund(s, *head.last);
+            // Mostly the refund that the payment head has just checked. Nothing was written since.
+            const bool checked =
+                payment.latest && same(*head.last, payment.latest->command.operation);
+            const auto other =
+                checked ? std::optional<FinancialRefundRecord>{} : read_refund(s, *head.last);
+            const auto &last = checked ? payment.latest : other;
             if (!last || !last->entitlement.time ||
                 !same(last->entitlement.time->original.operation, t.original.operation) ||
                 last->entitlement.time->original.request_ordinal != t.original.request_ordinal ||
@@ -1195,7 +1205,7 @@ D validate_bases(const SqliteWorkSession &s, Access &access, const FinancialEnti
             effect->components.front().kind != o.component_kind ||
             effect->components.front().units < 0)
             return D::invalid_financial_input;
-        const auto selected_basis = access.basis(o);
+        const auto selected_basis = access.basis_from(original, o, true);
         if (!selected_basis.basis || !selected_basis.basis->target ||
             selected_basis.basis->contribution_original_receipt_id !=
                 correlation.payment.support_receipt)
@@ -1405,7 +1415,11 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
         return refused(D::stale_state);
     if (current.timer.lifecycle == Life::Ready)
         return refused(D::prerequisite);
-    const auto source = access.lookup(c.original);
+    // Read and checked once here. Every link of this refund uses it below.
+    auto checked = access.fixed(c.original, false);
+    if (checked)
+        access.complete_record(*checked);
+    const auto *source = checked ? &checked->record : nullptr;
     if (!source || !eligible_original(*source, selected, *support, c.contribution))
         return refused(D::invalid_financial_input);
 
@@ -1418,7 +1432,7 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
         std::ranges::any_of(active, [&](const auto &h) { return h.payment != c.payment; }))
         return refused(D::active_hold);
     try {
-        const auto validation = validate_bases(s, access, p, *amounts, c, *source, head->position);
+        const auto validation = validate_bases(s, access, p, *amounts, c, *checked, *head);
         if (validation != D::applied)
             return refused(validation);
     } catch (const std::invalid_argument &) {
@@ -1579,6 +1593,7 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
     const auto staged_capture =
         SqliteApplicationPlanStore(s).retain_initial(command.financial_plan.plan_ref, capture);
     std::optional<bundle_access::ClockFollow> follow;
+    access.borrowed_original_ = &*checked; // for the stage and the follow
     if (staged_capture != SqlitePlanInitialDisposition::inserted ||
         access.stage(bundle, true, &follow).disposition != SD::staged)
         corrupt();
@@ -1641,6 +1656,9 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
 #endif
     }
 
+    access.borrowed_original_ = nullptr;
+
+    // Reads the refund and its original again.
     auto saved = read_refund(s, command.operation);
     if (!saved)
         corrupt();
@@ -2047,6 +2065,32 @@ std::variant<FinancialEntitlement, Refusal> propose_refund(const FinancialPaymen
     }
     return p;
 }
+
+// Whether one work of the writer can calculate and record the next refund. The same for every
+// amount. `holding` counts the refunds that ever held their time, `closed` their resolutions.
+//
+// The budget is that of production_profile (program/writer_profile.hpp). The numbers come from
+// counting the statements and rows that one calculation and one refund take (#2066), with 512
+// statements and 640 rows for the command around them (#2029, part E). They grow with n direct
+// credits and x time additions after the first. Each refund before the latest one, each hold and
+// each resolution costs the reads of v again. The fixed numbers also cover that effects are read in
+// pages of 64: no stored credit has more than three full pages. A first refund that is itself held
+// takes a little more and leaves at least 500 statements for the command.
+bool recordable(const std::vector<ApplicationEffect> &effects, Number position, std::size_t holding,
+                std::size_t closed) {
+    const auto times =
+        std::ranges::count(effects, AR::time_addition, &ApplicationEffect::arithmetic_role);
+    const core::Exact n =
+        std::ranges::count(effects, AR::direct, &ApplicationEffect::arithmetic_role);
+    const core::Exact x = std::max<std::ptrdiff_t>(0, times - 1), p = position, r = closed;
+    core::Exact statements = 937 + 39 * n + 8 * x, rows = 990 + 40 * n + 18 * x;
+    if (position) {
+        const core::Exact v = p - 1 + holding + r;
+        statements = 1138 + 58 * n + 10 * x + v * (100 + 8 * n + x) + 32 * r;
+        rows = 1160 + 79 * n + 30 * x + v * (90 + 13 * n + 5 * x) + (p - 1) * n * (v + 7) + 32 * r;
+    }
+    return statements <= 4096 && rows <= 8192;
+}
 } // namespace
 
 // The balance with what it was checked against, from one guarded read.
@@ -2055,6 +2099,7 @@ struct SqliteFinancialRefundStore::Selection {
     core::Exact paid;
     RecordedApplicationBundle source;
     ApplicationStateSnapshot state;
+    std::size_t holding, closed; // refunds that ever held their time, and their resolutions
 };
 
 std::optional<FinancialPaymentBalance>
@@ -2094,6 +2139,11 @@ SqliteFinancialRefundStore::calculate(const FinancialPaymentKey &payment, core::
         } catch (const std::length_error &) {
             quote.proposal = Refusal::resource_limit;
         }
+        // Last, so that every reason of the amount itself comes first.
+        if (std::holds_alternative<FinancialEntitlement>(quote.proposal) &&
+            !recordable(selected->source.effects, quote.balance.position, selected->holding,
+                        selected->closed))
+            quote.proposal = Refusal::resource_limit;
         if (std::holds_alternative<FinancialEntitlement>(quote.proposal))
             quote.money = std::move(money);
         return quote;
@@ -2189,8 +2239,11 @@ SqliteFinancialRefundStore::select(const FinancialPaymentKey &payment, core::Con
         result->accepted_money = progress.accepted_money;
         result->remaining_money = *paid - progress.accepted_money;
         sum_timer(*result, progress);
-        return Selection{std::move(*result), *paid, std::move(claim->existing),
-                         std::move(input.inputs->current_state)};
+        const auto holding = std::ranges::count_if(
+            progress.refunds, [](const auto &refund) { return refund.hold.has_value(); });
+        return Selection{std::move(*result),         *paid,
+                         std::move(claim->existing), std::move(input.inputs->current_state),
+                         std::size_t(holding),       progress.resolutions.size()};
     });
 }
 
@@ -2202,7 +2255,7 @@ SqliteFinancialRefundStore::history(const FinancialPaymentKey &payment,
         if (!valid_payment(payment) || max_entries < 1 ||
             max_entries == std::numeric_limits<qsizetype>::max())
             throw std::invalid_argument("Invalid financial history selector");
-        const auto head = payment_head(session_, payment);
+        auto head = payment_head(session_, payment);
         if (!head || head->position == 0)
             return {};
         const auto key = fs::payment_key(payment);
@@ -2225,7 +2278,11 @@ SqliteFinancialRefundStore::history(const FinancialPaymentKey &payment,
         core::Exact prior = 0;
         Number position = 0;
         for (const auto &row : rows) {
-            auto refund = read_refund(session_, row_key(row, refund_key));
+            const auto operation = row_key(row, refund_key);
+            // The payment head has just checked the last one in this read.
+            auto refund = head->latest && same(operation, head->latest->command.operation)
+                              ? std::exchange(head->latest, {})
+                              : read_refund(session_, operation);
             if (!refund || refund->payment_position != ++position ||
                 refund->command.correlation->payment != payment ||
                 refund->entitlement.previous_money != prior)
