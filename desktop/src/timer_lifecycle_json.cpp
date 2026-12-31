@@ -2,7 +2,9 @@
 #include "timer_lifecycle_json.hpp"
 #include "http_json.hpp"
 
+#include <QHash>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QTimeZone>
 
 #include <limits>
@@ -46,17 +48,25 @@ bool decodeReasons(const QJsonArray &array, Observation &result) {
 
 } // namespace
 
-std::optional<Observation> observation(const HttpReply &reply) {
+std::optional<Observation> observation(const HttpReply &reply, bool adjustment) {
     if (reply.status != 200 || !json(reply))
         return std::nullopt;
-    const auto object = http_json::strictObject(reply.body);
+    auto object = http_json::strictObject(reply.body);
+    Observation result;
+    if (object && adjustment) {
+        static const QRegularExpression form(QRegularExpression::anchoredPattern("[0-9a-f]{66}"));
+        result.revision = object->value("revision").toString();
+        if (!http_json::hasExactMembers(*object, {"timer", "revision"}) ||
+            !form.match(result.revision).hasMatch())
+            return std::nullopt;
+        object = object->value("timer").toObject();
+    }
     if (!object || !http_json::hasExactMembers(*object, {"lifecycle", "phase", "main_ms",
                                                          "grace_ms", "awaiting_confirmation",
                                                          "pause_reasons", "observed_utc_ms"}))
         return std::nullopt;
     const auto waiting = object->value("awaiting_confirmation");
     const auto reasons = object->value("pause_reasons");
-    Observation result;
     if (!waiting.isBool() || !reasons.isArray() || !decodeReasons(reasons.toArray(), result))
         return std::nullopt;
 
@@ -130,6 +140,52 @@ QString commandMessage(TimerTransport::Kind kind, const HttpReply &reply) {
     static const QStringList manual{"applied", "unchanged", "not_started", "finished"};
     const auto &allowed = kind == TimerTransport::Kind::Start ? start : manual;
     return allowed.contains(value) ? "timer.command." + value : QString{};
+}
+
+Correction correction(const HttpReply &reply, qint64 requestedMs) {
+    using State = TimerViewModel::CorrectionState;
+    Correction result;
+    if (reply.status != 200) {
+        result.message = commandMessage(TimerTransport::Kind::Correction, reply);
+        if (!result.message.isEmpty())
+            result.state = State::Refused;
+        else if (reply.status == 409 && json(reply) && http_json::failureCode(reply) == u"conflict")
+            result.state = State::Conflict;
+        return result;
+    }
+    const auto object =
+        http_json::successObject(reply, {"disposition", "prerequisite", "adjustment", "warning"});
+    const auto amounts = object["adjustment"].toObject();
+    const auto main = signed64(amounts["main_adjustment_ms"]),
+               repaid = signed64(amounts["debt_repaid_ms"]),
+               limited = signed64(amounts["cap_limited_ms"]),
+               unapplied = signed64(amounts["unapplied_ms"]);
+    // Each part has the sign of the request and at most what is left of it, so that nothing can
+    // overflow. In the end nothing is left.
+    auto rest = requestedMs;
+    const auto take = [&rest](qint64 part) {
+        const bool fits = rest < 0 ? part <= 0 && part >= rest : part >= 0 && part <= rest;
+        rest -= fits ? part : 0;
+        return fits;
+    };
+    if (!object["warning"].isNull() || amounts.size() != 6 ||
+        signed64(amounts["requested_ms"]) != requestedMs || !main || !repaid || !limited ||
+        !unapplied || signed64(amounts["debt_added_ms"]) != 0 || *repaid < 0 || *limited < 0 ||
+        !take(*main) || !take(*repaid) || !take(*limited) || !take(*unapplied) || rest != 0)
+        return result;
+
+    static const QHash<QString, QString> refusals{
+        {"policy_not_ready none", "timer.command.failed"},
+        {"timer_review_required none", "timer.command.failed"},
+        {"numeric_overflow_review none", "timer.command.failed"},
+        {"prerequisite_not_ready finished_policy", "timer.command.finished"},
+        {"prerequisite_not_ready first_start_absolute_main", "timer.command.not_started"}};
+    const auto outcome = object["disposition"].toString() + ' ' + object["prerequisite"].toString();
+    if (outcome == u"accepted none" && (requestedMs < 0 || *unapplied == 0))
+        result = {State::Recorded, {}, *main, *repaid, *limited, *unapplied};
+    else if (refusals.contains(outcome) && *unapplied == requestedMs)
+        result = {State::Refused, refusals[outcome]};
+    return result;
 }
 
 } // namespace subathon::desktop::timer_json

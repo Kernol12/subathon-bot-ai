@@ -618,8 +618,14 @@ void QtHttpTransport::request(Kind kind, const QByteArray &authorization, const 
     case Kind::ManualPause:
         path = QStringLiteral("/api/v1/timer/manual-pause");
         break;
+    case Kind::AdjustmentRead:
+        path = QStringLiteral("/api/v1/timer/adjustment");
+        break;
+    case Kind::Correction:
+        path = QStringLiteral("/api/v1/timer/editorial-commands");
+        break;
     }
-    const bool read = kind == Kind::Read;
+    const bool read = kind == Kind::Read || kind == Kind::AdjustmentRead;
     if (timerReply_ || authorization.isEmpty() || (read && !body.isEmpty()))
         return completion(TransportFailure{});
     auto *reply = begin(read ? "GET" : "POST", path, {{"Authorization", authorization}}, body);
