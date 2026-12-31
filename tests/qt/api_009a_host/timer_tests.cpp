@@ -4,7 +4,7 @@
 // program. Expected bytes come from BF §5, http-api-v1 (H) §3/§4/§4.1/§6, session-transport-v1
 // (ST) §2 and TL (http-api-timer-lifecycle-v1). One process per row. D09's 413 row is a
 // restricted test file of its own; D09's 405 half went to #1455 (1468.2 Q5).
-#include "timer_fixture.hpp"
+#include "adjustment_http_cases.hpp"
 
 using namespace api009a3host;
 namespace {
@@ -18,7 +18,7 @@ constexpr auto four =
     R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
     R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
     R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-    R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1"]})"sv;
+    R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1"]})"sv;
 const std::string invalid_primitive = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const std::string not_acceptable = failure("HTTP/1.1 406 Not Acceptable", "invalid_primitive");
 
@@ -51,7 +51,8 @@ class Api009a3TimerTests : public QObject {
             "api.contribution-review.v1", "api.setup-time.v1",
             "api.setup-rules.v1",         "api.milestone-details.v1",
             "api.setup-milestones.v1",    "api.backup-status.v1",
-            "api.backup-settings.v1",     "api.backup-now.v1"};
+            "api.backup-settings.v1",     "api.backup-now.v1",
+            "api.timer-adjustment.v1"};
         QCOMPARE(r.serving->advertised(), expected);
     }
     // D06f (H §3): requiring the timer family with edge facts selects api.v1 (200, not 422).
@@ -271,7 +272,7 @@ class Api009a3TimerTests : public QObject {
     // D12c (TL l.34-35 "disabled after negotiation", P08; 1468.2 Q4): a pending pair at
     // startup: the program serves and advertises the family, and all three routes are 503.
     void D12c_pending_pair_routes_503() {
-        TimerStack r;
+        assembly::AssemblyRig r;
         pending_store(r.db);
         r.launch_scripted(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
@@ -285,13 +286,31 @@ class Api009a3TimerTests : public QObject {
             "api.contribution-review.v1", "api.setup-time.v1",
             "api.setup-rules.v1",         "api.milestone-details.v1",
             "api.setup-milestones.v1",    "api.backup-status.v1",
-            "api.backup-settings.v1",     "api.backup-now.v1"};
+            "api.backup-settings.v1",     "api.backup-now.v1",
+            "api.timer-adjustment.v1"};
         QCOMPARE(r.serving->advertised(), expected);
         const auto before = r.snapshot();
         for (const auto &text : TimerStack::family(r.auth()))
             QCOMPARE(bytes_of(r.exchange(text)), bytes_of(unavailable));
+        // The correction family (http-api-timer-commands-v1), complete and malformed: the session
+        // and the right come first, then the clock, and the shape of a command last (1588.14).
+        using namespace assembly::correction;
+        const auto adjust = [&](const std::string &lines, const std::string &expected) {
+            for (const auto *ms : {"1", "+1"})
+                QCOMPARE(bytes_of(r.exchange(
+                             Client::sending(Ask{ms, std::string(66, '0')}.body(), lines))),
+                         bytes_of(expected));
+        };
+        QCOMPARE(bytes_of(r.exchange(Client::asking(r.auth()))), bytes_of(unavailable));
+        adjust(r.auth(), unavailable);
+        QCOMPARE(bytes_of(r.exchange(Client::asking(""))), bytes_of(unauthorized));
+        adjust("", unauthorized);
         QCOMPARE(r.through_writer("SELECT 1"), std::optional<qint64>(1));
         QVERIFY(r.snapshot() == before);
+        Client{r}.grant({});
+        const auto without = r.snapshot();
+        adjust(r.auth(), forbidden);
+        QVERIFY(r.snapshot() == without);
     }
 };
 QTEST_GUILESS_MAIN(Api009a3TimerTests)
