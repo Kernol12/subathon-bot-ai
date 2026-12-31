@@ -305,17 +305,6 @@ bool enterAgain(TimerRig &f, char digit = '1') {
 
 HttpReply conflict() { return test::reply(409, test::example("failure-conflict.json")); }
 
-// Confirms the removal in question with this choice. A model without the choice stops at zero.
-template <class Model> bool confirmWith(Model &model, const char *choice) {
-    if constexpr (requires { typename Model::RemovalPolicy; }) {
-        bool known = false;
-        using Policy = typename Model::RemovalPolicy;
-        const auto policy = QMetaEnum::fromType<Policy>().keyToValue(choice, &known);
-        return known && QMetaObject::invokeMethod(&model, "confirmRemoval", Policy(policy));
-    } else {
-        return QMetaObject::invokeMethod(&model, "confirmRemoval");
-    }
-}
 
 // The corrections by name, so that the rows compile without them. A reason is never printed.
 struct CorrectionRig : TimerRig {
@@ -331,7 +320,16 @@ struct CorrectionRig : TimerRig {
         return read(reply);
     }
     bool act(const char *name) { return QMetaObject::invokeMethod(&timer, name); }
-    bool confirm(const char *choice) { return confirmWith(timer, choice); }
+    bool confirm(TimerViewModel::RemovalPolicy choice) {
+        return QMetaObject::invokeMethod(&timer, "confirmRemoval", choice);
+    }
+    // The choice by its name.
+    bool confirm(const char *name) {
+        using Policy = TimerViewModel::RemovalPolicy;
+        bool known = false;
+        const auto value = QMetaEnum::fromType<Policy>().keyToValue(name, &known);
+        return known && confirm(Policy(value));
+    }
     bool ask(const char *name, const QString &duration, const QString &reason = {}) {
         return QMetaObject::invokeMethod(&timer, name, Q_ARG(QString, duration),
                                          Q_ARG(QString, reason));
@@ -1641,7 +1639,9 @@ class DesktopTimerTests : public QObject {
         const auto english = useLocale(QLocale::English);
         CorrectionRig f;
         QVERIFY(f.open(held("100")) && f.timer.canResume());
-        QVERIFY(f.ask("removeTime", "0:00:00.150") && f.confirm("CarryTimeDebt"));
+        QVERIFY(f.ask("removeTime", "0:00:00.150"));
+        QVERIFY(f.confirm(TimerViewModel::RemovalPolicy(2)) && f.wire.calls.size() == 1);
+        QVERIFY(f.shown().startsWith("Question") && f.confirm("CarryTimeDebt"));
         QCOMPARE(f.wire.calls.size(), 2);
         QCOMPARE(f.policy(), "carry_time_debt");
         QVERIFY(!f.sent("-150", kHeld, {}, "carry_time_debt").isEmpty());
