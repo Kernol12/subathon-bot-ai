@@ -27,8 +27,8 @@ constexpr std::size_t page_rows = 16, page_bytes = 65536;
 
 std::string hex(std::string_view text) { return review_detail::bytes(text).toHex().toStdString(); }
 
-// The signed-in owner of one call. Every check reads session, account and permission graph again
-// on the borrowed session. The owner may see and decide every held contribution (board.315 A1), so
+// The signed-in owner of one call. Every check reads the session and the account again on the
+// borrowed session, and the permission graph or, in the same work, its revision. The owner may see and decide every held contribution (board.315 A1), so
 // the facts of a check change nothing.
 class Owner final : public credit::Reviewer {
   public:

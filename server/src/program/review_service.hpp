@@ -83,9 +83,9 @@
 //     "resume_unit":"U1"}],"next_after_receipt_id":null} without the line breaks and indents.
 //
 // refund_preview checks a credited StreamElements tip by contribution and receipt for the enrolled
-// owner. It takes positive money in the original currency, with the exact spelling of the full
-// offer or a smaller amount. The preview writes nothing and grants no authority. Check again before
-// disclosure and return only after confirmed rollback.
+// owner. It takes positive money in the original currency up to all that is left: the offer of the
+// list, sent back unchanged, or any exact amount that the owner enters. The preview writes nothing
+// and grants no authority. Check again before disclosure and return only after confirmed rollback.
 // Show the position, exact accepted and remaining amounts, requested time and points, projected
 // timer effects and resulting debt. Preserve absence separately from zero. Show both choices on a
 // shortfall and no revision for an impossible choice. Preserve the calculation’s refusal reason. No
