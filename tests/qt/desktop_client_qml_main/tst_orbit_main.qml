@@ -964,4 +964,57 @@ OrbitCase {
         verify(kept && command.activeFocus, "only the key moved the focus")
         inWindow(command, "after the release")
     }
+
+    // R. #1749: three states that only the models had rows for, in English Light and German Dark.
+    readonly property var looks: [["en", false], ["de", true]]
+
+    // R1. A first target of zero is still ahead of a score below it; it has no share to draw.
+    function test_R1_zeroTarget() {
+        const words = {en: ["Next milestone", "Milestone 1", "-1 of 0 points, 1 to go"],
+                       de: ["Nächster Meilenstein", "Meilenstein 1", "-1 von 0 Punkten, noch 1"]}
+        enter({progress: 7})
+        for (const [language, darkTheme] of looks) {
+            choose(language, darkTheme)
+            compare(texts(shown("nextMilestone")), words[language])
+            verify(!item("nextBar").visible, "no bar")
+            frame("zero-target", null, language, darkTheme)
+        }
+    }
+
+    // R2. A pause in the grace period keeps the caption that tells which time the digits show.
+    function test_R2_pausedGrace() {
+        const words = {en: ["Grace period", "0:02:00", "Paused"], de: ["Nachfrist", "0:02:00", "Pausiert"]}
+        enter({timer: "paused-grace"})
+        for (const [language, darkTheme] of looks) {
+            choose(language, darkTheme)
+            const dial = shown("timerDial"), found = labels(item("timerPanel"))
+                .filter(label => ["Time left", "Restzeit", "Hauptzeit"].concat(words.en, words.de).includes(label.text))
+            compare(found.map(label => label.text), words[language])
+            scrollTo(dial)
+            for (const label of found) {
+                onFace(dial, label)
+                compare(orbit.look(label), "", label.text)
+            }
+            frame("paused-grace", dial, language, darkTheme)
+        }
+    }
+
+    // R3. Twitch alone is set up and nobody has read its state: unknown, and nothing looks good.
+    function test_R3_unread() {
+        const words = {en: ["Connections", "Twitch", "Unknown", "StreamElements", "Unknown"],
+                       de: ["Verbindungen", "Twitch", "Unbekannt", "StreamElements", "Unbekannt"]}
+        enter({services: ["address"]})
+        for (const [language, darkTheme] of looks) {
+            choose(language, darkTheme)
+            const part = shown("timerServices")
+            compare(texts(part), words[language])
+            verify(orbit.inView(part))
+            compare(orbit.pixels(part, (darkTheme ? dark : light).good), 0, "the good colour")
+            frame("unread-service", null, language, darkTheme)
+        }
+        choose("en", false)
+        go("Connections")
+        compare(texts(shown("providerPanel")).slice(0, 7),
+                ["Twitch", "Return address set", "Yes", "Broadcaster linked", "Unknown", "Connection", "Unknown"])
+    }
 }

@@ -364,6 +364,14 @@ class MilestoneScenario : public QObject {
             body["remaining_micro_points"] = "18446744073709551615";
             return shell->server.answer(test::reply(200, QJsonDocument(body).toJson()));
         }
+        if (row == 7) { // #1749: a first target of zero, one point above the score
+            auto body = QJsonDocument::fromJson(test::progressExample(1).body).object();
+            body["score_micro_points"] = "-1000000";
+            body["milestones"] =
+                QJsonArray{QJsonObject{{"milestone_ref", "61"}, {"target_micro_points", "0"}}};
+            body["remaining_micro_points"] = "1000000";
+            return shell->server.answer(test::reply(200, QJsonDocument(body).toJson()));
+        }
         if (row >= 100 && row <= 165)
             return shell->server.answer(manyTargets(row));
         if (row == 209) // #1515
@@ -702,6 +710,9 @@ class OrbitScenario final : public MilestoneScenario {
             {"paused", test::paused()},
             {"scheduled", active({{"pause_reasons", QJsonArray{"schedule"}}})},
             {"grace", active({{"phase", "grace"}, {"main_ms", "0"}})},
+            {"paused-grace",
+             active(
+                 {{"phase", "grace"}, {"main_ms", "0"}, {"pause_reasons", QJsonArray{"manual"}}})},
             {"awaiting", active({{"main_ms", "0"},
                                  {"awaiting_confirmation", true},
                                  {"pause_reasons", QJsonArray{"manual", "stream_offline"}}})},

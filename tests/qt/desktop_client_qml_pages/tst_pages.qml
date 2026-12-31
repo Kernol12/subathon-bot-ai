@@ -9,6 +9,12 @@ import Subathon.Desktop
 PageCase {
     name: "Pages"
 
+    // #1773: the list of pages does not change while a page opens, and each callback gets one value.
+    function init() {
+        failOnWarning(/Binding loop detected for property "page"/)
+        failOnWarning(/Too many arguments/)
+    }
+
     // What a page alone shows; on Timer and Milestones only the main part, so that no card beside it helps a check.
     function own(page) { return texts({Timer: item("timerPanel"), Milestones: item("milestonePanel")}[page] ?? view().contentItem) }
 
