@@ -1484,6 +1484,7 @@ class DesktopTimerTests : public QObject {
     }
 
     void A10_noSecondSendWithoutAuthority() {
+        const auto english = useLocale(QLocale::English);
         CorrectionRig f;
         QVERIFY(f.open());
         QVERIFY(f.timer.canPause());
