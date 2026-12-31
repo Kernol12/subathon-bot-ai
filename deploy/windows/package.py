@@ -19,7 +19,7 @@ OPENSSL = ("libcrypto", "libssl", "qopensslbackend")
 REQUIRED = ("Qt6Core.dll", "msvcp140.dll", "vcruntime140.dll", "platforms/qwindows.dll")
 # Schannel is the only TLS; the runtime of Microsoft is copied from Visual Studio below.
 DEPLOY = """--release --no-translations --no-compiler-runtime --no-opengl-sw
-    --skip-plugin-types imageformats,iconengines,styles,networkinformation,generic
+    --skip-plugin-types imageformats,iconengines,styles,networkinformation,generic,qmltooling
     --exclude-plugins qopensslbackend,qcertonlybackend
     --no-system-d3d-compiler --no-system-dxc-compiler""".split()
 
