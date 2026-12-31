@@ -135,7 +135,8 @@ std::vector<SchemaRow> projection_of(const sd::SuccessorEntry &entry) {
 }
 
 std::vector<SchemaRow> sealed_projection() {
-    require(!production().entries.empty(), "The production list has a last entry");
+    require(production().entries.size() == (head_n == 1 ? 1u : 15u),
+            "The production list ends at its last entry, release 1 or v38");
     return projection_of(production().entries.back());
 }
 
@@ -481,11 +482,13 @@ class Storage035FreshStoreTests final : public QObject {
     void snapshotB_upgraded() {
         row([this] { snapshots::installed(&empty_v23_); });
     }
+#endif
 #ifdef SUBATHON_OLD_STORE_CASES
   private:
 #else
   private slots:
 #endif
+#ifdef SUBATHON_SNAPSHOT_CASES
     void snapshotA() { row(snapshots::committed_cut); }
     void snapshotB() {
         row([] { snapshots::installed(nullptr); });

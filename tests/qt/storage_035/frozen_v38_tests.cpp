@@ -315,9 +315,10 @@ class FrozenV38Tests final : public QObject {
             Contents old, changed;
             old.history = changed.history = old_;
             flip(changed.history, 36);
-            require(old_.size() == 38 && compare_catalog(changed, old) ==
-                                             QStringList{report(37, text(v37::digest), "d")},
-                    "Exactly version 37 is named");
+            require(changed.history.size() == 38 && changed.history[37][0] == Cell{'i', "38"} &&
+                        compare_catalog(changed, old) ==
+                            QStringList{report(37, text(v37::digest), "d")},
+                    "Exactly version 37 is named, and the head stays 38");
         });
     }
 };

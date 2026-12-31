@@ -176,7 +176,7 @@ inline Contents read_reference(const QString &path, const QString &digest, const
                 QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == file_sha256,
             "The stored reference has its pinned hash");
     const auto lines = bytes.chopped(1).split('\n');
-    require(bytes.endsWith('\n') && (only_objects || lines.size() == 415),
+    require(bytes.endsWith('\n') && (only_objects ? lines.size() >= 409 : lines.size() == 415),
             "415 records, each ended by LF");
     Contents out;
     for (qsizetype i = 0; i < (only_objects ? 409 : lines.size()); ++i) {

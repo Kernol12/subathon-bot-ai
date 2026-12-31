@@ -352,15 +352,21 @@ void allocator_disagrees(Real &backup) {
 void older(Real &backup, int at) {
     const QTemporaryDir folder;
     const auto path = folder.filePath("image");
+    // The header, the history and whether any object of the publications exists.
+    const QString state = "SELECT catalog_format,count(*),max(version),EXISTS(SELECT 1 FROM "
+                          "sqlite_schema WHERE tbl_name='subathon_scene_publications') FROM "
+                          "subathon_catalog,subathon_migration_history";
     Rig::write(path, backup.image);
+    require(sql::Observer(path).rows(state) == SqlRows{{2, 1, 1, 1}}, "The image of release 1");
     sql::corrupt(path, at == 37 ? to_format_1_v37() : to_format_1());
     {
         sql::Observer image(path);
         sql::healthy(image);
-        require(image.rows("SELECT catalog_format,count(*),max(version) FROM subathon_catalog,"
-                           "subathon_migration_history") == SqlRows{{1, at, at}},
-                "The header and the history of format 1");
+        require(image.rows(state) == SqlRows{{1, at, at, int(at == 38)}},
+                "The header, the history and the objects of format 1");
     }
+    require(QDir(folder.path()).entryList(QDir::Files | QDir::Hidden) == QStringList{"image"},
+            "No journal and no WAL");
     backup.image = content(path);
 }
 void newer(Real &backup) {

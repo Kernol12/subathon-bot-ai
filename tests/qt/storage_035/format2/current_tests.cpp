@@ -38,12 +38,14 @@ void seed(const Store &s, int format, const SqlRows &history) {
 // Refused at admission without SQL, probe or callback, and both files keep their bytes.
 void require_other_format(Store &s) {
     const auto before = image(s.path());
+    const auto bytes = s.file.seal();
     s.open();
     const auto log = std::make_shared<QList<Probe>>();
     refuse(s.path(), {StorageError::invalid_options, MigrationReason::unsupported_catalog_format},
            [&](auto done) { return sd::enqueue_fresh_store(s.writer, recording(log), done); });
     require(log->isEmpty(), "No probe ran");
     s3::shutdown_writer(s.writer);
+    require(s.file.seal() == bytes, "The same main file, and again no WAL bytes");
     require(image(s.path()) == before, "The store equals its image before the start");
 }
 

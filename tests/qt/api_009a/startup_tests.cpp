@@ -393,7 +393,7 @@ class ProgramTests final : public QObject {
                             .inspect("SELECT hex(content_sha256) FROM " + history +
                                      " WHERE version=1")[0][0]
                             .toByteArray();
-                sql::corrupt(shipped.db, {damage});
+                sql::corrupt(shipped.db, {installation, damage});
             }
             if (lost || reason == Why::cancelled) {
                 entry = [lost](SqliteWriter &w, auto done) {
@@ -460,8 +460,8 @@ class ProgramTests final : public QObject {
             if (!before.isEmpty())
                 QVERIFY(contents() == before);
             if (tag == "corrupt-shipped") { // Only the digest was wrong.
-                sql::corrupt(r.db, {installation, "UPDATE " + history + " SET content_sha256=X'" +
-                                                      sound + "' WHERE version=1"});
+                sql::corrupt(r.db, {"UPDATE " + history + " SET content_sha256=X'" + sound +
+                                    "' WHERE version=1"});
                 QCOMPARE(r.launch().status, Status::ready);
                 r.stop();
             }
