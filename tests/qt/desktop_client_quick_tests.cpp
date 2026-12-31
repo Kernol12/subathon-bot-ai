@@ -43,6 +43,7 @@
 #include <QQuickWindow>
 #include <QRawFont>
 #include <QRegularExpression>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTextLayout>
 #include <QtQml/qqmlextensionplugin.h>
@@ -200,10 +201,23 @@ class MilestoneScenario : public QObject {
         bool commandLate = false; // timerLate is a command, not a read
         int timerReads = 0;
         QList<std::pair<Kind, QByteArray>> writes;
+        // #1600: an adjustment read gets the same answer beside this revision.
+        QByteArray timerRevision = QByteArray(66, '0');
+        TransportResult adjusted(TransportResult answer) const {
+            if (auto *reply = std::get_if<HttpReply>(&answer); reply && reply->status == 200)
+                reply->body =
+                    "{\"timer\":" + reply->body + ",\"revision\":\"" + timerRevision + "\"}";
+            return answer;
+        }
         void request(Kind kind, const QByteArray &, const QByteArray &body,
                      TimerTransport::Completion completion) override {
-            timerReads += kind == Kind::Read;
-            if (kind != Kind::Read) {
+            const bool read = kind == Kind::Read || kind == Kind::AdjustmentRead;
+            timerReads += read;
+            if (kind == Kind::AdjustmentRead)
+                completion = [this, plain = std::move(completion)](TransportResult answer) {
+                    plain(adjusted(std::move(answer)));
+                };
+            if (!read) {
                 writes.append({kind, body});
                 timerWrite = std::move(completion);
             } else if (timerHeld) {
@@ -701,9 +715,12 @@ class OrbitScenario final : public MilestoneScenario {
                plain.match(name).hasMatch() && !QFileInfo::exists(path) && savePicture(path);
     }
 
-    // The answer to this and every later timer read; "hold" leaves reads unanswered.
-    Q_INVOKABLE void timer(const QString &state) {
+    // The answer to this and every later timer read; "hold" leaves reads unanswered. "held 100" is
+    // paused by hand with this main time, and " newer" behind a state is a later revision (#1600).
+    Q_INVOKABLE void timer(const QString &name) {
         using test::active, test::reply;
+        const bool newer = name.endsWith(" newer"), held = name.startsWith("held ");
+        const auto state = held ? "held" : newer ? name.chopped(6) : name;
         const QHash<QString, TransportResult> replies{
             {"ready", test::ready()},
             {"running", active()},
@@ -719,6 +736,8 @@ class OrbitScenario final : public MilestoneScenario {
             {"finished", test::finished()},
             {"ended", active({{"lifecycle", "finished"}, {"main_ms", "0"}})},
             {"long", active({{"main_ms", "3600000000"}, {"pause_reasons", QJsonArray{"manual"}}})},
+            {"held", active({{"main_ms", name.section(' ', 1, 1)},
+                             {"pause_reasons", QJsonArray{"manual"}}})},
             {"400", reply(400, {})},
             {"403", reply(403, {})},
             {"503", test::unavailable()}};
@@ -729,6 +748,8 @@ class OrbitScenario final : public MilestoneScenario {
         if (!replies.contains(state))
             qFatal("unknown timer state");
         peer.timerReply = replies.value(state);
+        peer.timerRevision =
+            (held || state.startsWith("paused") ? "01" : "00") + QByteArray(64, newer ? '1' : '0');
         if (peer.timerRead)
             std::exchange(peer.timerRead, {})(peer.timerReply);
     }
@@ -763,6 +784,79 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE QString operation() const {
         const auto body = shell->server.writes.last().second;
         return QJsonDocument::fromJson(body).object().value("operation_id").toString();
+    }
+
+    // #1600: every correction that was sent, as "-150 stop_at_zero", with " newer" for the later
+    // revision and " why" for exactly this reason, or "again" for the bytes of the one before.
+    Q_INVOKABLE QStringList corrections(const QString &reason = {}) const {
+        static const QRegularExpression hex(QRegularExpression::anchoredPattern("[0-9a-f]{32}"));
+        QStringList sent;
+        QSet<QString> ids;
+        QByteArray last;
+        for (const auto &[kind, body] : shell->server.writes) {
+            const bool again = body == std::exchange(last, body);
+            if (again || kind != TimerTransport::Kind::Correction) {
+                sent << (again ? "again" : "another command");
+                continue;
+            }
+            const auto request = QJsonDocument::fromJson(body).object();
+            const auto id = request["operation_id"].toString();
+            const auto ms = request["payload"]["requested_ms"].toString();
+            const bool newer = request["expected_revision"].toString().endsWith('1');
+            QJsonObject payload{{"kind", "signed_delta"}, {"requested_ms", ms}};
+            if (ms.startsWith('-'))
+                payload["negative_policy"] = request["payload"]["negative_policy"].toString();
+            QJsonObject exact{{"operation_id", id},
+                              {"expected_revision", "01" + QString(64, newer ? '1' : '0')},
+                              {"payload", payload}};
+            if (request.contains("reason"))
+                exact["reason"] = QString::fromLatin1(reason.toUtf8().toHex());
+            const bool good = request == exact && hex.match(id).hasMatch() && !ids.contains(id) &&
+                              body.count(':') == exact.size() + payload.size();
+            ids << id;
+            QStringList words{ms, payload["negative_policy"].toString(), newer ? "newer" : "",
+                              request.contains("reason") ? "why" : ""};
+            words.removeAll(QString());
+            sent << (good ? words.join(' ') : QString("invalid"));
+        }
+        return sent;
+    }
+    // Answers the correction that waits: its six amounts as recorded, "409", "403" or "lost".
+    Q_INVOKABLE bool correction(const QString &answer) {
+        auto &write = shell->server.timerWrite;
+        if (!write || shell->server.writes.last().first != TimerTransport::Kind::Correction)
+            return false;
+        const auto n = answer.split(' ');
+        const QJsonObject adjustment{
+            {"requested_ms", n.value(0)},   {"main_adjustment_ms", n.value(1)},
+            {"debt_repaid_ms", n.value(2)}, {"debt_added_ms", n.value(3)},
+            {"cap_limited_ms", n.value(4)}, {"unapplied_ms", n.value(5)}};
+        const QJsonObject body{{"disposition", "accepted"},
+                               {"prerequisite", "none"},
+                               {"adjustment", adjustment},
+                               {"warning", QJsonValue::Null}};
+        TransportResult result = TransportFailure{};
+        if (answer == u"409")
+            result = test::reply(409, test::example("failure-conflict.json"));
+        else if (answer == u"403")
+            result = test::reply(403, test::example("failure-not-authorized.json"));
+        else if (n.size() == 6)
+            result = test::reply(200, QJsonDocument(body).toJson());
+        else if (answer != u"lost")
+            return false;
+        std::exchange(write, {})(std::move(result));
+        return true;
+    }
+    // Sets how long the system waits for the second click of a double click, and returns the former
+    // time.
+    Q_INVOKABLE static int doubleClickTime(int ms) {
+        const int former = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+        QGuiApplication::styleHints()->setMouseDoubleClickInterval(ms);
+        return former;
+    }
+    // Whether this run saves the pictures of the main screen.
+    Q_INVOKABLE static bool picturing() {
+        return qEnvironmentVariableIsSet("ORBIT_MAIN_CAPTURE_DIR");
     }
 
     // #1762: the time settings, named as timeReply reads them. This one answers the read that is
@@ -1412,7 +1506,7 @@ class OrbitScenario final : public MilestoneScenario {
         inspect(item, image, found);
         if (!inView(item))
             found << "out of view";
-        if (!inked(image, item))
+        if (!inked(image, item, surfaceIn(image, item)))
             found << "not drawn";
         return found.join('\n');
     }
@@ -1434,11 +1528,11 @@ class OrbitScenario final : public MilestoneScenario {
         const auto image = window()->grabWindow();
         return image.size() == window()->size() && image.save(path, "PNG");
     }
-    // True once a pixel of the text's own colour stands out from its surface.
-    bool inked(const QImage &image, const QQuickItem *item) const {
+    // True once a pixel of the text's own colour stands out from `base`, its surface.
+    bool inked(const QImage &image, const QQuickItem *item, const QColor &base) const {
         if (item->property("text").toString().isEmpty())
             return false;
-        const auto ink = item->property("color").value<QColor>(), base = surfaceIn(image, item);
+        const auto ink = item->property("color").value<QColor>();
         const auto apart = [](const QColor &a, const QColor &b) {
             return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) +
                    std::abs(a.blue() - b.blue());
@@ -1530,7 +1624,8 @@ class OrbitScenario final : public MilestoneScenario {
             double alpha = color("color").alphaF();
             for (auto *up = item; up; up = up->parentItem())
                 alpha *= up->opacity();
-            if (alpha < 1 || contrast(color("color"), surfaceIn(image, item)) < 4.5)
+            const auto base = surfaceIn(image, item);
+            if (alpha < 1 || contrast(color("color"), base) < 4.5)
                 found << "contrast: " + id;
             if (field && contrast(color("selectedTextColor"), color("selectionColor")) < 4.5)
                 found << "selection contrast: " + id;
@@ -1539,7 +1634,7 @@ class OrbitScenario final : public MilestoneScenario {
                 (label && (item->property("truncated").toBool() ||
                            item->property("contentWidth").toDouble() > item->width() + 1)))
                 found << "cut off: " + id;
-            if (drawn && seen.width() >= item->width() - 1 && inked(image, item))
+            if (drawn && seen.width() >= item->width() - 1 && inked(image, item, base))
                 *drawn << text;
         }
         for (auto *child : item->childItems())
