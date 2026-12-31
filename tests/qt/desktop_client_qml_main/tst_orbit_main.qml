@@ -260,6 +260,31 @@ OrbitCase {
         compare(usable(), ["timerPause"])
     }
 
+    // #1675: after a command the first usable action takes the focus, unless it has gone elsewhere since.
+    function test_C_focus_data() {
+        return [{tag: "return", to: "timerResume"}, {tag: "moved", to: "languageChoice", language: "de", darkTheme: true}]
+    }
+
+    function test_C_focus(row) {
+        enter(Object.assign({timer: "running"}, row))
+        press("timerPause")
+        if (row.tag === "moved") {
+            item(row.to).forceActiveFocus(Qt.TabFocusReason)
+            verify(item(row.to).activeFocus)
+        }
+        compare([sent(), usable()], [["pause"], []])
+        orbit.timer("hold")
+        take(orbit.command("applied"))
+        compare([sent(), usable()], [["pause"], []], "the read is still out")
+        verify(row.tag === "return" ? !item(row.to).activeFocus : item(row.to).activeFocus, "nothing moves before the read")
+        orbit.timer("paused")
+        settle()
+        compare([sent(), usable()], [["pause"], ["timerResume"]])
+        verify(item(row.to).activeFocus, "the focus is on " + row.to)
+        verify(orbit.inView(item(row.to)), "in view")
+        verify(orbit.captureMain("timer-focus-" + row.tag), "picture")
+    }
+
     function test_C_refused_data() {
         return [{tag: "deadline_reached", message: "Too late to start the timer."}, {tag: "400", message: "The timer command failed."},
                 {tag: "403", message: "You do not have permission to change the timer."}]
