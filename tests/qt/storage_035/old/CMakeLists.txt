@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # #738: temporary, until pull request 5 removes the format-1 chain: the programs with rows on stores of
-# the versions 22 to 38 compile the leaf with the list of format 1 as it shipped. Its literals are
-# in this folder, and the leaf keeps the statements and projections (K18, K22 of
+# the versions 22 to 38 compile the leaf with the list of format 1 as it shipped (K22 of
 # sqlite-successor-catalog-v1.md). Test sources see the definition and expect head 38 there.
 foreach(target IN ITEMS
         server_sqlite_migration_acceptance server_storage_036_readers server_rates_015_controls

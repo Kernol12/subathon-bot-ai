@@ -36,7 +36,7 @@ void configure(Fixture &f, M mode = M::review) {
             "Adapter-supplied baseline has one committed qualified source");
 }
 
-intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
+[[maybe_unused]] intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
     f.history.upper = with_prior_award ? "10" : "11";
     configure(f, mode);
     if (with_prior_award) {
@@ -63,7 +63,7 @@ intake::Page gap(Fixture &f, M mode, bool with_prior_award = false) {
     return f.catch_up_page(); // F2: rebound from the authorized O and source
 }
 
-auto disclosed(Fixture &f) {
+[[maybe_unused]] auto disclosed(Fixture &f) {
     return f.store.db.rows(
         "SELECT original_receipt_id,payment_evidence,review,missing_rate,"
         "evidence_policy FROM main.subathon_contributions ORDER BY contribution_id");
