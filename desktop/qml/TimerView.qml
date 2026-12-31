@@ -48,11 +48,33 @@ Column {
     // What was typed is wiped with a clear or an unclear end of the change and with the sign-in, also while
     // another page is open. After a refusal nothing was changed, and it stays.
     onOutcomeChanged: if ([TimerViewModel.Recorded, TimerViewModel.Unconfirmed].includes(outcome)) wipe()
-    onSignedInChanged: if (!signedIn) wipe()
+    onSignedInChanged: if (!signedIn) { parked = null; wipe() }
     onNewsChanged: announced(outcome === TimerViewModel.Question ? answers : result)
     function wipe() {
         duration.wipe()
         reason.wipe()
+    }
+    // After Start, Pause, Resume or Retry: where its pressed button left the focus. The return ends as soon
+    // as another visible item takes it. An empty focus, as in an inactive window, ends nothing.
+    property Item parked: null
+    readonly property Item holder: panel.Window.activeFocusItem
+    onHolderChanged: if (holder?.visible && holder !== parked) parked = null
+    readonly property bool busy: !!model?.busy
+    onBusyChanged: if (!busy) Qt.callLater(resume)
+    onVisibleChanged: if (!visible) parked = null
+    function command(button, send) {
+        const focused = button.activeFocus
+        send()
+        parked = focused && busy ? holder : null
+    }
+    // The first usable action takes the focus, unless the return has ended.
+    function resume() {
+        if (busy || !parked)
+            return
+        parked = null
+        if (visible && signedIn)
+            [startAction, pauseAction, resumeAction, retryAction]
+                .find(item => item.visible && item.enabled)?.forceActiveFocus(Qt.TabFocusReason)
     }
     // As in the menu: hiding alone leaves `control` the focus and the keys.
     function release(control) {
@@ -253,32 +275,36 @@ Column {
     Row {
         spacing: 6
         Action {
+            id: startAction
             objectName: "timerStart"
             text: qsTrId("timer.action.start")
             enabled: !!panel.model?.canStart
-            onClicked: panel.model.start()
+            onClicked: panel.command(this, () => panel.model.start())
         }
         Action {
+            id: pauseAction
             pauses: true
             objectName: "timerPause"
             text: qsTrId("timer.action.pause")
             enabled: !!panel.model?.canPause
-            onClicked: panel.model.pause()
+            onClicked: panel.command(this, () => panel.model.pause())
         }
         Action {
+            id: resumeAction
             objectName: "timerResume"
             text: qsTrId("timer.action.resume")
             enabled: !!panel.model?.canResume
-            onClicked: panel.model.resume()
+            onClicked: panel.command(this, () => panel.model.resume())
         }
     }
     OrbitButton {
+        id: retryAction
         objectName: "timerRetry"
         width: panel.width
         text: qsTrId("timer.action.retry")
         visible: enabled
         enabled: !!panel.model?.canRetry
-        onClicked: panel.model.retry()
+        onClicked: panel.command(this, () => panel.model.retry())
     }
     Notes {
         visible: !!panel.model?.commandMessageId || !!panel.model?.readErrorId

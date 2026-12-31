@@ -1,4 +1,4 @@
-# HTTP API — overlay links v1, revision 2
+# HTTP API — overlay links v1, revision 3
 
 [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), specification
 v0.45 §§10, 11 and 13, VIEW-04, owner decision HG = A, decisions board.303, 1649.1
@@ -98,13 +98,17 @@ stored value. The reply is the ordinary protected reply with `no-store`. The
 server wipes its own copies of the raw bytes, the token and the link after it has
 handed the reply on.
 
-A lost answer cannot be repeated. A repeat with the old generation gives 409 only
-when the first command was committed and changed something. If it was never
-committed, the repeat runs. A revoke that had nothing to end gives `unchanged`
-again. The client therefore reads the state (§3), and the owner can make a new
-link. An unknown commit never releases a link: this server then sends no reply and
-closes the connection at once. The schema also allows 503 `outcome_unknown`; a client
-treats it like no answer. The server makes no second attempt.
+A lost answer cannot be repeated. Suppose the first command named the current
+generation and passed the earlier checks. With no change in between and the same
+preconditions, a repeat with that generation gives 409 if the first command changed
+the link. If it never committed, the repeat runs as a new command. A revoke that had
+nothing to end gives `unchanged` again. In general, a 409 proves only a generation
+mismatch. It does not say who changed the link. The client therefore reads the state
+(§3), and the owner can make a new link. An unknown commit never releases a link. The
+server withholds the reply and the composed transport closes the connection at once
+([HTTP API v1](http-api-v1.md) §5 and [Host boundary](api-host-lifecycle-boundary-v1.md#admitted-command-handle-rules-outside-the-normal-path)).
+The schema also allows 503 `outcome_unknown`; a client treats it like no answer. The
+server makes no second attempt.
 
 ## 5. State
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1654: the links for OBS in the desktop program, http-api-overlay-links-v1. Rows M01-M09 are
+// #1654: the links for OBS in the desktop program, http-api-overlay-links-v1. Rows M01-M10 are
 // the examples table of the pull request. Every link is synthetic.
 #include "../../desktop/src/overlay_links_json.hpp"
 #include "desktop_overlay_links_fixture.hpp"
@@ -180,16 +180,16 @@ class DesktopOverlayLinksTests : public QObject {
         QCOMPARE(r.at("progress"), "active replace revoke on");
         QVERIFY(r.read(linkStates("active 4")));
         run(Issue, "timer", "4", issuedBody("timer", "5", '2'));
-        QCOMPARE(r.model.link("timer"), madeLink("timer", '2'));
+        QVERIFY2(r.model.link("timer") == madeLink("timer", '2'), "M02: the replaced timer link");
         QVERIFY(r.read(linkStates("active 5")));
         run(Issue, "progress", "7", issuedBody("progress", "8", '3'));
         QVERIFY(r.read(linkStates("active 5", "active 8")));
         QCOMPARE(r.both(), "active replace revoke on link, active replace revoke on link");
         run(Revoke, "timer", "5", revokedBody("6"));
         QVERIFY(r.read(linkStates("revoked 6", "active 8")));
-        QCOMPARE(r.model.link("timer"), "");
+        QVERIFY2(r.model.link("timer").isEmpty(), "M02: no link after the revoke");
         QCOMPARE(r.at(), "revoked make on");
-        QCOMPARE(r.model.link("progress"), madeLink("progress", '3'));
+        QVERIFY2(r.model.link("progress") == madeLink("progress", '3'), "M02: the progress link");
         run(Issue, "timer", "6", issuedBody("timer", "7"));
         QCOMPARE(r.linkPosts(), 5);
     }
@@ -199,11 +199,12 @@ class DesktopOverlayLinksTests : public QObject {
         auto blank = answer.body;
         const auto link = overlay_links::issuedLink(answer, "timer", 4);
         QVERIFY(link && QString::fromLatin1(*link) == madeLink("timer"));
-        QCOMPARE(answer.body, blank.replace(QByteArray(64, '1'), QByteArray(64, '0')));
+        QVERIFY2(answer.body == blank.replace(QByteArray(64, '1'), QByteArray(64, '0')),
+                 "M03: only the secret is masked");
         OverlayRig r;
         QVERIFY(r.hold());
-        QCOMPARE(r.model.link("timer"), madeLink("timer"));
-        QCOMPARE(r.model.link("progress"), "");
+        QVERIFY2(r.model.link("timer") == madeLink("timer"), "M03: the held timer link");
+        QVERIFY2(r.model.link("progress").isEmpty(), "M03: no progress link");
     }
 
     void M03_badLinks_data() {
@@ -232,7 +233,8 @@ class DesktopOverlayLinksTests : public QObject {
         QVERIFY(r.first("active 4") && r.press(Issue));
         const auto calls = r.linkCalls.size();
         QVERIFY(r.linkAnswer(linkReplyOf(body)));
-        QCOMPARE(r.model.link("timer") + r.model.link("progress"), "");
+        QVERIFY2(r.model.link("timer").isEmpty() && r.model.link("progress").isEmpty(),
+                 "M03: a bad link is not held");
         QVERIFY(r.linkOpen(Read) && r.linkCalls.size() == calls + 1);
         QVERIFY(r.read(linkStates("active 5")));
         QCOMPARE(r.at(), "active replace revoke on lost");
@@ -387,21 +389,22 @@ class DesktopOverlayLinksTests : public QObject {
         QFETCH(QString, seen);
         OverlayRig r;
         QVERIFY(r.hold());
-        QCOMPARE(r.model.link("timer"), madeLink("timer"));
+        QVERIFY2(r.model.link("timer") == madeLink("timer"), "M06: held before the event");
         if (event.startsWith("close"))
             r.model.closeLink("timer");
         if (event == u"detach")
             r.model.detach();
         if (event.endsWith("connection")) {
             r.connection.transportLost();
-            QCOMPARE(r.model.link("timer"), "");
+            QVERIFY2(r.model.link("timer").isEmpty(), "M06: gone with the connection");
             QVERIFY(r.read(linkStates("active 5")));
         } else if (event.toInt() != 0) {
             QVERIFY(r.read(reply(event.toInt(), {})));
         } else if (event.contains(' ')) {
             QVERIFY(r.read(linkStates(event)));
         }
-        QCOMPARE(r.model.link("timer"), seen.endsWith("link") ? madeLink("timer") : "");
+        QVERIFY2(r.model.link("timer") == (seen.endsWith("link") ? madeLink("timer") : QString()),
+                 "M06: held or gone after the event");
         QCOMPARE(r.at(), seen);
         QCOMPARE(r.linkPosts(), 1);
     }
@@ -420,13 +423,13 @@ class DesktopOverlayLinksTests : public QObject {
             const auto calls = r.linkCalls.size();
             QVERIFY(r.linkLate);
             std::exchange(r.linkLate, {})(answer);
-            QCOMPARE(r.model.link("timer"), "");
+            QVERIFY2(r.model.link("timer").isEmpty(), "M07: a late answer gives no link");
             QCOMPARE(r.linkCalls.size(), calls);
             QCOMPARE(r.at(), session ? "absent" : "");
         }
         OverlayRig inTime;
         QVERIFY(inTime.first("active 4") && inTime.press(Issue) && inTime.linkAnswer(answer));
-        QCOMPARE(inTime.model.link("timer"), madeLink("timer"));
+        QVERIFY2(inTime.model.link("timer") == madeLink("timer"), "M07: the link in time");
     }
 
     void M08_noLeak() {
@@ -443,7 +446,7 @@ class DesktopOverlayLinksTests : public QObject {
             return !text.contains(QString(64, '1')) && !text.contains("credential");
         };
         QVERIFY(r.hold());
-        QCOMPARE(r.model.link("timer"), madeLink("timer"));
+        QVERIFY2(r.model.link("timer") == madeLink("timer"), "M08: held at first");
         QVERIFY(clean());
         const auto body = with(issuedBody("timer", "6"), "note", "");
         for (const auto &answer : {linkReplyOf(body), reply(503, linkReplyOf(body).body),
@@ -452,7 +455,8 @@ class DesktopOverlayLinksTests : public QObject {
             QVERIFY(r.linkAnswer(answer) && clean());
             QVERIFY(r.read(answer) && clean());
             QVERIFY(r.read(linkStates("active 5")) && clean());
-            QCOMPARE(r.model.link("timer"), madeLink("timer"));
+            QVERIFY2(r.model.link("timer") == madeLink("timer"),
+                     "M08: still held after bad answers");
         }
         r.connection.transportLost();
         QVERIFY(r.read(linkStates("active 5")) && clean());
@@ -471,6 +475,44 @@ class DesktopOverlayLinksTests : public QObject {
         r.signIn();
         r.poll.advance(5s);
         QVERIFY(r.model.offered() && r.linkCalls.size() == 1 && r.linkOpen(Read));
+    }
+
+    // #1675: an answer to a read or a revoke never carries a link. One that does is refused.
+    void M10_markedAnswer_data() {
+        QTest::addColumn<bool>("revoke");
+        QTest::newRow("read") << false;
+        QTest::newRow("revoke") << true;
+    }
+    void M10_markedAnswer() {
+        QFETCH(bool, revoke);
+        const auto strange = madeLink("timer", '2');
+        const QString active = "active replace revoke";
+        OverlayRig r;
+        const auto held = [&r] {
+            return r.model.link("timer") == madeLink("timer") && r.model.link("progress").isEmpty();
+        };
+        QVERIFY(r.hold());
+        QVERIFY(r.row()["revision"] == "5" && r.row("progress")["revision"] == "7");
+        if (revoke) {
+            QVERIFY(r.press(Revoke));
+            const auto calls = r.linkCalls.size();
+            QVERIFY(r.linkAnswer(linkReplyOf(with(revokedBody("6"), "link", strange))));
+            QVERIFY(r.linkOpen(Read) && r.linkCalls.size() == calls + 1 && r.model.busy());
+            QCOMPARE(r.at(), active + " wait running link");
+        } else {
+            QVERIFY(
+                r.read(linkStates(QJsonArray{with(linkState("timer", "active 5"), "link", strange),
+                                             linkState("progress", "active 7")})));
+            QCOMPARE(r.model.statusId(), "overlay.protocol");
+            QCOMPARE(r.both(), "link, "); // no state and no action on either row
+        }
+        QVERIFY(!r.model.ready());
+        QVERIFY2(held(), "M10: the same link after the refused answer");
+        QVERIFY(r.read(linkStates("active 5")));
+        QCOMPARE(r.both(), active + (revoke ? " on unsure link, " : " on link, ") + active + " on");
+        QVERIFY(r.model.ready() && r.model.statusId().isEmpty());
+        QVERIFY2(held(), "M10: the same link after the recovery");
+        QCOMPARE(r.linkPosts(), revoke ? 2 : 1);
     }
 };
 

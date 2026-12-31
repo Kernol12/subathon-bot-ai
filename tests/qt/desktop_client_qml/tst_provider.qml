@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 import QtTest
 import Subathon.Desktop
 
@@ -25,10 +26,13 @@ TestCase {
         milestoneScenario.close()
     }
 
+    // The controls of the program derive from the template, not from the type of Controls.
+    function isButton(item) { return item instanceof T.AbstractButton }
+
     function inspect(item, lines, commands) {
         if (!item.visible)
             return
-        verify(!(item instanceof AbstractButton || item instanceof TextInput))
+        verify(!isButton(item) && !(item instanceof TextInput))
         if (item instanceof TextEdit || item instanceof Text) {
             if (!item.text)
                 return
@@ -74,6 +78,8 @@ TestCase {
     function test_I_status() {
         const coverage = ["Linked does not mean connected. Twitch support can count only once Twitch is connected. If Twitch joins a running subathon, StreamElements can reconnect once, and a tip sent in that moment may not count. Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries. Linking Twitch can clear them too.",
                           "Verknüpft heißt noch nicht verbunden. Unterstützung über Twitch zählt frühestens ab der Verbindung. Kommt Twitch zu einem laufenden Subathon hinzu, kann sich StreamElements einmal neu verbinden, und ein Tip in diesem Moment zählt möglicherweise nicht. Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge. Auch eine Verknüpfung mit Twitch kann sie löschen."]
+        const entry = findChild(win.contentItem, "menuConnections")
+        verify(entry.visible && isButton(entry), "a button is found where there is one")
         const en = known()
         compare(en.split("\n").filter(line => line.includes("16 ")), [coverage[0]])
         ordered(en, ["Twitch", "Return address set\nYes", "Broadcaster linked\nYes", "Connection\nConnected",
