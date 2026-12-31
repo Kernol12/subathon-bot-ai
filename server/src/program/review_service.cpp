@@ -694,10 +694,10 @@ struct Refundable : Known {
     RefundPreview shown{};
 };
 
-// Binds the owner, the credit, the money, the progress, the requests, the score, the debt before,
-// the settings, the pause and the branch of the timer with its possible choices. Never elapsed
-// time, an observation, the Main balance, or the legs and the debt that differ only because time
-// passed. The recording calculates those again.
+// Binds the owner, the payment, the credit, the money, the progress, the requests, the score, the
+// debt before, the settings, the pause and the branch of the timer with its possible choices. Never
+// elapsed time, an observation, the Main balance, or the legs and the debt that differ only because
+// time passed. The recording calculates those again.
 credit::Basis revision(const Owner &owner, credit::Selector subject, const Refundable &x,
                        const core::ReceiptMoney &money) {
     const auto &all = std::get<FinancialEntitlement>(x.quote->proposal);
@@ -705,8 +705,12 @@ credit::Basis revision(const Owner &owner, credit::Selector subject, const Refun
     const auto &[facts, timer, pause] = *x.cut;
     const auto &[clock, config] = std::tie(facts.clock, facts.timer);
     const auto &[status, outcome, stop, carry] = x.shown.effects;
+    const auto &paid = x.inputs->current_contribution->contribution.original_facts.money.value();
     Facts w;
-    w.texts({"SRR1", owner.who.installation_ref, owner.who.principal_ref, owner.rights,
+    w.texts({"SRR1", x.payment.origin.provider, x.payment.origin.source_account,
+             x.payment.payment.identifier_namespace, x.payment.payment.opaque_id,
+             paid.original_decimal, paid.currency});
+    w.texts({owner.who.installation_ref, owner.who.principal_ref, owner.rights,
              x.pass->intent.operation.operation_ref, x.pass->intent.plan.plan_ref,
              money.original_decimal, money.currency, clock.configuration_ref,
              clock.policy_revision_ref});
