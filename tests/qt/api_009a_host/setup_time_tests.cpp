@@ -1781,7 +1781,20 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.ending(Client::sending(one.body(), r.auth())), refused_at_once);
         QVERIFY(queue.drain());
         QVERIFY(c.tables() == before);
+        // One free place is not enough for a correction and its answer, so none is stored.
+        const auto all = queue.fill();
+        QCOMPARE(all, r.deployment(true).host.writer_limits.pending_batches + 8);
+        QVERIFY(queue.drain());
+        QCOMPARE(queue.fill(all - 1), all - 1);
+        QCOMPARE(r.ending(Client::sending(one.body(), r.auth())), refused_at_once);
+        QVERIFY(queue.drain());
+        QCOMPARE(r.through_writer("SELECT 1"), std::optional<qint64>(1)); // behind all of it
+        QVERIFY(c.tables() == before);
+        // Two are.
+        QCOMPARE(queue.fill(all - 2), all - 2);
         REPLY(c.accept(one, facts), result("accepted", {"1", "1", "0", "0", "0", "0"}));
+        QVERIFY(queue.drain());
+        QCOMPARE(r.count("subathon_timer_adjustments"), 1);
     }
     void D08() {
         RestoredRig next;
