@@ -67,7 +67,8 @@ struct RulesSetupModel::Draft {
     std::optional<rules_json::Trial> sent = {};
     std::optional<rules_json::Edit> sentEdit = {};
     QString operation = {};
-    bool unsure = false; // a save can have been stored without an answer that says so
+    bool unsure = false; // that save can have been stored without an answer that says so
+    bool out = false;    // the save that is said to run was sent
     std::optional<rules_json::Trial> refused = {}; // why the last save was not stored
 
     bool selects() const { return changeId == kSelection; }
@@ -208,6 +209,9 @@ void RulesSetupModel::lapse() {
 void RulesSetupModel::endSave() {
     ++saveGeneration_;
     if (!saving())
+        return;
+    saveId_.clear();
+    if (!draft_->out)
         return;
     saveId_ = kUnsure;
     draft_->unsure = true;
@@ -969,15 +973,15 @@ void RulesSetupModel::save() {
         return;
     if (!readyNow())
         return lapse();
-    if (!draft_->sent || draft_->sent->revision != trial_->revision ||
-        draft_->sentEdit != draft_->edit)
-        draft_->operation = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
-    draft_->sent = *trial_;
-    draft_->sentEdit = draft_->edit;
+    const bool again = draft_->sent && draft_->sent->revision == trial_->revision &&
+                       draft_->sentEdit == draft_->edit;
+    const auto operation =
+        again ? draft_->operation : QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
     const auto [body, problem] =
-        rules_json::saveRequest(draft_->base, draft_->edit, *trial_, draft_->operation,
+        rules_json::saveRequest(draft_->base, draft_->edit, *trial_, operation,
                                 login_->authorizationValue(), transport_->host());
     saveId_ = problem.isEmpty() ? kSaving : problem;
+    draft_->out = false;
     if (!saving())
         return tell();
     // It overtakes a read that is out, whose answer could be from before it.
@@ -998,6 +1002,12 @@ void RulesSetupModel::save() {
         saveId_.clear();
         return lapse();
     }
+    // Only now, since until here it could end without a request. The answer can come at once.
+    draft_->operation = operation;
+    draft_->sent = *trial_;
+    draft_->sentEdit = draft_->edit;
+    draft_->unsure &= again;
+    draft_->out = true;
     transport_->saveDraft(authorization, body, [self, generation](TransportResult result) {
         if (self && self->saveGeneration_ == generation && self->saving())
             self->completeSave(result);
