@@ -108,7 +108,9 @@ sealed internal list of their own that starts at 1 (sqlite-successor-catalog-v1 
 header holds the same value. That comparison comes before every history and version decision and refuses with `unsupported_catalog_format`. The same number
 under two formats never means the same version, and no store is converted. `SqliteMigrationRunner` accepts format 1 only and refuses a format-2 manifest with
 `invalid_manifest`. The shipped list has one step, `release-bootstrap-v1`, with the starts 0 and 1: the program creates and recognizes release 1 of format 2 and
-refuses every store of format 1 without a write. Such a store stays with its matching older server (storage-008-upgrade-v1).
+refuses every store of format 1. If its version is proved, that comes before the store is opened for writing, and the database and its WAL keep their bytes
+(storage-008-upgrade-v1). Otherwise no catalog or application row changes, but SQLite may change the journal mode or side files. The store stays with its
+matching older server.
 
 ## Canonical migration content and schema projection
 
