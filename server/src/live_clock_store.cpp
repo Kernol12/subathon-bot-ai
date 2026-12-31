@@ -406,21 +406,26 @@ struct Semantic {
     std::vector<core::TimerTransition> transitions;
     std::vector<core::TimerClockStep> segments;
     core::PauseState pause;
+    // #1588: absent for the clock's own writes, which keep the debt.
+    const LiveEdit *edit{nullptr};
 };
 void write_semantic(const SqliteWorkSession &s, LiveShared &st, const Cut &cut,
                     const LiveObservation &observation, const Semantic &next,
                     const Hook &before_readback) {
     check_counters(s, cut);
     const auto lineage = bytes(observation.clock_lineage);
-    const ApplicationOperationKey op{live_scope,
-                                     text(sha256(lineage + be64(cut.g) + be64(cut.r)).toHex())};
+    const auto op =
+        next.edit ? next.edit->operation
+                  : ApplicationOperationKey{
+                        live_scope, text(sha256(lineage + be64(cut.g) + be64(cut.r)).toHex())};
     ApplicationClockObservation clock;
     clock.clock_lineage_ref = observation.clock_lineage;
     clock.observation_ref = observation.observation_ref;
     clock.observed_utc_ms = observation.utc_ms;
     clock.segments = next.segments;
-    const auto n =
-        clock_head::move_head(s, st, cut.o, next.timer, cut.o.debt, op, {}, clock, live_purpose);
+    const auto n = clock_head::move_head(
+        s, st, cut.o, next.timer, next.edit ? next.edit->debt : cut.o.debt, op, {}, clock,
+        next.edit ? next.edit->purpose : std::string(live_purpose));
 
     const auto scope = bytes(op.operation_scope);
     const auto operation = bytes(op.operation_ref);
@@ -638,33 +643,36 @@ static bool empty_pair(const SqliteWorkSession &s) {
     return counts.front()[0].toLongLong() == 0 && counts.front()[1].toLongLong() == 0;
 }
 
-// #1328 (N1): the cut as stored. Absent when the store has neither a head nor a slot; anything
-// else goes through the checked cut's selects without a request, and read_snapshot's.
-// The work, and what its result says.
+// #1328 (N1): the cut as stored, through the checked cut's selects without a request, and
+// read_snapshot's.
+static LiveStoredCut stored_cut(const SqliteWorkSession &s) {
+    const auto c = read_cut(s, nullptr);
+    LiveStoredCut stored;
+    stored.head = read_snapshot(s, c.o.token);
+    stored.generation = c.g;
+    stored.revision = c.r;
+    stored.cadence_ms = c.cadence;
+    stored.clock_lineage = c.slot.clock_lineage;
+    stored.timer_lineage = c.slot.lineage;
+    if (c.heartbeat) {
+        // A heartbeat the slot document cannot describe is incoherent stored data.
+        if (!c.slot.utc_ms || !c.slot.elapsed_ms)
+            CatalogWriterAccess::refuse_closure(s);
+        stored.heartbeat = core::TimerClockStep{*c.slot.elapsed_ms, *c.slot.utc_ms, false};
+    }
+    stored.pause = c.slot.pause;
+    stored.pending = c.pending;
+    return stored;
+}
+// Its read-only work, absent when the store has neither a head nor a slot, and what its result
+// says.
 static auto stored_read() {
     auto cut = std::make_shared<std::optional<LiveStoredCut>>();
     return std::pair(
         [cut](SqliteWorkContext context) -> QVariant {
             const auto s = context.begin();
-            if (!empty_pair(s)) {
-                const auto c = read_cut(s, nullptr);
-                LiveStoredCut stored;
-                stored.head = read_snapshot(s, c.o.token);
-                stored.generation = c.g;
-                stored.revision = c.r;
-                stored.cadence_ms = c.cadence;
-                stored.clock_lineage = c.slot.clock_lineage;
-                if (c.heartbeat) {
-                    // A heartbeat the slot document cannot describe is incoherent stored data.
-                    if (!c.slot.utc_ms || !c.slot.elapsed_ms)
-                        CatalogWriterAccess::refuse_closure(s);
-                    stored.heartbeat =
-                        core::TimerClockStep{*c.slot.elapsed_ms, *c.slot.utc_ms, false};
-                }
-                stored.pause = c.slot.pause;
-                stored.pending = c.pending;
-                *cut = std::move(stored);
-            }
+            if (!empty_pair(s))
+                *cut = stored_cut(s);
             s.rollback(); // read-only: nothing is written
             return {};
         },
@@ -731,6 +739,38 @@ std::optional<LiveSaved> LiveClockStore::saved(const SqliteWorkSession &s,
     const auto state = clock_head::read_sas1(s, st, cut.o);
     return LiveSaved{text(cut.o.token), p.p, cut.slot.pause,
                      p.step ? p.step->utc_now_ms : state.clock.observed_utc_ms};
+}
+
+std::optional<LiveStoredCut> LiveClockStore::editable(const SqliteWorkSession &s,
+                                                      const std::string &installation,
+                                                      const std::string &timer_ref,
+                                                      const LiveConfig &config) {
+    if (empty_pair(s))
+        return {};
+    auto cut = stored_cut(s);
+    if (cut.pending || !sound(s, installation, timer_ref, &config, cut.head.balances))
+        CatalogWriterAccess::refuse_closure(s);
+    return cut;
+}
+
+bool LiveClockStore::stage(const SqliteWorkSession &s, const LiveStoredCut &expected,
+                           const LiveConfig &config, const LiveObservation &observation,
+                           const LiveEdit &edit) {
+    LiveShared st;
+    try {
+        const auto cut = read_cut(s, st, {expected.head.token, expected.revision}, config);
+        (void)live_checks(st, cut, config, observation);
+        write_semantic(s, st, cut, observation,
+                       {edit.timer, {}, edit.segments, cut.slot.pause, &edit}, {});
+    } catch (const Refused &) {
+        return false;
+    }
+    return true;
+}
+
+ApplicationStateSnapshot LiveClockStore::state(const SqliteWorkSession &s,
+                                               const std::string &token) {
+    return read_snapshot(s, bytes(token));
 }
 
 } // namespace subathon::server::detail
