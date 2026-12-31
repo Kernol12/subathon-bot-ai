@@ -1,0 +1,9 @@
+# Saved modifier at restart v1, revision 1
+
+For one bonus the clock owner supplies a downtime input and a binding from the same checkpoint. The binding names the timer lineage, checkpoint, configuration revision and facts bundle, the logical definition and its captured revision, the instance and its revision, and the selected clock mode. These are trusted caller facts. This operation cannot establish their provenance or discover a missing binding.
+
+Require nonempty references of at most 4096 bytes and an explicit ActiveSubathon or RealElapsed mode. Reject malformed bindings as invalid. Require all four recovery basis fields to equal the input or return stale. Recompute the timer preview and return any core preview refusal unchanged. Read the definition’s live instance in the caller’s writer session. A missing head or any mismatch of instance, revision or captured definition is stale. Preserve all storage and writer failures. No refusal carries a projection.
+
+Project the saved remaining milliseconds with the core restart rule. Active time follows only the selected countdown progression. For a restore that keeps active time the owner supplies Freeze. Real time uses only a qualified gap, also during Freeze and Review. An unknown real duration stays unknown. Keep the historical revision intact and return any expiry candidate with its observation and reconstructed crossing.
+
+Return separate flags for a pending timer review and an unknown remaining duration. Either blocks a dependent eligibility decision. Neither flag clears another hold or grants permission to apply an input. The result is provisional until normal committed completion. Reading it never writes a checkpoint, activates a bonus, dispatches an expiry or changes an arrival. Nothing in the shipped program calls this operation yet. A later part of #225 stores the binding and calls it at startup.
