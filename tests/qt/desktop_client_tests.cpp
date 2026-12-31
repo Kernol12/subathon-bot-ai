@@ -551,6 +551,18 @@ QByteArray idle(const QByteArray &settings, const QByteArray &rules) {
 }
 const QByteArray kNewOff = decided("72756c652f31", "disabled");
 const QByteArray kMinute = effect("616464", "milliseconds", "60000", "60000");
+// O8: a copy of Alpha in Pair, tried with 100 Bits.
+const QString kCopied =
+    QStringLiteral("offered | [Alpha] | Beta / rules.duplicate 2. Alpha off [Alpha] "
+                   "[<b>A</b>\ne\u0301] #1 Alpha #2 Alpha #3 Beta / 100");
+// The name, the description, the state and the number of changes of the rule at `index`, as the
+// list gives them. A field that is not there is "none" or -1.
+QVariantList listedAt(const DraftRig &r, int index) {
+    const auto rule = r.model.rules().value(index).toMap();
+    return {rule.value("name", "none"), rule.value("description", "none"),
+            rule.value("enabled", "none"),
+            rule.contains("changes") ? int(rule["changes"].toList().size()) : -1};
+}
 
 // #1839: the priority, the groups and the exclusions of one rule.
 const QString kSelection = "rules.edit_selection";
@@ -3716,6 +3728,7 @@ class DesktopClientTests : public QObject {
         auto wrong = alpha;
         wrong["triggers"] = QJsonObject();
         row("D3 triggers as an object", rulesOf("7061", {wrong}).body, protocol);
+        row("D3 blank target", rulesWith(R"("6d61696e")", R"("")"), protocol);
         row("D3 no condition", rulesWith(R"(common_condition":[])", R"(common_condition":null)"),
             protocol);
         row("D4 kind of change", rulesWith("delta", "future"), unknown);
@@ -5909,6 +5922,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(orderAt(r), about + "X off [X] [] #1 X / 100 /  / 100 0 0:00:00 1:00:00 0 No | "
                                      "1. X: Off // [Save]");
         QCOMPARE(stored(r, change, "81", {newRule("X")}), "offered | [X]" + kStored);
+        QCOMPARE(listedAt(r, 0), (QVariantList{"X", "", false, 0}));
         r.model.editAmounts();
         QVERIFY(r.model.draft()["first"].toBool());
     }
@@ -5939,8 +5953,11 @@ class DesktopClientTests : public QObject {
                                  "[Save]");
         QCOMPARE(stored(r, change, "82", {pair[0], stamped(copy), pair[1]}),
                  "offered | Alpha | [Alpha] | Beta" + kStored);
-        for (const int i : {0, 1})
+        for (const int i : {0, 1}) {
             QCOMPARE(r.model.rules()[i].toMap()["excludes"].toList(), QVariantList{2});
+            QCOMPARE(listedAt(r, i),
+                     (QVariantList{"Alpha", QStringLiteral("<b>A</b>\ne\u0301"), i == 0, 2}));
+        }
     }
 
     void RulesO3_texts_data() {
@@ -5973,6 +5990,10 @@ class DesktopClientTests : public QObject {
                                  ": Ausgewählt, Zeit +0:01:00 > +0:01:00 Nein // [Save]");
         QCOMPARE(stored(r, change, settings, {stamped(rule)}),
                  "offered | [" + name + ']' + kStored);
+        QCOMPARE(listedAt(r, 0),
+                 (text == kCat ? QVariantList{kCat, "One minute per qualifying event", true, 1}
+                               : QVariantList{"Subscription or cheer",
+                                              QStringLiteral(" <b>&</b>\ne\u0301 "), true, 1}));
     }
 
     void RulesO4_wrong_data() {
@@ -6091,7 +6112,10 @@ class DesktopClientTests : public QObject {
             return reply(200, changed(body, "null", '"' + detail.toLatin1() + '"'));
         };
         QCOMPARE(sendDraft(r), "");
-        const auto about = orderAt(r).section(" / ", 0, 2);
+        const QString about =
+            what == u"rules.remove"
+                ? "offered | Alpha | [Beta] / rules.remove 2. Beta off #1 Alpha / 100"
+                : "offered | Alpha | [Beta] / rules.move_up 2. Beta off > 1 #1 Beta #2 Alpha / 100";
         QVERIFY(r.draftAnswer(answer(details[0])));
         QCOMPARE(orderAt(r), about + " / guided.trial_invalid /  // ");
         QCOMPARE(sendDraft(r, 2), "");
@@ -6117,7 +6141,6 @@ class DesktopClientTests : public QObject {
         DraftRig r;
         QCOMPARE(first(r, rulesReply("Pair"), "rules.duplicate"), "");
         QCOMPARE(sendDraft(r), "");
-        const auto about = orderAt(r).section(" / ", 0, 2);
         if (saving) {
             const auto trial = tried("82", "100", "limit_reached", {}, "null");
             QVERIFY(r.draftAnswer(reply(200, acceptedBody(trial))));
@@ -6126,10 +6149,29 @@ class DesktopClientTests : public QObject {
         } else {
             QVERIFY(r.draftAnswer(refusal));
         }
-        QCOMPARE(orderAt(r), about + " /  / no selection / " + expected + " @1.2 // ");
+        QCOMPARE(orderAt(r), kCopied + " /  / no selection / " + expected + " @1.2 // ");
         r.model.save();
         QCOMPARE(r.drafts.size(), 1);
         QCOMPARE(r.saves.size(), saving ? 1 : 0);
+    }
+    // The figures of the accepted trial go with the save that the server refuses.
+    void RulesO8_figures() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("Pair"), "rules.duplicate"), "");
+        QCOMPARE(sendDraft(r), "");
+        const auto all = '[' + decided("61", "selected", kTimeRun + ',' + kPointsRun) + ',' +
+                         kNewOff + ',' + decided("62", "disabled") + ']';
+        const auto trial = tried("82", "100", {}, "1 0 3600000 1200 false", all);
+        QVERIFY(r.draftAnswer(reply(200, acceptedBody(trial))));
+        QCOMPARE(orderAt(r), kCopied + " /  / 100 1 0:00:00 1:00:00 +0.0012 No | 1. Alpha: "
+                                       "Selected, Time 0:00:00 > 0:00:00 No, Points +0.0012 > "
+                                       "+0.0012 | 2. Alpha: Off | 3. Beta: Off // [Save]");
+        QCOMPARE(sendSave(r), "");
+        QVERIFY(r.saveAnswer(saveReply("author_grant rules.definitions[1].actions[1].delta")) &&
+                r.rulesAnswer(rulesReply("Pair")));
+        QCOMPARE(orderAt(r), kCopied + " /  / no selection / You may use this credit yourself, "
+                                       "but not put it into a rule. @1.2 // ");
     }
 
     void RulesO9_start_data() { RulesAM8_start_data(); }
@@ -6318,6 +6360,45 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.next(rulesReply("E0")), "offered | rules.empty");
         QCOMPARE(begun(r, "rules.insert"), "");
         QCOMPARE(orderAt(r), "offered | rules.empty / rules.insert 1.  off [] [] #1  /  /  /  // ");
+    }
+
+    // #1889: a save that is too large to be sent leaves the ID and the doubt with the last one that
+    // was sent, and the doubt does not go on to another change.
+    void RulesO16_retry() {
+        DraftRig r;
+        const auto rules = rulesReply("E0");
+        const auto change = [&rules](const QString &name, const QString &about = {}) {
+            auto rule = newRule(name);
+            rule["description"] = about;
+            return orderOf(rules, "new", 0, rule);
+        };
+        QCOMPARE(first(r, rules, "rules.insert"), "");
+        r.model.editText(0, "X");
+        QCOMPARE(triedAs(r, change("X"), idle("81", kNewOff)), "");
+        const auto id = savedOf(r, change("X"));
+        QCOMPARE(id.size(), 32);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")) && r.rulesAnswer(rules));
+        QCOMPARE(r.model.saveId(), "time.unsure");
+        // The trial then has 4037 bytes of the 4096 that a request may have, and the save 4097.
+        const QString about(3451 - timerAuthorization().size(), 'x');
+        r.model.editText(1, about);
+        QCOMPARE(triedAs(r, change("X", about), idle("82", kNewOff), 2), "");
+        r.model.save();
+        QCOMPARE(r.model.saveId(), "time.large");
+        QCOMPARE(r.saves.size(), 1);
+        r.model.editText(1, "");
+        QCOMPARE(triedAs(r, change("X"), idle("81", kNewOff), 3), "");
+        QCOMPARE(savedOf(r, change("X"), 2), id);
+        QCOMPARE(r.saves[1], r.saves[0]);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")) && r.rulesAnswer(rules));
+        r.model.editText(0, "Y");
+        QCOMPARE(triedAs(r, change("Y"), idle("88", kNewOff), 4), "");
+        const auto other = savedOf(r, change("Y"), 3);
+        QVERIFY(other.size() == 32 && other != id);
+        QVERIFY(r.saveAnswer(saveReply("409 conflict")) &&
+                r.rulesAnswer(rulesOf("88", {newRule("Y")})));
+        QCOMPARE(r.model.saveId(), "rules.save_conflict");
+        QCOMPARE(r.model.trialId(), "rules.draft_stale");
     }
 
     // #1839: the priority, the group and the exclusions of one rule changed, tried and saved. Rows
@@ -7182,6 +7263,8 @@ class DesktopClientTests : public QObject {
                                                   kNewRun + ',' + kPointsRun + ',' + kTimeRun));
         QTest::newRow("no such action")
             << draftReply("author_use rules.definitions[0].actions[3].delta");
+        QTest::newRow("with the first target")
+            << draftReply("missing_key rules.definitions[0].actions[0].delta.target_ref");
         QTest::newRow("with its target")
             << draftReply("missing_key rules.definitions[0].actions[1].delta.target_ref");
     }
