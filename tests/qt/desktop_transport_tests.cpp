@@ -1678,6 +1678,47 @@ class DesktopTransportTests : public QObject {
                 operationId(QJsonDocument(QJsonObject{{"operation_id", hex}}).toJson()).isEmpty());
     }
 
+    // #1600, AX: with both offers the program reads and corrects the timer on the new routes.
+    void AX_adjustmentRequests() {
+        const auto state = [](const char *mainMs) {
+            return reply(200, "{\"timer\":" + active({{"main_ms", mainMs}}).body +
+                                  ",\"revision\":\"" + QByteArray(66, '0') + "\"}");
+        };
+        auto accepted = compactExample("timer-result-accepted-credit.json");
+        accepted.replace(R"("8")", R"("60000")").replace(R"("5")", R"("0")");
+        accepted.replace(R"("main_adjustment_ms":"0")", R"("main_adjustment_ms":"60000")");
+        accepted.replace(R"("3")", R"("0")");
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {
+            negotiatedWith({"api.login.v1", "api.timer-lifecycle.v1", "api.timer-adjustment.v1"}),
+            loginSuccess(), state("3600000"), reply(200, accepted), state("3660000")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QTRY_VERIFY(peer.requests.size() >= 3);
+        const QByteArray get = "GET /api/v1/timer/adjustment HTTP/1.1";
+        QCOMPARE(peer.requests[2].line, get);
+        auto *timer = desktop.timerView();
+        QTRY_VERIFY(timer->canPause());
+        QVERIFY(QMetaObject::invokeMethod(timer, "addTime", Q_ARG(QString, "0:01"),
+                                          Q_ARG(QString, QString())));
+        QTRY_VERIFY(timer->view().displayedMain > 3600000ms);
+        QCOMPARE(timer->property("correctionState").toString(), "Recorded");
+        QCOMPARE(peer.requests.size(), 5);
+        QVERIFY(protectedEnvelope(
+            peer.requests[3], "POST /api/v1/timer/editorial-commands HTTP/1.1", peer.serverPort()));
+        const auto body = QJsonDocument::fromJson(peer.requests[3].body).object();
+        const QJsonObject payload{{"kind", "signed_delta"}, {"requested_ms", "60000"}};
+        QVERIFY(body["payload"] == payload && !body.contains("reason") && body.size() == 3);
+        // protectedEnvelope knows only the old read as one without a body.
+        for (int i : {2, 4}) {
+            const auto &[line, fields, content] = peer.requests[i];
+            QVERIFY(line == get && content.isEmpty() && !fields.contains("content-type"));
+            QVERIFY(fields.values("authorization") == QByteArrayList{timerAuthorization()});
+        }
+    }
+
     void D13_destroyDuringLogin() {
         FakeServer server;
         FakeClock clock;
