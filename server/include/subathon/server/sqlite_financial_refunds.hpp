@@ -170,7 +170,7 @@ enum class FinancialQuoteRefusal {
     original_time_overflow, // All original time additions together leave signed 64-bit range.
     target_out_of_range,    // A credited balance is gone, or the refund leaves its range.
     score_overflow,         // The total of all score balances leaves signed 64-bit range.
-    resource_limit          // Too many digits, credits or positions.
+    resource_limit // Too many digits, also for a receipt, or too many credits or positions.
 };
 
 // One calculated refund. It is a proposal and grants no authority.
@@ -178,11 +178,14 @@ struct FinancialRefundQuote {
     FinancialPaymentBalance balance;
     std::int64_t time_debt_ms; // Of the state read together with the balance.
     std::variant<FinancialEntitlement, FinancialQuoteRefusal> proposal;
+    // The incoming money of a proposal, as the receipt of this refund has to state it.
+    std::optional<core::ReceiptMoney> money{};
 };
 
 struct FinancialTimerProjection {
     RefundTimerOutcome timer;
     std::int64_t time_debt_ms;
+    bool operator==(const FinancialTimerProjection &) const = default;
 };
 
 enum class FinancialPreviewStatus {
@@ -280,6 +283,10 @@ class SqliteFinancialRefundNotImplemented final : public std::logic_error {
     explicit SqliteFinancialRefundNotImplemented(const char *entry)
         : std::logic_error(std::string("ACCT-006 writer/service NI: ") + entry) {}
 };
+
+// Whether the settlement of a credit permits a refund: clear, or an unverified refund coverage that
+// its policy or the owner's labelled decision admitted.
+[[nodiscard]] bool settlement_met(const core::ContributionConditions &);
 
 // Pure shipped v14 prefix plus the additive financial repository step.
 [[nodiscard]] MigrationManifest financial_refunds_repository_manifest();

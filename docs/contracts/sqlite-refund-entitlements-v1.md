@@ -1,4 +1,4 @@
-# SQLite financial refund entitlements — revision 5 draft
+# SQLite financial refund entitlements — revision 6 draft
 
 Tier A, ACCT-006 [#199](https://github.com/Kernol12/subathon-bot-ai/issues/199),
 [draft PR #726](https://github.com/Kernol12/subathon-bot-ai/pull/726). Stage 1,
@@ -285,6 +285,20 @@ Return the checked balance separately from the proposal or its refusal reason. R
 Preview against a supplied fresh observation. Ready or unavailable facts give no actionable preview. Finished leaves both legs unapplied. Otherwise an earlier open timer request holds a later nonzero adjustment in full. Neither a zero adjustment nor exact exhaustion creates a deficit.
 
 Only a remaining Main shortfall calls for a choice. Without one show Stop at zero and Carry time debt separately, including any overflow, and require a choice before proceeding. Both restore original repayment independently. Never select a policy silently or substitute one when the selected outcome overflows. Live acceptance still requires explicit policy and fresh validation.
+
+## Credited support
+
+List the installation’s applied first passes in increasing receipt order, including passes without effects. Start without a cursor or strictly after a positive receipt. A page contains at most 16 whole rows and can end earlier for space or work. Return the last included receipt when more follow, otherwise no cursor. Each page reads current facts anew.
+
+Only the currently enrolled owner may read. Check the session and ownership before selection and again before disclosure in the same writer transaction. Return facts only after confirmed rollback. A bad cursor is invalid. An invalid session is unauthorized. Another account is denied. A missing host, unreadable store, failed check of selected data or uncertain read makes the entire page unavailable. There is no list during restore review.
+
+Show contribution and receipt numbers, kind, arrival in UTC milliseconds and actual Main added, debt repaid, cap loss and signed millionths of points. Preserve absence of a time basis separately from zero. Show the supporter name as shown at arrival, absent if anonymous, and the count of Bits or gifts, as the list of held support does. Keep internal references private. Twitch Cheers, gift bundles, new subscriptions and reported resubscriptions have no known money. Exclude gift recipients.
+
+For a confirmed StreamElements tip include the source spelling and currency and the exact value in the comparison currency of the credited plan, including after review. Keep the settlement label. Show checked payment position, accepted money, money left, cumulative requests, actual timer outcomes, open status and unused credits. An incompatible reversal gives no balance. If history exceeds the read budget, show the checked credit with history unavailable. Omit all progress and offers in either case.
+
+Calculate the full remainder before offering it. Zero left is exhausted. Keep a refusal and its reason specific to the amount checked. If no exact receipt can express that amount, refuse it with `resource_limit` and allow a smaller amount to be checked separately. Never round. Use the same checked receipt spelling when recording.
+
+Preview with a fresh observation and no selected policy. Report a shortfall with both choices and any overflow. Ready or absent observations give no offer. A quote is neither permission nor execution. Recording always requires an explicit Stop or Carry and fresh checks of payment position, state, authority and effects.
 
 ## Independent writer/service examples
 

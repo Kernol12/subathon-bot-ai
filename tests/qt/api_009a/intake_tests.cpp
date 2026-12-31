@@ -1911,10 +1911,7 @@ Credited untouched(const Pair &pair = firstTip, const rv::Totals &actual = tipTo
                 all,
                 left(0, 0, all, actual.main_added_ms, 0, 0, core::ReceiptMoney{"42e-1", "EUR"})}};
 }
-bool operator==(const FinancialTimerProjection &a, const FinancialTimerProjection &b) {
-    return a.timer == b.timer && a.time_debt_ms == b.time_debt_ms;
-}
-void sameRow(const auto &row, const Credited &expected) {
+void sameRow(const rv::CreditedRow &row, const Credited &expected) {
     const auto &want = expected.money;
     require(row.subject.cid == expected.pair.cid && row.subject.receipt == expected.pair.receipt &&
                 row.kind == expected.kind && row.arrival_utc_ms == expected.arrival,
@@ -1927,7 +1924,7 @@ void sameRow(const auto &row, const Credited &expected) {
     if (!want)
         return;
     const auto &tip = *row.tip;
-    using History = std::remove_cvref_t<decltype(tip.history)>;
+    using History = rv::CreditedTip::History;
     require(tip.money == want->paid && tip.comparison_money == want->value &&
                 tip.comparison_currency == "EUR" &&
                 tip.settlement == core::UnresolvedSettlementReason::refund_coverage_unverified,
@@ -1974,22 +1971,10 @@ struct Credits final : CurrentSessionClock {
         ++checks;
         return SessionClockSample{expires && checks >= expires ? 86'401'000 : 2000};
     }
-    // Until the list of credits exists, the list of held support answers.
-    static auto ask(auto &list, const SessionLookupRequest &who,
-                    std::optional<std::uint64_t> after) {
-        if constexpr (requires { list.credited(who, after); })
-            return list.credited(who, after);
-        else
-            return list.list(who, after);
-    }
-    static void compared(const auto &row, const Credited &expected) {
-        if constexpr (requires { row.actual; })
-            sameRow(row, expected);
-    }
     auto read(std::optional<std::uint64_t> after = {}) {
         checks = 0;
         const auto image = c.r.image();
-        auto result = ask(service, StartRig::lookup(account), after);
+        auto result = service.credited(StartRig::lookup(account), after);
         require(c.r.image() == image, "only a read");
         return result;
     }
@@ -2011,8 +1996,7 @@ struct Credits final : CurrentSessionClock {
             require(page, "a page");
             for (const auto &row : page->items) {
                 require(seen < rows.size(), "no further row");
-                compared(row, rows[seen]);
-                ++seen;
+                sameRow(row, rows[seen++]);
             }
             after = page->next;
             pages.push_back(page->items.size());

@@ -290,14 +290,12 @@ void refuses(const std::optional<FinancialRefundQuote> &q, FinancialQuoteRefusal
 }
 
 // The quote keeps the text of its money, as a receipt will state it, and exactly this value.
-template <class Quote>
-void stated(const std::optional<Quote> &q, const std::string &text, const core::Exact &value,
-            std::source_location at = std::source_location::current()) {
+void stated(const std::optional<FinancialRefundQuote> &q, const std::string &text,
+            const core::Exact &value, std::source_location at = std::source_location::current()) {
     require(q && q->balance.remaining_money >= value, "A quote of this money", at);
-    if constexpr (requires(Quote quote) { quote.money; })
-        require(q->money == core::ReceiptMoney{text, "EUR"} &&
-                    core::parse_decimal(text).value() == value,
-                "The exact receipt text", at);
+    require(q->money == core::ReceiptMoney{text, "EUR"} &&
+                core::parse_decimal(text).value() == value,
+            "The exact receipt text", at);
 }
 
 // One timer outcome with the time debt after it. An absent alternative overflows the time debt.

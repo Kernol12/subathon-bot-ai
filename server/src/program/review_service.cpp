@@ -4,7 +4,10 @@
 #include "contribution_review_wire.hpp"
 #include "json_text.hpp"
 #include "review_bounds.hpp"
+#include "rule_intake_p.hpp"
 #include "setup_status.hpp"
+#include "sqlite_financial_values.hpp"
+#include "tip_comparison_rates.hpp"
 #include <sodium.h>
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/sqlite_account_sessions.hpp>
@@ -113,6 +116,29 @@ RulePorts *host(const Ports &ports) {
 
 std::string number(auto value) { return quote(std::to_string(value)); }
 
+// The kind of an original that the program credits.
+Kind kind_of(const std::string &event_type) {
+    if (event_type == "streamelements.tip.completed")
+        return Kind::tip;
+    if (event_type == "twitch.channel.cheer")
+        return Kind::cheer;
+    if (event_type == "twitch.channel.subscription.gift")
+        return Kind::gift_bundle;
+    if (event_type == "twitch.channel.subscribe")
+        return Kind::new_subscription;
+    require(event_type == "twitch.channel.subscription.message");
+    return Kind::reported_resub;
+}
+// The count of Bits or gifts. No other kind has one.
+std::optional<std::uint64_t> count_of(Kind kind, const auto &facts) {
+    std::optional<std::uint64_t> amount;
+    for (const auto &fact : facts)
+        if (const auto *count = std::get_if<core::RuleCount>(&fact))
+            amount = count->value;
+    require(amount.has_value() == (kind == Kind::cheer || kind == Kind::gift_bundle));
+    return amount;
+}
+
 Row shown(const RulePorts::Held &held) {
     const auto &original = held.original.inputs.current_contribution->contribution;
     const auto &facts = original.original_facts;
@@ -124,24 +150,11 @@ Row shown(const RulePorts::Held &held) {
             {},
             {}};
     // The lookup has compared the type with the normalized input.
-    if (facts.event_type == "streamelements.tip.completed") {
-        row.kind = Kind::tip;
+    row.kind = kind_of(facts.event_type);
+    if (row.kind == Kind::tip)
         row.tip = Tip{facts.money.value(), original.state.conditions.settlement_admission.reason,
                       held.original.reasons};
-    } else if (facts.event_type == "twitch.channel.cheer")
-        row.kind = Kind::cheer;
-    else if (facts.event_type == "twitch.channel.subscription.gift")
-        row.kind = Kind::gift_bundle;
-    else if (facts.event_type == "twitch.channel.subscribe")
-        row.kind = Kind::new_subscription;
-    else {
-        require(facts.event_type == "twitch.channel.subscription.message");
-        row.kind = Kind::reported_resub;
-    }
-    for (const auto &fact : held.original.arrival.facts)
-        if (const auto *count = std::get_if<core::RuleCount>(&fact))
-            row.amount = count->value;
-    require(row.amount.has_value() == (row.kind == Kind::cheer || row.kind == Kind::gift_bundle));
+    row.amount = count_of(row.kind, held.original.arrival.facts);
     require(!row.supporter_name || review_detail::utf8(*row.supporter_name));
     if (held.attempts.open)
         row.resume_unit = "U" + std::to_string(held.attempts.count);
@@ -278,6 +291,301 @@ Result<Decided> answer(const credit::DecisionReply &reply, Failure refused) {
         return Failure::unavailable;
     }
 }
+
+// ---- The list of credited support (#2029) ----
+
+// The writer work of one page. No further row starts once the page has used a quarter of the
+// production profile in any respect, or when less than that is free beside the closing check of the
+// owner, which costs as much as the opening one.
+struct PageWork {
+    using Work = detail::IntakeRecoveryRemaining;
+    static constexpr Work quarter{1024, 8 * 1024 * 1024, 2048, 8 * 1024 * 1024};
+    const SqliteWorkSession &s;
+    Work start = detail::IntakeRecoveryWriterAccess::remaining(s);
+    bool another() const {
+        const auto limits = detail::IntakeRecoveryWriterAccess::limits(s);
+        const auto now = detail::IntakeRecoveryWriterAccess::remaining(s);
+        const auto fits = [&](auto part, qsizetype limit) {
+            const auto closing = limit - start.*part;
+            return start.*part - now.*part < quarter.*part && now.*part - closing >= quarter.*part;
+        };
+        return fits(&Work::statements, limits.statements_per_batch) &&
+               fits(&Work::bound_bytes, limits.bound_value_bytes) &&
+               fits(&Work::result_rows, limits.result_rows) &&
+               fits(&Work::result_bytes, limits.result_value_bytes);
+    }
+};
+
+// Whether the history of a payment is read: `entries` refunds and resolutions of an original with
+// `direct` credits beside its time.
+constexpr std::int64_t history_entries = 8, history_work = 64;
+bool admitted(std::int64_t entries, std::int64_t direct) {
+    return entries <= history_entries && entries * (direct + 1) <= history_work;
+}
+
+// The refunds and resolutions of this payment, counted up to one more than a read may take. Its
+// head and its journal have to agree, and no other payment or support may share the head.
+std::int64_t recorded(const SqliteWorkSession &s, const FinancialPaymentKey &payment) {
+    const auto key = financial_sql::payment_key(payment);
+    const auto support = encode_receipt_uint64(payment.support_receipt.value);
+    const auto heads = s.execute(
+        {"SELECT payment,support_receipt,position FROM main.subathon_financial_payment_heads "
+         "WHERE payment=? OR support_receipt=? LIMIT 2",
+         {key, support}});
+    const auto journal =
+        s.execute({"SELECT (SELECT position FROM main.subathon_financial_refunds WHERE payment=? "
+                   "ORDER BY position DESC LIMIT 1),(SELECT count(*) FROM (SELECT 1 FROM "
+                   "main.subathon_financial_refunds f JOIN main.subathon_financial_resolutions r "
+                   "ON r.hold_ref=f.hold_ref WHERE f.payment=? LIMIT ?))",
+                   {key, key, qint64(history_entries + 1)}});
+    const auto &position = journal.at(0)[0];
+    if (heads.empty()) {
+        require(position.isNull());
+        return 0;
+    }
+    require(heads.size() == 1 && heads[0] == SqlRow{key, support, position});
+    const auto refunds = financial_sql::integer(position);
+    require(refunds > 0);
+    return std::min<std::int64_t>(refunds, history_entries + 1) + journal[0][1].toLongLong();
+}
+
+// The exact value of the money in the currency of the credited plan: at its retained rate, or at 1.
+void value(CreditedTip &tip, const core::PlanValuation &valuation,
+           const core::ContributionConditions &conditions) {
+    require(valuation.state == core::PlanValuationState::resolved);
+    core::Exact rate = 1;
+    if (valuation.exact) {
+        const auto &exact = valuation.exact->data();
+        require(!valuation.historical && exact.original_money == tip.money);
+        tip.comparison_currency = exact.comparison_currency;
+        rate = {boost::multiprecision::cpp_int(exact.effective_numerator),
+                boost::multiprecision::cpp_int(exact.effective_denominator)};
+    } else {
+        require(detail::comparison_identity(valuation, conditions));
+        tip.comparison_currency = tip.money.currency;
+    }
+    tip.comparison_money = core::parse_decimal(tip.money.original_decimal).value() * rate;
+}
+
+Refunds refunds(FinancialRefundQuote quote, const std::vector<ApplicationEffect> &effects,
+                const Totals &actual, const std::optional<core::TimerState> &observed) {
+    Refunds out;
+    if (const auto &time = quote.balance.time) {
+        out.unused_time = {actual.main_added_ms - time->main,
+                           actual.debt_repaid_ms - time->restoration};
+        require(out.unused_time->main >= 0 && out.unused_time->restoration >= 0);
+    }
+    for (const auto &units : quote.balance.units) {
+        const auto effect =
+            std::ranges::find(effects, units.request_ordinal, &ApplicationEffect::request_ordinal);
+        require(effect != effects.end() && effect->components.size() == 1);
+        out.unused_units.push_back(effect->components[0].units - units.cumulative);
+        require(out.unused_units.back() >= 0);
+    }
+    if (const auto *refusal = std::get_if<FinancialQuoteRefusal>(&quote.proposal))
+        out.refusal = *refusal;
+    out.all = preview_financial_refund(quote, observed, {});
+    using enum FinancialPreviewStatus;
+    if (out.all.status == determined ||
+        (out.all.status == choice_required && (out.all.stop || out.all.carry)))
+        out.offer = std::move(quote.money);
+    out.balance = std::move(quote.balance);
+    return out;
+}
+
+// One credited original. Everything that the store says about it has to agree.
+CreditedRow credited(const SqliteWorkSession &s, const std::string &installation,
+                     credit::Selector subject, const std::optional<core::TimerState> &observed) {
+    using review_detail::bytes;
+    const auto id = encode_receipt_uint64(subject.receipt.value);
+    const auto cid = encode_contribution_id(subject.cid);
+    const auto entry = s.execute(
+        {"SELECT e.input FROM main.subathon_rule_intake r "
+         "JOIN main.subathon_receipts o ON o.receipt_id=r.receipt_id "
+         "JOIN main.subathon_intake_entries e ON e.receipt_id=r.receipt_id "
+         "AND e.attempt_ordinal=r.attempt_ordinal AND e.installation=r.installation "
+         "AND e.contribution_id=r.contribution_id AND e.phase=3 AND e.disposition=0 "
+         "AND e.provider=o.provider AND e.account=o.source_account "
+         "AND e.configuration_ref=o.configuration_ref "
+         "AND e.modifier_context_ref=o.modifier_context_ref "
+         "AND e.arrival_ms=o.server_timestamp_utc_ms "
+         "AND ((e.provider=? AND e.stream=?) OR (e.provider=? AND e.stream=?)) "
+         "AND typeof(e.input)='blob' AND length(e.input) BETWEEN 1 AND 32768 "
+         "WHERE r.receipt_id=? AND r.installation=? AND r.contribution_id=? AND r.phase=4 "
+         "AND r.attempt_ordinal=1 AND r.capture_ref=?",
+         {bytes(twitch_intake::provider), bytes(twitch_intake::stream),
+          bytes(streamelements_intake::provider), bytes(streamelements_intake::stream), id,
+          bytes(installation), cid, bytes(rule_intake::context(subject.receipt))}});
+    require(entry.size() == 1);
+
+    // Its first pass, the plan of that pass and the contribution as it is now.
+    using Subject = ApplicationSubjectKind;
+    const SqliteApplicationBundleStore bundles(s);
+    const auto claim =
+        bundles.lookup_original_claim({Subject::contribution, subject.receipt, subject.cid});
+    require(claim && claim->kind == SqliteOriginalClaimKind::subject);
+    const auto &pass = claim->existing;
+    const auto &operation = pass.intent.operation;
+    require(pass.intent.receipt_id == subject.receipt &&
+            operation.operation_scope == installation &&
+            pass.intent.plan.plan_ref == "rule-chain.plan:" + operation.operation_ref);
+    const auto read = bundles.read_inputs(pass.intent.plan, Subject::contribution);
+    require(read.inputs && read.inputs->current_contribution);
+    const auto &[contribution, anchor] = *read.inputs->current_contribution;
+    const auto &plan = read.inputs->selected_plan.captured;
+    const auto &conditions = contribution.state.conditions;
+    const auto &facts = contribution.original_facts;
+    const auto &receipt = anchor.observation.receipt;
+    require(contribution.id == subject.cid && contribution.original_receipt_id == subject.receipt &&
+            receipt.id == subject.receipt && receipt.facts == facts &&
+            receipt.arrival == contribution.original_arrival &&
+            plan.event.receipt_id == subject.receipt && plan.event.contribution_id == subject.cid &&
+            plan.event.identity == receipt.identity && plan.event.facts == facts &&
+            plan.event.arrival == receipt.arrival);
+
+    // Only the owner's Accept has a decision. It names this pass.
+    using Review = core::ContributionReview;
+    const bool accepted = conditions.review == Review::accepted;
+    const auto decisions = s.execute(
+        {"SELECT decision_kind=1 AND status=1 AND installation_ref=? AND receipt_id=? AND "
+         "application_scope=? AND application_ref=? FROM main.subathon_review_entries "
+         "WHERE contribution_id=? AND decision_kind IS NOT NULL LIMIT 2",
+         {bytes(installation), id, bytes(operation.operation_scope), bytes(operation.operation_ref),
+          cid}});
+    require((accepted || conditions.review == Review::not_required) &&
+            conditions.application == core::ContributionApplication::applied &&
+            decisions == (accepted ? SqlRows{{1}} : SqlRows{}));
+
+    CreditedRow row{subject, kind_of(facts.event_type)};
+    row.arrival_utc_ms = receipt.arrival.server_timestamp_utc_ms;
+    row.supporter_name = facts.actor_display_name;
+    require(!row.supporter_name || review_detail::utf8(*row.supporter_name));
+    using Role = ApplicationArithmeticRole;
+    const auto direct =
+        std::ranges::count(pass.effects, Role::direct, &ApplicationEffect::arithmetic_role);
+    row.timed = direct != std::ssize(pass.effects);
+    const auto actual = totals(pass.effects); // None if it has anything but credits.
+    require(actual.has_value());
+    row.actual = *actual;
+
+    const auto input = entry[0][0].toByteArray();
+    if (row.kind != Kind::tip) {
+        using Trigger = core::RuleTriggerKind;
+        const auto decoded = twitch_eventsub::rule_input(input.toStdString());
+        const auto *normalized = std::get_if<twitch_eventsub::RuleInput>(&decoded);
+        require(normalized && receipt.identity.origin.provider == twitch_intake::provider &&
+                !facts.money && !conditions.valuation.monetary);
+        const bool counted = row.kind == Kind::cheer || row.kind == Kind::gift_bundle;
+        const auto *type = row.kind == Kind::new_subscription ? "new" : "resub";
+        require(normalized->kind == (row.kind == Kind::cheer ? Trigger::cheer
+                                     : counted               ? Trigger::gift_bundle
+                                                             : Trigger::subscription) &&
+                (counted || std::ranges::any_of(normalized->facts, [&](const auto &fact) {
+                     const auto *text = std::get_if<core::RuleText>(&fact);
+                     return text && text->value == type &&
+                            text->field == core::RuleTextField::subscription_classification;
+                 })));
+        row.amount = count_of(row.kind, normalized->facts);
+        return row;
+    }
+
+    // A tip that its provider confirmed, with its own registered payment.
+    const auto &origin = receipt.identity.origin;
+    require(input == bytes(streamelements_intake::live_tag) &&
+            origin.provider == streamelements_intake::provider && facts.money &&
+            facts.payment_reference && conditions.valuation.monetary &&
+            conditions.valuation.original_money == facts.money &&
+            contribution.state.payment_evidence == core::PaymentEvidence::confirmed &&
+            settlement_met(conditions));
+    const FinancialPaymentKey payment{origin, *facts.payment_reference, subject.receipt};
+    require(s.execute({"SELECT receipt_id FROM main.subathon_intake_payment_keys WHERE "
+                       "origin_provider=? AND origin_account=? AND payment_namespace=? AND "
+                       "payment_opaque_id=?",
+                       {bytes(origin.provider), bytes(origin.source_account),
+                        bytes(payment.payment.identifier_namespace),
+                        bytes(payment.payment.opaque_id)}}) == SqlRows{{id}});
+    auto &tip = row.tip.emplace();
+    tip.money = *facts.money;
+    tip.settlement = conditions.settlement_admission.reason;
+    value(tip, plan.valuation, conditions);
+    using enum CreditedTip::History;
+    if (!admitted(recorded(s, payment), direct)) {
+        tip.history = unavailable;
+        return row;
+    }
+    auto quote = SqliteFinancialRefundStore(s).calculate(payment, subject.cid, tip.money,
+                                                         history_entries, AllRemainingMoney{});
+    if (quote) {
+        tip.refunds = refunds(std::move(*quote), pass.effects, row.actual, observed);
+        return row;
+    }
+    // Only an ordinary reversal of this pass explains that there is no balance.
+    require(s.execute({"SELECT 1 FROM main.subathon_app_reversal_heads WHERE original_scope=? AND "
+                       "original_operation=? LIMIT 1",
+                       financial_sql::operation_values(operation)})
+                .size() == 1);
+    tip.history = reversed;
+    return row;
+}
+
+// What a row can take of a page: its fixed members and all its texts and decimals.
+std::size_t size(const CreditedRow &row) {
+    std::size_t bytes = 2048 + row.supporter_name.value_or("").size();
+    const auto exact = [&](const core::Exact &value) {
+        bytes += boost::multiprecision::numerator(value).str().size() +
+                 boost::multiprecision::denominator(value).str().size();
+    };
+    if (const auto &tip = row.tip) {
+        bytes += tip->money.original_decimal.size();
+        exact(tip->comparison_money);
+        if (const auto &refunds = tip->refunds) {
+            exact(refunds->balance.accepted_money);
+            exact(refunds->balance.remaining_money);
+            if (refunds->offer)
+                bytes += refunds->offer->original_decimal.size();
+        }
+    }
+    return bytes;
+}
+
+CreditedPage credited(const SqliteWorkSession &s, RulePorts &rules, const std::string &installation,
+                      std::uint64_t after) {
+    const PageWork work{s};
+    const auto keys = s.execute({"SELECT contribution_id,receipt_id FROM main.subathon_rule_intake "
+                                 "INDEXED BY subathon_rule_intake_work "
+                                 "WHERE installation=? AND phase=4 AND receipt_id>? "
+                                 "ORDER BY receipt_id LIMIT ?",
+                                 {review_detail::bytes(installation), encode_receipt_uint64(after),
+                                  qint64(page_rows + 1)}});
+    CreditedPage page;
+    if (keys.empty())
+        return page;
+    // One fresh observation for the page. Without a usable one no refund is offered.
+    std::optional<core::TimerState> observed;
+    if (const auto head = SqliteApplicationBundleStore(s).read_state()) {
+        const auto answer = rules.credit_cut(s, *head);
+        if (const auto *cut = std::get_if<std::optional<RuleCreditCut>>(&answer); cut && *cut)
+            observed = (*cut)->advanced.timer;
+    }
+    std::size_t bytes = 256;
+    for (std::size_t i = 0; i < std::min<std::size_t>(keys.size(), page_rows); ++i) {
+        if (i && !work.another())
+            break;
+        const credit::Selector subject{decode_contribution_id(keys[i][0].toByteArray()),
+                                       {decode_receipt_uint64(keys[i][1].toByteArray())}};
+        auto row = credited(s, installation, subject, observed);
+        bytes += size(row);
+        if (bytes > page_bytes) {
+            require(i != 0);
+            break;
+        }
+        page.items.push_back(std::move(row));
+        page.next.reset();
+        if (i + 1 < std::size_t(keys.size()))
+            page.next = subject.receipt.value;
+    }
+    return page;
+}
 } // namespace
 
 std::string body(const Page &page) {
@@ -356,6 +664,22 @@ Result<StopPage> Service::stopped(const SessionLookupRequest &session,
             page.stopped = rules->known_stops(s, owner.who.installation_ref, subjects);
             if (std::size_t(keys.size()) > page_rows)
                 page.next = subjects.back().receipt.value;
+        }))
+        return owner.refused;
+    return page;
+}
+
+Result<CreditedPage> Service::credited(const SessionLookupRequest &session,
+                                       std::optional<std::uint64_t> after) {
+    if (after == 0u)
+        return Failure::invalid;
+    auto *rules = host(ports_);
+    if (!rules)
+        return Failure::unavailable;
+    Owner owner(ports_, session);
+    CreditedPage page;
+    if (!owner.read([&](const auto &s) {
+            page = review::credited(s, *rules, owner.who.installation_ref, after.value_or(0));
         }))
         return owner.refused;
     return page;

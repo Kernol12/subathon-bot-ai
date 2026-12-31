@@ -82,6 +82,7 @@
 //     "amount":"500","arrival_utc_ms":"1234","supporter_name":"Ada","needs_resume":true,
 //     "resume_unit":"U1"}],"next_after_receipt_id":null} without the line breaks and indents.
 #include "intake.hpp"
+#include <subathon/server/sqlite_financial_refunds.hpp>
 
 namespace subathon::server::program::review {
 namespace credit = reviewed_credit;
@@ -122,6 +123,42 @@ struct Totals {
     std::int64_t main_added_ms{}, debt_repaid_ms{}, cap_loss_ms{}, micro_points{};
     bool operator==(const Totals &) const = default;
 };
+
+// credited (#2029): the credited originals of this installation and what is left to refund, by
+// sqlite-refund-entitlements-v1.md, "Credited support". One read, ended by its rollback, of at most
+// 16 whole rows by receipt. A page can end earlier, for space or for the work of the writer. `next`
+// is the last receipt when more follow. One contradicting row: unavailable for the whole page.
+struct Refunds {
+    FinancialPaymentBalance balance;                 // In the currency of the tip.
+    std::optional<RefundTimeAllocation> unused_time; // Credited and not requested back yet.
+    std::vector<std::int64_t> unused_units;          // The same, in the order of balance.units.
+    std::optional<FinancialQuoteRefusal> refusal;    // Of all that is left, not of a smaller part.
+    FinancialRefundPreview all{};                    // Of all that is left, without a choice.
+    std::optional<core::ReceiptMoney>
+        offer; // All that is left as a receipt states it, if possible.
+};
+struct CreditedTip {
+    core::ReceiptMoney money;
+    core::Exact comparison_money; // In the currency of the credited plan, never rounded.
+    std::string comparison_currency;
+    core::UnresolvedSettlementReason settlement{}; // `unclassified` is settled.
+    enum class History { shown, reversed, unavailable } history{};
+    std::optional<Refunds> refunds; // Of `shown` only.
+};
+struct CreditedRow {
+    credit::Selector subject;
+    Kind kind{};
+    std::optional<std::uint64_t> amount{}; // As in Row, like the name and the arrival.
+    std::int64_t arrival_utc_ms{};
+    std::optional<std::string> supporter_name{};
+    Totals actual{};
+    bool timed{};                     // False: the credit has no time at all, not one of zero.
+    std::optional<CreditedTip> tip{}; // Of kind tip only. Nothing else has known money.
+};
+struct CreditedPage {
+    std::vector<CreditedRow> items;
+    std::optional<std::uint64_t> next;
+};
 struct Decided {
     credit::DecisionStatus status{}; // applied, rejected, held, finished, needs_resume, unsupported
     std::optional<Totals> actual{};  // Applied only, zero for no matching rule.
@@ -152,6 +189,8 @@ class Service final {
     explicit Service(Ports ports) : ports_(std::move(ports)) {}
     Result<Page> list(const SessionLookupRequest &, std::optional<std::uint64_t> after = {});
     Result<StopPage> stopped(const SessionLookupRequest &, std::optional<std::uint64_t> after);
+    Result<CreditedPage> credited(const SessionLookupRequest &,
+                                  std::optional<std::uint64_t> after = {});
     Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
                                     credit::Settle = {});
     void decide(const Decide &, std::function<void(Result<Decided>)> done);
