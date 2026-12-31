@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/timer_view_model.hpp"
+#include "guided_setup_json.hpp"
+#include "rules_setup_json.hpp"
 #include "timer_lifecycle_json.hpp"
 
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QUuid>
 
 #include <algorithm>
@@ -15,6 +18,11 @@ using namespace std::chrono_literals;
 constexpr auto kPoll = 1000ms;
 constexpr auto kFresh = 3000ms;
 constexpr auto kFrame = 50ms;
+
+bool isRead(TimerTransport::Kind kind) {
+    return kind == TimerTransport::Kind::Read || kind == TimerTransport::Kind::AdjustmentRead;
+}
+QString newOperation() { return QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex()); }
 } // namespace
 
 TimerViewModel::TimerViewModel(ConnectionModel &connection, LoginModel &login,
@@ -41,25 +49,52 @@ void TimerViewModel::cancel() {
 void TimerViewModel::sessionChanged() {
     const bool signedIn = login_.state() == LoginModel::State::SignedIn;
     const bool enabled = signedIn && connection_.hasCapability("api.timer-lifecycle.v1");
+    // A correction and what became of it belong to the sign-in they were made in.
+    const auto session = signedIn ? login_.session() : quint64{0};
+    const bool forgotten = std::exchange(correctionSession_, session) != session &&
+                           correctionState_ != CorrectionState::None;
+    if (forgotten) {
+        if (pending_ == Kind::Correction) {
+            cancel();
+            nextPoll_ = now_();
+        }
+        forgetCorrection();
+    }
     if (enabled) {
-        if (connected_)
+        // The answer to a read of an earlier sign-in must not count under this one.
+        const bool outdated = pending_ && isRead(*pending_) && session_ != session;
+        if (outdated) {
+            cancel();
+            nextPoll_ = now_();
+        }
+        if (connected_ && !forgotten && !outdated)
             return;
         connected_ = visible_ = true;
         update();
         return;
     }
-    if (!visible_)
+    if (!visible_) {
+        if (forgotten)
+            emit changed();
         return;
+    }
 
-    const bool interruptedWrite = pending_ && *pending_ != Kind::Read;
+    const bool interruptedWrite = pending_ && !isRead(*pending_);
+    const bool interruptedCorrection = pending_ == Kind::Correction;
+    if (interruptedCorrection)
+        settleCorrection(nullptr);
+    else if (correctionState_ == CorrectionState::Question)
+        forgetCorrection();
     cancel();
     connected_ = false;
+    revision_.clear();
     const auto state = connection_.state();
     if (signedIn && (state == ConnectionState::Reconnecting || state == ConnectionState::Offline)) {
         // A transient loss can keep the animation, but never permits a write before a read.
         needsRead_ = true;
         if (interruptedWrite) {
-            commandMessage_ = QStringLiteral("timer.command.unconfirmed");
+            if (!interruptedCorrection)
+                commandMessage_ = QStringLiteral("timer.command.unconfirmed");
             nextPoll_ = now_();
         }
         update();
@@ -80,11 +115,17 @@ void TimerViewModel::sessionChanged() {
 
 bool TimerViewModel::fresh() const { return lastGood_ && now_() - *lastGood_ <= kFresh; }
 
+// Whether the last read may be the basis of a command.
+bool TimerViewModel::current() const {
+    return connected_ && !needsRead_ && login_.state() == LoginModel::State::SignedIn &&
+           connection_.hasCapability("api.timer-lifecycle.v1") && fresh();
+}
+
 // One wake covers animation, expiry and polling. A delayed wake skips missed intervals.
 void TimerViewModel::update() {
     const auto now = now_();
     if (connected_ && !pending_ && now >= nextPoll_)
-        return dispatch(Kind::Read);
+        return dispatch(correctionOffered() ? Kind::AdjustmentRead : Kind::Read);
 
     std::optional<TimerDuration> delay;
     if (connected_ && !pending_)
@@ -113,13 +154,18 @@ void TimerViewModel::dispatch(Kind kind) {
         return login_.invalidateSession();
     session_ = login_.session();
     pending_ = kind;
-    if (kind == Kind::Read)
+    QByteArray body;
+    needsRead_ = needsRead_ || !isRead(kind);
+    if (isRead(kind)) {
         nextPoll_ = now_() + kPoll;
-    else {
-        needsRead_ = true;
+    } else if (kind == Kind::Correction) {
+        correctionState_ = CorrectionState::Sending;
+        correctionMessage_.clear();
+        body = correction_->body;
+    } else {
         commandMessage_.clear();
+        body = attempt_->body;
     }
-    const auto body = kind == Kind::Read ? QByteArray{} : attempt_->body;
     const auto generation = generation_;
     QPointer<TimerViewModel> self(this);
     transport_.request(kind, authorization, body, [self, generation, kind](TransportResult result) {
@@ -137,7 +183,10 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
     if (reply && reply->status == 401 && login_.denied(session_))
         return;
 
-    if (kind != Kind::Read) {
+    if (kind == Kind::Correction) {
+        settleCorrection(reply);
+        nextPoll_ = now_();
+    } else if (!isRead(kind)) {
         commandMessage_ = reply ? timer_json::commandMessage(kind, *reply) : QString{};
         if (commandMessage_.isEmpty())
             commandMessage_ = QStringLiteral("timer.command.unconfirmed");
@@ -147,7 +196,7 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
         nextPoll_ = now_();
     } else if (reply) {
         if (reply->status != 401) // that one is for an earlier session
-            acceptRead(*reply);
+            acceptRead(*reply, kind == Kind::AdjustmentRead);
         if (now_() >= nextPoll_)
             nextPoll_ = now_() + kPoll;
     }
@@ -156,8 +205,9 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
     update();
 }
 
-void TimerViewModel::acceptRead(const HttpReply &reply) {
-    const auto observation = timer_json::observation(reply);
+void TimerViewModel::acceptRead(const HttpReply &reply, bool adjustment) {
+    const auto observation = timer_json::observation(reply, adjustment);
+    revision_ = observation ? observation->revision : QString();
     if (!observation) {
         lastGood_.reset();
         readError_ = timer_json::readError(reply);
@@ -260,8 +310,7 @@ QString TimerViewModel::commandMessageId() const { return commandMessage_; }
 bool TimerViewModel::busy() const { return pending_.has_value(); }
 
 std::optional<TimerViewModel::Intent> TimerViewModel::availableIntent() const {
-    if (!connected_ || needsRead_ || login_.state() != LoginModel::State::SignedIn ||
-        !connection_.hasCapability("api.timer-lifecycle.v1"))
+    if (!current())
         return std::nullopt;
     const auto sample = view().sample;
     if (!sample || sample->lifecycle == TimerLifecycle::Finished)
@@ -279,8 +328,7 @@ bool TimerViewModel::canRetry() const { return attempt_ && availableIntent() == 
 void TimerViewModel::submit(Intent intent) {
     if (attempt_ || availableIntent() != intent)
         return;
-    QJsonObject object{
-        {"operation_id", QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex())}};
+    QJsonObject object{{"operation_id", newOperation()}};
     if (intent != Intent::Start)
         object.insert("paused", intent == Intent::Pause);
     attempt_ = Attempt{intent, QJsonDocument(object).toJson(QJsonDocument::Compact)};
@@ -293,6 +341,115 @@ void TimerViewModel::resume() { submit(Intent::Resume); }
 void TimerViewModel::retry() {
     if (canRetry())
         dispatch(attempt_->intent == Intent::Start ? Kind::Start : Kind::ManualPause);
+}
+
+bool TimerViewModel::correctionOffered() const {
+    return connected_ && connection_.hasCapability("api.timer-lifecycle.v1") &&
+           connection_.hasCapability("api.timer-adjustment.v1");
+}
+
+// Active includes every pause, Grace and the wait for a confirmation.
+bool TimerViewModel::canCorrect() const {
+    return (!correction_ || correctionState_ == CorrectionState::Question) && current() &&
+           !revision_.isEmpty() && projector_.view().sample->lifecycle == TimerLifecycle::Active;
+}
+
+// Any good read will do, also of another revision or after the finish.
+bool TimerViewModel::canRetryCorrection() const {
+    return correctionState_ == CorrectionState::Unconfirmed && current() && !revision_.isEmpty();
+}
+
+void TimerViewModel::forgetCorrection() {
+    correction_.reset();
+    correctionState_ = CorrectionState::None;
+    correctionMessage_.clear();
+    correctionAmounts_.clear();
+}
+
+void TimerViewModel::correct(const QString &duration, const QString &reason, bool removal) {
+    if (!canCorrect())
+        return;
+    forgetCorrection();
+    static const QRegularExpression form(QRegularExpression::anchoredPattern(
+        "[0-9]{1,13}:[0-5][0-9](:[0-5][0-9](?:[.,][0-9]{3})?)?"));
+    const auto match = form.match(duration);
+    const auto amount = rules_json::typedAmount(
+        true, (removal ? "-" : "") + duration + (match.capturedLength(1) > 0 ? "" : ":00"));
+    const auto requestedMs = amount.fixed.toLongLong();
+    if (!match.hasMatch())
+        correctionMessage_ = QStringLiteral("time.grace_format");
+    else if (!amount.problem.isEmpty())
+        correctionMessage_ = amount.problem;
+    else if (requestedMs && (!reason.isValidUtf16() || reason.toUtf8().size() > 256))
+        correctionMessage_ = QStringLiteral("review.reason_invalid");
+    if (!correctionMessage_.isEmpty() || !requestedMs) {
+        correctionState_ =
+            correctionMessage_.isEmpty() ? CorrectionState::NotPositive : CorrectionState::Invalid;
+        emit changed();
+        return;
+    }
+
+    QJsonObject payload{{"kind", "signed_delta"}, {"requested_ms", amount.fixed}};
+    // The only place that decides what happens if less time is left than is removed.
+    if (removal)
+        payload.insert("negative_policy", "stop_at_zero");
+    QJsonObject object{
+        {"operation_id", newOperation()}, {"expected_revision", revision_}, {"payload", payload}};
+    if (!reason.isEmpty())
+        object.insert("reason", QString::fromLatin1(reason.toUtf8().toHex()));
+    correction_ = {QJsonDocument(object).toJson(QJsonDocument::Compact), requestedMs};
+    correctionAmounts_ = {{"requested", guided::duration(requestedMs, QLocale(), true)}};
+    correctionState_ = CorrectionState::Question;
+    if (!removal)
+        return dispatch(Kind::Correction);
+    emit changed();
+}
+
+// Null for a lost answer. Only Conflict, Refused and Recorded let go of the bytes.
+void TimerViewModel::settleCorrection(const HttpReply *reply) {
+    const auto answer =
+        reply ? timer_json::correction(*reply, correction_->requestedMs) : timer_json::Correction{};
+    correctionMessage_ = answer.message;
+    correctionState_ = answer.state;
+    // The server looks for a stored result before it compares the revision, so a conflict or a full
+    // answer settles a repeat too. Any other refusal says nothing about the earlier sending.
+    if (correction_->uncertain && answer.state == CorrectionState::Refused && reply->status != 200)
+        correctionState_ = CorrectionState::Unconfirmed;
+    if (correctionState_ == CorrectionState::Unconfirmed) {
+        correction_->uncertain = true;
+        return;
+    }
+    correction_.reset();
+    if (correctionState_ != CorrectionState::Recorded)
+        return correctionAmounts_.clear();
+    const QLocale locale;
+    correctionAmounts_["main"] = guided::duration(answer.main, locale, true);
+    for (const auto &[name, ms] : {std::pair("repaid", answer.repaid),
+                                   {"limited", answer.limited},
+                                   {"unapplied", answer.unapplied}})
+        if (ms)
+            correctionAmounts_[name] = guided::duration(ms, locale);
+}
+
+void TimerViewModel::addTime(const QString &duration, const QString &reason) {
+    correct(duration, reason, false);
+}
+void TimerViewModel::removeTime(const QString &duration, const QString &reason) {
+    correct(duration, reason, true);
+}
+void TimerViewModel::confirmRemoval() {
+    if (correctionState_ == CorrectionState::Question && canCorrect())
+        dispatch(Kind::Correction);
+}
+void TimerViewModel::cancelRemoval() {
+    if (correctionState_ != CorrectionState::Question)
+        return;
+    forgetCorrection();
+    emit changed();
+}
+void TimerViewModel::retryCorrection() {
+    if (canRetryCorrection())
+        dispatch(Kind::Correction);
 }
 
 } // namespace subathon::desktop

@@ -2768,17 +2768,26 @@ class DesktopClientTests : public QObject {
         QCOMPARE(qtTrId("connection.status.connected"), QStringLiteral("Connected"));
     }
 
-    // K8: a late 401 to a read changes nothing that is shown; the next read has the second token.
+    // K8: a late 401 to a read that a new sign-in cancelled (#2068) changes nothing that is shown,
+    // and the read that replaces it has the new sign-in.
     void K8_timer() {
         SignOutPeer peer;
         TimerRig r;
         QVERIFY(r.observe(active()));
         r.wake.advance(ms(1000));
-        denyLate(r, peer, r.wire.pending, r.wire.bearer);
+        r.login.bindSignOut(peer);
+        r.server.loginReplies = {loginAgain()};
+        r.wire.bearer = bearerAgain();
+        QCOMPARE(r.login.renew(QString(8, 'p')), LoginModel::Renewal::Renewed);
+        QVERIFY(r.wire.late);
+        QVERIFY(r.wire.reading());
+        std::exchange(r.wire.late, {})(reply(401, {}));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QCOMPARE(peer.signOuts, 0);
         QCOMPARE(r.timer.readErrorId(), "");
         QCOMPARE(r.timer.statusId(), "timer.status.running");
-        r.wake.advance(ms(1000));
-        QVERIFY(r.wire.reading());
+        QVERIFY(r.wire.read(active()));
+        QCOMPARE(r.timer.statusId(), "timer.status.running");
     }
     void K8_milestones() {
         SignOutPeer peer;

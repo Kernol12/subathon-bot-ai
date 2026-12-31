@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTest>
 
 #include <initializer_list>
@@ -259,6 +260,102 @@ void previewRow(const char *tag, TimerCommand command, quint64 revision = 7) {
 TimerPendingGroupChoice groupA(TimerPendingChoice choice) {
     return {QStringLiteral("group-a"), choice};
 }
+
+// #1600. A read of api.timer-adjustment.v1: what the lifecycle reply says, and a revision. Its
+// first byte is the mask of the pauses, 01 for a manual one.
+const QByteArray kRevision(66, '0'), kNewer = "00" + QByteArray(64, '1');
+const QByteArray kHeld = "01" + QByteArray(64, '0'), kHeldNewer = "01" + QByteArray(64, '1');
+HttpReply adjusted(const HttpReply &timer = test::active(),
+                   const QByteArray &revision = kRevision) {
+    return test::reply(200, "{\"timer\":" + timer.body + ",\"revision\":\"" + revision + "\"}");
+}
+HttpReply held(const char *mainMs, const QByteArray &revision = kHeld, const char *phase = "main") {
+    const QJsonArray manual{"manual"};
+    return adjusted(
+        test::active({{"main_ms", mainMs}, {"phase", phase}, {"pause_reasons", manual}}), revision);
+}
+// An answer with requested, Main, repaid, added, limited by the cap and unapplied.
+HttpReply corrected(const QString &amounts, const char *disposition = "accepted",
+                    const char *prerequisite = "none") {
+    const auto n = amounts.split(' ');
+    const QJsonObject adjustment{{"requested_ms", n[0]},   {"main_adjustment_ms", n[1]},
+                                 {"debt_repaid_ms", n[2]}, {"debt_added_ms", n[3]},
+                                 {"cap_limited_ms", n[4]}, {"unapplied_ms", n[5]}};
+    const QJsonObject body{{"disposition", disposition},
+                           {"prerequisite", prerequisite},
+                           {"adjustment", adjustment},
+                           {"warning", QJsonValue::Null}};
+    return test::reply(200, QJsonDocument(body).toJson());
+}
+
+// The number format until the end of a row.
+[[nodiscard]] auto useLocale(QLocale::Language language) {
+    auto restore = qScopeGuard([before = QLocale()] { QLocale::setDefault(before); });
+    QLocale::setDefault(language);
+    return restore;
+}
+
+// The password once more while signed in, which is another sign-in.
+bool enterAgain(TimerRig &f, char digit = '1') {
+    f.server.loginReplies = {test::loginAgain(digit)};
+    f.wire.bearer = test::bearerAgain(digit);
+    return f.login.renew(QString(8, 'p')) == LoginModel::Renewal::Renewed;
+}
+
+HttpReply conflict() { return test::reply(409, test::example("failure-conflict.json")); }
+
+// The corrections by name, so that the rows compile without them. A reason is never printed.
+struct CorrectionRig : TimerRig {
+    explicit CorrectionRig(QStringList offers = {"api.timer-adjustment.v1"})
+        : TimerRig(test::negotiatedWith(offers << "api.login.v1" << "api.timer-lifecycle.v1")) {}
+    // Answers the read that is out, on whichever route.
+    bool read(const HttpReply &reply) {
+        return wire.pending && !wire.overlap && wire.calls.last().authorized &&
+               wire.calls.last().body.isEmpty() && wire.answer(reply);
+    }
+    bool open(const HttpReply &reply = adjusted()) {
+        signIn();
+        return read(reply);
+    }
+    bool act(const char *name) { return QMetaObject::invokeMethod(&timer, name); }
+    bool ask(const char *name, const QString &duration, const QString &reason = {}) {
+        return QMetaObject::invokeMethod(&timer, name, Q_ARG(QString, duration),
+                                         Q_ARG(QString, reason));
+    }
+    bool add(const QString &duration) { return ask("addTime", duration); }
+    bool can(const char *what) const { return timer.property(what).toBool(); }
+    bool free() const { return can("canCorrect") && !can("canRetryCorrection"); }
+    // The state, the catalog ID and what is shown: requested, Main, repaid, limited, unapplied.
+    QString shown() const {
+        QStringList all{timer.property("correctionState").toString()};
+        all << timer.property("correctionMessageId").toString();
+        const auto amounts = timer.property("correctionAmounts").toMap();
+        for (const auto &name : {"requested", "main", "repaid", "limited", "unapplied"})
+            all << (amounts.isEmpty() ? QString() : amounts.value(name, "-").toString());
+        return all.join(' ').simplified();
+    }
+    // The operation of the correction that is out, if it asks for exactly this.
+    QString sent(const QString &ms, const QByteArray &revision = kRevision,
+                 const QByteArray &reason = {}) const {
+        const auto &[kind, authorized, body] = wire.calls.last();
+        const auto id = QJsonDocument::fromJson(body)["operation_id"].toString();
+        QJsonObject payload{{"kind", "signed_delta"}, {"requested_ms", ms}};
+        if (ms.startsWith('-'))
+            payload["negative_policy"] = "stop_at_zero";
+        QJsonObject expected{{"operation_id", id},
+                             {"expected_revision", QString::fromLatin1(revision)},
+                             {"payload", payload}};
+        if (!reason.isEmpty())
+            expected["reason"] = QString::fromLatin1(reason);
+        const bool exact = QJsonDocument::fromJson(body).object() == expected &&
+                           body.count(':') == expected.size() + payload.size();
+        static const QRegularExpression hex(QRegularExpression::anchoredPattern("[0-9a-f]{32}"));
+        return wire.pending && !wire.overlap && authorized && exact && hex.match(id).hasMatch() &&
+                       kind > TimerTransport::Kind::ManualPause
+                   ? id
+                   : QString();
+    }
+};
 
 } // namespace
 
@@ -1175,6 +1272,345 @@ class DesktopTimerTests : public QObject {
         QCOMPARE(rig.pushed(), "restore.unreadable check offered 2 0 3 1");
         rig.model.check();
         QCOMPARE(rig.state(), "overlay.running offered pending 3 0 4 1");
+    }
+
+    // #1600, A1-A12: time that is added or removed by hand.
+    void A1_olderServersKeepTheDial() {
+        for (const QStringList &offers :
+             {QStringList{}, {"api.timer-editorial.v1", "api.timer-adjustment.v10"}}) {
+            CorrectionRig f(offers);
+            f.signIn();
+            QVERIFY(f.wire.read(test::active()));
+            QVERIFY(f.timer.canPause() && !f.can("correctionOffered") && !f.can("canCorrect"));
+            f.add("0:01");
+            QCOMPARE(f.wire.calls.size(), 1);
+            f.wake.advance(1s);
+            QVERIFY(f.wire.read(test::active()));
+            f.timer.pause();
+            QVERIFY(!f.wire.command(true).isEmpty());
+        }
+    }
+
+    void A2_theLatestReadIsTheAuthority() {
+        CorrectionRig f;
+        QVERIFY(f.open(adjusted(test::ready())));
+        QVERIFY(f.timer.canStart());
+        QVERIFY(f.can("correctionOffered") && !f.can("canCorrect"));
+        for (const auto &revision : {kRevision, kNewer}) {
+            f.wake.advance(1s);
+            QVERIFY(f.read(adjusted(test::active(), revision)) && f.free());
+        }
+        QCOMPARE(f.timer.view().displayedMain, 3599000ms);
+        f.wake.advance(1s);
+        f.wake.advance(2s);
+        QVERIFY(f.free());
+        f.wake.advance(1ms);
+        QVERIFY(!f.can("canCorrect") && f.add("0:01"));
+        QCOMPARE(f.wire.calls.size(), 4);
+        QVERIFY(f.read(adjusted(test::active(), kNewer)) && f.add("0:01"));
+        QVERIFY(!f.sent("60000", kNewer).isEmpty());
+
+        auto twice = adjusted();
+        twice.body.insert(1, R"("timer":{},)");
+        for (const auto &bad : {twice, test::active(), adjusted(test::active(), kNewer.chopped(2)),
+                                adjusted(test::active(), QByteArray(66, 'A'))}) {
+            CorrectionRig g;
+            QVERIFY(g.open());
+            g.wake.advance(1s);
+            QVERIFY(g.read(bad) && g.timer.readErrorId() == "timer.error.protocol");
+            QVERIFY(!g.can("canCorrect") && g.noCommands() && g.add("0:01"));
+            QCOMPARE(g.wire.calls.size(), 2);
+        }
+    }
+
+    void A3_wrongEntriesStayLocal() {
+        CorrectionRig f;
+        QVERIFY(f.open());
+        QVERIFY(f.timer.canPause());
+        const auto check = [&f](const QString &shown, const QString &text,
+                                const QString &why = {}) {
+            return f.ask("addTime", text, why) && f.shown() == shown &&
+                   f.ask("removeTime", text, why) && f.shown() == shown && f.free();
+        };
+        for (const auto &text : {"", "+0:01", "-0:01", " 0:01", "0:01\n", "60", "1:60", "1:00:60",
+                                 "1:00:00.01", "00000000000001:00"})
+            QVERIFY2(check("Invalid time.grace_format", text), text);
+        QVERIFY(check("NotPositive", "0:00") && check("NotPositive", "0:00:00.000"));
+        QVERIFY(check("Invalid rules.amount_limit", "9999999999999:00"));
+        for (const auto &why : {QString(QChar(0xD800)), QString(128, QChar(0xE4)) + "x"})
+            QVERIFY(check("Invalid review.reason_invalid", "0:01", why));
+        QVERIFY(f.act("confirmRemoval"));
+        QCOMPARE(f.wire.calls.size(), 1);
+    }
+
+    void A4_theCapLimitsACredit() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open(adjusted(test::active({{"main_ms", "81998"}}))));
+        QVERIFY(f.timer.canPause());
+        QVERIFY(f.ask("addTime", "0:00:00.008", QChar(0xE4)));
+        const auto first = f.sent("8", kRevision, "c3a4");
+        QVERIFY(!first.isEmpty() && f.wire.answer(corrected("8 2 0 0 6 0")));
+        QCOMPARE(f.shown(), "Recorded +0:00:00.008 +0:00:00.002 - 0:00:00.006 -");
+        QVERIFY(f.timer.view().displayedMain == 81998ms && !f.can("canCorrect"));
+        QVERIFY(f.read(adjusted(test::active({{"main_ms", "82000"}}), kNewer)));
+        QVERIFY(f.free() && f.add("0:00:00.008"));
+        const auto second = f.sent("8", kNewer);
+        QVERIFY(!second.isEmpty() && second != first && f.wire.answer(corrected("8 0 0 0 8 0")));
+        QCOMPARE(f.shown(), "Recorded +0:00:00.008 0:00:00 - 0:00:00.008 -");
+    }
+
+    void A5_aRemovalStopsAtZero() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open(held("100")));
+        QVERIFY(f.timer.canResume());
+        const QString why(128, QChar(0xE4));
+        const auto remove = [&] { return f.ask("removeTime", "0:00:00,150", why); };
+        QVERIFY(remove() && f.act("cancelRemoval") && f.act("confirmRemoval"));
+        QVERIFY(f.shown() == "None" && remove());
+        QCOMPARE(f.shown(), "Question -0:00:00.150 - - - -");
+        QCOMPARE(f.wire.calls.size(), 1);
+        // The question keeps the revision that it was asked with.
+        f.wake.advance(1s);
+        QVERIFY(f.read(held("100", kHeldNewer)) && f.act("confirmRemoval"));
+        const auto hex = QByteArray("c3a4").repeated(128);
+        QVERIFY(!f.sent("-150", kHeld, hex).isEmpty());
+        QVERIFY(f.act("confirmRemoval") && remove() && f.add("0:01"));
+        QCOMPARE(f.wire.calls.size(), 3);
+        QVERIFY(f.wire.answer(corrected("-150 -100 0 0 0 -50")));
+        QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -0:00:00.050");
+        QCOMPARE(f.timer.phaseId(), "timer.phase.main");
+        QVERIFY(f.read(held("0", kHeldNewer, "grace")) && f.free());
+        QCOMPARE(f.timer.phaseId(), "timer.phase.grace");
+    }
+
+    void A6_theTwoLimitsDiffer() {
+        const auto english = useLocale(QLocale::English);
+        const QString most = "2562047788015:12:55.807", least = "2562047788015:12:55.808";
+        CorrectionRig f;
+        QVERIFY(f.open());
+        QVERIFY(f.timer.canPause());
+        QVERIFY(f.add(least) && f.shown() == "Invalid rules.amount_limit" && f.add(most));
+        QVERIFY(!f.sent("9223372036854775807").isEmpty());
+        QVERIFY(f.wire.answer(corrected("9223372036854775807 0 0 0 9223372036854775807 0")));
+        QCOMPARE(f.shown(), "Recorded +" + most + " 0:00:00 - " + most + " -");
+        QVERIFY(f.read(adjusted()) && f.ask("removeTime", "2562047788015:12:55.809"));
+        QVERIFY(f.shown() == "Invalid rules.amount_limit" && f.ask("removeTime", least));
+        QVERIFY(f.act("confirmRemoval") && !f.sent("-9223372036854775808").isEmpty());
+        QVERIFY(
+            f.wire.answer(corrected("-9223372036854775808 -3600000 0 0 0 -9223372036851175808")));
+        QCOMPARE(f.shown(), "Recorded -" + least + " -1:00:00 - - -2562047788014:12:55.808");
+    }
+
+    void A7_aConflictOrDenialChangesNothing() {
+        CorrectionRig f;
+        QVERIFY(f.open());
+        QVERIFY(f.timer.canPause());
+        const std::pair<HttpReply, QString> refusals[]{
+            {conflict(), "Conflict"},
+            {test::reply(400, test::example("failure-invalid-json.json")),
+             "Refused timer.command.failed"},
+            {test::reply(403, {}), "Refused timer.command.denied"}};
+        for (const auto &[refusal, shown] : refusals) {
+            QVERIFY(f.free() && f.add("0:00:00.004") && !f.sent("4").isEmpty());
+            QVERIFY(f.wire.answer(refusal));
+            QCOMPARE(f.shown(), shown);
+            QCOMPARE(f.timer.view().displayedMain, 3600000ms);
+            QVERIFY(f.act("retryCorrection") &&
+                    f.read(refusal.status == 403 ? refusal : adjusted()));
+        }
+        QVERIFY(f.timer.readErrorId() == "timer.error.denied" && !f.timer.view().sample);
+        QVERIFY(f.noCommands() && !f.can("canCorrect") && f.add("0:01"));
+        QCOMPARE(f.wire.calls.size(), 7);
+    }
+
+    void A8_aLostAnswerSurvivesAReconnect() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open(held("3600000")));
+        QVERIFY(f.timer.canResume());
+        QVERIFY(f.add("0:00:00.007"));
+        const auto id = f.sent("7", kHeld);
+        const auto body = f.wire.calls.last().body;
+        QVERIFY(!id.isEmpty() && f.wire.answer(TransportFailure{}));
+        QCOMPARE(f.server.calls.last().path, "/api/v1/negotiate");
+        QCOMPARE(f.shown(), "Unconfirmed +0:00:00.007 - - - -");
+        QVERIFY(f.act("retryCorrection") && f.read(held("3600000", kHeldNewer)));
+        QVERIFY(f.timer.canResume() && !f.can("canCorrect") && f.add("0:01"));
+        QCOMPARE(f.wire.calls.size(), 3);
+        QVERIFY(f.can("canRetryCorrection") && f.act("retryCorrection"));
+        QVERIFY(f.sent("7", kHeld) == id && f.wire.calls.last().body == body);
+        QVERIFY(f.wire.answer(corrected("7 7 0 0 0 0")));
+        QCOMPARE(f.shown(), "Recorded +0:00:00.007 +0:00:00.007 - - -");
+
+        // A conflict of a repeat says that the first one was not stored either (1600.1).
+        QVERIFY(f.read(held("3600007")) && f.free() && f.add("0:00:00.007"));
+        const auto lost = f.sent("7", kHeld);
+        QVERIFY(!lost.isEmpty() && lost != id && f.wire.answer(TransportFailure{}));
+        QVERIFY(f.read(held("3600007", kHeldNewer)) && f.act("retryCorrection"));
+        QVERIFY(f.sent("7", kHeld) == lost && f.wire.answer(conflict()));
+        QVERIFY(f.shown() == "Conflict" && f.timer.view().displayedMain == 3600007ms);
+        QVERIFY(f.read(held("3600007", kHeldNewer)) && f.free() && f.add("0:00:00.007"));
+        const auto next = f.sent("7", kHeldNewer);
+        QVERIFY(!next.isEmpty() && next != lost && next != id);
+    }
+
+    void A9_anUnclearAnswerProvesNothing() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open());
+        QVERIFY(f.timer.canPause());
+        QVERIFY(f.add("0:00:00.007"));
+        const auto id = f.sent("7");
+        const auto body = f.wire.calls.last().body;
+        const QString open = "Unconfirmed +0:00:00.007 - - - -";
+        const std::pair<HttpReply, QString> answers[]{
+            {test::unknownOutcome(), open},
+            {test::unavailable(), open},
+            {corrected("6 6 0 0 0 0"), open},
+            {corrected("7 6 0 0 0 0"), open},
+            {test::reply(403, {}), "Unconfirmed timer.command.denied +0:00:00.007 - - - -"},
+            {corrected("7 7 0 0 0 0"), "Recorded +0:00:00.007 +0:00:00.007 - - -"}};
+        for (const auto &[answer, shown] : answers) {
+            QVERIFY(!id.isEmpty() && f.sent("7") == id && f.wire.calls.last().body == body);
+            QVERIFY(f.wire.answer(answer));
+            QCOMPARE(f.shown(), shown);
+            QVERIFY(f.read(adjusted()) && f.timer.canPause());
+            QCOMPARE(f.can("canCorrect"), shown.startsWith("Recorded"));
+            QVERIFY(f.act("retryCorrection"));
+        }
+        QCOMPARE(f.wire.calls.size(), 13);
+    }
+
+    void A10_noSecondSendWithoutAuthority() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open());
+        QVERIFY(f.timer.canPause());
+        QVERIFY(f.add("0:00:00.007"));
+        const auto id = f.sent("7");
+        // Back first without the corrections, then without the timer, then with both.
+        const auto both = std::exchange(f.server.replies, {test::timerCapabilities()});
+        f.connection.transportLost();
+        const auto late = std::exchange(f.wire.late, {});
+        QVERIFY(!id.isEmpty() && late && f.wire.read(test::active()));
+        QCOMPARE(f.shown(), "Unconfirmed +0:00:00.007 - - - -");
+        QVERIFY(!f.can("correctionOffered") && !f.can("canRetryCorrection") && f.timer.canPause());
+        QVERIFY(f.act("retryCorrection") && f.add("0:01"));
+        f.server.replies = {test::negotiatedLogin()};
+        f.connection.transportLost();
+        QVERIFY(!f.timer.visible() && f.act("retryCorrection"));
+        QCOMPARE(f.wire.calls.size(), 3);
+        f.server.replies = both;
+        f.connection.transportLost();
+        QVERIFY(f.read(adjusted(test::finished(), kNewer)) && !f.can("canCorrect"));
+        QVERIFY(f.can("canRetryCorrection") && f.act("retryCorrection") && f.sent("7") == id);
+        QVERIFY(f.wire.answer(test::reply(401, {})));
+        QCOMPARE(f.login.state(), LoginModel::State::SignedOut);
+        late(corrected("7 7 0 0 0 0"));
+        QVERIFY(f.shown() == "None" && f.open() && f.free() && f.shown() == "None");
+
+        // The password again is another sign-in too.
+        QVERIFY(f.add("0:00:00.007") && f.wire.answer(test::unavailable()) && f.read(adjusted()));
+        f.server.loginReplies = {test::loginAgain()};
+        QVERIFY(f.can("canRetryCorrection"));
+        QCOMPARE(f.login.renew(QString(8, 'p')), LoginModel::Renewal::Renewed);
+        QVERIFY(f.free() && f.shown() == "None");
+    }
+
+    void A11_aFullAnswerCanRefuse() {
+        CorrectionRig f, full;
+        QVERIFY(f.open());
+        QVERIFY(f.timer.canPause());
+        QVERIFY(f.add("0:00:00.001") && !f.sent("1").isEmpty());
+        QVERIFY(
+            f.wire.answer(corrected("1 0 0 0 0 1", "prerequisite_not_ready", "finished_policy")));
+        QCOMPARE(f.shown(), "Refused timer.command.finished");
+        QVERIFY(f.read(adjusted(test::finished())));
+        QVERIFY(!f.can("canCorrect") && !f.can("canRetryCorrection"));
+
+        QVERIFY(full.open(held("9223372036854775807")));
+        QVERIFY(full.add("0:00:00.001") && !full.sent("1", kHeld).isEmpty());
+        QVERIFY(full.wire.answer(corrected("1 0 0 0 0 1", "numeric_overflow_review")));
+        QCOMPARE(full.shown(), "Refused timer.command.failed");
+        QVERIFY(full.read(held("9223372036854775807")) && full.free());
+    }
+
+    void A12_debtCanAbsorbTheChange() {
+        const QLocale before;
+        const auto restore = qScopeGuard([&] { QLocale::setDefault(before); });
+        QLocale::setDefault(QLocale::German);
+        CorrectionRig f;
+        QVERIFY(f.open(adjusted(test::active({{"main_ms", "100"}}))));
+        QVERIFY(f.timer.canPause());
+        QVERIFY(f.add("0:00:00.008") && !f.sent("8").isEmpty());
+        QVERIFY(
+            f.wire.answer(test::reply(200, test::example("timer-result-accepted-credit.json"))));
+        QCOMPARE(f.shown(), "Recorded +0:00:00,008 0:00:00 0:00:00,005 0:00:00,003 -");
+        QCOMPARE(f.timer.view().displayedMain, 100ms);
+    }
+
+    // #2068: A13, A13P and A14.
+    void A13_aNewSignInReplacesTheRead() {
+        TimerRig plain;
+        CorrectionRig full;
+        for (TimerRig *f : {&plain, static_cast<TimerRig *>(&full)}) {
+            f->signIn();
+            QVERIFY(f->wire.pending && enterAgain(*f));
+            QVERIFY(f->wire.late);
+            const auto late = std::exchange(f->wire.late, {});
+            const auto &calls = f->wire.calls;
+            QCOMPARE(calls.size(), 2);
+            QVERIFY(f->wire.pending && !f->wire.overlap && calls[1].authorized);
+            QVERIFY(calls[1].kind == calls[0].kind && calls[1].body.isEmpty());
+            if (f == &full) {
+                late(adjusted());
+                QVERIFY(!f->timer.view().sample && f->noCommands() && !full.can("canCorrect"));
+                QVERIFY(full.read(adjusted()) && full.free());
+            } else {
+                QVERIFY(f->wire.read(test::active()));
+                late(test::reply(403, {}));
+            }
+            QVERIFY(f->timer.readErrorId().isEmpty() && f->timer.canPause());
+            QCOMPARE(f->timer.view().displayedMain, 3600000ms);
+            // Without a read that is out the next poll is the first with the new sign-in.
+            QVERIFY(enterAgain(*f, '2'));
+            QCOMPARE(calls.size(), 2);
+            f->wake.advance(1s);
+            QVERIFY(calls.size() == 3 && calls[2].authorized && calls[2].kind == calls[0].kind);
+        }
+    }
+
+    void A13P_anAnswerToPauseSurvivesANewSignIn() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        f.timer.pause();
+        QVERIFY(!f.wire.command(true).isEmpty() && enterAgain(f));
+        QVERIFY(f.wire.pending && !f.wire.late);
+        QCOMPARE(f.wire.calls.size(), 2);
+        QVERIFY(f.wire.answer(test::disposition("applied")));
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.applied");
+        // The answer holds no state, so the read that follows it shows the pause.
+        QVERIFY(f.wire.read(test::paused()) && f.timer.canResume());
+        QCOMPARE(f.timer.statusId(), "timer.status.paused");
+        QCOMPARE(f.wire.calls.size(), 3);
+    }
+
+    void A14_anImpossibleChangeConfirmsNothing() {
+        const auto english = useLocale(QLocale::English);
+        const QString n = "-9223372036854775808", least = "2562047788015:12:55.808";
+        CorrectionRig f;
+        QVERIFY(f.open(held("9223372036854775807")) && f.timer.canResume());
+        QVERIFY(f.ask("removeTime", least) && f.act("confirmRemoval"));
+        const auto id = f.sent(n, kHeld);
+        const auto body = f.wire.calls.last().body;
+        QVERIFY(!id.isEmpty() && f.wire.answer(corrected(n + ' ' + n + " 0 0 0 0")));
+        QCOMPARE(f.shown(), "Unconfirmed -" + least + " - - - -");
+        QVERIFY(f.read(held("9223372036854775807")) && f.act("retryCorrection"));
+        QVERIFY(f.sent(n, kHeld) == id && f.wire.calls.last().body == body);
+        QVERIFY(f.wire.answer(corrected(n + " -9223372036854775807 0 0 0 -1")));
+        QCOMPARE(f.shown(), "Recorded -" + least + " -2562047788015:12:55.807 - - -0:00:00.001");
     }
 
   private:

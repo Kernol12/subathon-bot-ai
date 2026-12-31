@@ -66,8 +66,10 @@ struct CompiledSuccessorCatalog;
 class SuccessorAdvanceAccess;
 
 // Runner preflight, exposed privately for the successor compilation (contract r5 §3 L3) and
-// its direct row (943.9). Throws invalid_manifest; canonicalizes each projection in place.
-[[nodiscard]] QList<QByteArray> migration_preflight(MigrationRequest &request);
+// its direct row (943.9). Throws invalid_manifest; canonicalizes each projection in place. Only
+// the compilation of a sealed list of another format passes that format (#738).
+[[nodiscard]] QList<QByteArray> migration_preflight(MigrationRequest &request,
+                                                    qint32 catalog_format = 1);
 
 class CatalogWriterAccess final {
   public:

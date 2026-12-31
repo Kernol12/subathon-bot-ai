@@ -591,24 +591,27 @@ auto canonical_key(const V23SchemaObject &o) {
 }
 
 bool check(const SuccessorCatalog &list) {
-    const auto &v22 = sqlite_v22_catalog();
-    const auto &v23 = sqlite_v23_step_data();
     QSet<QString> ids;
     QCryptographicHash prefix(QCryptographicHash::Sha256);
-    for (const auto &step : v22.steps) {
-        const auto raw = digest(step.content_sha256_hex);
-        if (raw.isEmpty())
+    int version = 0;
+    if (list.catalog_format == 1) {
+        const auto &v23 = sqlite_v23_step_data();
+        for (const auto &step : sqlite_v22_catalog().steps) {
+            const auto raw = digest(step.content_sha256_hex);
+            if (raw.isEmpty())
+                return false;
+            ids.insert(text(step.id));
+            prefix.addData(raw);
+        }
+        const auto v23_raw = digest(v23.step_sha256_hex);
+        if (v23_raw.isEmpty())
             return false;
-        ids.insert(text(step.id));
-        prefix.addData(raw);
-    }
-    const auto v23_raw = digest(v23.step_sha256_hex);
-    if (v23_raw.isEmpty())
+        ids.insert(text(v23.id));
+        prefix.addData(v23_raw);
+        version = v23.version;
+    } else if (list.catalog_format != 2 || list.entries.empty() || !list.fresh) {
         return false;
-    ids.insert(text(v23.id));
-    prefix.addData(v23_raw);
-
-    int version = v23.version;
+    }
     for (const auto &entry : list.entries) {
         const auto id = text(entry.id);
         const bool reserved = entry.id.starts_with(reserved_prefix);
@@ -848,7 +851,8 @@ const SuccessorCatalog &sqlite_successor_catalog() noexcept { return fixture_suc
 const SuccessorCatalog &sqlite_successor_catalog() noexcept { return production_catalog(); }
 #endif
 
-// L4: consecutive versions from 24, IDs valid and unique against v1-v23 and each other, the
+// L4: a known format; consecutive versions from 24, or from 1 in a nonempty format-2 list with a
+// fresh allowance; IDs valid and unique against the earlier versions and each other, the
 // prefix chain over the literal digests, canonical projection order and the reserved prefix
 // (refused in production, required in the fixture build). A strict subset of compilation.
 bool check_successor_literals(const SuccessorCatalog &list) noexcept {

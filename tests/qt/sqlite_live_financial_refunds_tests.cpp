@@ -289,6 +289,15 @@ void refuses(const std::optional<FinancialRefundQuote> &q, FinancialQuoteRefusal
             "A refused refund has no preview", at);
 }
 
+// The quote keeps the text of its money, as a receipt will state it, and exactly this value.
+void stated(const std::optional<FinancialRefundQuote> &q, const std::string &text,
+            const core::Exact &value, std::source_location at = std::source_location::current()) {
+    require(q && q->balance.remaining_money >= value, "A quote of this money", at);
+    require(q->money == core::ReceiptMoney{text, "EUR"} &&
+                core::parse_decimal(text).value() == value,
+            "The exact receipt text", at);
+}
+
 // One timer outcome with the time debt after it. An absent alternative overflows the time debt.
 using Projected = std::optional<std::pair<RefundTimerOutcome, Number>>;
 void previews(const std::optional<FinancialRefundQuote> &q,
@@ -1915,14 +1924,76 @@ class SqliteLiveFinancialRefundsTests final : public QObject {
             require(!calculated(f.file, "10", {}, 16, core::ContributionId{f.file.cid.value + 1}),
                     "Another contribution on the same support receipt gives nothing");
             OrderedPrefix paid(false);
-            std::optional<SqliteBundleStorageReason> reason;
-            try {
-                (void)calculated(paid.f.file, "10", {}, 3);
-            } catch (const SqliteBundleStorageFailure &error) {
-                reason = error.reason();
-            }
-            require(reason == SqliteBundleStorageReason::result_limit,
+            auto &file = paid.f.file;
+            const core::ReceiptMoney money{"10", "EUR"};
+            const auto refused = [&](auto read) {
+                std::optional<SqliteBundleStorageReason> reason;
+                try {
+                    file.write([&](const auto &s) { read(SqliteFinancialRefundStore(s)); });
+                } catch (const SqliteBundleStorageFailure &error) {
+                    reason = error.reason();
+                }
+                return reason == SqliteBundleStorageReason::result_limit;
+            };
+            const auto before = stored(file);
+            require(refused([&](const auto &store) {
+                        (void)store.calculate(file.payment, file.cid, money, 3,
+                                              AllRemainingMoney{});
+                    }),
                     "Four refunds do not fit three entries, and no prefix is returned");
+            require(stored(file) == before, "The refused calculation writes nothing");
+            require(refused([&](const auto &store) {
+                        (void)store.balance(file.payment, file.cid, money, 3);
+                    }),
+                    "Nor does the plain balance return one");
+        });
+    }
+
+    // R2029D-2: what is left has more digits than a receipt can state.
+    void d8RefusesARestThatNoReceiptCanState() {
+        check([] {
+            Fixture f(ordered);
+            const core::Exact x =
+                1 /
+                core::Exact(boost::multiprecision::pow(boost::multiprecision::cpp_int(10), 256));
+            const FinancialEntitlement tiny{
+                0,
+                x,
+                x / 10,
+                false,
+                time(0, {}, {}, x, 0, 0),
+                {link(CK::score, 2, 2, 0, 0, 0, x / 10, 10 * x, false),
+                 link(CK::whole_count, 3, 3, 0, 0, 0, x / 10, 4 * x / 5, false)}};
+            (void)fresh(f, f.command("tiny", "1e-256", 0), tiny);
+            refuses(calculated(f.file, "10"), FinancialQuoteRefusal::resource_limit, 1, 10 - x);
+            const auto one = calculated(f.file, "10", core::ReceiptMoney{"1", "EUR"});
+            const core::Exact part = (1 + x) / 10;
+            same_proposal(proposed(one, 1, 1 + x),
+                          {x,
+                           1 + x,
+                           part,
+                           false,
+                           time(1, {}, {1, 0}, 1 + x, -1, 0),
+                           {link(CK::score, 2, 2, 1, 0, 10, part, 10 + 10 * x, false),
+                            link(CK::whole_count, 3, 3, 1, 0, 0, part, 8 * part, false)}});
+            stated(one, "1", 1);
+            // Everything of one credit, at both ends of the exponent and of the digits.
+            const std::string zeros(254, '0'), nines(256, '9');
+            const auto ten =
+                core::Exact(boost::multiprecision::pow(boost::multiprecision::cpp_int(10), 255));
+            for (const auto &[paid, text, value] :
+                 std::vector<std::tuple<std::string, std::string, core::Exact>>{
+                     {"0." + zeros + "1e-256", "0." + zeros + "1e-256", x / ten},
+                     {"1" + zeros + "0e256", "1" + zeros + "0e256", ten / x},
+                     {nines + "e256", nines + "e256", (ten * 10 - 1) / x},
+                     {"20.0000", "2e1", 20},
+                     {"0.050", "5e-2", fraction(1, 20)},
+                     {"7", "7", 7}}) {
+                auto credit = ordered;
+                credit.amount = paid;
+                File all(credit);
+                stated(calculated(all, paid.c_str()), text, value);
+            }
         });
     }
 

@@ -1,5 +1,18 @@
 include("${PROJECT_SOURCE_DIR}/cmake/AcceptanceRegistration.cmake")
 
+# #738: builds the source of a suite a second time, with its libraries, labels and time limit. The
+# definition leaves only the functions on old stores in the second program; the first has all others.
+# storage_035/plain links the second one to the plain list.
+function(subathon_add_old_store_suite target name source)
+    get_target_property(libraries ${target} LINK_LIBRARIES)
+    get_test_property(${name}.suite LABELS labels)
+    get_test_property(${name}.suite TIMEOUT timeout)
+    subathon_add_qt_suite(${target}_old_store NAME ${name}-old-store SOURCES ${source}
+        LIBRARIES ${libraries} LABELS "${labels}" TIMEOUT ${timeout})
+    target_include_directories(${target}_old_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${target}_old_store PRIVATE SUBATHON_OLD_STORE_CASES)
+endfunction()
+
 if(SUBATHON_BUILD_CONNECTOR_LIFECYCLE_TESTS)
     subathon_add_qt_suite(server_connector_lifecycle_acceptance
         NAME connector-lifecycle SOURCES connector_lifecycle_tests.cpp
@@ -918,6 +931,29 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     target_compile_definitions(server_storage_035_mismatch PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(server_storage_035_mismatch PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/mismatch)
+
+    # #738: catalog format 2. The first executable compiles the leaf with its own list of three
+    # steps, the second links the shipped list. Their stores are raw SQL, so no donor is needed.
+    subathon_add_qt_suite(server_storage_035_format_2
+        NAME storage-035-format-2
+        SOURCES storage_035/format2/format2_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;storage-035-format;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_format_2 PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_format_2 PRIVATE
+        storage_035/format2 "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    subathon_add_qt_suite(server_storage_035_format_current
+        NAME storage-035-format-current
+        SOURCES storage_035/format2/current_tests.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;storage-035-format;acceptance;qt;server" TIMEOUT 300)
+    target_include_directories(server_storage_035_format_current PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
 endif()
 
 # #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer
@@ -1311,3 +1347,6 @@ option(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS "Durable scene drafts" OFF)
 if(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS)
     add_subdirectory(scene_drafts_1262)
 endif()
+
+# #738: last, because it links programs of the folders above.
+add_subdirectory(storage_035/plain)

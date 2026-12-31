@@ -4,12 +4,15 @@
 #include "subathon/desktop/login_model.hpp"
 #include "subathon/desktop/timer_status_model.hpp"
 
+#include <QVariantMap>
+
 namespace subathon::desktop {
 
 // One protected operation at a time, completed on the owning event loop.
 class TimerTransport {
   public:
-    enum class Kind { Read, Start, ManualPause };
+    // The last two only with api.timer-adjustment.v1, whose read then replaces the plain one.
+    enum class Kind { Read, Start, ManualPause, AdjustmentRead, Correction };
     using Completion = std::function<void(TransportResult)>;
 
     virtual ~TimerTransport() = default;
@@ -32,8 +35,33 @@ class TimerViewModel final : public QObject {
     Q_PROPERTY(bool canPause READ canPause NOTIFY changed)
     Q_PROPERTY(bool canResume READ canResume NOTIFY changed)
     Q_PROPERTY(bool canRetry READ canRetry NOTIFY changed)
+    // Time that is added or removed by hand. Without the offer no correction can be made.
+    Q_PROPERTY(bool correctionOffered READ correctionOffered NOTIFY changed)
+    Q_PROPERTY(bool canCorrect READ canCorrect NOTIFY changed)
+    Q_PROPERTY(bool canRetryCorrection READ canRetryCorrection NOTIFY changed)
+    Q_PROPERTY(CorrectionState correctionState READ correctionState NOTIFY changed)
+    // What is wrong with an entry or why the server refused, or empty.
+    Q_PROPERTY(QString correctionMessageId READ correctionMessageId NOTIFY changed)
+    // `requested` and, once it is recorded, `main` and those of `repaid`, `limited` and `unapplied`
+    // that are not zero, as durations.
+    Q_PROPERTY(QVariantMap correctionAmounts READ correctionAmounts NOTIFY changed)
 
   public:
+    // A removal waits in Question for confirmRemoval(). Conflict and Refused changed nothing.
+    // Unconfirmed blocks new corrections until a retry settles it or the session ends.
+    enum class CorrectionState {
+        None,
+        NotPositive,
+        Invalid,
+        Question,
+        Sending,
+        Recorded,
+        Conflict,
+        Refused,
+        Unconfirmed
+    };
+    Q_ENUM(CorrectionState)
+
     TimerViewModel(ConnectionModel &connection, LoginModel &login, TimerTransport &transport,
                    Clock &wake, TimerStatusModel::Clock now, QObject *parent = nullptr);
 
@@ -54,11 +82,23 @@ class TimerViewModel final : public QObject {
     bool canPause() const;
     bool canResume() const;
     bool canRetry() const;
+    bool correctionOffered() const;
+    bool canCorrect() const;
+    bool canRetryCorrection() const;
+    CorrectionState correctionState() const { return correctionState_; }
+    QString correctionMessageId() const { return correctionMessage_; }
+    QVariantMap correctionAmounts() const { return correctionAmounts_; }
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void pause();
     Q_INVOKABLE void resume();
     Q_INVOKABLE void retry();
+    // The duration as H:MM, H:MM:SS or H:MM:SS.mmm without a sign; the reason may be empty.
+    Q_INVOKABLE void addTime(const QString &duration, const QString &reason);
+    Q_INVOKABLE void removeTime(const QString &duration, const QString &reason);
+    Q_INVOKABLE void confirmRemoval();
+    Q_INVOKABLE void cancelRemoval();
+    Q_INVOKABLE void retryCorrection();
 
   signals:
     void changed();
@@ -70,16 +110,26 @@ class TimerViewModel final : public QObject {
         Intent intent;
         QByteArray body;
     };
+    // One that is asked about, out or unconfirmed. Every sending has the same bytes.
+    struct Correction {
+        QByteArray body;
+        qint64 requestedMs;
+        bool uncertain = false; // an earlier sending may have been stored
+    };
 
     void sessionChanged();
     void cancel();
     void update();
     void dispatch(Kind kind);
     void complete(Kind kind, const TransportResult &result);
-    void acceptRead(const HttpReply &reply);
+    void acceptRead(const HttpReply &reply, bool adjustment);
     bool fresh() const;
+    bool current() const;
     std::optional<Intent> availableIntent() const;
     void submit(Intent intent);
+    void correct(const QString &duration, const QString &reason, bool removal);
+    void settleCorrection(const HttpReply *reply);
+    void forgetCorrection();
 
     ConnectionModel &connection_;
     LoginModel &login_;
@@ -100,6 +150,12 @@ class TimerViewModel final : public QObject {
     std::optional<Attempt> attempt_;
     QString readError_;
     QString commandMessage_;
+    QString revision_; // of the last good adjustment read
+    quint64 correctionSession_ = 0;
+    std::optional<Correction> correction_;
+    CorrectionState correctionState_ = CorrectionState::None;
+    QString correctionMessage_;
+    QVariantMap correctionAmounts_;
 };
 
 } // namespace subathon::desktop

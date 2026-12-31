@@ -3,17 +3,22 @@
 // http-api-backups-v1, examples W01–W04 of the backup status (#1874) and E01–E08 of the backup
 // settings in its §4 (#1959). N01–N06 are the manual backup in its §5 (#1960).
 // http-api-restore-v1: B01–B04 are the review and Continue of a restored copy (#1877).
+// http-api-timer-commands-v1: D01–D09 read and correct the remaining time (#1588).
 // Expected bytes come from the contract, never from the program.
 #include "../api_009a/start_seed.hpp"
-#include "assembly_fixture.hpp"
+#include "adjustment_http_cases.hpp"
 #include "program/restore.hpp"
+#include "program/timer_ports.hpp"
 
 #include <csignal>
 #include <iostream>
+#include <set>
+#include <subathon/server/session_clock.hpp>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 #include <unistd.h>
 
 using namespace assembly;
+using namespace assembly::correction;
 namespace {
 constexpr auto timePath = "/api/v1/setup/time"sv, savePath = "/api/v1/setup/time/save"sv;
 constexpr auto largest = "9223372036854775807";
@@ -306,7 +311,7 @@ const std::string ordinary_offer = ok_reply(
     R"("api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1",)"
     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
     R"("api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1",)"
-    R"("api.backup-now.v1"]})");
+    R"("api.backup-now.v1","api.timer-adjustment.v1"]})");
 std::string offer(const std::string &required = {}) {
     return post("/api/v1/negotiate",
                 R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required + "]}",
@@ -652,7 +657,8 @@ class SetupTimeTests final : public QObject {
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                      R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                     R"("api.backup-settings.v1","api.backup-now.v1"]})"));
+                     R"("api.backup-settings.v1","api.backup-now.v1",)"
+                     R"("api.timer-adjustment.v1"]})"));
     }
     void V10() {
         TimeRig r;
@@ -920,7 +926,8 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.program->configuration()->file_document, before);
         REPLY(r.time(), unavailable);
     }
-    // The offer of a capability without and with the edge. No row, because it has a parameter.
+    // The offer of a capability without and with the edge. The full editorial family is in neither.
+    // No row, because it has a parameter.
     void offers(const std::string &capability) {
         const auto offer = [](const std::string &required) {
             return post("/api/v1/negotiate",
@@ -928,16 +935,18 @@ class SetupTimeTests final : public QObject {
                             "]}",
                         false);
         };
-        const auto old = offer(""), required = offer('"' + capability + '"');
+        const auto old = offer(""), required = offer('"' + capability + '"'),
+                   full = offer(R"("api.timer-editorial.v1")");
+        const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                                     "X-Subathon-Upgrade: compatible-client-or-server\r\n");
         {
             TimeRig r;
             r.configure();
             QVERIFY(r.boot(false));
             REPLY(r.wire(old).bytes,
                   ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
-            REPLY(r.wire(required).bytes,
-                  failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
-                          "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+            REPLY(r.wire(required).bytes, refused);
+            REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
@@ -953,7 +962,8 @@ class SetupTimeTests final : public QObject {
                     R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                     R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                    R"("api.backup-settings.v1","api.backup-now.v1"]})"));
+                    R"("api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1"]})"));
+        r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
     }
     void W01() { offers("api.backup-status.v1"); }
@@ -1424,6 +1434,10 @@ class SetupTimeTests final : public QObject {
         REPLY(r.wire(offer(R"("api.timer-lifecycle.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        REPLY(r.wire(offer(R"("api.timer-adjustment.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        const correction::Ask one{"1", std::string(66, '0')};
         const auto excluded = [&](std::string_view lines) {
             for (const auto path :
                  {"/api/v1/setup/status"sv, timePath, "/api/v1/timer"sv, "/api/v1/backups/status"sv,
@@ -1433,6 +1447,8 @@ class SetupTimeTests final : public QObject {
             for (const auto path : {"/api/v1/owner-setup"sv, savePath, "/api/v1/timer/start"sv,
                                     "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv})
                 REPLY(r.wire(TimeRig::post_json(path, "{}", lines)).bytes, unmatched);
+            REPLY(r.wire(correction::Client::asking(lines)).bytes, unmatched);
+            REPLY(r.wire(correction::Client::sending(one.body(), lines)).bytes, unmatched);
         };
         excluded("");
         QVERIFY(r.signIn());
@@ -1546,6 +1562,17 @@ class SetupTimeTests final : public QObject {
         QVERIFY(Ignored::handler() != SIG_IGN && Ignored::handler() != SIG_DFL);
         QVERIFY(r.signIn());
         const auto revision = r.seen(r.review(), "null");
+        // Inside, a correction is refused before the call returns, so no work was started.
+        namespace clocks = subathon::server::session_clock;
+        clocks::Monitor clock(clocks::linux_observations());
+        pg::TimerPorts ports(
+            *r.program, {"I", std::get<AccountSessionDigest>(prepare_account_session(r.token))},
+            clock);
+        std::optional<pg::AdjustResult> refusal;
+        ports.adjust({1, {}}, "one", std::string(33, '0'), {},
+                     [&](pg::AdjustResult result) { refusal = std::move(result); });
+        QVERIFY(refusal && std::holds_alternative<pg::AdjustFailure>(*refusal) &&
+                std::get<pg::AdjustFailure>(*refusal) == pg::AdjustFailure::unavailable);
         using subathon::server::testing::SqliteWriterWorkAccess;
         using subathon::server::testing::WorkControlFault;
         QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
@@ -1572,6 +1599,231 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(r.drained(), 0);
         serves(r, revision);
     }
+    // #1588, http-api-timer-commands-v1 §5. The rows start the timer at (0, 1000).
+    void D01() {
+        TimeRig r;
+        r.open();
+        Client c{r};
+        Facts facts;
+        const Facts ready{0};
+        REPLY(c.read(), c.shown(l01, ready));
+        REPLY(c.repeat({"1", c.revision(ready)}),
+              result("prerequisite_not_ready", {"1", "0", "0", "0", "0", "1"},
+                     "first_start_absolute_main"));
+        QVERIFY(r.startTimer());
+        const auto first = c.revision(facts);
+        QVERIFY(first != c.revision(ready));
+        REPLY(c.read(), c.shown(l02, facts));
+        r.now = {5000, 6000};
+        QVERIFY(r.wake);
+        std::exchange(r.wake, {})();
+        QVERIFY(QTest::qWaitFor([&] { return bool(r.wake); }, 10000));
+        r.now = {5010, 6010}; // the read does not look at the clock
+        REPLY(c.read(), c.shown(timer("3595000", "6000"), facts));
+        REPLY(c.accept({"5", first}, facts), result("accepted", {"5", "5", "0", "0", "0", "0"}));
+        QCOMPARE(facts.root, 2);
+        REPLY(c.read(), c.shown(timer("3594995", "6010"), facts));
+    }
+    void D02() {
+        TimeRig r;
+        r.launch_scripted(r.deployment(true));
+        QVERIFY(r.ready() && r.libraryOwner() && r.signIn() && r.startTimer());
+        Client c{r};
+        Facts facts;
+        const auto first = c.revision(facts);
+        const Ask four{"4", first};
+        const Six six{"4", "4", "0", "0", "0", "0"};
+        REPLY(c.accept(four, facts, "X-Subathon-Correlation-Id: 0a1b\r\n"),
+              result("accepted", six, "none", "0a1b"));
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        QVERIFY(r.signIn());
+        REPLY(c.quiet(Client::sending(R"({"payload":{"requested_ms":"4","kind":"signed_delta"},)"
+                                      R"("expected_revision":")" +
+                                          first + R"(","operation_id":"0a01"})",
+                                      r.auth() + "X-Subathon-Correlation-Id: 0a1c\r\n")),
+              result("accepted", six, "none", "0a1c"));
+        auto amount = four, seen = four, reason = four;
+        amount.ms = "5";
+        seen.revision = c.revision(facts);
+        reason.reason = "";
+        for (const auto &changed : {amount, seen, reason})
+            REPLY(c.repeat(changed), conflict);
+        // The greatest operation and reason.
+        std::string longest;
+        while (longest.size() < 512)
+            longest += "0a";
+        Ask three{"-3", first, longest, "stop_at_zero", longest};
+        REPLY(c.repeat(three), conflict);
+        three.revision = c.revision(facts);
+        REPLY(c.accept(three, facts), result("accepted", {"-3", "-3", "0", "0", "0", "0"}));
+        three.policy = "carry_time_debt";
+        REPLY(c.repeat(three), conflict);
+        REPLY(c.read(), c.shown(timer("3600001", "1000"), facts));
+        QCOMPARE(r.count("subathon_timer_adjustments"), 2);
+    }
+    void D03() {
+        TimeRig r;
+        r.open();
+        Values values;
+        values.initial = "81998";
+        values.maximum = "82000";
+        REPLY(r.save(body("0", values)), stored("1"));
+        QVERIFY(r.startTimer());
+        Client c{r};
+        Facts facts;
+        std::set<std::string> issued{c.revision(facts)};
+        const Ask one{"8", c.revision(facts)};
+        c.grant({{{8, 8}}, {{2, 2}}});
+        REPLY(c.repeat(one), forbidden);
+        c.grant({{{2, 8}}});
+        REPLY(c.accept(one, facts), result("accepted", {"8", "2", "0", "0", "6", "0"}));
+        issued.insert(c.revision(facts));
+        c.grant({{{8, 8}}});
+        REPLY(c.repeat(one), forbidden);
+        c.grant({std::nullopt});
+        REPLY(c.accept({"8", c.revision(facts), "0a02"}, facts),
+              result("accepted", {"8", "0", "0", "0", "8", "0"}));
+        issued.insert(c.revision(facts));
+        REPLY(c.accept({"0", c.revision(facts), "0a03"}, facts),
+              result("accepted", {"0", "0", "0", "0", "0", "0"}));
+        issued.insert(c.revision(facts));
+        QCOMPARE(issued.size(), std::size_t(4));
+        REPLY(c.read(), c.shown(timer("82000", "1000", "7000"), facts));
+    }
+    void D04() {
+        TimeRig r;
+        r.custom(edit(readFile(API_009A_SAMPLE), "3600000", "1"));
+        QVERIFY(r.startTimer());
+        Client c{r};
+        Facts facts;
+        const Six none{"-2", "0", "0", "0", "0", "-2"};
+        Ask ask{"-2", c.revision(facts)};
+        REPLY(c.repeat(ask), result("policy_not_ready", none));
+        ask.policy = "require_review";
+        REPLY(c.repeat(ask), result("timer_review_required", none));
+        const char *const least = "-9223372036854775808";
+        REPLY(c.accept({least, c.revision(facts), "0a02", "carry_time_debt"}, facts, {}, 1),
+              result("accepted", {least, "-1", "0", largest, "0", "0"}));
+        REPLY(c.read(), c.shown(timer("0", "1000", "120000", "grace"), facts));
+        REPLY(c.repeat({"-1", c.revision(facts), "0a03", "carry_time_debt"}),
+              result("numeric_overflow_review", {"-1", "0", "0", "0", "0", "-1"}));
+    }
+    void D05() {
+        TimeRig r;
+        r.open();
+        QVERIFY(r.startTimer());
+        Client c{r};
+        for (const auto &body : wrong_shapes({"1", c.revision({})}))
+            REPLY(body + c.quiet(Client::sending(body, r.auth())), body + invalid);
+        REPLY(c.quiet(Client::sending(Ask{"1", std::string(514, '0')}.body(), "")),
+              failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
+        QCOMPARE(r.count("subathon_timer_adjustments"), 0);
+    }
+    void D06() {
+        TimeRig r;
+        r.open();
+        QVERIFY(r.startTimer());
+        Client c{r};
+        Facts facts;
+        const Ask one{"1", c.revision(facts)};
+        REPLY(c.accept(one, facts), result("accepted", {"1", "1", "0", "0", "0", "0"}));
+        const Ask fresh{"7", c.revision(facts), "0a02"}, malformed{"+7", fresh.revision, "0a03"};
+        const std::string token(64, 'b');
+        r.other(token);
+        REPLY(c.quiet(Client::asking(bearer(token))), forbidden);
+        REPLY(c.quiet(Client::sending(fresh.body(), bearer(token))), forbidden);
+        c.grant({});
+        REPLY(c.read(), c.shown(timer("3600001", "1000"), facts));
+        for (const auto &ask : {one, fresh, malformed})
+            REPLY(c.repeat(ask), forbidden);
+        c.grant({{{8, 8}}});
+        REPLY(c.repeat(malformed), invalid);
+        const auto extra =
+            edit(bytes_of(fresh.body()), R"("payload")", R"("actor":"61","payload")");
+        REPLY(c.quiet(Client::sending(extra.toStdString(), r.auth())), forbidden);
+        const auto refused = [&](const std::string &lines) {
+            REPLY(r.wire(Client::asking(lines)).bytes, unauthorized);
+            REPLY(r.wire(Client::sending(malformed.body(), lines)).bytes, unauthorized);
+        };
+        const auto before = c.tables();
+        refused("");
+        QCOMPARE(r.program->enqueue(
+                     [](SqliteWorkContext context) -> QVariant {
+                         auto s = context.begin();
+                         (void)s.execute({"UPDATE subathon_account_sessions SET state=1", {}});
+                         s.commit();
+                         return 1;
+                     },
+                     [](SqliteWorkResult) {}),
+                 StorageError::none);
+        refused(r.auth());
+        QVERIFY(c.tables() == before);
+    }
+    void D07() {
+        TimeRig r;
+        r.open();
+        QVERIFY(r.startTimer());
+        Client c{r};
+        Facts facts;
+        const Ask one{"1", c.revision(facts)};
+        const auto cookie = account_cookie(r.token);
+        for (const auto &[lines, expected] :
+             {std::pair{r.auth() + origin_line, forbidden},
+              {cookie + origin_line, forbidden},
+              {cookie + std::string(marker) + origin_line, unavailable}}) {
+            REPLY(c.quiet(Client::asking(lines)), expected);
+            REPLY(c.quiet(Client::sending(one.body(), lines)), expected);
+        }
+        const auto before = c.tables();
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(r.ending(Client::asking(r.auth())), refused_at_once);
+        QCOMPARE(r.ending(Client::sending(one.body(), r.auth())), refused_at_once);
+        QVERIFY(queue.drain());
+        QVERIFY(c.tables() == before);
+        // One free place is not enough for a correction and its answer, so none is stored.
+        const auto all = queue.fill();
+        QCOMPARE(all, r.deployment(true).host.writer_limits.pending_batches + 8);
+        QVERIFY(queue.drain());
+        QCOMPARE(queue.fill(all - 1), all - 1);
+        QCOMPARE(r.ending(Client::sending(one.body(), r.auth())), refused_at_once);
+        QVERIFY(queue.drain());
+        QCOMPARE(r.through_writer("SELECT 1"), std::optional<qint64>(1)); // behind all of it
+        QVERIFY(c.tables() == before);
+        // Two are.
+        QCOMPARE(queue.fill(all - 2), all - 2);
+        REPLY(c.accept(one, facts), result("accepted", {"1", "1", "0", "0", "0", "0"}));
+        QVERIFY(queue.drain());
+        QCOMPARE(r.count("subathon_timer_adjustments"), 1);
+    }
+    void D08() {
+        RestoredRig next;
+        Ask seven{"7", {}};
+        {
+            TimeRig r;
+            r.launch_scripted(r.deployment(true));
+            QVERIFY(r.ready() && r.libraryOwner() && r.signIn() && r.startTimer() &&
+                    r.manual(true, "02"));
+            Client c{r};
+            const Facts paused{1, 0, 1};
+            REPLY(c.read(), c.shown(c.ordinary(), paused));
+            seven.revision = c.revision(paused);
+            r.lose_next_commit();
+            REPLY(r.wire(Client::sending(seven.body(), r.auth())).bytes, outcome_unknown);
+            QVERIFY(r.stop());
+            next.adopt(r);
+        }
+        next.use(readFile(API_009A_SAMPLE));
+        // One process has one native listener, so the restart is the shipped server.
+        QVERIFY(next.bootFile() && next.signIn());
+        Client c{next};
+        const Facts corrected{1, 0, 1, 3}; // after the Start and the pause
+        REPLY(c.read(), c.shown(c.ordinary(), corrected));
+        REPLY(c.repeat(seven), result("accepted", {"7", "7", "0", "0", "0", "0"}));
+        QCOMPARE(next.mainTime(true), 3600007);
+        QCOMPARE(next.count("subathon_timer_adjustments"), 1);
+    }
+    void D09() { offers("api.timer-adjustment.v1"); }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)
 #include "setup_time_tests.moc"

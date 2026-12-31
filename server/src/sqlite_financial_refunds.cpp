@@ -68,6 +68,7 @@ constexpr auto basis_filter =
 
 FinancialWorkReply refused(D disposition) { return {disposition, std::monostate{}}; }
 
+} // namespace
 // Eligibility Correction 1 refund acceptance (advisor 1046.4): a clear gate, or an unresolved
 // gate admitted under its captured policy or scoped decision (refund_coverage_unverified with
 // accept_provider_settlement or accept_labelled_completion), meets the settlement precondition.
@@ -82,6 +83,7 @@ bool settlement_met(const core::ContributionConditions &c) {
             a.review_decision->choice ==
                 core::SettlementReviewChoice::accept_labelled_completion);
 }
+namespace {
 bool same(const ApplicationOperationKey &a, const ApplicationOperationKey &b) {
     return a.operation_scope == b.operation_scope && a.operation_ref == b.operation_ref;
 }
@@ -1001,8 +1003,12 @@ std::optional<PaymentHead> payment_head(const SqliteWorkSession &s,
             corrupt();
         return PaymentHead{};
     }
-    if (document(*head, head_payment) != key || bytes_of(*head, head_support) != support)
+    if (document(*head, head_payment) != key || bytes_of(*head, head_support) != support) {
+        // Another selector, unless this payment's own journal contradicts its head.
+        if (last && !read_refund(s, row_key(*last, last_key)))
+            corrupt();
         return {};
+    }
     if (!last || integer(*last, last_position) != integer(*head, head_position))
         corrupt();
     const auto latest = read_refund(s, row_key(*last, last_key));
@@ -1924,15 +1930,47 @@ void sum_timer(FinancialPaymentBalance &result, const FinancialPaymentHistory &h
 
 using Refusal = FinancialQuoteRefusal;
 
+// This difference of receipts exactly, as a receipt can state it: its digits times a power of ten.
+// Only an exponent beyond the limit moves the point or adds zeros. No value beyond a receipt.
+std::optional<std::string> receipt_text(const core::Exact &amount) {
+    using boost::multiprecision::cpp_int;
+    constexpr int limit = core::maximum_decimal_exponent;
+    // A receipt has at most this many decimals: one digit before the point, and the exponent.
+    constexpr int decimals = int(core::maximum_decimal_digits) - 1 + limit;
+    const core::Exact scaled =
+        amount * core::Exact(boost::multiprecision::pow(cpp_int(10), decimals));
+    auto text = boost::multiprecision::numerator(scaled).str();
+    int exponent = -decimals;
+    for (; text.size() > 1 && text.back() == '0'; ++exponent)
+        text.pop_back();
+    if (exponent > limit) {
+        text.append(std::size_t(exponent - limit), '0');
+        exponent = limit;
+    } else if (exponent < -limit) {
+        const auto places = std::size_t(-limit - exponent);
+        if (text.size() <= places)
+            text.insert(0, places + 1 - text.size(), '0');
+        text.insert(text.size() - places, 1, '.');
+        exponent = -limit;
+    }
+    if (exponent)
+        text += "e" + std::to_string(exponent);
+    try {
+        if (core::parse_decimal(text).value() == amount)
+            return text;
+    } catch (const std::length_error &) {
+    }
+    return {};
+}
+
 // The incoming money, or why this checked balance cannot give it.
 std::variant<core::Exact, Refusal> incoming_money(const FinancialPaymentBalance &balance,
                                                   const std::string &currency,
-                                                  const FinancialRefundAmount &amount) {
+                                                  const std::optional<core::ReceiptMoney> &money) {
     if (balance.remaining_money == 0)
         return Refusal::exhausted;
-    const auto *money = std::get_if<core::ReceiptMoney>(&amount);
     if (!money)
-        return balance.remaining_money;
+        return Refusal::resource_limit;
     try {
         const auto incoming = core::parse_decimal(money->original_decimal).value();
         if (incoming <= 0)
@@ -2038,7 +2076,12 @@ SqliteFinancialRefundStore::calculate(const FinancialPaymentKey &payment, core::
             return {};
         const auto debt = selected->state.time_debt_ms;
         FinancialRefundQuote quote{std::move(selected->balance), debt, Refusal::resource_limit};
-        const auto incoming = incoming_money(quote.balance, paid.currency, amount);
+        std::optional<core::ReceiptMoney> money;
+        if (const auto *asked = std::get_if<core::ReceiptMoney>(&amount))
+            money = *asked;
+        else if (auto text = receipt_text(quote.balance.remaining_money))
+            money = {std::move(*text), paid.currency};
+        const auto incoming = incoming_money(quote.balance, paid.currency, money);
         if (const auto *refusal = std::get_if<Refusal>(&incoming)) {
             quote.proposal = *refusal;
             return quote;
@@ -2051,6 +2094,8 @@ SqliteFinancialRefundStore::calculate(const FinancialPaymentKey &payment, core::
         } catch (const std::length_error &) {
             quote.proposal = Refusal::resource_limit;
         }
+        if (std::holds_alternative<FinancialEntitlement>(quote.proposal))
+            quote.money = std::move(money);
         return quote;
     });
 }

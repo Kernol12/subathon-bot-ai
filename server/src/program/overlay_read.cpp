@@ -9,11 +9,6 @@
 #include <memory>
 #include <utility>
 
-namespace subathon::server::timer_lifecycle {
-// The same encoder as the account GET.
-api_negotiation::Reply state_reply(const StateRead &);
-} // namespace subathon::server::timer_lifecycle
-
 namespace subathon::server::program {
 namespace {
 namespace ot = overlay_transport;

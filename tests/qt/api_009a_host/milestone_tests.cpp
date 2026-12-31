@@ -134,7 +134,7 @@ class MilestoneTests final : public QObject {
         QVERIFY(
             r.exchange(required) ==
             ok_reply(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1","api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1"]})"));
+                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1","api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1"]})"));
     }
     void M02_assembled_paused() {
         Track r;
@@ -243,7 +243,7 @@ class MilestoneTests final : public QObject {
                 R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
                 R"("api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1",)"
                 R"("api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1",)"
-                R"("api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1"]})")));
+                R"("api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1"]})")));
     }
     void A2_details_missing() {
         TimerStack r;

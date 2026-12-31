@@ -59,13 +59,13 @@ void add_frame_size(qsizetype &total, qsizetype bytes) {
 
 // Preflight is pure and precedes completion/writer admission checks. Hashes and
 // sorted expectations are derived from the immutable owned request, never storage.
-QList<QByteArray> preflight(MigrationRequest &request) {
+QList<QByteArray> preflight(MigrationRequest &request, qint32 catalog_format = 1) {
     const auto &limits = request.limits;
     auto &manifest = request.manifest;
     const auto count = manifest.steps.size();
     if ((request.mode != MigrationMode::inspect && request.mode != MigrationMode::advance) ||
         limits.versions <= 0 || limits.id_bytes <= 0 || limits.schema_objects <= 0 ||
-        limits.manifest_utf8_bytes <= 0 || manifest.catalog_format != 1 ||
+        limits.manifest_utf8_bytes <= 0 || manifest.catalog_format != catalog_format ||
         manifest.store_identity != store_identity || count < 1 || count > limits.versions ||
         count > std::numeric_limits<qint32>::max())
         invalid_manifest();
@@ -203,7 +203,9 @@ SqliteWriter::WorkCompletion migration_completion(std::shared_ptr<RequestState> 
 } // namespace
 
 namespace detail {
-QList<QByteArray> migration_preflight(MigrationRequest &request) { return preflight(request); }
+QList<QByteArray> migration_preflight(MigrationRequest &request, qint32 catalog_format) {
+    return preflight(request, catalog_format);
+}
 
 // Only the migration executor can construct the key required by the writer bridge.
 class CompiledMigrationSqlKey final {
@@ -471,11 +473,14 @@ class MigrationExecution final {
         }
         if (head != admitted) {
             CatalogWriterAccess::successor_drift(session_);
-            const auto v23 = static_cast<qint32>(detail::sqlite_v22_catalog().steps.size()) + 1;
+            const auto first =
+                request_.manifest.catalog_format == 1
+                    ? static_cast<qint32>(detail::sqlite_v22_catalog().steps.size()) + 1
+                    : 1;
             if (state_.successor->fresh && head > 0 && head < request_.manifest.steps.size())
                 throw MigrationFailure(MigrationReason::feature_not_implemented);
-            throw MigrationFailure(head < v23 ? MigrationReason::unsupported_version
-                                              : MigrationReason::catalog_mismatch);
+            throw MigrationFailure(head < first ? MigrationReason::unsupported_version
+                                                : MigrationReason::catalog_mismatch);
         }
         return head;
     }
@@ -523,14 +528,15 @@ class MigrationExecution final {
         if (empty.isNull() || !integer_value(empty) || empty.toLongLong() != 1)
             throw MigrationFailure(MigrationReason::catalog_mismatch);
     }
-    // The header row binds {1, 1, store identity}: 8 + 8 + (8 + UTF-8 bytes) (consume_value).
+    // The header row binds {1, format, store identity}: 8 + 8 + (8 + UTF-8 bytes) (consume_value).
     static qsizetype bootstrap_bindings() { return 8 + 8 + 8 + utf8_size(store_identity); }
     void bootstrap() {
         execute_migration_sql(header_ddl, header_ddl);
         execute_migration_sql(history_ddl, history_ddl);
         (void)execute("INSERT INTO main.subathon_catalog"
                       "(singleton,catalog_format,store_identity) VALUES (?,?,?)",
-                      {1, 1, store_identity}, MigrationReason::sql_failure);
+                      {1, request_.manifest.catalog_format, store_identity},
+                      MigrationReason::sql_failure);
     }
 };
 } // namespace detail

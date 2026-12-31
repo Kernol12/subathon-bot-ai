@@ -669,39 +669,44 @@ CatalogMode inspect_writer_catalog(Connection &connection, std::array<qsizetype,
                 throw MigrationFailure(recognition_error(result.error));
             return result.rows;
         };
-        if (run("SELECT 1 FROM main.sqlite_schema WHERE name='subathon_catalog' "
-                "AND type='table'").isEmpty() ||
-            run("SELECT 1 FROM main.sqlite_schema WHERE name='subathon_migration_history' "
-                "AND type='table'").isEmpty())
-            return {};
+        // Format 2 (#738) goes straight to the full inspection below, where only an empty store
+        // gives head 0. These filters leave the stores below v22 to their owners.
+        const auto &list = detail::sqlite_successor_catalog();
+        const bool inherited = list.catalog_format == 1;
+        if (inherited) {
+            if (run("SELECT 1 FROM main.sqlite_schema WHERE name='subathon_catalog' "
+                    "AND type='table'").isEmpty() ||
+                run("SELECT 1 FROM main.sqlite_schema WHERE name='subathon_migration_history' "
+                    "AND type='table'").isEmpty())
+                return {};
 
-        const auto &identity = detail::sqlite_v22_catalog();
-        const auto first = run("SELECT version,migration_id,content_sha256 FROM "
-                               "main.subathon_migration_history WHERE version=1 LIMIT 2");
-        const auto first_digest = QByteArray::fromHex(QByteArray::fromStdString(
-            std::string(identity.steps.front().content_sha256_hex)));
-        if (first.size() != 1 || !detail::integer_value(first.front()[0]) ||
-            first.front()[0].toLongLong() != 1 ||
-            first.front()[1].metaType().id() != QMetaType::QString ||
-            first.front()[1].toString() != catalog_text(identity.steps.front().id) ||
-            first.front()[2].metaType().id() != QMetaType::QByteArray ||
-            first.front()[2].toByteArray() != first_digest)
-            return {};
+            const auto &identity = detail::sqlite_v22_catalog();
+            const auto first = run("SELECT version,migration_id,content_sha256 FROM "
+                                   "main.subathon_migration_history WHERE version=1 LIMIT 2");
+            const auto first_digest = QByteArray::fromHex(QByteArray::fromStdString(
+                std::string(identity.steps.front().content_sha256_hex)));
+            if (first.size() != 1 || !detail::integer_value(first.front()[0]) ||
+                first.front()[0].toLongLong() != 1 ||
+                first.front()[1].metaType().id() != QMetaType::QString ||
+                first.front()[1].toString() != catalog_text(identity.steps.front().id) ||
+                first.front()[2].metaType().id() != QMetaType::QByteArray ||
+                first.front()[2].toByteArray() != first_digest)
+                return {};
 
-        // 834.17 leaves catalogs below the v22 boundary with their existing
-        // owner checks. Count at most 22 rows on the same open snapshot. The
-        // exact v23 successor shares the v22 prefix and is recognized below.
-        const auto count = run("SELECT count(*) FROM (SELECT 1 FROM "
-                               "main.subathon_migration_history LIMIT 22)");
-        if (count.size() != 1 || count.front().size() != 1 ||
-            !detail::integer_value(count.front()[0]))
-            throw MigrationFailure(MigrationReason::inspection_failed);
-        if (count.front()[0].toLongLong() < 22)
-            return {};
+            // 834.17 leaves catalogs below the v22 boundary with their existing
+            // owner checks. Count at most 22 rows on the same open snapshot. The
+            // exact v23 successor shares the v22 prefix and is recognized below.
+            const auto count = run("SELECT count(*) FROM (SELECT 1 FROM "
+                                   "main.subathon_migration_history LIMIT 22)");
+            if (count.size() != 1 || count.front().size() != 1 ||
+                !detail::integer_value(count.front()[0]))
+                throw MigrationFailure(MigrationReason::inspection_failed);
+            if (count.front()[0].toLongLong() < 22)
+                return {};
+        }
         // L4/L6: the successor literals are checked once per process, and only
         // where the expected chain below would use them.
-        static const bool successor_literals =
-            detail::check_successor_literals(detail::sqlite_successor_catalog());
+        static const bool successor_literals = detail::check_successor_literals(list);
         if (!successor_literals)
             throw MigrationFailure(MigrationReason::invalid_manifest);
 
@@ -709,8 +714,9 @@ CatalogMode inspect_writer_catalog(Connection &connection, std::array<qsizetype,
         // v23 step digest and its witnessed projection, then each successor
         // entry's literal ID, digest and projection. Earlier heads have no
         // projection here and therefore cannot match.
-        static const auto expected = [] {
+        static const auto expected = [&list, inherited] {
             MigrationManifest manifest;
+            manifest.catalog_format = list.catalog_format;
             QList<QByteArray> hashes;
             const auto hash = [](std::string_view hex) {
                 return QByteArray::fromHex(QByteArray::fromStdString(std::string(hex)));
@@ -721,21 +727,23 @@ CatalogMode inspect_writer_catalog(Connection &connection, std::array<qsizetype,
                                      sealed.sql ? std::optional{catalog_text(*sealed.sql)}
                                                 : std::nullopt};
             };
-            for (const auto &step : detail::sqlite_v22_catalog().steps) {
-                const auto version = static_cast<qint32>(manifest.steps.size() + 1);
-                manifest.steps.append({version, catalog_text(step.id), {}, {}});
-                manifest.supported_starting_versions.append(version);
-                hashes.append(hash(step.content_sha256_hex));
+            if (inherited) {
+                for (const auto &step : detail::sqlite_v22_catalog().steps) {
+                    const auto version = static_cast<qint32>(manifest.steps.size() + 1);
+                    manifest.steps.append({version, catalog_text(step.id), {}, {}});
+                    manifest.supported_starting_versions.append(version);
+                    hashes.append(hash(step.content_sha256_hex));
+                }
+                for (const auto &sealed : detail::sqlite_v22_projection())
+                    manifest.steps.back().expected_schema.append(object(sealed));
+                const auto &v23 = detail::sqlite_v23_step_data();
+                manifest.steps.append({v23.version, catalog_text(v23.id), {}, {}});
+                manifest.supported_starting_versions.append(v23.version);
+                hashes.append(hash(v23.step_sha256_hex));
+                for (const auto &sealed : v23.projection)
+                    manifest.steps.back().expected_schema.append(object(sealed));
             }
-            for (const auto &sealed : detail::sqlite_v22_projection())
-                manifest.steps.back().expected_schema.append(object(sealed));
-            const auto &v23 = detail::sqlite_v23_step_data();
-            manifest.steps.append({v23.version, catalog_text(v23.id), {}, {}});
-            manifest.supported_starting_versions.append(v23.version);
-            hashes.append(hash(v23.step_sha256_hex));
-            for (const auto &sealed : v23.projection)
-                manifest.steps.back().expected_schema.append(object(sealed));
-            for (const auto &entry : detail::sqlite_successor_catalog().entries) {
+            for (const auto &entry : list.entries) {
                 manifest.steps.append({entry.version, catalog_text(entry.id), {}, {}});
                 manifest.supported_starting_versions.append(entry.version);
                 hashes.append(hash(entry.step_sha256_hex));
@@ -746,7 +754,7 @@ CatalogMode inspect_writer_catalog(Connection &connection, std::array<qsizetype,
         }();
         const auto query = [&](detail::ClockProbeQuery, const QString &sql) { return run(sql); };
         const auto head = detail::inspect_store(expected.first, expected.second, query);
-        if (head < 22)
+        if (inherited && head < 22)
             return {};
         return {head, MigrationReason::none};
     } catch (const MigrationFailure &error) {
@@ -1155,7 +1163,8 @@ SqlRows execute_compiled_migration_sql(const CompiledMigrationSqlKey &,
 // A4 (V872-1): the metered history append of a successor session. Version, ID and digest come
 // from the sealed leaf entry; the ordinal must be the next version above the admitted head.
 // A fresh-store session (#1304 §8a FS5, admitted head 0) appends 1 ... N: v1-v22 from
-// sqlite_v22_catalog(), v23 from sqlite_v23_step_data() and the entries from the leaf.
+// sqlite_v22_catalog(), v23 from sqlite_v23_step_data() and the entries from the leaf. In format 2
+// every version is an entry.
 // The ID is an SQLite string literal with every ' doubled; the text is concatenated, never
 // rescanned by chained arg() calls. Ordinary SQL policy is not consulted and stays unchanged.
 SqlRows append_successor_history(const CompiledMigrationSqlKey &,
@@ -1164,21 +1173,22 @@ SqlRows append_successor_history(const CompiledMigrationSqlKey &,
     state->require_successor();
     const auto &v22 = sqlite_v22_catalog().steps;
     const auto &v23 = sqlite_v23_step_data();
-    const auto entries = sqlite_successor_catalog().entries;
-    const qint32 first = *state->successor_head_ == 0 ? 1 : v23.version + 1;
+    const auto &list = sqlite_successor_catalog();
+    const qint32 inherited = list.catalog_format == 1 ? v23.version : 0;
+    const qint32 first = *state->successor_head_ == 0 ? 1 : std::max(inherited, 1) + 1;
     if (ordinal != state->successor_next_ || ordinal < first ||
-        ordinal - v23.version > static_cast<qint32>(entries.size()))
+        ordinal - inherited > static_cast<qint32>(list.entries.size()))
         state->fail(WorkError::protocol_error);
     std::string_view literal_id, literal_digest;
-    if (ordinal <= static_cast<qint32>(v22.size())) {
+    if (inherited != 0 && ordinal <= static_cast<qint32>(v22.size())) {
         const auto &step = v22[static_cast<std::size_t>(ordinal - 1)];
         literal_id = step.id;
         literal_digest = step.content_sha256_hex;
-    } else if (ordinal == v23.version) {
+    } else if (ordinal == inherited) {
         literal_id = v23.id;
         literal_digest = v23.step_sha256_hex;
     } else {
-        const auto &entry = entries[static_cast<std::size_t>(ordinal - v23.version - 1)];
+        const auto &entry = list.entries[static_cast<std::size_t>(ordinal - inherited - 1)];
         literal_id = entry.id;
         literal_digest = entry.step_sha256_hex;
     }
@@ -1672,22 +1682,25 @@ void detail::CatalogWriterAccess::verified_advance(const SqliteWorkSession &sess
 }
 
 bool detail::CatalogWriterAccess::verified_v22(const SqliteWorkSession &session) {
-    return live_work_state(session.state_)->verified_catalog_head() == 22;
+    return live_work_state(session.state_)->verified_catalog_head() == 22 &&
+           sqlite_successor_catalog().catalog_format == 1;
 }
 
 bool detail::CatalogWriterAccess::verified_v23(const SqliteWorkSession &session) {
-    return live_work_state(session.state_)->verified_catalog_head() == 23;
+    return live_work_state(session.state_)->verified_catalog_head() == 23 &&
+           sqlite_successor_catalog().catalog_format == 1;
 }
 
 namespace {
 // A per-head successor witness (L5, 872.23). Recognition authenticated the store's history
 // against the compiled list's entry at the verified head (L6), so the head is `identity` only
 // when that entry carries exactly its literal ID and step digest. Fixture or other identities
-// at the same version are not this head.
+// at the same version are not this head. No version of another format is (#738).
 bool verified_entry(qint32 head, const detail::SuccessorIdentity &identity) {
-    if (head != identity.version)
+    const auto &list = detail::sqlite_successor_catalog();
+    if (head != identity.version || list.catalog_format != 1)
         return false;
-    const auto entries = detail::sqlite_successor_catalog().entries;
+    const auto entries = list.entries;
     const auto entry =
         std::ranges::find(entries, identity.version, &detail::SuccessorEntry::version);
     return entry != entries.end() && entry->id == identity.id &&
@@ -1851,7 +1864,8 @@ MigrationReason detail::CatalogWriterAccess::check_image(
         return catalog.refusal;
     if (!catalog.governing())
         return MigrationReason::catalog_mismatch;
-    if (catalog.head != sqlite_successor_catalog().entries.back().version)
+    const auto entries = sqlite_successor_catalog().entries;
+    if (entries.empty() || catalog.head != entries.back().version)
         return MigrationReason::unsupported_version;
 
     const auto state = std::make_shared<SqliteWorkState>(
@@ -1902,19 +1916,22 @@ MigrationAdmission detail::CatalogWriterAccess::enqueue_successor(
         return {StorageError::invalid_options, impl.catalog_.refusal};
     const auto head = impl.catalog_.head;
     const auto entries = sqlite_successor_catalog().entries;
-    const auto v23 = sqlite_v23_step_data().version;
+    // Format 2 compiles only with entries, the first of them version 1.
+    const auto first =
+        sqlite_successor_catalog().catalog_format == 1 ? sqlite_v23_step_data().version : 1;
     if (fresh) {
         // §8a FS2: head 0 runs the fresh store and the compiled head N verifies only. Every other
         // recognized head is a non-empty store, whose update stays with #855.
-        const auto n = entries.empty() ? v23 : entries.back().version;
+        const auto n = entries.empty() ? first : entries.back().version;
         if (head != 0 && head != n)
             return {StorageError::invalid_options, MigrationReason::feature_not_implemented};
         // FS6: the fresh allowance meters only the head-0 run; head N keeps §5's `session`.
         if (head == 0)
             session = *fresh;
-    } else if (head != v23 &&
+    } else if (head != first &&
                std::ranges::none_of(entries, [head](const auto &e) { return e.version == head; })) {
-        // L5: admitted heads are exactly {23} plus each entry version; v22 stays with #609's owner.
+        // L5: admitted heads are exactly {23} plus each entry version, in format 2 the entry
+        // versions alone; v22 stays with #609's owner.
         return {StorageError::invalid_options, MigrationReason::unsupported_version};
     }
     if (!work || !done)

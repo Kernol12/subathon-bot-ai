@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 38
+# HTTP API — v1, revision 39
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
@@ -17,6 +17,7 @@ Revision 35 (#1960) adds the enrolled owner’s manual backup request and its st
 Revision 36: The owner may also preview and accept one held tip at a rate entered by hand (#1967).
 Revision 37 (#1877) adds restricted review and Continue after a restore.
 Revision 38: The owner can also list support whose automatic credit stopped with no credit made (#1986).
+Revision 39 adds the committed read and signed correction of the remaining time (#1588).
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -258,6 +259,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.backup-settings.v1` | Backup settings, [http-api-backups-v1](http-api-backups-v1.md) §4 | Registered, advertised only with the verified edge when enabled |
 | `api.backup-now.v1` | Manual backup, [http-api-backups-v1](http-api-backups-v1.md) §5 | Registered, advertised only with the verified edge when enabled |
 | `api.restore-review.v1` | Review after restore, [http-api-restore-v1](http-api-restore-v1.md) | Only in the restricted profile with the verified edge |
+| `api.timer-adjustment.v1` | Read and correct the remaining time, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | Advertised only with the verified edge in ordinary service when both routes and stored replay are enabled |
 
 Supported combinations:
 
@@ -320,7 +322,7 @@ and imports §§1–6 unchanged.
 | --- | --- | --- | --- | --- |
 | Envelope, negotiation, command conventions (K1) | §2, API-01/02/03 | #158, this revision | [wire-primitives](wire-primitives-v1.md), [reference-http](reference-http-v1.md) | mvp |
 | Account credential transport, authorization results (K2) | §10, AUTH-05/12 | #158, revision 2 | [session-transport](session-transport-v1.md), [session-resolution](session-resolution-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
-| Timer editorial commands (K4) | §4, §10 | #158, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
+| Timer editorial commands (K4) and the read for a correction | §4, §10 | #158, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
 | Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
 | Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973), [http-api-login-v1](http-api-login-v1.md) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md); partly: browser cookie sign-in and logout and fresh re-authentication are not part of the MVP (cut under #1303 l.44–45 and decision 973.1, to #973's follow-up) | mvp |
 | Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974), [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md), [identity-enrollment](identity-enrollment-v1.md); partly: invitations and registration are not part of the MVP (cut under #1303 S2 and decision 974.1, to #1406) | mvp |
