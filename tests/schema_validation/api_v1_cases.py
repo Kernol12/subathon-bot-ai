@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 38,
-http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 39,
+http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
@@ -145,6 +145,7 @@ _READY = {"lifecycle": "ready", "phase": None, "main_ms": None, "grace_ms": None
 _PAUSED = {"lifecycle": "active", "phase": "main", "main_ms": "3598000",
            "grace_ms": "120000", "awaiting_confirmation": False,
            "pause_reasons": ["manual"], "observed_utc_ms": "3000"}
+_ADJUSTABLE = {"timer": _PAUSED, "revision": "01" + "0a" * 32}
 # Owner setup: a lower-case setup code of 26 alphabet symbols (identity-enrollment F01),
 # and 8 distinct 26-symbol recovery codes (identity-enrollment V3, V4).
 _SETUP = {"setup_code": "0123456789abcdefghjkmnpqrs", "username": "streamer",
@@ -1300,6 +1301,19 @@ API_V1_CASES = (
     ("lifecycle.extra_member", "TimerLifecycleState", {**_PAUSED, "revision": "01"}, False),
     ("lifecycle.missing_reasons", "TimerLifecycleState",
      {key: value for key, value in _PAUSED.items() if key != "pause_reasons"}, False),
+    # The read before a signed correction (http-api-timer-commands-v1 section 1).
+    ("adjustable.ready", "TimerAdjustmentState", {"timer": _READY, "revision": "00" * 33}, True),
+    ("adjustable.paused", "TimerAdjustmentState", _ADJUSTABLE, True),
+    ("adjustable.missing_timer", "TimerAdjustmentState", {"revision": "00" * 33}, False),
+    ("adjustable.missing_revision", "TimerAdjustmentState", {"timer": _READY}, False),
+    ("adjustable.extra_member", "TimerAdjustmentState", {**_ADJUSTABLE, "debt_ms": "0"}, False),
+    ("adjustable.invalid_timer", "TimerAdjustmentState",
+     {**_ADJUSTABLE, "timer": {**_PAUSED, "main_ms": None}}, False),
+    ("adjustable.uppercase", "TimerAdjustmentState", {**_ADJUSTABLE, "revision": "0A" * 33}, False),
+    ("adjustable.short", "TimerAdjustmentState", {**_ADJUSTABLE, "revision": "0a" * 32}, False),
+    ("adjustable.long", "TimerAdjustmentState", {**_ADJUSTABLE, "revision": "0a" * 34}, False),
+    ("adjustable.newline", "TimerAdjustmentState",
+     {**_ADJUSTABLE, "revision": "0a" * 33 + "\n"}, False),
     ("start.one_byte", "TimerStartRequest", {"operation_id": "01"}, True),
     ("start.maximum_bytes", "TimerStartRequest", {"operation_id": "ab" * 256}, True),
     ("start.too_many_bytes", "TimerStartRequest", {"operation_id": "ab" * 257}, False),
