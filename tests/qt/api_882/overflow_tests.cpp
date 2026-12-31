@@ -14,14 +14,14 @@ const Hold overflowed{HR::numeric_overflow};
 const Hold repeated{HR::repeated_payment_reference};
 
 // State O1: G under K, 600-byte token, ref (ns, "tx-9"), held with hold o.
-intake::AmountOverflow o1(Holds &f) {
+[[maybe_unused]] intake::AmountOverflow o1(Holds &f) {
     const auto g = overflow("K", "G", T);
     const auto result = f.send(g);
     require(result.status == S::held, "O1: G is held");
     require(result.hold == overflowed, "O1: hold o numeric_overflow");
     return g;
 }
-intake::Item with_money(intake::Item item, const QByteArray &amount) {
+[[maybe_unused]] intake::Item with_money(intake::Item item, const QByteArray &amount) {
     item.facts.money = core::ReceiptMoney{amount.toStdString(), "CHF"};
     return item;
 }
@@ -31,6 +31,7 @@ class Api882OverflowTests final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+#ifndef SUBATHON_OLD_STORE_CASES // The old-store program has the row below head 28.
 
     // O1 (l.150, H5): one reason-1 row, the registry names the hold, no receipt, credit 0.
     void o1_overflow_is_held() {
@@ -491,6 +492,7 @@ class Api882OverflowTests final : public QObject {
         });
     }
 
+#else
     // B3 (CD-4): below head 28 an `AmountOverflow` (O1's G) and an overflowing creation-eligible
     // `Item` (the same 600-byte amount) on the primary lane are `unavailable` with no write.
     void b3_below_head_overflow_is_unavailable() {
@@ -508,6 +510,7 @@ class Api882OverflowTests final : public QObject {
             require(f.counts() == before && f.credit() == credit, "B3: the Item writes nothing");
         });
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Api882OverflowTests)

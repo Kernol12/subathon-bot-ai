@@ -69,7 +69,7 @@ auto disclosed(Fixture &f) {
         "evidence_policy FROM main.subathon_contributions ORDER BY contribution_id");
 }
 
-void assert_time_award(Fixture &f) {
+[[maybe_unused]] void assert_time_award(Fixture &f) {
     require(f.store.db.rows("SELECT requested_units,maximum_main_ms "
                             "FROM main.subathon_app_effects WHERE unit=0") ==
                     SqlRows{{120000, 100000}} &&
@@ -868,6 +868,7 @@ class Api006PolicyTests final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+#ifdef SUBATHON_OLD_STORE_CASES // Each row is in one of the two programs.
 
     void firstConnectAndExplicitImport() {
         check([] {
@@ -1066,6 +1067,7 @@ class Api006PolicyTests final : public QObject {
         });
     }
 
+#else
     void exactReceiptIdentityAndUnprovedOverlap() {
         check([] {
             Fixture f(fresh_head_fixture::production());
@@ -1143,6 +1145,8 @@ class Api006PolicyTests final : public QObject {
         }
     }
 
+#endif
+#ifdef SUBATHON_OLD_STORE_CASES
     void aggregateLaneCannotCreateIndividualSupport() {
         check([] {
             Fixture f;
@@ -2276,6 +2280,7 @@ class Api006PolicyTests final : public QObject {
         });
     }
 
+#else
     // R2, R3, D2 and D3 are controls. The other rows need AIC1\4 (intended red).
     void exactCapture_data() {
         QTest::addColumn<std::function<void()>>("row");
@@ -2330,6 +2335,7 @@ class Api006PolicyTests final : public QObject {
         QFETCH(std::function<void()>, row);
         check(row);
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Api006PolicyTests)
