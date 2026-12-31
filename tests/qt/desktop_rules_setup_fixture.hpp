@@ -697,6 +697,9 @@ inline HttpReply draftReply(const QString &name) {
     if (name == u"G off")
         return reply(200, acceptedBody(tried("7273", "100", {}, "0 0 3600000 0 false",
                                              '[' + decided("737562", "disabled") + ']')));
+    if (name == u"G off last") // #1883: the last revision there is
+        return reply(200, changed(draftReply("G off").body, R"("revision":"0")",
+                                  R"("revision":"9223372036854775807")"));
     if (name == u"K on")
         return reply(200, acceptedBody(triedBody("K")));
     if (name == u"c1") // #1891: Pair with a third action, and in the other order
