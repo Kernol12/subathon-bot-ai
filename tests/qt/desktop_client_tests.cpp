@@ -6379,6 +6379,13 @@ class DesktopClientTests : public QObject {
         QCOMPARE(id.size(), 32);
         QVERIFY(r.saveAnswer(saveReply("503 unavailable")) && r.rulesAnswer(rules));
         QCOMPARE(r.model.saveId(), "time.unsure");
+        r.model.editText(0, "Y");
+        QCOMPARE(r.model.saveId(), ""); // since only X was sent
+        r.model.editText(0, "");
+        r.model.submit();
+        QCOMPARE(r.model.saveId(), "");
+        r.model.editText(0, "X");
+        QCOMPARE(r.model.saveId(), "time.unsure");
         // The trial then has 4037 bytes of the 4096 that a request may have, and the save 4097.
         const QString about(3451 - timerAuthorization().size(), 'x');
         r.model.editText(1, about);
@@ -6387,6 +6394,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.model.saveId(), "time.large");
         QCOMPARE(r.saves.size(), 1);
         r.model.editText(1, "");
+        QCOMPARE(r.model.saveId(), "time.unsure");
         QCOMPARE(triedAs(r, change("X"), idle("81", kNewOff), 3), "");
         QCOMPARE(savedOf(r, change("X"), 2), id);
         QCOMPARE(r.saves[1], r.saves[0]);
