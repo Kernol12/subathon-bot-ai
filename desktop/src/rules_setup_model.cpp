@@ -845,6 +845,11 @@ void RulesSetupModel::exclude(int index, bool on) {
 void RulesSetupModel::forget() {
     if (draft_)
         draft_->refused.reset();
+    // Unconfirmed is only the change that was sent, also when the owner comes back to it.
+    if (draft_ && draft_->unsure && draft_->sentEdit == draft_->edit)
+        saveId_ = kUnsure;
+    else if (saveId_ == kUnsure)
+        saveId_.clear();
     trial_.reset();
     trialId_.clear();
     tell();
