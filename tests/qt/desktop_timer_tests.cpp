@@ -305,7 +305,6 @@ bool enterAgain(TimerRig &f, char digit = '1') {
 
 HttpReply conflict() { return test::reply(409, test::example("failure-conflict.json")); }
 
-
 // The corrections by name, so that the rows compile without them. A reason is never printed.
 struct CorrectionRig : TimerRig {
     explicit CorrectionRig(QStringList offers = {"api.timer-adjustment.v1"})
