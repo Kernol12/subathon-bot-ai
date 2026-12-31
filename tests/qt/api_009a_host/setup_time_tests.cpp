@@ -1702,9 +1702,8 @@ class SetupTimeTests final : public QObject {
         ask.policy = "require_review";
         REPLY(c.repeat(ask), result("timer_review_required", none));
         const char *const least = "-9223372036854775808";
-        REPLY(c.accept({least, c.revision(facts), "0a02", "carry_time_debt"}, facts),
+        REPLY(c.accept({least, c.revision(facts), "0a02", "carry_time_debt"}, facts, {}, 1),
               result("accepted", {least, "-1", "0", largest, "0", "0"}));
-        facts.phase = 1;
         REPLY(c.read(), c.shown(timer("0", "1000", "120000", "grace"), facts));
         REPLY(c.repeat({"-1", c.revision(facts), "0a03", "carry_time_debt"}),
               result("numeric_overflow_review", {"-1", "0", "0", "0", "0", "-1"}));

@@ -136,8 +136,9 @@ struct Client {
     std::string repeat(const Ask &ask) { return quiet(sending(ask.body(), r.auth())); }
 
     // A new correction. It has the next clock root and another revision, and its one new record
-    // names the owner, the operation, the amount and the reason.
-    std::string accept(const Ask &ask, Facts &facts, std::string_view extra = {}) {
+    // names the owner, the operation, the amount and the reason. `phase` is that of the timer after
+    // it.
+    std::string accept(const Ask &ask, Facts &facts, std::string_view extra = {}, int phase = 0) {
         const auto old = tables();
         const auto root = [&] {
             return r.value("SELECT revision FROM subathon_clock_checkpoint").toLongLong();
@@ -146,6 +147,7 @@ struct Client {
         const auto reply = r.wire(sending(ask.body(), r.auth() + std::string(extra))).bytes;
         const auto before = revision(facts);
         facts.root = next;
+        facts.phase = phase;
         const auto hex = [](const std::string &text) {
             return QByteArray::fromHex(QByteArray::fromStdString(text));
         };
