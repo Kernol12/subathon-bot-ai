@@ -64,7 +64,8 @@ person chooses what happens if less time is left: stop at zero, or keep the rest
 preselected or remembered. The page shows only what the server answers, and the dial waits for the next read.
 Without a clear answer nothing else can be added or removed until Retry, which sends the same bytes, settles
 the change or the sign-in ends. Both inputs are wiped once the change is recorded or unconfirmed, with a new
-sign-in, a sign-out and at a normal end of the program; after a refusal they stay. The model keeps the reason
+sign-in, a sign-out and at a normal end of the program; after a refusal they stay. Add time then stands where the answers
+were, so after an answer it stays switched off until a double click is over. The model keeps the reason
 until the change is settled. Not wiped are the copies named for the token below.
 
 DESKTOP-006 (#422) shows read-only milestone progress after sign-in when the server
