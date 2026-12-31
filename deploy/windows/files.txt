@@ -1,0 +1,45 @@
+# Every file of the Windows ZIP (#2055), written by hand; the job fails on any difference.
+# The program, the window and TLS of Windows
+subathon_desktop.exe
+platforms/qwindows.dll
+tls/qschannelbackend.dll
+# C++ runtime of Visual Studio 2022, loaded by the program and by Qt
+msvcp140.dll
+msvcp140_1.dll
+vcruntime140.dll
+vcruntime140_1.dll
+# Qt: linked by the program or by a QML module below
+Qt6Core.dll
+Qt6Gui.dll
+Qt6Network.dll
+Qt6OpenGL.dll
+Qt6Qml.dll
+Qt6QmlMeta.dll
+Qt6QmlModels.dll
+Qt6QmlWorkerScript.dll
+Qt6Quick.dll
+Qt6QuickControls2.dll
+Qt6QuickControls2Basic.dll
+Qt6QuickControls2BasicStyleImpl.dll
+Qt6QuickControls2Impl.dll
+Qt6QuickTemplates2.dll
+# `import QtQuick`
+qml/QtQml/qmldir
+qml/QtQml/qmlplugin.dll
+qml/QtQml/Models/modelsplugin.dll
+qml/QtQml/Models/qmldir
+qml/QtQml/WorkerScript/qmldir
+qml/QtQml/WorkerScript/workerscriptplugin.dll
+qml/QtQuick/qmldir
+qml/QtQuick/qtquick2plugin.dll
+qml/QtQuick/Window/qmldir
+qml/QtQuick/Window/quickwindow.dll
+# `import QtQuick.Controls.Basic` and `import QtQuick.Templates`
+qml/QtQuick/Controls/Basic/qmldir
+qml/QtQuick/Controls/Basic/qtquickcontrols2basicstyleplugin.dll
+qml/QtQuick/Controls/Basic/impl/qmldir
+qml/QtQuick/Controls/Basic/impl/qtquickcontrols2basicstyleimplplugin.dll
+qml/QtQuick/Controls/impl/qmldir
+qml/QtQuick/Controls/impl/qtquickcontrols2implplugin.dll
+qml/QtQuick/Templates/qmldir
+qml/QtQuick/Templates/qtquicktemplates2plugin.dll
