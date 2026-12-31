@@ -241,13 +241,19 @@ struct TimerDispatcher::Operation {
                 (void)op->handle.finish();
             return;
         }
-        // A refused forward ends the command; the Host then replies or closes (api_host.hpp).
-        (void)op->handle.forward(
+        (void)wait(op);
+    }
+    // Queues the no-op unit that looks for the reply again. Says whether the writer took it. A
+    // refused forward ends the command; the Host then replies or closes (api_host.hpp).
+    static bool wait(const std::shared_ptr<Operation> &op) {
+        const auto result = op->handle.forward(
             [](SqliteWorkContext context) -> QVariant {
                 context.begin().rollback();
                 return 1;
             },
             [op](SqliteWorkResult) { settle(op); });
+        const auto *admitted = std::get_if<StorageError>(&result);
+        return admitted && *admitted == StorageError::none;
     }
 };
 
@@ -595,12 +601,16 @@ void TimerDispatcher::adjust(ah::CommandHandle handle, protected_route::Command 
     const auto off = program->unavailable();
     const bool available = !off || *off == detail::LiveUnavailable::not_started;
     if (request.command && available) {
+        // The order matters: a correction in the last place of the queue would leave none for the
+        // no-op, and the Host, which does not know the correction, would answer 503 although it is
+        // stored. After the no-op a refused port has written nothing, so its 503 is true.
+        if (!Operation::wait(op))
+            return;
         auto &[actor, operation, revision, reason, delta] = *request.command;
         op->ports = std::make_unique<TimerPorts>(*program, op->command.lookup, *session_clock);
-        op->ports->adjust(
+        return op->ports->adjust(
             delta, std::move(operation), std::move(revision), std::move(reason),
             [op](const AdjustResult &result) { op->reply.emplace(http::reply(result)); });
-        return Operation::settle(op);
     }
     auto answer =
         std::make_shared<http::Answer>(public_reply::failure(503, "unavailable"), std::nullopt);
