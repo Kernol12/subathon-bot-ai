@@ -1290,16 +1290,21 @@ OrbitCase {
         try { run() } finally { orbit.fixLocale(false) }
     }
     // Contrast and width in both languages and themes, and a picture of each at both sizes when they are wanted.
+    // Without a subject the page stands at its top.
     function shoot(name, subject = item("timerCorrection")) {
         const sizes = orbit.picturing() ? [[1300, 800], [940, 600]] : [[win.width, win.height]]
         for (const [width, height] of sizes) {
             win.width = width
             win.height = height
             tryVerify(() => win.contentItem.width === width && win.contentItem.height === height)
+            settle()
+            if (!subject)
+                view().contentY = 0
             for (const [language, darkTheme] of [["en", false], ["en", true], ["de", false], ["de", true]]) {
                 frame("correction-" + name, subject, language, darkTheme)
                 --turn
             }
+            verify(subject || view().contentY === 0, "still at the top")
         }
     }
 
@@ -1326,18 +1331,18 @@ OrbitCase {
     function test_U2_entries() {
         enterCorrections("60100")
         const [duration, reason] = fields(), controls = ["correctionDuration", "correctionReason", "correctionAdd", "correctionRemove"]
-        walk(["timerResume"].concat(controls))
         for (const [language, w] of Object.entries(form)) {
             choose(language, false)
+            walk(["timerResume"].concat(controls))
             compare(names(controls), [w.duration, w.reason, w.add, w.remove])
             compare([orbit.nameOf(shown("correctionNotice")), orbit.describe(duration), orbit.describe(reason)], [w.keeps, "", ""])
         }
         choose("en", false)
-        view().contentY = 0
         shoot("first-view", null)
         shoot("blank")
-        for (const [text, words, id, field, other] of [["0:00", "", "zero", duration, reason], ["0:01", "ä".repeat(128) + "x", "tooLong", reason, duration]]) {
+        for (const [spoken, text, words, id, field, other] of [["en", "0:00", "", "zero", duration, reason], ["de", "0:01", "ä".repeat(128) + "x", "tooLong", reason, duration]]) {
             for (const opener of ["correctionAdd", "correctionRemove"]) {
+                choose(spoken, false)
                 fill(text, words)
                 press(opener)
                 verify(filled(text, words) && !duration.readOnly && !reason.readOnly, "the entries stay")
