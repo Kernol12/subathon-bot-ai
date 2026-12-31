@@ -40,7 +40,11 @@ bool concerns(const QJsonObject &object, const QString &overlay, qint64 generati
 
 } // namespace
 
+// Only an issue may answer with a link. Elsewhere a body that holds one is not even parsed, because
+// the copies of the parser are not wiped.
 QList<State> states(const HttpReply &reply) {
+    if (reply.body.contains(kMarker))
+        return {};
     const auto list = success(reply, {"overlays"}).value("overlays").toArray();
     QList<State> found;
     for (const auto &entry : list) {
@@ -88,6 +92,8 @@ std::optional<QByteArray> issuedLink(HttpReply &reply, const QString &overlay, q
 }
 
 std::optional<bool> revoked(const HttpReply &reply, const QString &overlay, qint64 revision) {
+    if (reply.body.contains(kMarker))
+        return {};
     const auto object = success(reply, {"overlay", "generation", "disposition"});
     const bool ended = object.value("disposition") == "revoked";
     if ((!ended && object.value("disposition") != "unchanged") ||
