@@ -339,6 +339,9 @@ semicolon list. Selector names match the preset without `-debug`, except
 `acceptance-debug` selects `time-credit` and `desktop-client-release` selects
 `desktop-client`. The latter builds the desktop program and its 23 entries (`-L '^desktop$'`)
 in Release; the CI job `windows-desktop` runs them on Windows in full runs (#1846).
+`tests/tooling/test_windows_zip.py` holds the rows Z1, Z3, Z4 and the header of the Windows
+ZIP (#2055) with synthetic files, and Z5 in `test_ci_full_run.py` keeps its step the last one.
+Only that step shows the real file list, the window, the loaded libraries and the exit.
 Named presets retain their existing suite
 and SDK closure: SQLite presets include earlier compiled migration stages, including
 the initial-capture prefix for account/session storage; milestone,

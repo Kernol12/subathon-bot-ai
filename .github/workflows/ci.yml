@@ -624,6 +624,11 @@ jobs:
           python tools/windows_desktop_ci.py discovered build/desktop/discovered.json
           ctest --preset desktop-client-release -L '^desktop$' --no-tests=error --output-on-failure --output-junit windows.xml
           python tools/windows_desktop_ci.py results build/desktop/windows.xml
+      - name: Build and start the private Windows ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          & "$env:ProgramFiles\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          & ./deploy/windows/check-start.ps1
   # Qt 6.12 suites sharing one toolchain setup: real-SQLite storage and application
   # service, password hashing and session resolution, translation catalogs, and last
   # the development server executable.

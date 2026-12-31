@@ -289,3 +289,12 @@ class WindowsDesktop(unittest.TestCase):
         self.assertEqual((build["targets"][0], len(set(build["targets"]))), ("subathon_desktop", 17))
         self.assertEqual((test["filter"], test["execution"]),
                          ({"include": {"label": "^desktop$"}}, {"noTestsAction": "error"}))
+
+    def test_z5_zip_runs_last(self):
+        # The step of #2055 opens Visual Studio as the build does, starts the check and ends the job.
+        _, _, last = self.job.partition("ci.py results build/desktop/windows.xml\n")
+        self.assertEqual(last, r"""      - name: Build and start the private Windows ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          & "$env:ProgramFiles\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          & ./deploy/windows/check-start.ps1""")

@@ -190,7 +190,8 @@ qt_add_resources(subathon_desktop_runtime subathon_desktop_fonts
     BASE "${PROJECT_SOURCE_DIR}/assets/fonts/noto-sans"
     FILES ${sbt_font_files})
 
-add_executable(subathon_desktop src/main.cpp)
+# WIN32: no console window opens on Windows (#2055). It changes nothing on Linux.
+add_executable(subathon_desktop WIN32 src/main.cpp)
 set_target_properties(subathon_desktop PROPERTIES EXCLUDE_FROM_ALL FALSE)
 target_link_libraries(subathon_desktop PRIVATE subathon_desktop_runtime subathon_desktop_shellplugin)
 subathon_target_options(subathon_desktop)
