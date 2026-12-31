@@ -6,10 +6,7 @@
 #include "../modifier_005/fixture.hpp"
 
 #include <array>
-
-#if __has_include(<subathon/server/modifier_recovery.hpp>)
 #include <subathon/server/modifier_recovery.hpp>
-#endif
 
 namespace modifier_006_fixture {
 namespace activation = modifier_005_fixture::activation;
@@ -25,7 +22,7 @@ using Mode = core::ModifierClockMode;
 using Events = std::vector<core::ModifierRuleCandidate>;
 constexpr auto Active = Mode::ActiveSubathon, Real = Mode::RealElapsed;
 
-enum class Refusal { missing, invalid, stale, core_invalid_input, core_review_pending };
+enum class Refusal { invalid, stale, core_invalid_input, core_review_pending };
 struct Projection {
     core::ModifierInstance saved;
     std::optional<std::int64_t> remaining;
@@ -35,7 +32,6 @@ struct Projection {
 };
 using Answer = std::variant<Projection, Refusal>;
 
-#if __has_include(<subathon/server/modifier_recovery.hpp>)
 using Binding = ModifierRestartBinding;
 inline Answer ask(const SqliteWorkSession &s, const Input &input, const Binding &binding) {
     const auto result = preview_modifier_restart(s, input, binding);
@@ -52,22 +48,6 @@ inline Answer ask(const SqliteWorkSession &s, const Input &input, const Binding 
                       p.projection.value.mode,     p.projection.events,
                       p.timer_review_pending,      p.remaining_unknown};
 }
-#else
-// Before the operation exists: only the raw saved head and its remaining time, or its absence.
-struct Binding {
-    core::RecoveryBasis basis;
-    std::string definition_ref;
-    std::string definition_revision_ref;
-    ModifierInstanceKey instance;
-    std::optional<Mode> mode;
-};
-inline Answer ask(const SqliteWorkSession &s, const Input &, const Binding &binding) {
-    const auto head = SqliteModifierActivationStore(s).live_instance(binding.definition_ref);
-    if (!head)
-        return Refusal::missing;
-    return Projection{head->instance, head->instance.remaining_ms, {}};
-}
-#endif
 
 // UTC 1000 to `restart` with a qualified gap and complete, empty schedule coverage.
 inline Input facts(Policy policy, std::int64_t restart = 61000, std::int64_t main = 3540000) {
