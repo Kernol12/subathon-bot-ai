@@ -25,7 +25,15 @@ struct SealedSuccessorLimits {
     MigrationLimits migration;
     SuccessorAllowance allowance;
 };
-struct SuccessorIdentity; // Below.
+// The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
+// digest. Each production entry's task adds its constant below; the leaf builds the entry
+// from it and the writer's witness compares the authenticated list's entry with it, so a
+// fixture or forged identity at the same version is not that head.
+struct SuccessorIdentity {
+    int version;
+    std::string_view id;
+    std::string_view step_sha256_hex;
+};
 struct SuccessorCatalog {
     std::span<const SuccessorEntry> entries;
     SealedSuccessorLimits sealed;
@@ -37,15 +45,6 @@ struct SuccessorCatalog {
     // #738: every version of format 2 that has the relations of release 1, by its exact identity in
     // static storage. verified_release accepts only these. Empty: this list has no release.
     std::span<const SuccessorIdentity> releases{};
-};
-// The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
-// digest. Each production entry's task adds its constant below; the leaf builds the entry
-// from it and the writer's witness compares the authenticated list's entry with it, so a
-// fixture or forged identity at the same version is not that head.
-struct SuccessorIdentity {
-    int version;
-    std::string_view id;
-    std::string_view step_sha256_hex;
 };
 // #738: release 1 of catalog format 2, the whole schema of v38 in one step.
 inline constexpr SuccessorIdentity release_v1_identity{
