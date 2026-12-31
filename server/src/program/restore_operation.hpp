@@ -80,5 +80,14 @@ struct RestoreSetup {
 };
 [[nodiscard]] RestoreOutcome restore_backup(const char *archive, const char *recovery_key,
                                             const char *parent, const RestoreSetup &setup);
+
+// The command with other users, outputs and another operation. Uses the QCoreApplication of the
+// test if there is one.
+struct RestoreCommandSetup {
+    uid_t real, effective;
+    int out, err; // Used in place of standard output and standard error. They stay open.
+    std::function<RestoreOutcome(const char *, const char *, const char *)> restore;
+};
+[[nodiscard]] int run_restore(int argc, char **argv, const RestoreCommandSetup &setup);
 } // namespace testing
 } // namespace subathon::server::program

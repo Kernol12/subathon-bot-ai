@@ -893,6 +893,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
         src/program/backup_key.cpp src/program/backup_make.cpp src/program/backup_public_key.cpp
         src/program/backup_check.cpp src/program/backup_read.cpp src/program/backup_request.cpp
         src/program/restore_operation.cpp src/program/unfinished_copy.cpp
+        src/program/restore_command.cpp
         src/program/backup_schedule.cpp src/program/backup_inside.cpp src/program/restore.cpp)
     target_link_libraries(subathon_server_program PRIVATE Sodium::Sodium subathon_sqlite_snapshot
         subathon_credential_storage subathon_backup_envelope)

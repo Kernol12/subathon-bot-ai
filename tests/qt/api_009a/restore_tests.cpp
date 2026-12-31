@@ -24,8 +24,11 @@
 #include <QDirIterator>
 #include <QProcess>
 #include <cerrno>
+#include <csignal>
 #include <sodium.h>
 #include <subathon/server/sqlite_receipts.hpp>
+#include <sys/mman.h>
+#include <sys/resource.h>
 
 using namespace api_009a;
 namespace keys = credential_test_support;
@@ -52,6 +55,18 @@ class UnfinishedCopyFixture {
     }
 };
 } // namespace subathon::server::program::testing
+
+#ifdef RESTORE_LOOKUP_FAULT // H1: the first look at this name fails.
+static QByteArray unseen;
+static int looks = 0;
+extern "C" int __real_fstatat(int, const char *, struct stat *, int);
+extern "C" int __wrap_fstatat(int in, const char *path, struct stat *info, int flags) {
+    if (unseen.isEmpty() || unseen != path || ++looks > 1)
+        return __real_fstatat(in, path, info, flags);
+    errno = EIO;
+    return -1;
+}
+#endif
 
 namespace {
 constexpr qint64 now = 1'798'761'600'000;
@@ -1209,7 +1224,8 @@ class RestoreTests final : public QObject {
     }
 };
 
-// #326 part A, the operation. R12 to R21 have an entry of their own (api-009a-restore).
+// #326, in an entry of their own (api-009a-restore): R12 to R21 and H1 to H3 run the operation, C01
+// to C29 its command.
 namespace steps = subathon::server::program::testing;
 using steps::RestoreCall, steps::RestoreFault;
 using End = RestoreEnd;
@@ -1370,6 +1386,107 @@ constexpr Refusal refusals[]{
     {"R15-last-older", End::version, "5", BackupReadStatus::opened, 38},
     {"R15-newer", End::version, "5", BackupReadStatus::opened, 68}};
 
+// The command. No check shows a stream, because a wrong one can hold a secret.
+void ends_as(const Ended &ran, const Ended &expected) {
+    require(ran.code == expected.code,
+            QString("Expected exit %1, got exit %2").arg(expected.code).arg(ran.code));
+    require(ran.err == expected.err, "Standard error has exactly the agreed text");
+    require(ran.out == expected.out, "Standard output has exactly the agreed text");
+}
+QByteArray restored_text(const QString &name, const char *installation, const char *key) {
+    return "Restored folder: " + name.toLatin1() + "\nInstallation: " + installation +
+           "\nCredential key: " + key +
+           "\nEverything after the backup is missing. "
+           "Keep the old server stopped. Start the server with the new folder. "
+           "Sign in as the owner and review the restored event.\n";
+}
+// The built program in the old site. `out` and `err` name files there in place of the pipes.
+Ended console(const Restoration &s, const QStringList &words, const char *out = "",
+              const char *err = "", const std::function<void()> &child = {}) {
+    QProcess process;
+    process.setWorkingDirectory(s.old);
+    process.setStandardOutputFile(*out ? s.old + '/' + out : QString(), QIODevice::Append);
+    process.setStandardErrorFile(*err ? s.old + '/' + err : QString(), QIODevice::Append);
+    process.setChildProcessModifier(child);
+    process.start(SUBATHON_SERVER_PROGRAM, words, QIODevice::ReadOnly);
+    require(process.waitForFinished(60000) && process.exitStatus() == QProcess::NormalExit,
+            "The command ends");
+    return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};
+}
+int messages = 0; // Of Qt, which the command let through.
+// The same command in this process, with other users or another operation.
+Ended in_process(const Restoration &s, uid_t real, uid_t effective,
+                 const decltype(steps::RestoreCommandSetup::restore) &operation) {
+    int out[2], err[2];
+    struct sigaction pipe{}, size{};
+    require(::pipe2(out, O_CLOEXEC) == 0 && ::pipe2(err, O_CLOEXEC) == 0 &&
+                ::sigaction(SIGPIPE, nullptr, &pipe) == 0 &&
+                ::sigaction(SIGXFSZ, nullptr, &size) == 0,
+            "The state of this process");
+    auto into = QFile::encodeName(s.into), archive = s.archive, key = s.key;
+    char name[] = "subathon-server", verb[] = "restore", first[] = "--recovery-key",
+         second[] = "--into";
+    char *argv[]{name, verb, archive.data(), first, key.data(), second, into.data(), nullptr};
+    messages = 0;
+    const auto handler = qInstallMessageHandler(
+        [](QtMsgType, const QMessageLogContext &, const QString &) { ++messages; });
+    const int code = steps::run_restore(7, argv, {real, effective, out[1], err[1], operation});
+    qInstallMessageHandler(handler);
+    ::sigaction(SIGPIPE, &pipe, nullptr);
+    ::sigaction(SIGXFSZ, &size, nullptr);
+    const auto text = [](const int (&ends)[2]) {
+        ::close(ends[1]);
+        QFile read;
+        require(read.open(ends[0], QIODevice::ReadOnly, QFileDevice::AutoCloseHandle), "A pipe");
+        return read.readAll();
+    };
+    return {code, text(out), text(err)};
+}
+struct Line {
+    const char *tag, *err;
+    int changed = 0;       // As in Refusal.
+    const char *call = ""; // The one that fails.
+};
+constexpr auto usage =
+    "Run subathon-server restore ARCHIVE --recovery-key FILE --into FOLDER.\n"
+    "Stop the server and workers first.\n"
+    "Ctrl+C can leave an unfinished folder with readable data and the credential key.\n";
+constexpr auto other_program = "This program cannot check this database version. Keep the backup. "
+                               "Use the program version that made it.\n";
+constexpr Line refused_calls[]{
+    {"C06", "Check the backup file and its permissions.\n"},
+    {"C07", "Check the recovery key file. Only your account may have access to it (chmod 600).\n"},
+    {"C08", "This backup may need another recovery key.\n"},
+    {"C09", "Unsupported backup version.\n"},
+    {"C10", "The backup is too large.\n"},
+    {"C11", "The backup is damaged or the key is wrong.\n"},
+    {"C12", "This backup is incomplete.\nThe configuration file is missing or not valid.\n"},
+    {"C13", "This backup is incomplete.\nSaved credentials that do not open: 1.\n", 64},
+    {"C14", "Could not use the encryption library or protected memory.\n"},
+    {"C15", other_program, 67},
+    {"C16", other_program, 38},
+    {"C17", other_program, 68},
+    {"C18", "The database or its saved settings could not be verified.\n", 52},
+    {"C19", "This backup has no owner account. Nobody could finish the review.\n"},
+    {"C20", "Use the full path of a private folder you own. "
+            "Check the folders above it and avoid links.\n"},
+    {"C27", ""}};
+constexpr Line refused_operations[]{
+    {"C04", "Run restore as the user of the service, not as root.\n"},
+    {"C05", "Run restore as the user of the service, not as root.\n"},
+    {"C28", "This backup is incomplete.\nThe configuration file is missing or not valid.\n"
+            "Saved credentials that do not open: 2.\n"},
+    {"C21", "The folder already exists. Nothing was replaced.\n"},
+    {"C22", "The disk is full or the storage limit was reached. Free some space and try again.\n",
+     0, "3 write store.sqlite"},
+    {"C23", "Could not finish the restore.\n", 0, "4 sync store.sqlite"},
+    {"C24", "Could not confirm that the copy was saved for review.\n"
+            "An unfinished folder may remain. Keep it private. Start again from the backup.\n"},
+    {"C25",
+     "Could not finish the restore.\nThe restored folder may not survive a power failure. "
+     "Do not use it. Start again from the backup.\n",
+     0, "11 sync parent"}};
+
 class RestoreOperationTests final : public QObject {
     Q_OBJECT
     std::unique_ptr<QTemporaryDir> outer_;
@@ -1378,6 +1495,11 @@ class RestoreOperationTests final : public QObject {
         QTest::addColumn<int>("kind");
         for (int kind = 0; const auto *name : names)
             QTest::newRow(name) << kind++;
+    }
+    static void lines(std::span<const Line> all) {
+        QTest::addColumn<Line>("line");
+        for (const auto &line : all)
+            QTest::newRow(line.tag) << line;
     }
   private slots:
     void initTestCase() { // As in RestoreTests, but this is the last class of its process.
@@ -1579,6 +1701,176 @@ class RestoreOperationTests final : public QObject {
                                   : s.stopped_before(step, s.parts[3]);
             require(tree(s.into).isEmpty(), "Nothing exists yet");
             refused(s.r, s.db(s.restored()), restore_wrong_folder, true);
+        });
+    }
+
+    // C26 writes its output into the key.
+    void C01_C02_C26_restored_data() { kinds({"C01", "C02", "C26"}); }
+    void C01_C02_C26_restored() {
+        QFETCH(int, kind);
+        row([kind] {
+            Restoration s(owned(kind > 0));
+            const auto site = tree(s.old);
+            const QString key = "backup-recovery.key";
+            const auto ran =
+                console(s, {"restore", "backup", "--recovery-key", key, "--into", s.into},
+                        kind == 2 ? "backup-recovery.key" : "");
+            const auto names = QDir(s.into).entryList(every);
+            Ended expected{0, restored_text(names.value(0), "I", kind ? "yes" : "no"), {}};
+            if (kind == 2)
+                expected = {1,
+                            {},
+                            "Could not show the result. Do not use the new folder. "
+                            "Start again from the backup.\n"};
+            ends_as(ran, expected);
+            static const QRegularExpression form("\\Arestored-[0-9a-f]{64}\\z");
+            require(names.size() == 1 && form.match(names[0]).hasMatch(), "One restored folder");
+            require(tree(s.old) == site, "The old site and both inputs stay");
+            s.hex = names[0].last(64);
+            s.holds(names[0], kind ? 3 : 2, {});
+            refused(s.r, s.db(names[0]), restore_waiting);
+            const auto rows = sql::Observer(s.db(names[0])).rows(waits);
+            require(rows == SqlRows{{1, s.hex, rows.value(0).value(2), 1, 0, 1, 1, 0}},
+                    "One wait with R of the name");
+        });
+    }
+    void C03_to_C27_refused_data() {
+        lines(refused_calls);
+        for (const auto *tag : {"C03a", "C03b", "C03c", "C03d", "C03e", "C03f", "C03g", "C03h"})
+            QTest::newRow(tag) << Line{tag, usage};
+    }
+    void C03_to_C27_refused() {
+        QFETCH(Line, line);
+        row([&] {
+            const auto is = [&](const char *tag) { return qstrcmp(line.tag, tag) == 0; };
+            auto parts = owned(true);
+            auto &archive = parts[0];
+            if (is("C09"))
+                archive.replace(4, 2, QByteArray::fromHex("0002")); // Row 15 of check-backup.
+            if (is("C10"))
+                archive.replace(38, 8, QByteArray::fromHex("0000010000000001")); // Its row 17.
+            if (is("C11"))
+                archive.back() = char(archive.back() ^ 1);
+            if (is("C12"))
+                parts = real_backup(false, [](Rig &r) {
+                    with_owner(r);
+                    require(QFile::remove(r.file), "The configuration file is gone");
+                });
+            if (is("C19"))
+                parts = real_backup(false);
+            if (line.changed != 0)
+                archive = changed_backup(line.changed, with_owner);
+            const Restoration s(parts, is("C08") || is("C27") ? 2 : 1);
+            const QString key = "backup-recovery.key";
+            QStringList words{"restore", is("C06") ? "none" : "backup", "--recovery-key", key,
+                              "--into",  is("C20") ? "../into" : s.into};
+            for (const auto &[tag, at] : {std::pair{"C03b", 1}, {"C03c", 3}, {"C03d", 5}})
+                if (is(tag))
+                    words[at].clear();
+            if (is("C03a"))
+                words.removeLast();
+            if (is("C03e"))
+                words = {"restore", "backup", "--into", s.into, "--recovery-key", key};
+            if (is("C03f"))
+                words << "--database" << s.old + "/store";
+            if (is("C03g") || is("C03h"))
+                words << (is("C03g") ? "--no-source" : "-qmljsdebugger=port:1");
+            if (is("C07"))
+                require(::chmod(s.key.constData(), 0644) == 0, "Others may read the key");
+            std::function<void()> child;
+            if (is("C14"))
+                child = [] {
+                    const rlimit none{0, 0};
+                    if (setrlimit(RLIMIT_MEMLOCK, &none) != 0 || mlock(&none, sizeof none) == 0)
+                        _exit(126); // This process may lock memory without a limit.
+                };
+            const auto before = tree(s.r.dir.path());
+            ends_as(console(s, words, "", is("C27") ? "backup" : "", child), {1, {}, line.err});
+            require(tree(s.r.dir.path()) == before, "No copy, and both inputs stay");
+        });
+    }
+    void C04_to_C28_refused_data() { lines(refused_operations); }
+    void C04_to_C28_refused() {
+        QFETCH(Line, line);
+        row([&] {
+            const auto is = [&](const char *tag) { return qstrcmp(line.tag, tag) == 0; };
+            Restoration s(owned(true));
+            if (is("C21"))
+                require(QFile::link("nothing", s.into + '/' + s.restored()), "The name is taken");
+            s.at = [&](const auto &call) {
+                return call != line.call ? 0 : is("C22") ? ENOSPC : EIO;
+            };
+            if (is("C24"))
+                s.setup.marking = [](SqliteWriter &writer) {
+                    (void)SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                        writer, WorkControlFault::lose_next_commit_ack);
+                };
+            const uid_t user = is("C04") ? 0 : is("C05") ? 1000 : ::getuid();
+            const auto site = tree(s.old), before = tree(s.into);
+            QList<QByteArrayList> calls;
+            const auto ran =
+                in_process(s, user, is("C05") ? 1001 : user,
+                           [&](const char *archive, const char *key, const char *into) {
+                               calls << QByteArrayList{archive, key, into};
+                               if (is("C23"))
+                                   qWarning("QSqlQuery: a synthetic warning");
+                               if (is("C28")) // No real backup has both facts.
+                                   return RestoreOutcome(End::incomplete, Left::nothing,
+                                                         {BackupReadStatus::opened, true, 2});
+                               return restore_backup(archive, key, into, s.setup);
+                           });
+            ends_as(ran, {1, {}, line.err});
+            QList<QByteArrayList> expected;
+            if (!is("C04") && !is("C05"))
+                expected << QByteArrayList{s.archive, s.key, QFile::encodeName(s.into)};
+            require(calls == expected, "One operation with the exact paths, or none");
+            require(messages == 0, "No message of Qt gets out");
+            require(tree(s.old) == site, "The old site and both inputs stay");
+            if (is("C24") || is("C25"))
+                return s.stopped_before(is("C24") ? 8 : 11, {});
+            require(tree(s.into) == before, "Nothing is new");
+        });
+    }
+    void C29_only_the_name_and_a_safe_installation() {
+        row([] {
+            const auto name = "restored-" + QString(64, u'b');
+            const RestoreOutcome out(End::published, Left::nothing, {BackupReadStatus::opened},
+                                     "/synthetic/" + name.toLatin1(), "A\n\x1b\u202e\x42", true);
+            const Restoration s(owned(true));
+            ends_as(in_process(s, ::getuid(), ::geteuid(), [&](auto...) { return out; }),
+                    {0, restored_text(name, "A???B", "yes"), {}});
+        });
+    }
+
+    // #1996.
+#ifdef RESTORE_LOOKUP_FAULT
+    void H1_failed_look_at_the_final_name() {
+        row([] {
+            Restoration s(owned(true));
+            unseen = s.restored().toLatin1();
+            s.run(End::io, Left::nothing, "2");
+            require(looks == 1, "One failed look");
+        });
+    }
+#endif
+    void H2_failed_allocation() {
+        row([] {
+            Restoration s(owned(true));
+            const QByteArray first = "3 write store.sqlite";
+            s.at = [&](const auto &call) { return call == first ? throw std::bad_alloc() : 0; };
+            s.run(End::io, Left::nothing, first);
+        });
+    }
+    void H3_recorder_keeps_repeated_calls() {
+        row([] {
+            const Restoration s(owned(true));
+            for (const auto call : {RestoreCall::step, RestoreCall::sync, RestoreCall::write})
+                for (int time = 0; time < 2; ++time)
+                    (void)s.setup.before(3, call, call == RestoreCall::step ? "" : "store.sqlite");
+            (void)s.setup.before(3, RestoreCall::write, "server.json");
+            require(s.seen == QByteArrayList{"3", "3", "3 sync store.sqlite", "3 sync store.sqlite",
+                                             "3 write store.sqlite", "3 write server.json"},
+                    "Only the parts of one write are one call");
         });
     }
 };
