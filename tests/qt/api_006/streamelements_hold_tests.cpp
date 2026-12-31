@@ -10,6 +10,7 @@ class StreamElementsHoldTests final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+#ifndef SUBATHON_OLD_STORE_CASES // The old-store program has only B9.
     void A1_audit_capture() {
         check([] {
             Holds f(M::review, false);
@@ -482,6 +483,7 @@ class StreamElementsHoldTests final : public QObject {
         });
     }
 
+#else
     void B9_before_v28() {
         check([] {
             Holds f(Holds::Below{}, M::review, false);
@@ -494,7 +496,9 @@ class StreamElementsHoldTests final : public QObject {
             QVERIFY((f.counts() == Counts{-1, -1, 1, 1, 1}));
         });
     }
+#endif
 
+#ifndef SUBATHON_OLD_STORE_CASES
     void C1_settlement_policies() {
         check([] {
             Holds f;
@@ -927,6 +931,7 @@ class StreamElementsHoldTests final : public QObject {
             QCOMPARE(s.sampled.size(), 1u);
         });
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(StreamElementsHoldTests)

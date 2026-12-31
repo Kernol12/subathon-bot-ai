@@ -14,6 +14,9 @@ foreach(part IN ITEMS repeat overflow order sweep)
         LABELS "api-882;acceptance;qt;server" TIMEOUT 600)
     target_include_directories(server_api_882_${part} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
 endforeach()
+foreach(part IN ITEMS repeat overflow) # Each has one row below head 28 (#738).
+    subathon_add_old_store_suite(server_api_882_${part} api-882-${part} ${part}_tests.cpp)
+endforeach()
 
 subathon_add_qt_suite(server_api_882_step
     NAME api-882-step SOURCES step_tests.cpp

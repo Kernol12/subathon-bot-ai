@@ -17,7 +17,7 @@ const Hold repeated{HR::repeated_payment_reference};
 // State R1 for later rows: support A under kA, reference (ns, "tx-1"); the ordinary chain's
 // final status for this item is committed (policy_tests.cpp:414). The R1 row itself compares
 // the tables, so a later row reaches its own assertions first.
-QByteArray r1(Holds &f) {
+[[maybe_unused]] QByteArray r1(Holds &f) {
     const auto result = f.send(support("kA", "A", tx1));
     require(result.status == S::committed, "R1: A commits through the ordinary chain");
     require(!result.hold, "R1: A carries no hold");
@@ -26,7 +26,7 @@ QByteArray r1(Holds &f) {
     return a;
 }
 // State R2 for later rows: B under kB, same reference: held with hold r, its own receipt.
-QByteArray r2(Holds &f, const QByteArray &a) {
+[[maybe_unused]] QByteArray r2(Holds &f, const QByteArray &a) {
     const auto result = f.send(support("kB", "B", tx1));
     require(result.status == S::held, "R2: B is held");
     require(result.hold == repeated, "R2: hold r repeated");
@@ -40,6 +40,7 @@ class Api882RepeatTests final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+#ifndef SUBATHON_OLD_STORE_CASES // The old-store program has the row below head 28.
 
     void r1_first_reference_registers() {
         check([] {
@@ -436,6 +437,7 @@ class Api882RepeatTests final : public QObject {
         });
     }
 
+#else
     // B2 (CD-4, 882.15 point 5): below head 28 the moved policy row's primary
     // (api_006 policy_tests.cpp:408-413), a creation-eligible support with a payment reference,
     // is `unavailable` with no write. Control: the same support without a reference commits as
@@ -468,6 +470,7 @@ class Api882RepeatTests final : public QObject {
                     "B2 control: without a reference it commits as today");
         });
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Api882RepeatTests)

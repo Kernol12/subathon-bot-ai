@@ -1,5 +1,18 @@
 include("${PROJECT_SOURCE_DIR}/cmake/AcceptanceRegistration.cmake")
 
+# #738: builds the source of a suite a second time, with its libraries, labels and time limit. The
+# definition leaves only the functions on old stores in the second program; the first has all others.
+# storage_035/plain links the second one to the plain list.
+function(subathon_add_old_store_suite target name source)
+    get_target_property(libraries ${target} LINK_LIBRARIES)
+    get_test_property(${name}.suite LABELS labels)
+    get_test_property(${name}.suite TIMEOUT timeout)
+    subathon_add_qt_suite(${target}_old_store NAME ${name}-old-store SOURCES ${source}
+        LIBRARIES ${libraries} LABELS "${labels}" TIMEOUT ${timeout})
+    target_include_directories(${target}_old_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${target}_old_store PRIVATE SUBATHON_OLD_STORE_CASES)
+endfunction()
+
 if(SUBATHON_BUILD_CONNECTOR_LIFECYCLE_TESTS)
     subathon_add_qt_suite(server_connector_lifecycle_acceptance
         NAME connector-lifecycle SOURCES connector_lifecycle_tests.cpp
@@ -1334,3 +1347,6 @@ option(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS "Durable scene drafts" OFF)
 if(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS)
     add_subdirectory(scene_drafts_1262)
 endif()
+
+# #738: last, because it links programs of the folders above.
+add_subdirectory(storage_035/plain)

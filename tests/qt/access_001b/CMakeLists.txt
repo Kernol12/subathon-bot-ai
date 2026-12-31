@@ -20,6 +20,17 @@ subathon_target_options(server_access_001b_identity)
 # ACCESS-001c (#1409, Part 2): rows R13-R33 and R36p join this suite and label (advisor 1409.1);
 # their setup reads and seeds the permission head directly.
 target_link_libraries(server_access_001b_identity PRIVATE subathon_sqlite_permission_graph)
+# #738: the rows below start the host on an old store. The same sources, linked to the plain list by
+# storage_035/plain, run them.
+set(access_001b_old_store_cases R12_candidate_collision R34_bind R35_revoke)
+foreach(property SOURCES INCLUDE_DIRECTORIES LINK_LIBRARIES)
+    get_target_property(access_001b_${property} server_access_001b_identity ${property})
+endforeach()
+add_executable(server_access_001b_old_store ${access_001b_SOURCES})
+set_target_properties(server_access_001b_old_store PROPERTIES AUTOMOC ON)
+target_include_directories(server_access_001b_old_store PRIVATE ${access_001b_INCLUDE_DIRECTORIES})
+target_link_libraries(server_access_001b_old_store PRIVATE ${access_001b_LINK_LIBRARIES})
+subathon_target_options(server_access_001b_old_store)
 
 set(access_001b_cases R01_found R02_fold R03_absent R04_refused_selection R05_installation_scope
     R06_below_v27 R07_unbound R08_insert_on_absence R09_key_bound R10_account_keyed
@@ -37,8 +48,11 @@ list(APPEND access_001b_cases R14_host_upgraded_v31 R20_upgraded_v31 R14_host_up
     R14_host_upgraded_v37 R20_upgraded_v37 R14_host_upgraded_v38 R20_upgraded_v38
     R14_host_upgraded_from_v29 R20_upgraded_from_v29)
 foreach(access_001b_case IN LISTS access_001b_cases)
-    add_test(NAME "access-001b.${access_001b_case}"
-        COMMAND server_access_001b_identity "${access_001b_case}")
+    set(program server_access_001b_identity)
+    if(access_001b_case IN_LIST access_001b_old_store_cases)
+        set(program server_access_001b_old_store)
+    endif()
+    add_test(NAME "access-001b.${access_001b_case}" COMMAND ${program} "${access_001b_case}")
     set_tests_properties("access-001b.${access_001b_case}" PROPERTIES
         LABELS "access-001b;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
