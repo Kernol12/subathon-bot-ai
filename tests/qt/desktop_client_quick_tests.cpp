@@ -1506,7 +1506,7 @@ class OrbitScenario final : public MilestoneScenario {
         inspect(item, image, found);
         if (!inView(item))
             found << "out of view";
-        if (!inked(image, item))
+        if (!inked(image, item, surfaceIn(image, item)))
             found << "not drawn";
         return found.join('\n');
     }
@@ -1528,11 +1528,11 @@ class OrbitScenario final : public MilestoneScenario {
         const auto image = window()->grabWindow();
         return image.size() == window()->size() && image.save(path, "PNG");
     }
-    // True once a pixel of the text's own colour stands out from its surface.
-    bool inked(const QImage &image, const QQuickItem *item) const {
+    // True once a pixel of the text's own colour stands out from `base`, its surface.
+    bool inked(const QImage &image, const QQuickItem *item, const QColor &base) const {
         if (item->property("text").toString().isEmpty())
             return false;
-        const auto ink = item->property("color").value<QColor>(), base = surfaceIn(image, item);
+        const auto ink = item->property("color").value<QColor>();
         const auto apart = [](const QColor &a, const QColor &b) {
             return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) +
                    std::abs(a.blue() - b.blue());
@@ -1624,7 +1624,8 @@ class OrbitScenario final : public MilestoneScenario {
             double alpha = color("color").alphaF();
             for (auto *up = item; up; up = up->parentItem())
                 alpha *= up->opacity();
-            if (alpha < 1 || contrast(color("color"), surfaceIn(image, item)) < 4.5)
+            const auto base = surfaceIn(image, item);
+            if (alpha < 1 || contrast(color("color"), base) < 4.5)
                 found << "contrast: " + id;
             if (field && contrast(color("selectedTextColor"), color("selectionColor")) < 4.5)
                 found << "selection contrast: " + id;
@@ -1633,7 +1634,7 @@ class OrbitScenario final : public MilestoneScenario {
                 (label && (item->property("truncated").toBool() ||
                            item->property("contentWidth").toDouble() > item->width() + 1)))
                 found << "cut off: " + id;
-            if (drawn && seen.width() >= item->width() - 1 && inked(image, item))
+            if (drawn && seen.width() >= item->width() - 1 && inked(image, item, base))
                 *drawn << text;
         }
         for (auto *child : item->childItems())
