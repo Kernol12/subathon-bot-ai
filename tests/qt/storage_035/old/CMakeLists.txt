@@ -7,7 +7,7 @@ foreach(target IN ITEMS
         server_storage_003_head_writers server_storage_035_suite_old_store
         server_acct_012_reader_controls server_access_001a_storage server_api_882_step
         server_overlay_484_upgrade server_scene_drafts_1262_upgrade server_rates_009_plan_store
-        server_api_006_policy_old_store server_twitch_001_sqlite_store_old_store
+        server_twitch_001_sqlite_store_old_store
         server_rates_016_codec server_rates_016_rules007_control server_api_009a_4a
         server_api_009a_restore_old_store server_api_009a_old_program server_access_001b_old_list)
     if(TARGET ${target})

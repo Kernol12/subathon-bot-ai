@@ -1067,6 +1067,7 @@ class Api006PolicyTests final : public QObject {
         });
     }
 
+#else
     void exactReceiptIdentityAndUnprovedOverlap() {
         check([] {
             Fixture f(fresh_head_fixture::production());
@@ -1110,6 +1111,10 @@ class Api006PolicyTests final : public QObject {
                              QByteArray::fromHex("410062")}},
                 "Binary identity uses independent scope/role/namespace length prefix bytes");
         });
+    }
+#endif
+#ifdef SUBATHON_OLD_STORE_CASES
+    void unprovedOverlapBothOrders() {
         for (auto history_first : {false, true}) {
             check([=] {
                 Fixture f;

@@ -456,8 +456,7 @@ class Access001bTests : public QObject {
         });
     }
     // R04 (IE U1, U5, U6; 1401.3 Q3): a selection U1 refuses is invalid_data, never missing,
-    // before the v27 gate and any storage access; P7 refuses the same keys. Host half: P6 through
-    // the head-10 host answers invalid_data unchanged.
+    // before the v27 gate and any storage access; P7 refuses the same keys.
     void R04_refused_selection() {
         scenario([] {
             V27Store s;
@@ -495,7 +494,11 @@ class Access001bTests : public QObject {
             }
             require(threw, "An accepted name reaches the session: the gate follows U1");
             inert.revoke();
-
+        });
+    }
+    // R04, host half: P6 through the head-10 host answers invalid_data unchanged.
+    void R04_host_refused_selection() {
+        scenario([] {
             SqlHost h;
             h.start("ab");
             auto peer = h.r.peer();
@@ -1044,8 +1047,7 @@ class Access001bTests : public QObject {
         });
     }
     // R16 (IE O1): an unreadable head is the typed failure, never "no owner", with T2 absent or
-    // open. Also the below-v27 rule of P8-P14 (1401.3; 1046.15 Q1): on the sealed v26 head each
-    // answers unavailable and runs no SQL on the absent tables (the execution commits).
+    // open.
     void R16_p8_read_failure() {
         scenario([] {
             V27Store s;
@@ -1062,8 +1064,14 @@ class Access001bTests : public QObject {
             stage(s, p, nullptr, [&](auto &) { open = p.read_enrollment_control(I, ""); });
             is(token(*absent), "invalid_data", "R16 T2 absent: P8");
             is(token(*open), "invalid_data", "R16 T2 open: P8");
-
+        });
+    }
+    // R16, the below-v27 rule of P8-P14 (1401.3; 1046.15 Q1): on the sealed v26 head each answers
+    // unavailable and runs no SQL on the absent tables (the execution commits).
+    void R16_below_v27() {
+        scenario([] {
             V27Store old(V27Store::sealed_v26);
+            id::SqlIdentityProducers p;
             bool v26 = false, v27 = true;
             std::vector<std::string> got;
             stage(old, p, clock_at(1000), [&](const SqliteWorkSession &session) {
