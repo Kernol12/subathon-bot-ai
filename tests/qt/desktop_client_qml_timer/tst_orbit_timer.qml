@@ -1627,4 +1627,42 @@ OrbitCase {
             }
         })
     }
+
+    // U8. R1600B-1: a refused removal keeps the entry, and Add time comes back under the pointer. The second tap at
+    // the same point must not add what was to be removed. The time of a double click is long enough for a slow computer.
+    function test_U8_second_tap() {
+        const usual = orbit.doubleClickTime(1500), entry = "0:00:00.150", removal = "-150 carry_time_debt"
+        const place = box => [box.x, box.y, box.right, box.bottom].map(Math.round).join(" ")
+        try {
+            enterCorrections("100")
+            fill(entry)
+            click("correctionRemove")
+            view().contentY = view().contentHeight - view().height
+            settle()
+            const carry = at(shown("correctionCarry")), x = (carry.x + carry.right) / 2, y = carry.y + 17
+            orbit.timer("held 100 newer")
+            mouseClick(win.contentItem, x, y)
+            settle()
+            compare(orbit.corrections(), [removal])
+            take(orbit.correction("409"))
+            settle()
+            compare(texts(shown("timerCorrection")).slice(6), [form.en.conflict])
+            const add = at(shown("correctionAdd")), places = "point " + Math.round(x) + " " + Math.round(y) + ", answer " + place(carry) + ", Add time " + place(add)
+            for (const box of [carry, add])
+                verify(x > box.x && x < box.right && y > box.y && y < box.bottom, "in both buttons: " + places)
+            mouseClick(win.contentItem, x, y)
+            settle()
+            compare(orbit.corrections(), [removal], places)
+            verify(filled(entry) && !item("correctionAdd").enabled && item("correctionRemove").enabled, "the entry stays")
+            for (const [language, darkTheme] of [["en", false], ["de", true]]) {
+                frame("correction-removal-refused", null, language, darkTheme)
+                --turn
+            }
+            tryVerify(() => item("correctionAdd").enabled)
+            click("correctionAdd")
+            compare(orbit.corrections(), [removal, "150 newer"], "one addition, and only on purpose")
+        } finally {
+            orbit.doubleClickTime(usual)
+        }
+    }
 }

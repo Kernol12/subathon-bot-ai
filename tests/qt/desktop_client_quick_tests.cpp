@@ -43,6 +43,7 @@
 #include <QQuickWindow>
 #include <QRawFont>
 #include <QRegularExpression>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTextLayout>
 #include <QtQml/qqmlextensionplugin.h>
@@ -845,6 +846,13 @@ class OrbitScenario final : public MilestoneScenario {
             return false;
         std::exchange(write, {})(std::move(result));
         return true;
+    }
+    // Sets how long the system waits for the second click of a double click, and returns the former
+    // time.
+    Q_INVOKABLE static int doubleClickTime(int ms) {
+        const int former = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+        QGuiApplication::styleHints()->setMouseDoubleClickInterval(ms);
+        return former;
     }
     // Whether this run saves the pictures of the main screen.
     Q_INVOKABLE static bool picturing() {
