@@ -26,9 +26,10 @@
 // folder to restored-<R> and flushes the parent. Only then it returns `published`.
 //
 // It touches no older installation, asks nothing, starts no server, repeats nothing and logs
-// nothing. It handles no signal: a process that ends early leaves the unfinished folder, which can
-// hold readable data and the credential key. Every start of the server refuses it, and no later
-// restore uses or removes it.
+// nothing. No signal is handled. A stop before creation leaves nothing. A stop between creation and
+// rename can leave an unfinished folder with readable data and the credential key. After rename the
+// final folder may remain. Never use an interrupted copy. Every start of the server refuses the
+// unfinished folder, and no later restore uses or removes it.
 namespace subathon::server::program {
 enum class RestoreEnd {
     published,

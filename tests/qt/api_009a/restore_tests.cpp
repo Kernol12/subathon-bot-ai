@@ -1303,7 +1303,7 @@ struct Restoration {
         setup.before = [this](int step, RestoreCall call, const char *name) {
             constexpr const char *names[]{"", " write ", " sync ", " rename"};
             const auto next = QByteArray::number(step) + names[int(call)] + name;
-            if (seen.isEmpty() || seen.last() != next)
+            if (call != RestoreCall::write || seen.isEmpty() || seen.last() != next)
                 seen << next;
             return RestoreFault{at ? at(next) : 0};
         };
