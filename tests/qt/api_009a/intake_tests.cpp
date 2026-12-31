@@ -1867,6 +1867,7 @@ struct Credited {
     bool timed = true;
     std::optional<Money> money = {};
     std::int64_t arrival = 1000;
+    std::optional<core::Exact> loss = {}; // to the cap, instead of a loss that 64 bits can hold
 };
 const rv::Totals tipTotals{2000, 0, 3000, 2500000};
 FinancialRefundPreview determined(const RefundTimerActual &actual) {
@@ -1918,7 +1919,11 @@ void sameRow(const rv::CreditedRow &row, const Credited &expected) {
             "the pair, the kind and the arrival");
     require(row.amount == expected.amount && row.supporter_name == "Viewer",
             "the count of a Cheer or a gift, and the name");
-    require(row.actual == expected.actual && row.timed == expected.timed,
+    const auto &actual = expected.actual;
+    require(row.actual.main_added_ms == actual.main_added_ms &&
+                row.actual.debt_repaid_ms == actual.debt_repaid_ms &&
+                core::Exact(row.actual.cap_loss_ms) == expected.loss.value_or(actual.cap_loss_ms) &&
+                row.actual.micro_points == actual.micro_points && row.timed == expected.timed,
             "the actual effects, and whether there is any time");
     require(row.tip.has_value() == want.has_value(), "money for a tip only");
     if (!want)
@@ -6788,6 +6793,25 @@ class IntakeTests final : public QObject {
             auto first = untouched(firstTip, {1500, 0, 0, 2500000});
             first.money->left.reset();
             Credits(p).shows({first, untouched(secondTip, {500, 0, 1000, 2500000})});
+        });
+    }
+    // R2029B-1: two time additions of 9,223,372,036,854,775,807 and 2,001 ms. Together they lose
+    // more to the cap than 64 bits can hold.
+    void refund_B11_wide_cap_loss() {
+        row([] {
+            const QByteArray points = R"("fixed":"2500000"}},)";
+            auto file = edit(tipFile(), R"("5000")", R"("2001")");
+            file = edit(file, points, points + R"({"action_ref":"huge","version_ref":"1","delta":{
+"unit":"milliseconds","target_ref":"main","fixed":"9223372036854775807"}},)");
+            Providers p(file);
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(phase(p.c) == 4 && phase(p.c, 2) == 4 && p.c.follows(82000, 5000000));
+            auto first = untouched(firstTip, {2000, 0, 0, 2500000}),
+                 second = untouched(secondTip, {0, 0, 0, 2500000});
+            first.loss = core::Exact("9223372036854775808");
+            second.loss = core::Exact("9223372036854777808"); // it adds nothing of the 2,000
+            Credits(p).shows({first, second});
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
