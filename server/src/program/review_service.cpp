@@ -317,10 +317,13 @@ struct PageWork {
 };
 
 // Whether the history of a payment is read: `entries` refunds and resolutions of an original with
-// `direct` credits beside its time.
-constexpr std::int64_t history_entries = 8, history_work = 64;
-bool admitted(std::int64_t entries, std::int64_t direct) {
-    return entries <= history_entries && entries * (direct + 1) <= history_work;
+// so many credits, direct ones and time additions. After a full quarter of a page and the closing
+// check at least 3,021 statements and 6,089 result rows are left. Measured, the whole row at 90:
+// 88 direct credits, one time addition and one refund take 2,381 and 3,745; 43, one and two
+// refunds 1,779 and 2,799.
+constexpr std::int64_t history_entries = 8, history_work = 90;
+bool admitted(std::int64_t entries, std::int64_t credits) {
+    return entries <= history_entries && entries * (credits + 1) <= history_work;
 }
 
 // The refunds and resolutions of this payment, counted up to one more than a read may take. Its
@@ -460,10 +463,8 @@ CreditedRow credited(const SqliteWorkSession &s, const std::string &installation
     row.arrival_utc_ms = receipt.arrival.server_timestamp_utc_ms;
     row.supporter_name = facts.actor_display_name;
     require(!row.supporter_name || review_detail::utf8(*row.supporter_name));
-    using Role = ApplicationArithmeticRole;
-    const auto direct =
-        std::ranges::count(pass.effects, Role::direct, &ApplicationEffect::arithmetic_role);
-    row.timed = direct != std::ssize(pass.effects);
+    row.timed = std::ranges::find(pass.effects, ApplicationArithmeticRole::time_addition,
+                                  &ApplicationEffect::arithmetic_role) != pass.effects.end();
     const auto actual = totals(pass.effects); // None if it has anything but credits.
     require(actual.has_value());
     row.actual = *actual;
@@ -509,7 +510,7 @@ CreditedRow credited(const SqliteWorkSession &s, const std::string &installation
     tip.settlement = conditions.settlement_admission.reason;
     value(tip, plan.valuation, conditions);
     using enum CreditedTip::History;
-    if (!admitted(recorded(s, payment), direct)) {
+    if (!admitted(recorded(s, payment), std::ssize(pass.effects))) {
         tip.history = unavailable;
         return row;
     }
