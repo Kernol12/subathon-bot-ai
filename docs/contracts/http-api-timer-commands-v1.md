@@ -11,9 +11,9 @@ correction of the remaining time.
 Imports, all unchanged:
 
 - [HTTP API v1](http-api-v1.md): the envelope and failure table (§4), account
-  credentials and execution-time authorization (§4.1) and command conventions
-  (§5), unchanged since revision 2. Also the capability registry (§6) in revision
-  3, which holds this family's entry.
+  credentials and execution-time authorization (§4.1), command conventions (§5) and
+  the capability registry (§6), which holds both entries of this family. Always in
+  the current revision.
 - [Timer editorial commands API v1](timer-editorial-commands-api-v1.md): the
   command, its four payload variants, dispositions, errors, stage order and limits.
   This family adds a wire binding only. It changes no domain type, rule or default.
@@ -205,7 +205,7 @@ Six numbers are requested, Main, repaid, added, capped and unapplied.
 | D04. Main is 1. Try −2 without policy and with require_review. Carry the signed minimum with carry_time_debt and then carry −1. | Return 200 policy_not_ready then timer_review_required, each (−2,0,0,0,0,−2). Accept (−9223372036854775808,−1,0,9223372036854775807,0,0). In Grace return 200 numeric_overflow_review (−1,0,0,0,0,−1). |
 | D05. Send an actor, an extra payload member, another kind, odd or uppercase hex, a number, plus sign, leading zero, −0, overflow or a policy on +1. Send 514 hex digits as revision without credentials. | Authorized bad shapes give 400 invalid_primitive. The scan gives 413 resource_limit before sign-in. No correction occurs. |
 | D06. Account B has no right. Take only timer.adjust from A after an acceptance and try the repeat, a fresh and a malformed command. Grant only [8,8] and try a malformed amount, then +7 with an extra member. Omit or revoke the session. | B gets 403 on both routes. A can read but gets 403 on all three commands. With [8,8] the malformed amount gives 400 and the known +7 gives 403. Without a current session both give 401 with the Bearer challenge, even on a malformed amount. |
-| D07. On both routes send Bearer with Origin, a cookie without marker, then the marked cookie with matching Origin. Fill the queue of the writer. | The foreign forms give 403 not_authorized and the marked cookie 503 unavailable without Set-Cookie. The full queue gives 503 unavailable and writes nothing. |
+| D07. On both routes send Bearer with Origin, a cookie without marker, then the marked cookie with matching Origin. Fill the queue of the writer, then all but one place, then all but two. | The foreign forms give 403 not_authorized and the marked cookie 503 unavailable without Set-Cookie. The full queue gives 503 unavailable and writes nothing. So does one free place. With two the correction is accepted once. |
 | D08. Pause at Start, read and lose the commit answer of +7. Restart the server on the same store, sign in again, read and repeat the exact request. | First return 503 outcome_unknown with no success claim. After the restart return accepted (7,7,0,0,0,0). Main stays 3600007 with Manual and exactly one record. |
 | D09. Require the adjustment capability with and without the verified edge. Require the full editorial family separately. | The ordinary verified edge lists it last. Without the edge the list is empty. A missing requirement, the full family included, gives 422 unsupported_capability with the upgrade header. |
 
