@@ -262,13 +262,14 @@ OrbitCase {
 
     // #1675: after a command the first usable action takes the focus, unless it has gone elsewhere since.
     function test_C_focus_data() {
-        return [{tag: "return", to: "timerResume"}, {tag: "moved", to: "languageChoice", language: "de", darkTheme: true}]
+        return [{tag: "return", to: "timerResume"}, {tag: "moved", to: "languageChoice", language: "de", darkTheme: true},
+                {tag: "away", to: "languageChoice"}]
     }
 
     function test_C_focus(row) {
         enter(Object.assign({timer: "running"}, row))
         press("timerPause")
-        if (row.tag === "moved") {
+        if (row.tag !== "return") {
             item(row.to).forceActiveFocus(Qt.TabFocusReason)
             verify(item(row.to).activeFocus)
         }
@@ -277,8 +278,17 @@ OrbitCase {
         take(orbit.command("applied"))
         compare([sent(), usable()], [["pause"], []], "the read is still out")
         verify(row.tag === "return" ? !item(row.to).activeFocus : item(row.to).activeFocus, "nothing moves before the read")
+        if (row.tag === "away") {
+            suite.Window.window.requestActivate()
+            tryVerify(() => !win.active)
+        }
         orbit.timer("paused")
         settle()
+        if (row.tag === "away") {
+            verify(!win.active, "still inactive once the state is here")
+            win.requestActivate()
+            tryVerify(() => win.active)
+        }
         compare([sent(), usable()], [["pause"], ["timerResume"]])
         verify(item(row.to).activeFocus, "the focus is on " + row.to)
         verify(orbit.inView(item(row.to)), "in view")
