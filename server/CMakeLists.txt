@@ -962,7 +962,7 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
     target_link_libraries(subathon_server_intake PUBLIC subathon_server_timer_ports
         subathon_rule_intake_handover subathon_twitch_authorization
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
-        subathon_sqlite_milestone_target_edits
+        subathon_sqlite_milestone_target_edits subathon_sqlite_financial_refunds
         subathon_combined_permissions subathon_rule_action_owner)
     if(SUBATHON_TWITCH_OBSERVER)
         target_compile_definitions(subathon_server_intake PRIVATE SUBATHON_TWITCH_OBSERVER)
