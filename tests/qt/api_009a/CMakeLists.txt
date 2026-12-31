@@ -5,7 +5,7 @@ subathon_add_qt_suite(server_api_009a
         ../../support/credential_native_controls.cpp
     LIBRARIES subathon_server_program subathon_clock_start_checkpoint subathon_backup_envelope
         subathon_rate_credentials subathon_session_resolution subathon_sqlite_receipts
-        subathon_sqlite_milestone_groups Sodium::Sodium Qt6::Sql
+        subathon_sqlite_milestone_groups subathon_rule_chain_state Sodium::Sodium Qt6::Sql
     LABELS "api-009a;acceptance;qt;server" TIMEOUT 300)
 target_compile_definitions(server_api_009a PRIVATE
     CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
@@ -27,19 +27,29 @@ target_compile_definitions(server_api_009a_restore PRIVATE
     $<TARGET_PROPERTY:server_api_009a,COMPILE_DEFINITIONS>)
 target_include_directories(server_api_009a_restore PRIVATE ../storage_021)
 add_dependencies(server_api_009a_restore subathon_server)
-# #738: U06, U07 and U09 advance stores of the versions 35 to 37. They and the second copy of the
-# program, which makes their backups, are linked to the old list and are never shipped.
-subathon_add_old_store_suite(server_api_009a_restore api-009a-restore
-    "restore_operation_main.cpp;restore_tests.cpp;backup_check_tests.cpp;backup_make_tests.cpp")
-target_include_directories(server_api_009a_restore_old_store PRIVATE ../storage_021)
-add_executable(server_api_009a_old_program "${PROJECT_SOURCE_DIR}/server/src/program/main.cpp")
-target_link_libraries(server_api_009a_old_program PRIVATE subathon_server_program)
-subathon_target_options(server_api_009a_old_program)
-target_compile_definitions(server_api_009a_restore_old_store PRIVATE
+# #738: domain_identity, U06, U07 and U09 run on release 1 with two more steps, the domain list of
+# storage_035/format2. They and the second copy of the program, which makes their backups, compile
+# the leaf with it and are never shipped (K23 of sqlite-successor-catalog-v1.md).
+subathon_add_qt_suite(server_api_009a_restore_domain
+    NAME api-009a-restore-domain SOURCES restore_operation_main.cpp restore_tests.cpp
+        backup_check_tests.cpp backup_make_tests.cpp
+    LIBRARIES $<TARGET_PROPERTY:server_api_009a,LINK_LIBRARIES>
+    LABELS "api-009a;acceptance;qt;server" TIMEOUT 300)
+target_include_directories(server_api_009a_restore_domain PRIVATE ../storage_021)
+add_executable(server_api_009a_domain_program "${PROJECT_SOURCE_DIR}/server/src/program/main.cpp")
+target_link_libraries(server_api_009a_domain_program PRIVATE subathon_server_program)
+subathon_target_options(server_api_009a_domain_program)
+target_compile_definitions(server_api_009a_restore_domain PRIVATE
     CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
     API_009A_SAMPLE="${PROJECT_SOURCE_DIR}/deploy/server.example.json"
-    SUBATHON_SERVER_PROGRAM="$<TARGET_FILE:server_api_009a_old_program>")
-add_dependencies(server_api_009a_restore_old_store server_api_009a_old_program)
+    SUBATHON_SERVER_PROGRAM="$<TARGET_FILE:server_api_009a_domain_program>")
+add_dependencies(server_api_009a_restore_domain server_api_009a_domain_program)
+foreach(target IN ITEMS server_api_009a_restore_domain server_api_009a_domain_program)
+    target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp")
+    target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+        SUBATHON_SUCCESSOR_DOMAIN_LIST)
+    target_include_directories(${target} BEFORE PRIVATE ../storage_035/format2/domain)
+endforeach()
 
 # #1815: the automatic exchange rates against TLS loopback peers and scripted answers. One CTest run
 # per row; the certificates carry no label, so the label selects exactly the rows.

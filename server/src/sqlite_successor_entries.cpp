@@ -17,6 +17,15 @@
 #endif
 #undef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
 #endif
+// #738: the domain list of tests/qt/storage_035/format2/domain is release 1 as shipped, built from
+// the statements and projections below, and then only reserved IDs (K23).
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+#error "The domain list needs the fixture definition and excludes the old list (K23)"
+#endif
+#include "successor_fixture_entries.inc"
+#undef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+#endif
 #ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
 #include "successor_fixture_entries.inc"
 #endif
@@ -577,6 +586,22 @@ constexpr bool fixture_build = true;
 constexpr bool fixture_build = false;
 #endif
 
+// K14: only a test list has reserved IDs, and all its IDs are reserved. The domain list alone
+// starts with exactly release 1, in format 2 (K23).
+bool permitted_id(const SuccessorCatalog &list, const SuccessorEntry &entry) {
+    const bool reserved = entry.id.starts_with(reserved_prefix);
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    if (&entry != list.entries.data())
+        return reserved;
+    return list.catalog_format == 2 && entry.version == release_v1_identity.version &&
+           entry.id == release_v1_identity.id &&
+           entry.step_sha256_hex == release_v1_identity.step_sha256_hex;
+#else
+    (void)list;
+    return reserved == fixture_build;
+#endif
+}
+
 QString text(std::string_view value) {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
@@ -622,9 +647,8 @@ bool check(const SuccessorCatalog &list) {
     }
     for (const auto &entry : list.entries) {
         const auto id = text(entry.id);
-        const bool reserved = entry.id.starts_with(reserved_prefix);
         if (entry.version != ++version || !valid_id(id, 128) || ids.contains(id) ||
-            reserved != fixture_build)
+            !permitted_id(list, entry))
             return false;
         ids.insert(id);
         // L4 (943.8): every projection is in canonical order, without duplicates.
@@ -802,8 +826,8 @@ std::array<std::string_view, 195> release_statements(const std::array<V23SchemaO
 
 // The production list: release 1, the one step of catalog format 2 (#738). Its projection is that
 // of v38, built from the steps of format 1. Version 2 appends one entry with its ordered
-// statements, full projection, own ID, digest and prefix, and re-seals the limits and both
-// allowances (§4, §5, §8a).
+// statements, full projection, own ID, digest and prefix, adds its identity to `releases`, and
+// re-seals the limits and both allowances (§4, §5, §8a).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -828,12 +852,18 @@ const SuccessorCatalog &production_catalog() noexcept {
         {release_v1_identity.version, release_v1_identity.id, statements, p38,
          release_v1_identity.step_sha256_hex,
          "da48dda1a347a3e6ab834a96e0cf5893a273a7ee1d1a104a5ad9ba72fbd2fa48"}};
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    const auto &catalog = domain_catalog(entries[0]);
+#else
+    static constexpr SuccessorIdentity releases[]{release_v1_identity};
     // The advance only verifies: two inspections of 6 statements, 412 rows and 470,676 bytes.
     // FS6: 4 + 3 + (195 + 1) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
                                           {{1, 20, 408, 396'372}, {12, 187, 824, 941'352}},
                                           SuccessorAllowance{209, 8'804, 414, 470'699},
-                                          2};
+                                          2,
+                                          releases};
+#endif
 #endif
     return catalog;
 }
@@ -850,7 +880,8 @@ const SuccessorCatalog &sqlite_successor_catalog() noexcept { return production_
 // L4: a known format; consecutive versions from 24, or from 1 in a nonempty format-2 list with a
 // fresh allowance; IDs valid and unique against the earlier versions and each other, the
 // prefix chain over the literal digests, canonical projection order and the reserved prefix
-// (refused in production, required in the fixture build). A strict subset of compilation.
+// (refused in production, required in the fixture build, K23 for the domain list). A strict subset
+// of compilation.
 bool check_successor_literals(const SuccessorCatalog &list) noexcept {
     try {
         return check(list);
