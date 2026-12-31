@@ -768,13 +768,14 @@ Refundable selected(const SqliteWorkSession &s, const RulePorts &rules, const Ow
 
 // Whether the command fits into the 480 statements and 593 rows that recordable() leaves it
 // (sqlite_financial_refunds.cpp). So far this work has only read the owner with the permission
-// graph, which can grow. The rest of the command takes at most 49 and 38. The revision of a preview
-// binds the graph, so a confirmed refund costs the same.
+// graph. That can grow, also by an account that does not change its revision, so a new command asks
+// again. The rest of the command takes at most 49 and 38. To take back the first three milestones
+// costs 21 and 6 more, which recordable() leaves to this room.
 bool commandable(const SqliteWorkSession &s) {
     const auto all = detail::IntakeRecoveryWriterAccess::limits(s);
     const auto left = detail::IntakeRecoveryWriterAccess::remaining(s);
-    return all.statements_per_batch - left.statements <= 480 - 49 &&
-           all.result_rows - left.result_rows <= 593 - 38;
+    return all.statements_per_batch - left.statements <= 480 - 49 - 21 &&
+           all.result_rows - left.result_rows <= 593 - 38 - 6;
 }
 // What a recording gets from its caller: both grants, for this operation and payment alone, and the
 // cut that the refund was compared at, for exactly its head. A repeat asks for no cut.
@@ -1057,9 +1058,14 @@ Result<RefundReport> Service::refund(const Refund &asked) {
         const auto s = context.begin();
         std::optional<FinancialWorkReply> reply;
         if (owner.now(s).access == Access::permit) {
+            const bool fits = commandable(s);
             Recording one{s, *rules, owner, asked};
-            const auto old = SqliteFinancialRefundStore(s).lookup(one.operation);
-            reply = old ? one.repeat(*old) : one.record();
+            if (const auto old = SqliteFinancialRefundStore(s).lookup(one.operation))
+                reply = one.repeat(*old);
+            else if (fits)
+                reply = one.record();
+            else
+                one.conflict = owner.still(s); // the next preview says resource_limit
             conflict = one.conflict;
         }
         if (reply)

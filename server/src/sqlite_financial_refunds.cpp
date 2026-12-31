@@ -2084,8 +2084,8 @@ std::variant<FinancialEntitlement, Refusal> propose_refund(const FinancialPaymen
 // pages of 64: no stored credit has more than three full pages.
 //
 // Every refund reads each of the `reached` milestones of the track, and some more for each one that
-// it takes back. The fixed numbers contain three. The definition also reads every configured target,
-// including unreached ones. With 64 configured and three reached, budget the command against 593
+// it takes back. The fixed numbers contain three, but not that these are taken back: that is in the
+// room of the command. The definition also reads every configured target, including unreached ones. With 64 configured and three reached, budget the command against 593
 // remaining rows. These figures cover released targets only. Extend the rule before admitting
 // pending actions.
 //
