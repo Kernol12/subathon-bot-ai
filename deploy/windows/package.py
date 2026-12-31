@@ -16,7 +16,7 @@ ROOT, PROGRAM = "Subathon", "subathon_desktop.exe"
 RUNTIME = ("msvcp140", "vcruntime140", "concrt140")
 OPENSSL = ("libcrypto", "libssl", "qopensslbackend")
 # Every start loads at least these files of the folder.
-REQUIRED = {"qt6core.dll", "msvcp140.dll", "vcruntime140.dll", "platforms\\qwindows.dll"}
+REQUIRED = ("Qt6Core.dll", "msvcp140.dll", "vcruntime140.dll", "platforms/qwindows.dll")
 # Schannel is the only TLS; the runtime of Microsoft is copied from Visual Studio below.
 DEPLOY = """--release --no-translations --no-compiler-runtime --no-opengl-sw
     --skip-plugin-types imageformats,iconengines,styles,networkinformation,generic
@@ -85,15 +85,15 @@ def check_modules(modules, folder, windows, listed):
     names = {ntpath.normcase(name) for name in listed}
     # Windows never supplies these, also when the machine has its own copy.
     ours = ("qt6", *RUNTIME, *(ntpath.basename(name) for name in names))
-    missing, wrong = set(REQUIRED), []
+    missing, wrong = {ntpath.normcase(name): name for name in REQUIRED}, []
     for module in modules:
         path = ntpath.normcase(ntpath.normpath(module))
         name, local = ntpath.basename(path), path.removeprefix(folder)
-        missing.discard(local)
+        missing.pop(local, None)
         good = local in names if local != path else path.startswith(windows) and not name.startswith(ours)
         if not good or name.startswith(OPENSSL):
             wrong.append(module)
-    require(not (wrong or missing), f"not loaded from the folder: {', '.join(sorted(missing))}; wrong place: {', '.join(wrong)}")
+    require(not (wrong or missing), f"not loaded from the folder: {', '.join(missing.values())}; wrong place: {', '.join(wrong)}")
 
 
 def build(listed, kit, runtime, commit, work, target):
