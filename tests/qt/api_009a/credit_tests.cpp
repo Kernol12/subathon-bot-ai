@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "adjustment_cases.hpp"
 #include "credit_fixture.hpp"
 #include "reviewed_attempt_cases.hpp"
 #include "reviewed_credit_cases.hpp"
@@ -544,6 +545,22 @@ class CreditTests final : public QObject {
     }
     void C11c_debt_first() { debtCase(false); }
     void reviewedGraceDebt() { debtCase(true); }
+    // #1588 part C: sqlite-timer-adjustments-v1.md, C01 to C15.
+    void correction_C01_after_heartbeat() { row(correction::C01); }
+    void correction_C02_debt_then_grace() { row(correction::C02); }
+    void correction_C03_paused() { row(correction::C03); }
+    void correction_C04_cap_and_restart() { row(correction::C04); }
+    void correction_C05_changed_intent() { row(correction::C05); }
+    void correction_C06_same_revision() { row(correction::C06); }
+    void correction_C07_one_grant() { row(correction::C07); }
+    void correction_C08_removed_right() { row(correction::C08); }
+    void correction_C09_lost_commit_answer() { row(correction::C09); }
+    void correction_C10_rolled_back() { row(correction::C10); }
+    void correction_C11_damaged_record() { row(correction::C11); }
+    void correction_C12_not_running() { row(correction::C12); }
+    void correction_C13_negative_policy() { row(correction::C13); }
+    void correction_C14_signed_minimum() { row(correction::C14); }
+    void correction_C15_beside_a_credit() { row(correction::C15); }
 
   private:
     static void debtCase(bool previewDebt) {

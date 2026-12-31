@@ -96,7 +96,8 @@ class LiveClock final {
     // the anchor's sample is the head's anchor; Active heads are armed (Cadence below).
     void enter();
     // Start (N8): a fresh sample and a new lineage, recorded in the journal. #1306 stages W1
-    // with them and calls started() after its COMMIT; started() resyncs (Resync below).
+    // with them and calls started() after its COMMIT; started() resyncs (Resync below). #1588: so
+    // does a manual correction after its acknowledged COMMIT, at the observation of its project().
     std::variant<LiveStartObservation, LiveUnavailable> issue_start();
     void started();
     // After another owner's committed credit (#1681): the same read and arming within this call, so
