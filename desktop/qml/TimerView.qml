@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The countdown on its dial, inside the card of the page Timer. Everything longer stands below:
-// pause reasons and start blockers before the actions, their outcome after them.
+// pause reasons and start blockers before the actions, their outcome after them, and at the end the
+// form that adds or removes time by hand (#1600), if the server offers that.
 Column {
     id: panel
     objectName: "timerPanel"
@@ -11,6 +12,8 @@ Column {
     property var facts: ({}) // of the guided setup, empty without a present read
     property string twitchHint: "" // what a Start now means for Twitch
     required property var model
+    property var login
+    property bool signedIn: true
     // What the dial shows, from two reads after the first Start. phaseId announces every change of
     // the timer, and is empty before the Start and without a present read.
     readonly property int sweep: facts.start === "guided.done" && model?.phaseId ? model.sweepOf(facts.maximumMs) : -1
@@ -21,8 +24,58 @@ Column {
     width: 500
     spacing: 10
 
+    readonly property bool offered: !!model?.correctionOffered
+    readonly property int outcome: model?.correctionState ?? TimerViewModel.None
+    readonly property bool asking: outcome === TimerViewModel.Question
+    readonly property bool sending: outcome === TimerViewModel.Sending
+    readonly property bool unconfirmed: outcome === TimerViewModel.Unconfirmed
+    readonly property string messageId: model?.correctionMessageId ?? ""
+    // The amounts of the model in their order. As one text, since it gives them anew with every change.
+    readonly property string figures: JSON.stringify([
+        {name: "requested", caption: "rules.requested"}, {name: "main", caption: "timer.correction.change"},
+        {name: "repaid", caption: "review.repaid"}, {name: "added", caption: "timer.correction.debt_added"},
+        {name: "limited", caption: "guided.limited"}, {name: "unapplied", caption: "timer.correction.unapplied"}
+    ].map(row => ({caption: row.caption, text: model?.correctionAmounts[row.name] ?? ""})).filter(row => row.text))
+    // What is asked, as the description of each answer.
+    readonly property string question: qsTrId("timer.correction.ask") + " " + qsTrId("rules.requested") + ": "
+                                       + (model?.correctionAmounts.requested ?? "")
+    readonly property string news: outcome + messageId
+    // The last item with the focus in the form went away.
+    signal abandoned()
+    // `item` says something new about the change.
+    signal announced(Item item)
+
+    // What was typed is wiped with a clear or an unclear end of the change and with the sign-in, also while
+    // another page is open. After a refusal nothing was changed, and it stays.
+    onOutcomeChanged: if ([TimerViewModel.Recorded, TimerViewModel.Unconfirmed].includes(outcome)) wipe()
+    onSignedInChanged: if (!signedIn) wipe()
+    onNewsChanged: announced(outcome === TimerViewModel.Question ? answers : result)
+    function wipe() {
+        duration.wipe()
+        reason.wipe()
+    }
+    // As in the menu: hiding alone leaves `control` the focus and the keys.
+    function release(control) {
+        if (!control.enabled && control.focus) {
+            control.focus = false
+            abandoned()
+        }
+    }
+    function submit(opener) {
+        // Lets go first, since a focus that is passed on comes later than that of the question.
+        opener.focus = false
+        opener === remove ? model.removeTime(duration.text, reason.text) : model.addTime(duration.text, reason.text)
+        if (asking)
+            cancel.forceActiveFocus(Qt.TabFocusReason)
+        else if (duration.problem || reason.problem)
+            (duration.problem ? duration : reason).focusInput()
+        else
+            abandoned()
+    }
+
     component Line: Label {
         width: parent.width
+        Accessible.name: text
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         font.pixelSize: 16
@@ -30,6 +83,34 @@ Column {
     component Notes: Column {
         width: panel.width
         spacing: 6
+    }
+    component Figure: Column {
+        required property var modelData
+        width: panel.width
+        spacing: 2
+        Line { text: qsTrId(modelData.caption); font.pixelSize: 14; color: palette.placeholderText }
+        Line { text: modelData.text; font.weight: Font.Bold }
+    }
+    component Entry: OrbitField {
+        width: panel.width
+        enabled: panel.offered
+        readOnly: panel.asking || panel.sending
+        onEnabledChanged: panel.release(input)
+    }
+    component Half: OrbitButton {
+        id: half
+        width: (panel.width - 10) / 2
+        compact: true
+        primary: false
+        onEnabledChanged: panel.release(half)
+    }
+    // One of the two that remove the time at once.
+    component Answer: Half {
+        required property int policy
+        visible: panel.asking
+        enabled: panel.asking && !!panel.model?.canCorrect
+        Accessible.description: panel.question + " " + debt.text
+        onClicked: panel.model.confirmRemoval(policy)
     }
     component Action: OrbitButton {
         id: action
@@ -198,6 +279,112 @@ Column {
             text: panel.model?.readErrorId ? qsTrId(panel.model.readErrorId) : ""
             visible: text.length > 0
             color: palette.linkVisited
+        }
+    }
+    Column {
+        objectName: "timerCorrection"
+        visible: panel.offered || panel.unconfirmed
+        width: panel.width
+        topPadding: 10
+        spacing: 10
+        Keys.onEscapePressed: event => panel.asking ? cancel.clicked() : event.accepted = false
+        Connections {
+            target: panel.login
+            function onRenewed() { panel.wipe() }
+        }
+        Notes {
+            visible: panel.offered
+            Entry {
+                id: duration
+                name: "correctionDuration"
+                label: qsTrId("timer.correction.duration")
+                problem: panel.outcome === TimerViewModel.NotPositive ? qsTrId("timer.correction.not_positive")
+                       : panel.outcome === TimerViewModel.Invalid && !reason.wrong ? qsTrId(panel.messageId) : ""
+            }
+            Line { visible: text !== duration.problem; text: qsTrId("time.grace_format"); font.pixelSize: 14 }
+            Entry {
+                id: reason
+                readonly property bool wrong: panel.messageId === "review.reason_invalid"
+                name: "correctionReason"
+                label: qsTrId("timer.correction.reason")
+                problem: wrong ? qsTrId(panel.messageId) : ""
+            }
+            Line { objectName: "correctionNotice"; text: qsTrId("timer.correction.reason_kept"); font.pixelSize: 14 }
+        }
+        Column {
+            id: answers
+            visible: panel.offered
+            width: panel.width
+            spacing: 10
+            Row {
+                spacing: 10
+                Half {
+                    objectName: "correctionAdd"
+                    enabled: !!panel.model?.canCorrect && !panel.asking
+                    text: qsTrId("timer.correction.add")
+                    onClicked: panel.submit(this)
+                }
+                Half {
+                    id: remove
+                    objectName: "correctionRemove"
+                    visible: !panel.asking
+                    enabled: !!panel.model?.canCorrect && !panel.asking
+                    text: qsTrId("timer.correction.remove")
+                    onClicked: panel.submit(this)
+                }
+                // In the place of the button that asked, and the two answers only at its left: no second
+                // click there ever removes time, wherever the page scrolls.
+                Half {
+                    id: cancel
+                    objectName: "correctionCancel"
+                    visible: panel.asking
+                    enabled: panel.asking
+                    text: qsTrId("common.action.cancel")
+                    Accessible.description: panel.question
+                    onClicked: {
+                        cancel.focus = false
+                        panel.model.cancelRemoval()
+                        remove.enabled ? remove.forceActiveFocus(Qt.TabFocusReason) : panel.abandoned()
+                    }
+                }
+            }
+            Repeater { model: panel.asking ? JSON.parse(panel.figures) : []; Figure {} }
+            Line { objectName: "correctionQuestion"; visible: panel.asking; text: qsTrId("timer.correction.ask") }
+            Answer { objectName: "correctionStop"; policy: TimerViewModel.StopAtZero; text: qsTrId("timer.correction.stop") }
+            Answer { objectName: "correctionCarry"; policy: TimerViewModel.CarryTimeDebt; text: qsTrId("timer.correction.carry") }
+            Line { id: debt; visible: panel.asking; text: qsTrId("timer.correction.debt_first"); font.pixelSize: 14 }
+        }
+        Notes {
+            id: result
+            readonly property bool recorded: panel.outcome === TimerViewModel.Recorded
+            visible: panel.sending || recorded || panel.unconfirmed
+                     || [TimerViewModel.Conflict, TimerViewModel.Refused].includes(panel.outcome)
+            Line {
+                visible: text.length > 0
+                text: panel.sending ? qsTrId("overlay.running") : result.recorded ? qsTrId("timer.correction.recorded")
+                    : panel.outcome === TimerViewModel.Conflict ? qsTrId("timer.correction.conflict")
+                    : panel.messageId ? qsTrId(panel.messageId) : ""
+                color: panel.sending ? palette.windowText : result.recorded ? palette.link : palette.linkVisited
+            }
+            Repeater { model: result.recorded || panel.unconfirmed ? JSON.parse(panel.figures) : []; Figure {} }
+            Line {
+                id: warning
+                objectName: "correctionWarning"
+                visible: panel.unconfirmed
+                text: qsTrId("timer.correction.unconfirmed")
+                color: palette.linkVisited
+            }
+            OrbitButton {
+                id: again
+                objectName: "correctionRetry"
+                width: panel.width
+                visible: panel.unconfirmed
+                enabled: visible && !!panel.model?.canRetryCorrection
+                text: qsTrId("timer.action.retry")
+                Accessible.description: warning.text
+                onEnabledChanged: panel.release(again)
+                onClicked: panel.model.retryCorrection()
+            }
         }
     }
 }

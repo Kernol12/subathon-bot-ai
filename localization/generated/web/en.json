@@ -5268,6 +5268,118 @@
         "text": "Command outcome unconfirmed."
       }
     },
+    "timer.correction.add": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add time"
+      }
+    },
+    "timer.correction.ask": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove this time? The event can end. What if less is left?"
+      }
+    },
+    "timer.correction.carry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove, keep the rest as time debt"
+      }
+    },
+    "timer.correction.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change of the timer"
+      }
+    },
+    "timer.correction.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Not changed. The timer or its settings changed in the meantime. Check the timer and try again."
+      }
+    },
+    "timer.correction.debt_added": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time debt added"
+      }
+    },
+    "timer.correction.debt_first": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "New time repays a time debt first."
+      }
+    },
+    "timer.correction.duration": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Duration"
+      }
+    },
+    "timer.correction.not_positive": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a duration greater than zero."
+      }
+    },
+    "timer.correction.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reason (optional)"
+      }
+    },
+    "timer.correction.reason_kept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The reason stays with the record."
+      }
+    },
+    "timer.correction.recorded": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Correction recorded."
+      }
+    },
+    "timer.correction.remove": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove time"
+      }
+    },
+    "timer.correction.stop": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove, stop at zero"
+      }
+    },
+    "timer.correction.unapplied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Not applied"
+      }
+    },
+    "timer.correction.unconfirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change."
+      }
+    },
     "timer.error.denied": {
       "parameters": {},
       "plural": null,
