@@ -6116,6 +6116,7 @@ class DesktopClientTests : public QObject {
             what == u"rules.remove"
                 ? "offered | Alpha | [Beta] / rules.remove 2. Beta off #1 Alpha / 100"
                 : "offered | Alpha | [Beta] / rules.move_up 2. Beta off > 1 #1 Beta #2 Alpha / 100";
+        QCOMPARE(orderAt(r), about + " / guided.running /  // ");
         QVERIFY(r.draftAnswer(answer(details[0])));
         QCOMPARE(orderAt(r), about + " / guided.trial_invalid /  // ");
         QCOMPARE(sendDraft(r, 2), "");
@@ -6141,6 +6142,7 @@ class DesktopClientTests : public QObject {
         DraftRig r;
         QCOMPARE(first(r, rulesReply("Pair"), "rules.duplicate"), "");
         QCOMPARE(sendDraft(r), "");
+        QCOMPARE(orderAt(r), kCopied + " / guided.running /  // ");
         if (saving) {
             const auto trial = tried("82", "100", "limit_reached", {}, "null");
             QVERIFY(r.draftAnswer(reply(200, acceptedBody(trial))));
@@ -6407,6 +6409,24 @@ class DesktopClientTests : public QObject {
                 r.rulesAnswer(rulesOf("88", {newRule("Y")})));
         QCOMPARE(r.model.saveId(), "rules.save_conflict");
         QCOMPARE(r.model.trialId(), "rules.draft_stale");
+    }
+    // The connection is lost while the page is told of the save, before anything is sent.
+    void RulesO17_unsent() {
+        DraftRig r;
+        const auto rules = rulesReply("E0");
+        QCOMPARE(first(r, rules, "rules.insert"), "");
+        r.model.editText(0, "X");
+        QCOMPARE(triedAs(r, orderOf(rules, "new", 0, newRule("X")), idle("81", kNewOff)), "");
+        const auto offer = std::exchange(r.server.replies, {});
+        QVERIFY(r.model.canSave());
+        connect(&r.model, &RulesSetupModel::changed, &r.connection, &ConnectionModel::transportLost,
+                Qt::SingleShotConnection);
+        r.model.save();
+        r.server.replies = offer;
+        r.reconnect.advance(ms(2000));
+        QVERIFY(r.saves.isEmpty() && r.timeAnswer(timeReply("G")) && r.rulesAnswer(rules));
+        QCOMPARE(orderAt(r), "offered | rules.empty / rules.insert 1. X off [X] [] #1 X / 100 /  "
+                             "/  // ");
     }
 
     // #1839: the priority, the group and the exclusions of one rule changed, tried and saved. Rows
