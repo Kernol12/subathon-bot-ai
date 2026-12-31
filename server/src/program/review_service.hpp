@@ -145,13 +145,19 @@ struct CreditedTip {
     enum class History { shown, reversed, unavailable } history{};
     std::optional<Refunds> refunds; // Of `shown` only.
 };
+// What one credit really did. Its time additions can lose more to the cap than 64 bits hold.
+struct CreditedTotals {
+    std::int64_t main_added_ms{}, debt_repaid_ms{};
+    core::Exact cap_loss_ms; // whole and never cut off
+    std::int64_t micro_points{};
+};
 struct CreditedRow {
     credit::Selector subject;
     Kind kind{};
     std::optional<std::uint64_t> amount{}; // As in Row, like the name and the arrival.
     std::int64_t arrival_utc_ms{};
     std::optional<std::string> supporter_name{};
-    Totals actual{};
+    CreditedTotals actual{};
     bool timed{};                     // False: the credit has no time at all, not one of zero.
     std::optional<CreditedTip> tip{}; // Of kind tip only. Nothing else has known money.
 };

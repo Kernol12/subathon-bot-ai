@@ -237,11 +237,14 @@ Page held(const SqliteWorkSession &s, const RulePorts &rules, const std::string 
     return page;
 }
 
-std::optional<Totals> totals(const std::vector<ApplicationEffect> &effects) {
-    Totals sum;
+template <class T> std::optional<T> totals(const std::vector<ApplicationEffect> &effects) {
+    T sum;
     bool valid = true;
-    const auto add = [&](std::int64_t &total, std::int64_t units) {
-        valid = valid && !__builtin_add_overflow(total, units, &total);
+    const auto add = [&](auto &total, std::int64_t units) {
+        if constexpr (std::is_same_v<decltype(total), core::Exact &>)
+            total += units;
+        else
+            valid = valid && !__builtin_add_overflow(total, units, &total);
     };
     for (const auto &effect : effects)
         for (const auto &c : effect.components) {
@@ -268,7 +271,7 @@ Result<Decided> answer(const credit::DecisionReply &reply, Failure refused) {
     case repeated: {
         if (reply.stored.value().intent == credit::Intent::reject)
             return Decided{rejected, {}, {}};
-        const auto actual = totals(reply.stored->effects);
+        const auto actual = totals<Totals>(reply.stored->effects);
         return actual ? Result<Decided>(Decided{applied, actual, {}}) : Failure::unavailable;
     }
     case held:
@@ -326,8 +329,9 @@ bool admitted(std::int64_t entries, std::int64_t credits) {
     return entries <= history_entries && entries * (credits + 1) <= history_work;
 }
 
-// The refunds and resolutions of this payment, counted up to one more than a read may take. Its
-// head and its journal have to agree, and no other payment or support may share the head.
+// The refunds and resolutions of this payment. The last position alone rules out a long history, so
+// at most eight refunds are visited. The head and the journal have to agree, and no other payment
+// or support may share the head.
 std::int64_t recorded(const SqliteWorkSession &s, const FinancialPaymentKey &payment) {
     const auto key = financial_sql::payment_key(payment);
     const auto support = encode_receipt_uint64(payment.support_receipt.value);
@@ -336,20 +340,19 @@ std::int64_t recorded(const SqliteWorkSession &s, const FinancialPaymentKey &pay
          "WHERE payment=? OR support_receipt=? LIMIT 2",
          {key, support}});
     const auto journal =
-        s.execute({"SELECT (SELECT position FROM main.subathon_financial_refunds WHERE payment=? "
-                   "ORDER BY position DESC LIMIT 1),(SELECT count(*) FROM (SELECT 1 FROM "
+        s.execute({"SELECT position,CASE WHEN position<=? THEN (SELECT count(*) FROM "
                    "main.subathon_financial_refunds f JOIN main.subathon_financial_resolutions r "
-                   "ON r.hold_ref=f.hold_ref WHERE f.payment=? LIMIT ?))",
-                   {key, key, qint64(history_entries + 1)}});
-    const auto &position = journal.at(0)[0];
-    if (heads.empty()) {
-        require(position.isNull());
+                   "ON r.hold_ref=f.hold_ref WHERE f.payment=?) ELSE 0 END "
+                   "FROM main.subathon_financial_refunds WHERE payment=? "
+                   "ORDER BY position DESC LIMIT 1",
+                   {qint64(history_entries), key, key}});
+    require(heads.size() == journal.size());
+    if (heads.empty())
         return 0;
-    }
-    require(heads.size() == 1 && heads[0] == SqlRow{key, support, position});
-    const auto refunds = financial_sql::integer(position);
+    require(heads[0] == SqlRow{key, support, journal[0][0]});
+    const auto refunds = financial_sql::integer(journal[0][0]);
     require(refunds > 0);
-    return std::min<std::int64_t>(refunds, history_entries + 1) + journal[0][1].toLongLong();
+    return refunds + journal[0][1].toLongLong();
 }
 
 // The exact value of the money in the currency of the credited plan: at its retained rate, or at 1.
@@ -371,7 +374,7 @@ void value(CreditedTip &tip, const core::PlanValuation &valuation,
 }
 
 Refunds refunds(FinancialRefundQuote quote, const std::vector<ApplicationEffect> &effects,
-                const Totals &actual, const std::optional<core::TimerState> &observed) {
+                const CreditedTotals &actual, const std::optional<core::TimerState> &observed) {
     Refunds out;
     if (const auto &time = quote.balance.time) {
         out.unused_time = {actual.main_added_ms - time->main,
@@ -465,7 +468,7 @@ CreditedRow credited(const SqliteWorkSession &s, const std::string &installation
     require(!row.supporter_name || review_detail::utf8(*row.supporter_name));
     row.timed = std::ranges::find(pass.effects, ApplicationArithmeticRole::time_addition,
                                   &ApplicationEffect::arithmetic_role) != pass.effects.end();
-    const auto actual = totals(pass.effects); // None if it has anything but credits.
+    const auto actual = totals<CreditedTotals>(pass.effects); // None for anything but credits.
     require(actual.has_value());
     row.actual = *actual;
 
