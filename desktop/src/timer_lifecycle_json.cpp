@@ -161,7 +161,7 @@ Correction correction(const HttpReply &reply, qint64 requestedMs) {
                limited = signed64(amounts["cap_limited_ms"]),
                unapplied = signed64(amounts["unapplied_ms"]);
     // Each part has the sign of the request and at most what is left of it, so that nothing can
-    // overflow. In the end nothing is left.
+    // overflow. In the end nothing is left. The timer never holds 2^63 ms that it could lose.
     auto rest = requestedMs;
     const auto take = [&rest](qint64 part) {
         const bool fits = rest < 0 ? part <= 0 && part >= rest : part >= 0 && part <= rest;
@@ -171,7 +171,8 @@ Correction correction(const HttpReply &reply, qint64 requestedMs) {
     if (!object["warning"].isNull() || amounts.size() != 6 ||
         signed64(amounts["requested_ms"]) != requestedMs || !main || !repaid || !limited ||
         !unapplied || signed64(amounts["debt_added_ms"]) != 0 || *repaid < 0 || *limited < 0 ||
-        !take(*main) || !take(*repaid) || !take(*limited) || !take(*unapplied) || rest != 0)
+        *main == std::numeric_limits<qint64>::min() || !take(*main) || !take(*repaid) ||
+        !take(*limited) || !take(*unapplied) || rest != 0)
         return result;
 
     static const QHash<QString, QString> refusals{
