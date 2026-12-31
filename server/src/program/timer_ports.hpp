@@ -101,6 +101,13 @@ enum class AdjustFailure : std::uint8_t {
 };
 using AdjustResult = std::variant<Adjusted, AdjustFailure>;
 
+// #1845: what a change of the maximum or the fixed end starts from. Valid in its work only.
+struct TimerLimits {
+    detail::LiveStoredCut cut;            // before any observation; its revision is the root
+    core::TimerEditorialSnapshot current; // the same timer with the settings in force
+    std::uint8_t mask{0};                 // the active pause reasons
+};
+
 // The timer family's trusted ports (timer_lifecycle::Ports) on a running program, for the
 // requests of one resolved session (`session`, from the access step's command). `session_clock`
 // is the current session clock (production: the Host's); it serves admit_timer_start's
@@ -129,6 +136,16 @@ class TimerPorts final : public timer_lifecycle::Ports {
     void set_manual_pause(bool on, detail::LiveClockStore::Done done) override;
     void adjust(core::TimerSignedDelta delta, std::string operation, std::string expected_revision,
                 std::optional<std::string> reason, std::function<void(AdjustResult)> done);
+    // #1845 part A, timer-limit-proposals-v1.md: both only read and calculate, within the caller's
+    // work, and check no right. No running command calls them yet. limits() is absent before the
+    // first Start and never samples the time. propose() takes the answer of Program::project() for
+    // the head of `read` in the same work. It is absent for another kind of command and for a cut
+    // that does not belong to `read`, and throws the TimerEditorialFailure of the core.
+    [[nodiscard]] static std::optional<TimerLimits> limits(Program &program,
+                                                           const SqliteWorkSession &session);
+    [[nodiscard]] static std::optional<core::TimerEditorialProposalData>
+    propose(const TimerLimits &read, const detail::LiveCut &live,
+            const core::TimerEditorialCommand &command, const core::TimerEditorialAccess &access);
 
   private:
     Program &program_;

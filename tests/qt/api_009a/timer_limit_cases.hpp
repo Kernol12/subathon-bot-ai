@@ -131,25 +131,21 @@ struct Seen {
 };
 // One work that only reads: the checked limits and, for a command, the clock's cut as `change`
 // leaves it and the proposal over both.
-template <class Ports = TimerPorts>
-Seen look(Credit &c, const Command *command = nullptr, const Access &access = {},
-          const std::function<void(sd::LiveCut &)> &change = {}) {
+inline Seen look(Credit &c, const Command *command = nullptr, const Access &access = {},
+                 const std::function<void(sd::LiveCut &)> &change = {}) {
     Seen out;
     const auto image = c.r.image();
     c.work([&](auto &s) {
-        if constexpr (requires { Ports::limits(*c.r.program, s); }) {
-            const auto read = Ports::limits(*c.r.program, s);
-            if (!read)
-                return;
-            out = {read->current, read->cut.revision, read->mask, {}};
-            if (!command)
-                return;
-            auto live = std::get<sd::LiveCut>(c.r.program->project(read->cut.head));
-            if (change)
-                change(live);
-            out.proposal = Ports::propose(*read, live, *command, access);
-        } else
-            require(false, "the checked limits read is missing");
+        const auto read = TimerPorts::limits(*c.r.program, s);
+        if (!read)
+            return;
+        out = {read->current, read->cut.revision, read->mask, {}};
+        if (!command)
+            return;
+        auto live = std::get<sd::LiveCut>(c.r.program->project(read->cut.head));
+        if (change)
+            change(live);
+        out.proposal = TimerPorts::propose(*read, live, *command, access);
     });
     require(c.r.image() == image, "a read or a proposal leaves the store unchanged");
     return out;
