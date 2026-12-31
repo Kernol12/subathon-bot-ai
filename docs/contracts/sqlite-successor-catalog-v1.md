@@ -173,6 +173,18 @@ The unguarded enqueue_successor_advance always refuses with invalid_options and 
 - **FS7 — crash and re-run.** FS5 is one transaction. A rollback, a cancellation, a crash before commit or a full disk (`sql_failure`) leaves head 0, and the same call runs again from the start. A lost commit acknowledgement takes the `outcome_unknown` stop (§8). The next open finds head 0 or N, and FS2 admits both.
 - **FS8 — unchanged.** `enqueue_successor_advance`, `inspect_v23_pre_open`, `enqueue_v23_rebuild` and its fixture-only `Ops02UpdateHold` refuse as on main. Their 609.16 ceilings for populated stores stay open for #855 and #869.
 
+## 8b. Catalog format 2 [#738; 738.9, 738.11]
+
+`SuccessorCatalog::catalog_format` tags the whole list, 1 by default. The shipped list has format 1, so §§1–8a describe the program unchanged, and the shipped format-2 list is empty. A list of format 2 differs only here:
+
+- **List and compilation (L1–L4, §§4–5).** It must not be empty and carries a fresh allowance. Its versions run from 1, and IDs, prefix chain and digests start without v1–v23. The compiled manifest has format 2 and the starts 0…N. The formulas, seals and caps are the same; the advance is costed from version 1. Every other tag refuses `invalid_manifest`.
+- **Recognition (L5, L6).** The full metered inspection runs without the format-1 filters on presence, first digest, row count and head. Only an empty file gives head 0. Every version 1…N is recognized and governing, and everything else is a refusal, never unrestricted work. The witnesses `verified_v22` to `verified_v38` are false.
+- **Header.** `inspect_store` compares the stored format with the manifest before any history or version decision (`unsupported_catalog_format`). `bootstrap()` writes the format of the manifest.
+- **Advance and fresh store (§§6–8a).** The advance admits 1…N, the fresh entry 0 or N. Drift to a lower number gives `unsupported_version` only at head 0. Every history row, from version 1, is appended from its list entry. The transaction, the fence, the settlement and the refusing public advance are the same.
+- **This program and a format-2 store.** A store whose first history row is not v1 opens at head 0, and the fresh entry rolls back with `unsupported_catalog_format`. With the shipped history under format 2, recognition refuses with that reason. Neither writes anything.
+
+`server_storage_035_format_2` compiles the leaf with its own list of three steps (K18). `server_storage_035_format_current` links the shipped list. Their rows G01–G08, N01–N03, C01 and C02 are in `tests/qt/storage_035/format2/`.
+
 ## 9. Migration-catalog delta [C2]
 
 - `sqlite_migrations.cpp:511–512`: versions above the protected v22 prefix are reserved for the private compiled owners, the v23 rebuild and the successor list.

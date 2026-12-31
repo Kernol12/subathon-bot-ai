@@ -74,8 +74,9 @@ qsizetype inspection_width(const MigrationManifest &manifest, const QList<QByteA
             return rows;
         }
         case ClockProbeQuery::header:
-            return {{qlonglong{1}, qlonglong{1}, store_identity, QString("integer"),
-                     QString("integer"), QString("text"), blob(store_identity)}};
+            return {{qlonglong{1}, qlonglong{manifest.catalog_format}, store_identity,
+                     QString("integer"), QString("integer"), QString("text"),
+                     blob(store_identity)}};
         case ClockProbeQuery::history:
             return {{qlonglong{first.version}, first.id, hashes.front(), QString("integer"),
                      QString("text"), QString("blob"), blob(first.id)}};
@@ -108,8 +109,8 @@ MigrationLimits limits_of(const MigrationManifest &manifest) {
     return limits;
 }
 
-// §5 (K21): inspect at the start and end only. Starting at v23 runs every entry's
-// statements and history append. Entries are additive, so two inspections at N
+// §5 (K21): inspect at the start and end only. Starting at v23 (in format 2 at v1) runs every
+// later entry's statements and history append. Entries are additive, so two inspections at N
 // give the largest row and value-byte charges.
 SuccessorAllowance allowance_of(const MigrationManifest &manifest, const QList<QByteArray> &hashes,
                                 qint32 first_head) {
@@ -182,20 +183,30 @@ const CompiledSuccessorCatalog *compiled_or_null() {
 
 } // namespace
 
-// L3/L4: literal check, then v1-v23 from compile_v23(), then each entry's recomputed digest
-// and running prefix against its literals, then the computed limits and allowance against
-// the seal and the caps, and finally runner preflight. Any failure refuses invalid_manifest.
+// L3/L4: literal check, then v1-v23 from compile_v23() or nothing in format 2, then each entry's
+// recomputed digest and running prefix against its literals, then the computed limits and allowance
+// against the seal and the caps, and finally runner preflight. Any failure refuses
+// invalid_manifest.
 std::variant<CompiledSuccessorCatalog, MigrationReason>
 compile_successor_catalog(const SuccessorCatalog &list) {
     constexpr auto refused = MigrationReason::invalid_manifest;
     try {
         if (!check_successor_literals(list))
             return refused;
-        const auto *v23 = std::get_if<CompiledV23>(&compiled_v23());
-        if (!v23)
-            return refused;
-        CompiledSuccessorCatalog out{v23->manifest, v23->hashes, {}, {}};
-        const auto first_head = static_cast<qint32>(out.manifest.steps.size());
+        CompiledSuccessorCatalog out{};
+        qint32 first_head = 1; // the first head that the advance admits
+        if (list.catalog_format == 1) {
+            const auto *v23 = std::get_if<CompiledV23>(&compiled_v23());
+            if (!v23)
+                return refused;
+            out.manifest = v23->manifest;
+            out.hashes = v23->hashes;
+            first_head = static_cast<qint32>(out.manifest.steps.size());
+        } else {
+            out.manifest.catalog_format = list.catalog_format;
+            out.manifest.store_identity = store_identity;
+            out.manifest.supported_starting_versions = {0};
+        }
         QCryptographicHash prefix(QCryptographicHash::Sha256);
         for (const auto &hash : out.hashes)
             prefix.addData(hash);
@@ -227,7 +238,7 @@ compile_successor_catalog(const SuccessorCatalog &list) {
                 return refused;
         }
         MigrationRequest request{MigrationMode::inspect, out.manifest, out.limits, {}};
-        if (migration_preflight(request) != out.hashes)
+        if (migration_preflight(request, list.catalog_format) != out.hashes)
             return refused;
         return out;
     } catch (const MigrationFailure &) {

@@ -81,7 +81,7 @@ types or column affinity. Generated catalog reads/writes explicitly qualify `mai
 text stays as above:
 
 - `subathon_catalog` contains exactly one row: INTEGER `singleton=1`, INTEGER
-  `catalog_format=1` and TEXT `store_identity='subathon.sqlite-store'`. Read all
+  `catalog_format=1` (2 only under "Catalog format 2") and TEXT `store_identity='subathon.sqlite-store'`. Read all
   bounded rows; a lookup restricted to singleton 1 cannot prove no extra header
   row exists. Missing/additional/mistyped/mismatching values are refused.
 - `subathon_migration_history` contains INTEGER `version` values in 1 through
@@ -100,6 +100,14 @@ Every expected versioned projection includes both exact table rows plus the engi
 against the selected Qt/SQLite fixture before literal test freeze. No index row is expected for the INTEGER PRIMARY KEY alone. Root pages are never part
 of identity. These catalog objects may not be omitted from, changed by or hidden behind a migration's expected projection. No domain table is chosen
 here.
+
+## Catalog format 2
+
+Format 2 (#738) keeps this file's tables, framing, digests, projections and store checks. Only its header value and its list differ: the versions belong to a
+sealed internal list of their own that starts at 1 (sqlite-successor-catalog-v1 §8b). A manifest names one format, and a store belongs to it only when its
+header holds the same value. That comparison comes before every history and version decision and refuses with `unsupported_catalog_format`. The same number
+under two formats never means the same version, and no store is converted. `SqliteMigrationRunner` accepts format 1 only and refuses a format-2 manifest with
+`invalid_manifest`. The shipped format-2 list is empty: the program creates and recognizes format 1 and refuses every format-2 store without a write.
 
 ## Canonical migration content and schema projection
 
