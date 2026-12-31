@@ -12,6 +12,9 @@
 // #738: the temporary old list of tests/qt/storage_035/old is the list of format 1 as it shipped.
 // It shares the statements and projections below, and reserved IDs stay refused as in the program.
 #ifdef SUBATHON_SUCCESSOR_OLD_LIST
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+#error "The old list needs both definitions (K22 of sqlite-successor-catalog-v1.md)"
+#endif
 #undef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
 #endif
 #ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
