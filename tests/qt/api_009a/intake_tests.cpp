@@ -8711,7 +8711,8 @@ QTEST_GUILESS_MAIN(ProfileIntakeTests)
 #else
 // INTAKE_PART runs one part of the rows, in their order here: `refund` those that begin with
 // refund_ (#2066), `first` the others up to the last row before B01_accepts, `review` the others
-// from there on. Without it the program runs every row (#1967).
+// from there up to the last one before M01_restarts, `last` the others from there on (#2029).
+// Without it the program runs every row (#1967).
 int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     IntakeTests tests;
@@ -8719,20 +8720,18 @@ int main(int argc, char *argv[]) {
     auto arguments = app.arguments();
     if (qEnvironmentVariableIsSet("INTAKE_PART")) {
         const auto part = qgetenv("INTAKE_PART");
-        if (part != "first" && part != "review" && part != "refund")
-            qFatal("INTAKE_PART is first, review or refund");
+        if (part != "first" && part != "review" && part != "last" && part != "refund")
+            qFatal("INTAKE_PART is first, review, last or refund");
         const auto before = arguments.size();
         const auto *rows = tests.metaObject();
-        bool review = false;
+        const char *half = "first";
         for (int i = rows->methodOffset(); i < rows->methodCount(); ++i) {
             const auto row = rows->method(i);
             const auto name = row.name();
-            review = review || name == "B01_accepts";
+            half = name == "B01_accepts" ? "review" : name == "M01_restarts" ? "last" : half;
             if (row.methodType() == QMetaMethod::Slot && row.access() == QMetaMethod::Private &&
                 !row.parameterCount() && !name.endsWith("_data") && name != "init" &&
-                part == (name.startsWith("refund_") ? "refund"
-                         : review                   ? "review"
-                                                    : "first"))
+                part == (name.startsWith("refund_") ? "refund" : half))
                 arguments += QString::fromLatin1(name);
         }
         if (arguments.size() == before)
