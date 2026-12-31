@@ -671,11 +671,11 @@ class Review1330 final : public QObject {
               after("01"), after("18446744073709551616")})
             for (const auto &who : {unknown, r.token})
                 QVERIFY(r.post(credited_path, body_of(wrong), who) == invalid);
-        QVERIFY(r.ask(credited_path, after({})) ==
-                page(about(0, ",'kind':'cheer','amount':'250','arrival_utc_ms':'1000',"
-                              "'supporter_name':'Ada','timed':true,'actual':{"
-                              "'main_added_ms':'2000','debt_repaid_ms':'0',"
-                              "'cap_loss_ms':'3000','micro_points':'2500000'}")));
+        const auto shown = page(about(0, ",'kind':'cheer','amount':'250','arrival_utc_ms':'1000',"
+                                         "'supporter_name':'Ada','timed':true,'actual':{"
+                                         "'main_added_ms':'2000','debt_repaid_ms':'0',"
+                                         "'cap_loss_ms':'3000','micro_points':'2500000'}"));
+        QVERIFY(r.ask(credited_path, after({})) == shown);
         for (const char *mark : {"1", "18446744073709551615"})
             QVERIFY(r.ask(credited_path, after(mark)) == page(""));
         QVERIFY(r.written() == before);
@@ -724,7 +724,7 @@ class Review1330 final : public QObject {
                             subathon::core::UnresolvedSettlementReason::refund_coverage_unverified,
                             rv::CreditedTip::History::reversed,
                             {}};
-        QVERIFY(
+        const bool both = // Outside the macro, which would print the names.
             is(rv::reply(rv::CreditedPage{{tip, gift}, {}}), 200,
                body(about(2, ",'kind':'tip','amount':null,'arrival_utc_ms':'1000',"
                              "'supporter_name':'Viewer','timed':true,'actual':{"
@@ -739,7 +739,8 @@ class Review1330 final : public QObject {
                                  "'supporter_name':null,'timed':false,'actual':{"
                                  "'main_added_ms':'0','debt_repaid_ms':'0','cap_loss_ms':'0',"
                                  "'micro_points':'0'}"),
-                    "null")));
+                    "null"));
+        QVERIFY(both);
     }
 };
 } // namespace
