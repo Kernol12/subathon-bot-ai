@@ -155,7 +155,7 @@ Column {
             width: parent.width
             wrapMode: Text.Wrap
             font.pixelSize: 13
-            font.weight: Font.DemiBold
+            font.weight: Font.Bold
             color: palette.placeholderText
         }
         Label {

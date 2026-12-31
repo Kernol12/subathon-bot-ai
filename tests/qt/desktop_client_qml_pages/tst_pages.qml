@@ -352,6 +352,70 @@ PageCase {
         verify(orbit.capture("signed-out-" + row.tag), "picture")
     }
 
+    // F3, F4 (#2049): no word of the menu breaks, whatever font draws it. The examples table is in the pull request.
+    TextMetrics { id: ink }
+    Text { id: whole; visible: false; textFormat: Text.PlainText; wrapMode: Text.WordWrap }
+    function box(target) { return target.mapToItem(win.contentItem, 0, 0, target.width, target.height) }
+    readonly property var looks: [["en", false], ["de", true]]
+
+    function test_F3_themeWords() {
+        enter()
+        for (const [language, darkTheme] of looks) {
+            choose(language, darkTheme)
+            const buttons = ["appearanceSystem", "appearanceLight", "appearanceDark"].map(shown), room = box(shown("signOut"))
+            const drawn = buttons.map(button => button.contentItem)
+            compare(drawn.map(label => label.text), language === "de" ? ["System", "Hell", "Dunkel"] : ["System", "Light", "Dark"])
+            compare(drawn.map(label => label.lineCount), [1, 1, 1], language + ": lines")
+            drawn.forEach((label, i) => {
+                ink.font = label.font
+                ink.text = label.text
+                const button = box(buttons[i]), start = box(label).x + (label.width - label.contentWidth) / 2 + ink.tightBoundingRect.x
+                verify(start > button.x && start + ink.tightBoundingRect.width < button.right, label.text + ": inside its button")
+                verify(button.x >= (i ? box(buttons[i - 1]).right : room.x), label.text + ": beside the one before")
+                compare(orbit.look(label), "")
+            })
+            compare(room.width, 199)
+            verify(box(buttons[2]).right <= room.right + 0.01, language + ": inside the menu")
+            verify(orbit.capture("theme-words-" + language), "picture")
+        }
+    }
+
+    // F4. The same words once more, which may wrap only between two words, give the lines that must be seen.
+    function test_F4_menuWords() {
+        const names = ["Timer", "Milestones", "Connections", "Review", "Links", "TimeSettings", "Rules", "Server"].map(name => "menu" + name)
+        enter({capabilities: withRules.concat("api.contribution-review.v1"), timer: "awaiting", services: ["disconnected", "connected"]})
+        go("Milestones")
+        signOut(503)
+        for (const [language, darkTheme] of looks) {
+            choose(language, darkTheme)
+            for (const open of names) {
+                press(open)
+                for (const name of names) {
+                    const entry = shown(name), label = labels(entry)[0], end = box(label).x + label.contentWidth
+                    compare([label.text, label.lineCount, label.truncated], [entry.text, 1, false])
+                    verify(end <= (name === "menuConnections" ? box(shown("menuAttention")).x - 1 : box(entry).right), label.text + ": room, open: " + open)
+                }
+                compare(orbit.survey(shown("menuTimer").parent).problems, "")
+            }
+            press("menuMilestones")
+            const said = [shown("menuTimeState"), shown("signOut").contentItem, shown("signOutMessage")]
+            compare(said.map(label => label.text), [language === "de" ? "Warten auf Bestätigung des Endes" : "Awaiting finish confirmation",
+                                                   signOutWords[language][0], signOutWords[language][2]])
+            compare(said[1].lineCount, 1)
+            verify(said.every(label => [Text.Wrap, Text.WordWrap].includes(label.wrapMode)), "no break inside a word that fits")
+            for (const label of said) {
+                whole.font = label.font
+                whole.width = label.width
+                whole.text = label.text
+                whole.forceLayout()
+                compare([label.lineCount, label.truncated], [whole.lineCount, false], label.text)
+                verify(whole.contentWidth <= label.width, label.text + ": each word fits")
+                compare(orbit.look(label), "")
+            }
+            verify(orbit.capture("menu-words-" + language), "picture")
+        }
+    }
+
     // U02. Then the sign-in is ready to type in; a focus that stands elsewhere stays there.
     function test_U02_after_data() { return [{tag: "mouse"}, {tag: "keys"}, {tag: "languageChoice"}] }
     function test_U02_after(row) {

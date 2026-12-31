@@ -88,7 +88,7 @@ Column {
                 text: panel.model?.phaseId ? qsTrId(panel.model.phaseId) : ""
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 13
-                font.weight: Font.DemiBold
+                font.weight: Font.Bold
                 color: palette.placeholderText
             }
             Label {
@@ -116,7 +116,7 @@ Column {
                 text: panel.model?.statusId ? qsTrId(panel.model.statusId) : ""
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: !time.visible ? 24 : panel.zoom < 0.8 ? 15 : 18
-                font.weight: Font.DemiBold
+                font.weight: Font.Bold
                 color: panel.model?.statusId === "timer.status.running" ? palette.link
                      : panel.model?.statusId === "timer.status.paused" ? panel.warn : palette.windowText
             }

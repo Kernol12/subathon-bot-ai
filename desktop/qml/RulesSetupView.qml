@@ -113,7 +113,7 @@ Row {
             target: words.trial.model
             function onChanged() { words.show() }
         }
-        TimeSetupView.Line { text: words.label; font.pixelSize: 14; font.weight: Font.DemiBold }
+        TimeSetupView.Line { text: words.label; font.pixelSize: 14; font.weight: Font.Bold }
         ScrollView {
             id: frame
             width: parent.width
@@ -176,7 +176,7 @@ Row {
         width: Math.min(parent.width, 420)
         spacing: 7
         function choiceAt(index) { return picks.itemAt(index) }
-        TimeSetupView.Line { text: choices.label; font.pixelSize: 14; font.weight: Font.DemiBold }
+        TimeSetupView.Line { text: choices.label; font.pixelSize: 14; font.weight: Font.Bold }
         TimeSetupView.Line { text: choices.hint; font.pixelSize: 14 }
         Repeater {
             id: picks
@@ -326,7 +326,7 @@ Row {
         TimeSetupView.Line {
             readonly property var way: conditions.form.way ?? ({})
             text: conditions.place ? conditions.place + (way.nameId ? conditions.wayOf(way) + " \u2192 " + way.to : qsTrId(conditions.form.changeId)) : ""
-            font.weight: Font.DemiBold
+            font.weight: Font.Bold
         }
         // What goes or is arranged, at its old place. The trees below are those after that.
         Repeater {
@@ -362,7 +362,7 @@ Row {
                 readonly property var lines: conditions.trial.panel.linesOf(entry.lines)
                 width: parent.width
                 spacing: 7
-                TimeSetupView.Line { text: conditions.titleOf(tree.index); font.weight: Font.DemiBold }
+                TimeSetupView.Line { text: conditions.titleOf(tree.index); font.weight: Font.Bold }
                 TimeSetupView.Line { text: tree.entry.full ? qsTrId("rules.resource_limit") : "" }
                 Repeater {
                     model: Math.max(1, tree.lines.length) // also for what can be done where there is none
@@ -691,7 +691,7 @@ Row {
                 text: card.switched ? (card.draft.index + 1) + ". " + card.draft.name + (card.draft.to === undefined ? "" : " \u2192 " + (card.draft.to + 1)) : ""
                 font.bold: true
             }
-            TimeSetupView.Line { text: card.switched ? panel.stateOf(card.draft) : ""; font.weight: Font.DemiBold }
+            TimeSetupView.Line { text: card.switched ? panel.stateOf(card.draft) : ""; font.weight: Font.Bold }
             TimeSetupView.Line { text: card.draft.changeId === "rules.insert" ? qsTrId("rules.new_hint") : "" }
             TimeSetupView.Line { text: card.switched ? qsTrId("rules.draft_intro") : qsTrId("time.trial") }
             TimeSetupView.Line { text: card.switched ? "" : qsTrId("guided.excludes") }
@@ -771,7 +771,7 @@ Row {
             TimeSetupView.Line { text: card.draft.list ? qsTrId("rules.action_hint") : "" }
             TimeSetupView.Line {
                 text: card.listed.changeId ? (card.listed.from ? qsTrId("rules.draft_action") + " " + card.listed.from + " · " : "") + qsTrId(card.listed.changeId) : ""
-                font.weight: Font.DemiBold
+                font.weight: Font.Bold
             }
             TimeSetupView.Line { text: card.listed.changeId && !card.amounts.length ? qsTrId("provider.none") : "" }
             Repeater {
@@ -857,7 +857,7 @@ Row {
                 readonly property var done: card.triggered
                 text: !done.changeId ? "" : (done.from ? card.triggerOf(done.from, done.fromId) + " · " : "") + qsTrId(done.changeId)
                       + (!done.to ? "" : !done.from || done.from === done.to ? " · " + qsTrId(done.toId) : " \u2192 " + done.to)
-                font.weight: Font.DemiBold
+                font.weight: Font.Bold
             }
             Repeater {
                 model: card.triggered.items?.length ?? 0 // by number, as above
@@ -873,7 +873,7 @@ Row {
                     readonly property var blocked: choices.filter(one => one.fieldId)
                     width: parent.width
                     spacing: 7
-                    TimeSetupView.Line { text: branch.title; font.weight: Font.DemiBold }
+                    TimeSetupView.Line { text: branch.title; font.weight: Font.Bold }
                     TimeSetupView.Line { text: branch.entry.offered === false ? qsTrId("rules.trigger_unavailable") : "" }
                     Repeater {
                         model: branch.lines.length
@@ -1039,7 +1039,7 @@ Row {
                         required property int index
                         text: card.lines[index]?.text ?? ""
                         topPadding: index && card.lines[index]?.bold ? 8 : 0
-                        font.weight: card.lines[index]?.bold ? Font.DemiBold : Font.Normal
+                        font.weight: card.lines[index]?.bold ? Font.Bold : Font.Normal
                     }
                 }
             }
@@ -1116,7 +1116,7 @@ Row {
             spacing: 14
             TimeSetupView.Heading { id: heading; text: panel.titleOf(panel.selected) }
             TimeSetupView.Line { text: panel.rule?.description ?? "" }
-            TimeSetupView.Line { text: panel.stateOf(panel.rule); font.weight: Font.DemiBold }
+            TimeSetupView.Line { text: panel.stateOf(panel.rule); font.weight: Font.Bold }
             TimeSetupView.Fact { name: qsTrId("rules.priority"); value: panel.rule?.priority ?? "" }
             TimeSetupView.Fact { name: qsTrId("rules.group"); value: panel.rule?.group || qsTrId("provider.none") }
             TimeSetupView.Line { visible: !!panel.rule?.group; text: qsTrId("rules.order") }
@@ -1136,7 +1136,7 @@ Row {
                         text: line?.text ?? ""
                         leftPadding: 16 * (line?.step ?? 0)
                         font.pixelSize: line?.small ? 14 : 16
-                        font.weight: line?.bold ? Font.DemiBold : Font.Normal
+                        font.weight: line?.bold ? Font.Bold : Font.Normal
                         color: line?.small ? palette.placeholderText : palette.windowText
                     }
                 }

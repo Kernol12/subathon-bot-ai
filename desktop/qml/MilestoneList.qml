@@ -46,7 +46,7 @@ Column {
         bottomPadding: 6
         text: qsTrId("guided.targets")
         font.pixelSize: 13
-        font.weight: Font.DemiBold
+        font.weight: Font.Bold
         color: palette.placeholderText
         Accessible.ignored: true
     }
@@ -133,7 +133,7 @@ Column {
                 horizontalAlignment: list.selectable ? Text.AlignLeft : Text.AlignRight
                 wrapMode: Text.Wrap
                 font.pixelSize: 14
-                font.weight: Font.DemiBold
+                font.weight: Font.Bold
                 Accessible.ignored: true
             }
             // Labels of their own, so that marks for the direction in a name move nothing beside it.

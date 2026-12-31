@@ -558,7 +558,7 @@ Window {
                             Label {
                                 text: qsTrId("page.connections")
                                 font.pixelSize: 13
-                                font.weight: Font.DemiBold
+                                font.weight: Font.Bold
                                 color: palette.placeholderText
                             }
                             ServiceLines {
@@ -665,7 +665,7 @@ Window {
                     Label {
                         text: qsTrId("guided.services")
                         font.pixelSize: 13
-                        font.weight: Font.DemiBold
+                        font.weight: Font.Bold
                         color: palette.placeholderText
                     }
                     ServiceLines {

@@ -31,6 +31,9 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QFontInfo>
+#include <QGlyphRun>
 #include <QHash>
 #include <QImage>
 #include <QQmlApplicationEngine>
@@ -38,8 +41,10 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTextLayout>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickTest>
 
@@ -590,6 +595,46 @@ class OrbitScenario final : public MilestoneScenario {
         QStringList found;
         inspect(root, window()->grabWindow(), found);
         return found.join('\n');
+    }
+
+    // F1, F2 (#2049). A built-in file: its size and SHA-256, or "missing".
+    Q_INVOKABLE QString fontFile(const QString &name) const {
+        QFile file(":/fonts/" + name);
+        if (!file.open(QIODevice::ReadOnly))
+            return "missing";
+        const auto bytes = file.readAll();
+        return QString("%1 %2").arg(bytes.size()).arg(digest(bytes));
+    }
+    // The faces of a built-in file and of the one that the program's font selects: whole tables,
+    // because a font of the computer can have the same family.
+    Q_INVOKABLE QStringList builtInFace(const QString &name) const {
+        return face(QRawFont(":/fonts/" + name, 16), {"head", "name", "glyf", "loca"});
+    }
+    Q_INVOKABLE QStringList selectedFace(int weight) const {
+        auto font = QGuiApplication::font();
+        font.setWeight(QFont::Weight(weight));
+        return face(QRawFont::fromFont(font, QFontDatabase::Latin),
+                    {"head", "name", "glyf", "loca"});
+    }
+    // The faces that draw the text of the item, and its size. The weight is that of the font file:
+    // Qt itself reports the weight that was asked for.
+    Q_INVOKABLE QStringList drawnFaces(QQuickItem *item) const {
+        const auto font = item->property("font").value<QFont>();
+        QTextLayout layout(item->property("text").toString(), font);
+        layout.beginLayout();
+        layout.createLine();
+        layout.endLayout();
+        QStringList found;
+        for (const auto &run : layout.glyphRuns())
+            found << face(run.rawFont(), {"head"});
+        return found << QString::number(font.pixelSize());
+    }
+    // How many fonts the program has registered.
+    Q_INVOKABLE static int registeredFonts() {
+        int found = 0;
+        for (int id = 0; id < 9; ++id)
+            found += !QFontDatabase::applicationFontFamilies(id).isEmpty();
+        return found;
     }
 
     // Review pictures: only on request, offscreen, into a fresh evidence folder.
@@ -1362,6 +1407,18 @@ class OrbitScenario final : public MilestoneScenario {
     }
 
   private:
+    static QString digest(const QByteArray &bytes) {
+        return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+    }
+    // Family, usWeightClass and the digests of these tables, all from the font file.
+    static QStringList face(const QRawFont &font, const QList<const char *> &tables) {
+        const auto os2 = font.fontTable("OS/2").leftJustified(6, '\0');
+        QStringList found{font.familyName(),
+                          QString::number(quint8(os2[4]) * 256 + quint8(os2[5]))};
+        for (const auto *table : tables)
+            found << digest(font.fontTable(table));
+        return found;
+    }
     bool savePicture(const QString &path) {
         const auto image = window()->grabWindow();
         return image.size() == window()->size() && image.save(path, "PNG");
@@ -1503,8 +1560,27 @@ class DesktopQuickSetup : public QObject {
     QStringList startupCaches;
 
   public slots:
+    // F1 (#2049), before the first engine: a start whose second font is missing, then the usual
+    // one. Each time the result, the program's font, the number of registered fonts and every
+    // message.
+    void applicationAvailable() {
+        const auto now = [this](bool loaded) {
+            startupFonts_ << QVariant(QVariantList{loaded, QGuiApplication::font().toString(),
+                                                   OrbitScenario::registeredFonts(), messages_});
+            messages_.clear();
+        };
+        qInfo("Font of the system: %s",
+              qPrintable(QFontInfo(QGuiApplication::font()).family())); // for the record of the run
+        now(false);
+        const auto usual = qInstallMessageHandler(
+            [](QtMsgType, const QMessageLogContext &, const QString &text) { messages_ << text; });
+        now(useBuiltInFont(":/fonts/absent.ttf"));
+        now(useBuiltInFont());
+        qInstallMessageHandler(usual);
+    }
     void qmlEngineAvailable(QQmlEngine *engine) {
         engine->rootContext()->setContextProperty("startupCaches", startupCaches);
+        engine->rootContext()->setContextProperty("startupFonts", startupFonts_);
         language_ = std::make_unique<LanguageModel>(QStringLiteral("en_US"), std::nullopt);
         appearance_ = std::make_unique<AppearanceModel>(false);
         server_.replies = {test::negotiatedEmpty()};
@@ -1527,6 +1603,8 @@ class DesktopQuickSetup : public QObject {
     }
 
   private:
+    inline static QStringList messages_;
+    QVariantList startupFonts_;
     test::FakeServer server_;
     test::FakeClock clock_;
     MilestoneScenario milestoneScenario_;

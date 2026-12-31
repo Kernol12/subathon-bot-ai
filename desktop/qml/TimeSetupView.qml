@@ -86,7 +86,7 @@ Row {
         width: parent.width
         spacing: 2
         Line { text: fact.name; font.pixelSize: 14; color: palette.placeholderText }
-        Line { text: fact.value; font.weight: Font.DemiBold }
+        Line { text: fact.value; font.weight: Font.Bold }
     }
     component Entry: OrbitField {
         width: parent.width
@@ -119,7 +119,7 @@ Row {
         required property var said
         width: parent.width
         spacing: 14
-        Line { text: qsTrId(atZero.said.graceApplies ? "time.grace" : "time.immediate"); font.weight: Font.DemiBold }
+        Line { text: qsTrId(atZero.said.graceApplies ? "time.grace" : "time.immediate"); font.weight: Font.Bold }
         Fact { name: qsTrId("timer.phase.grace"); value: atZero.said.grace ?? "" }
         Fact { name: qsTrId("time.again"); value: qsTrId(atZero.said.shared ? "time.shared" : "time.fresh") }
         Line { visible: !atZero.said.graceApplies; text: qsTrId("time.inactive") }
@@ -244,7 +244,7 @@ Row {
                 Fact { visible: panel.compared; name: qsTrId("guided.initial"); value: panel.model?.initial ?? "" }
                 Fact { visible: panel.compared; name: qsTrId("guided.maximum"); value: panel.model?.maximum || qsTrId("guided.unlimited") }
 
-                Line { visible: !panel.compared; text: qsTrId("time.end"); font.weight: Font.DemiBold }
+                Line { visible: !panel.compared; text: qsTrId("time.end"); font.weight: Font.Bold }
                 Row {
                     id: when
                     visible: !panel.compared
@@ -303,7 +303,7 @@ Row {
                     onEdited: zeroInputs.change(panel.entries.graceApplies, panel.entries.shared)
                 }
                 Line { text: qsTrId("time.grace_format"); font.pixelSize: 14 }
-                Line { text: qsTrId("time.again"); font.pixelSize: 14; font.weight: Font.DemiBold }
+                Line { text: qsTrId("time.again"); font.pixelSize: 14; font.weight: Font.Bold }
                 Row {
                     width: parent.width
                     spacing: 12

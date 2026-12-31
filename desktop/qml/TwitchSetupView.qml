@@ -120,7 +120,7 @@ Column {
         visible: login.text.length > 0
         width: panel.width
         spacing: 7
-        Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.DemiBold }
+        Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.Bold }
         Line { id: login; objectName: "twitchLoginValue"; text: panel.model?.linkLogin ?? "" }
     }
     Line {
@@ -141,7 +141,7 @@ Column {
         visible: address.text.length > 0
         width: panel.width
         spacing: 7
-        Line { text: qsTrId("twitch.callback"); font.pixelSize: 14; font.weight: Font.DemiBold }
+        Line { text: qsTrId("twitch.callback"); font.pixelSize: 14; font.weight: Font.Bold }
         Line { id: address; text: panel.model?.callback ?? "" }
         OrbitButton {
             objectName: "twitchCopy"
@@ -333,7 +333,7 @@ Column {
                 visible: stored.text.length > 0
                 width: panel.width
                 spacing: 7
-                Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.DemiBold }
+                Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.Bold }
                 Line { id: stored; objectName: "twitchReplaceLogin"; text: panel.asking ? panel.model.linkLogin : "" }
             }
             Choices {

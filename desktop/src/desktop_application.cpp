@@ -16,6 +16,7 @@
 
 #include <QDesktopServices>
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
@@ -49,6 +50,28 @@ QString preferencesPath(DesktopPlatform platform, const QString &program, const 
         return {};
     return QDir(root).filePath(windows ? QStringLiteral("data/preferences.ini")
                                        : QStringLiteral("preferences.ini"));
+}
+
+bool useBuiltInFont(const QString &bold) {
+    const auto family = QStringLiteral("Noto Sans");
+    QList<int> loaded;
+    for (const auto &file : {QStringLiteral(":/fonts/NotoSans-Regular.ttf"), bold}) {
+        loaded << QFontDatabase::addApplicationFont(file);
+        if (!QFontDatabase::applicationFontFamilies(loaded.last()).contains(family)) {
+            for (const int id : loaded)
+                QFontDatabase::removeApplicationFont(id);
+            qWarning("The built-in font did not load. The font of the system is used.");
+            return false;
+        }
+    }
+    // Only the size of the system's font stays.
+    auto font = QGuiApplication::font();
+    font.setFamilies({family});
+    font.setStyleName({});
+    font.setWeight(QFont::Normal);
+    font.setItalic(false);
+    QGuiApplication::setFont(font);
+    return true;
 }
 
 struct DesktopApplication::Models {
