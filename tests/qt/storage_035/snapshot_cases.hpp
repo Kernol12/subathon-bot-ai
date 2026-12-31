@@ -56,7 +56,7 @@ struct Rig {
     qint64 maximum = 64 * 1024 * 1024;
     Controls controls;
 
-    // A donor is a v23 store, taken to v37 by the frozen steps and then advanced.
+    // A donor is a v23 store, taken to v37 by the frozen steps and then advanced to 38.
     explicit Rig(const s3::DisposableFile *donor = nullptr) {
         qt_test_support::fail_on_sql_warnings();
         require(scratch.isValid() && ::mkdir(QFile::encodeName(staging).constData(), 0700) == 0,
@@ -74,7 +74,7 @@ struct Rig {
             return;
         }
         store.open();
-        s3::expect_current(fresh(store.writer), head_n, head_n);
+        s3::expect_current(fresh(store.writer), setup_n, setup_n);
         store.open();
         commit(installation);
     }
@@ -130,9 +130,9 @@ struct Rig {
         require(std::holds_alternative<Image>(result),
                 "Expected a snapshot image (missing in tests-stage stub)");
         auto image = std::get<Image>(std::move(result));
-        require(image.installation == "I" && image.catalog == 38 && image.file && image.bytes > 0 &&
-                    image.bytes <= maximum,
-                "Installed v38 image within budget");
+        require(image.installation == "I" && image.catalog == setup_n && image.file &&
+                    image.bytes > 0 && image.bytes <= maximum,
+                "Installed image within budget");
         struct stat st{};
         const int fd = fileno(image.file.get());
         require(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600 &&

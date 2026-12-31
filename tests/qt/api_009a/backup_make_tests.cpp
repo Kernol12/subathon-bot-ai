@@ -9,6 +9,7 @@
 #include "backup_envelope.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
+#include "old_stores.hpp"
 #include "program/backup_make.hpp"
 #include "program/backup_request.hpp"
 #include "program/backup_schedule.hpp"
@@ -1247,6 +1248,33 @@ class BackupMakeTests final : public QObject {
         });
     }
     // #1887: the examples table of the lock file beside the store.
+    // #738: the store of an older server, with and without an identity, gets no backup and no WAL.
+    // What an earlier request saved is still answered.
+    void R14_older_store() {
+        requested([](Requests &s) {
+            const auto first = s.ask("manual", 1);
+            require(first.code == 0, "PREREQUISITE: a backup of the current store");
+            sql::corrupt(s.r.db, to_format_1());
+            const auto stored = [&s] {
+                return QList{content(s.r.db),
+                             QByteArray::number(QFileInfo::exists(s.r.db + "-wal"))};
+            };
+            const auto before = stored();
+            const auto backups = [&s] { return QDir(s.backups).entryList({"*.sbke"}); };
+            const auto one = backups();
+            for (const bool identified : {true, false}) {
+                const auto run = identified ? s.ask("pre-upgrade", 2) : s.make();
+                require(run.code == 1 && run.out.isEmpty() && run.err == failure::bad_database,
+                        "The refusal names another version");
+                require(stored() == before && backups() == one && one.size() == 1 &&
+                            s.stage_empty(),
+                        "The store keeps its bytes and gets no WAL, and no archive is new");
+            }
+            const auto again = s.ask("manual", 1);
+            require(again.code == 0 && again.out == first.out && stored() == before,
+                    "The stored answer of the first request");
+        });
+    }
     void L1_wider_rights_are_set_back() {
         locked([](Locked &s) {
             const auto good = s.entry();

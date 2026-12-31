@@ -11,6 +11,8 @@
 // ACCESS-001a's v27 at N = 27 (#1387, 1387.1), API-882's v28 at N = 28 (#882, 882.11) and
 // #963's v29 at N = 29 (K17). With #445,
 // the production advance runs to 38 (open_v38).
+// #738: this file is built twice. The shipped list of catalog format 2 has the release rows, E33
+// and E34, the program -old-store has all others unchanged on the list of format 1.
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
@@ -19,6 +21,7 @@
 #include "../rules_007/v25_entry.hpp"
 #include "../storage_035/v38_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
+#include "frozen_v38_compare.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
@@ -61,6 +64,9 @@ namespace v35 = setup_sections_v35;
 namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
+// Release 1, derived by a separate script from the frozen objects, the seeds and the ID: 212,349
+// bytes of projection and 184,023 of SQL, two inspections of 412 rows and 470,676 bytes.
+constexpr sd::SealedSuccessorLimits release_seal{{1, 20, 408, 396'372}, {12, 187, 824, 941'352}};
 
 // The shipped v1-v22 manifest plus the sealed v23 step, as a caller would supply it.
 MigrationManifest manifest_v23() {
@@ -282,7 +288,11 @@ class Storage035SuiteTests final : public QObject {
         routed_refuses(*s, "K", where);
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
   private slots:
+#else
+  private:
+#endif
     void initTestCase() {
         row([this] { build_v23(v23_); });
         row([this] {
@@ -628,6 +638,84 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
+  private:
+#else
+  private slots:
+#endif
+    void release_e00_shipped_list() {
+        row([] {
+            require_not_stub(production());
+            const auto &list = production();
+            require(list.catalog_format == 2 && list.entries.size() == 1,
+                    "The shipped list has catalog format 2 and one step");
+            const auto &entry = list.entries.front();
+            require(entry.version == 1 && entry.id == frozen_v38::release_id &&
+                        entry.step_sha256_hex == frozen_v38::release_digest &&
+                        entry.prefix_sha256_hex == frozen_v38::release_prefix,
+                    "Version 1 with its ID, digest and prefix");
+            const auto objects =
+                frozen_v38::read_reference(QFINDTESTDATA("../fixtures/frozen_v38.jsonl"),
+                                           text(v38::digest), text(v38::prefix))
+                    .objects;
+            const auto step = to_step(entry);
+            require(step.sql == frozen_v38::release_statements(objects),
+                    "The 195 ordered statements of the frozen objects and seeds");
+            QList<CatalogObject> frozen;
+            for (const auto &o : objects)
+                frozen.append(
+                    {o[0].bytes, o[1].bytes, o[2].bytes,
+                     o[3].type == 'n' ? std::nullopt : std::optional{QString(o[3].bytes)}});
+            require(step.expected_schema == frozen, "The 408 frozen objects in catalog order");
+        });
+    }
+    // The gate, also on the first-use result, and the real preflight at the exact number of bytes
+    // and one less.
+    void release_e01_shipped_list_gate() {
+        row([] {
+            shipped_list_gate(production(), release_seal);
+            shipped_list_gate(production(), release_seal, &sd::compiled_successor_catalog());
+            const auto &compiled =
+                std::get<sd::CompiledSuccessorCatalog>(sd::compiled_successor_catalog());
+            auto limits = release_seal.migration;
+            MigrationRequest exact{MigrationMode::inspect, compiled.manifest, limits, {}};
+            require(sd::migration_preflight(exact, 2) == compiled.hashes, "396,372 bytes pass");
+            --limits.manifest_utf8_bytes;
+            MigrationRequest lower{MigrationMode::inspect, compiled.manifest, limits, {}};
+            bool refused = false;
+            try {
+                (void)sd::migration_preflight(lower, 2);
+            } catch (const MigrationFailure &failure) {
+                refused = failure.reason() == MigrationReason::invalid_manifest;
+            }
+            require(refused, "396,371 bytes refuse with invalid_manifest");
+        });
+    }
+    // E14 and E27 on a fresh store of release 1, reopened by the writer that the commit closed.
+    void release_e14_e27_reopened() {
+        row([] {
+            Store s;
+            s.open();
+            s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
+                                   return sd::enqueue_fresh_store(s.writer, {}, std::move(done));
+                               }),
+                               1, 1);
+            s.open();
+            require(head(s.writer) == 1 && Fixture::recognition_charge(s.writer) ==
+                                               std::array<qsizetype, 5>{6, 661, 412, 4912, 470'676},
+                    "Head 1 with the recognition charge {6, 661, 412, 4,912, 470,676}");
+            std::optional<sd::SuccessorMeterReading> left;
+            s3::expect_current(advance(s.writer, [&left](auto value) { left = value; }), 1, 0);
+            require(left && left->statement_utf8_bytes == 187 && left->statements == 0 &&
+                        left->bindings == 0 && left->rows == 0 && left->values == 0,
+                    "The advance uses its allowance up, at the sealed width 187");
+            require(head(s.writer) == 1, "The writer stays open at head 1");
+            s3::expect_rows(history(s.writer), frozen_v38::release_history(),
+                            "Verify-only appends nothing");
+            (void)s3::owner_pragmas(s.writer, probe_batch); // a WriteBatch is admitted and runs
+        });
+    }
+
     void e33_reserved_prefix_refused_in_production_build() {
         row([] {
             const VariantList reserved({entry_a(fixture_a_id, fixture_a_digest, fixture_a_prefix)},
@@ -665,6 +753,11 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     void e38_busy_before_dispatch() {
         row([this] {
             const auto s = open_v38();
@@ -949,9 +1042,12 @@ int main(int argc, char **argv) {
     Storage035SuiteTests suite;
     int rows = QTest::qExec(&suite, argc, argv);
     rows += run_fresh_store_tests(argc, argv);
+#ifdef SUBATHON_OLD_STORE_CASES
     rows += run_rate_sync_tests(argc, argv);
     rows += run_rate_request_tests(argc, argv);
-    rows += run_frozen_v38_tests(argc, argv);
     return rows + run_history_day_tests(argc, argv);
+#else
+    return rows + run_frozen_v38_tests(argc, argv);
+#endif
 }
 #include "suite_tests.moc"

@@ -11,6 +11,7 @@
 #include "../support/credential_key_fixture.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
+#include "old_stores.hpp"
 #include "program/backup_inside.hpp"
 #include "program/backup_read.hpp"
 #include "program/restore_operation.hpp"
@@ -475,22 +476,59 @@ class RestoreTests final : public QObject {
     }
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
+#ifdef SUBATHON_OLD_STORE_CASES // The second program has U06, U07 and U09 on the old list (#738).
+  private:
+#endif
     void U01_older_store() {
         row([] {
-            other_version(started_with(to_37), "plain", 37, Why::feature_not_implemented, older);
+            // Every version of format 1, the last one first, and the genuine 37 without its table.
+            for (int at = 38; at > 0; --at)
+                other_version(started_with(to_format_1(at)), "plain", at,
+                              Why::feature_not_implemented, older);
+            other_version(started_with(to_format_1_v37()), "plain", 37,
+                          Why::feature_not_implemented, older);
+        });
+    }
+    // Nothing is said about a history of format 1 that is not proved, whatever its number.
+    void U01_unproved_older_store_data() {
+        QTest::addColumn<QString>("change");
+        const QString history = "UPDATE subathon_migration_history SET ";
+        QTest::newRow("identity") << "UPDATE subathon_catalog SET store_identity='synthetic.other'";
+        QTest::newRow("digest") << history + "content_sha256=zeroblob(32) WHERE version=20";
+        QTest::newRow("name") << history + "migration_id='synthetic-v1' WHERE version=37";
+        QTest::newRow("gap") << "DELETE FROM subathon_migration_history WHERE version=12";
+    }
+    void U01_unproved_older_store() {
+        QFETCH(QString, change);
+        row([&] {
+            const auto files = started_with(to_format_1() + QStringList{change});
+            Rig r;
+            lay(files, r.db);
+            const auto seen = serve(r, r.db);
+            require(seen.result.status == Status::store_refused && seen.activated == 0 &&
+                        seen.result.operator_reason.empty() && !r.wake && r.reads == 0,
+                    "The general refusal names no version");
+            const auto [code, out, err] = command(r, r.db);
+            require(code == 1 && out.isEmpty() && err.endsWith("store.refused\n") &&
+                        !err.contains(older) && !err.contains(newer),
+                    "Neither does the program");
+            const QString catalog = "SELECT * FROM subathon_catalog,subathon_migration_history";
+            require(r.inspect(catalog) == read_copy(files, catalog), "The catalog stays");
         });
     }
     void U02_newer_store() {
         row([] {
-            const auto files =
-                started_with({"INSERT INTO subathon_migration_history VALUES(39,'future',X'" +
-                              QString::fromLatin1(QByteArray(32, 7).toHex()) + "')"});
-            other_version(files, "plain", 39, Why::unsupported_version, newer);
+            const auto files = started_with(
+                {QString("INSERT INTO subathon_migration_history VALUES(%1,'future',X'%2')")
+                     .arg(head + 1)
+                     .arg(QString::fromLatin1(QByteArray(32, 7).toHex()))});
+            other_version(files, "plain", head + 1, Why::unsupported_version, newer);
         });
     }
     void U03_older_store_in_the_wal() {
         row([] {
             Copy c(Copy::started);
+            sql::corrupt(c.db(), to_format_1());
             const auto files = in_wal(c.db(), to_37);
             require(read_copy({files[0], {}}, version) == SqlRows{{38}},
                     "PREREQUISITE: the main file alone has version 38");
@@ -511,19 +549,24 @@ class RestoreTests final : public QObject {
             const auto seen = serve(r, r.db);
             const auto &report = seen.result.report;
             require(seen.result.status == Status::ready && seen.activated == 1, "It starts");
-            require(report && report->state == CatalogState::current && report->version == 38 &&
-                        report->target_version == 38 && report->applied == 0,
+            require(report && report->state == CatalogState::current && report->version == head &&
+                        report->target_version == head && report->applied == 0,
                     "The current version, and nothing is applied");
             require(r.inspect(identity) == saved, "The same installation");
         });
     }
     void U05_older_restored_copy() {
         row([] {
-            other_version(started_with(to_37),
+            other_version(started_with(to_format_1_v37()),
                           "restored-" + QString::fromLatin1(ref_of('a').toHex()), 37,
                           Why::feature_not_implemented, restore_wrong_folder);
         });
     }
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     void U06_no_supported_version_data() { versions(); }
     void U06_no_supported_version() {
         QFETCH(int, from);
@@ -630,12 +673,17 @@ class RestoreTests final : public QObject {
             require(!out.verification && s.opens == 1, "No second open");
         });
     }
+#ifdef SUBATHON_OLD_STORE_CASES
+  private:
+#else
+  private slots:
+#endif
     // As its old server leaves a store: in WAL mode and without side files.
     void U11_stopped_older_store() {
         row([] {
             Copy c(Copy::started);
             read(c.db(), [](const auto &) {});
-            sql::corrupt(c.db(), to_37);
+            sql::corrupt(c.db(), to_format_1_v37());
             require(QDir(c.at).entryList(every) == QStringList{"store"},
                     "PREREQUISITE: the store has no side files");
             const auto files = files_of(c.db());
@@ -679,7 +727,7 @@ class RestoreTests final : public QObject {
             for (const int applied : {head, 0}) {
                 const auto seen = serve(r, r.db);
                 require(seen.result.status == Status::ready && seen.activated == 1 &&
-                            seen.result.report && seen.result.report->version == 38 &&
+                            seen.result.report && seen.result.report->version == head &&
                             seen.result.report->applied == applied,
                         "The ordinary start");
             }
@@ -742,7 +790,7 @@ class RestoreTests final : public QObject {
             if (kind == 6) // A server has used it before, like every store of an older version.
                 read(db, [](const auto &) {});
             if (kind == 6 || kind == 17)
-                sql::corrupt(db, to_37);
+                sql::corrupt(db, to_format_1_v37());
             if (kind == 10 || kind == 16) // 16 as after a real decision (#1877).
                 sql::corrupt(db, {decide});
             if (kind == 11 || kind == 16) // 11: undecided and cleared contradicts itself.
@@ -1325,7 +1373,9 @@ constexpr Refusal refusals[]{
     {"R16-group", End::unsafe, "2", unread},
     {"R16-link", End::unsafe, "2", unread},
     {"R16-unfinished", End::occupied, "2", unread},
-    {"R16-restored", End::occupied, "2", unread}};
+    {"R16-restored", End::occupied, "2", unread},
+    {"R15-last-older", End::version, "5", BackupReadStatus::opened, 38},
+    {"R15-newer", End::version, "5", BackupReadStatus::opened, 68}};
 
 class RestoreOperationTests final : public QObject {
     Q_OBJECT
@@ -1428,7 +1478,7 @@ class RestoreOperationTests final : public QObject {
                 require(::chmod(QFile::encodeName(s.into).constData(), 0770) == 0, "For a group");
             if (kind == 11)
                 s.parent = s.r.dir.filePath("link");
-            if (kind > 10)
+            if (kind > 10 && changed == 0)
                 require(QFile::link(kind == 11 ? s.into : "nothing",
                                     kind == 11   ? s.parent
                                     : kind == 12 ? s.into + '/' + s.unfinished()
@@ -1436,7 +1486,7 @@ class RestoreOperationTests final : public QObject {
                         "The link of the row");
             s.run(end, Left::nothing, last);
             const auto &read = s.out.read;
-            require(read.status == status && read.inputs_known == (kind < 10) &&
+            require(read.status == status && read.inputs_known == (kind < 10 || changed != 0) &&
                         read.configuration_missing == (kind == 2) &&
                         read.unopened == quint64(kind == 3),
                     "What the reader says");

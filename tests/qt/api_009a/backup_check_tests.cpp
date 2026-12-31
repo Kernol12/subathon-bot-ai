@@ -10,6 +10,7 @@
 #include "backup_envelope.hpp"
 #include "fixture.hpp"
 #include "live_clock_store.hpp"
+#include "old_stores.hpp"
 #include "program/backup_read.hpp"
 #include "start_seed.hpp"
 
@@ -346,6 +347,27 @@ void allocator_disagrees(Real &backup) {
     change(backup, {"UPDATE subathon_receipt_allocator SET last_allocated=X'0000000000000007'"},
            "(SELECT last_allocated IS X'0000000000000007' AND NOT EXISTS(SELECT 1 FROM "
            "subathon_receipts) FROM subathon_receipt_allocator)");
+}
+// The image as a server of format 1 left it at version 38 or 37, and one version beyond ours.
+void older(Real &backup, int at) {
+    const QTemporaryDir folder;
+    const auto path = folder.filePath("image");
+    Rig::write(path, backup.image);
+    sql::corrupt(path, at == 37 ? to_format_1_v37() : to_format_1());
+    {
+        sql::Observer image(path);
+        sql::healthy(image);
+        require(image.rows("SELECT catalog_format,count(*),max(version) FROM subathon_catalog,"
+                           "subathon_migration_history") == SqlRows{{1, at, at}},
+                "The header and the history of format 1");
+    }
+    backup.image = content(path);
+}
+void newer(Real &backup) {
+    change(backup,
+           {QString("INSERT INTO subathon_migration_history VALUES(%1,'next-test',zeroblob(32))")
+                .arg(head + 1)},
+           QString("(SELECT max(version)=%1 FROM subathon_migration_history)").arg(head + 1));
 }
 // The reader opens the changed backup, but the command refuses what is inside.
 void refused_inside(const Real &backup, const Expected &expected = contents) {
@@ -837,23 +859,20 @@ class BackupCheckTests final : public QObject {
             require(steps.seen == QList{Step::wrote}, "A copy is made and never opened");
         });
     }
+    // The last two versions of format 1, the last one first.
     void r67_one_version_older() {
         row([] {
-            auto a = fresh();
-            change(a,
-                   {"DROP TABLE subathon_scene_publications",
-                    "DELETE FROM subathon_migration_history WHERE version=38"},
-                   "(SELECT max(version)=37 FROM subathon_migration_history) AND NOT EXISTS(SELECT "
-                   "1 FROM sqlite_schema WHERE tbl_name='subathon_scene_publications')");
-            refused_inside(a, version);
+            for (const int at : {38, 37}) {
+                auto a = fresh();
+                older(a, at);
+                refused_inside(a, version);
+            }
         });
     }
     void r68_newer_version() {
         row([] {
             auto a = fresh();
-            change(a,
-                   {"INSERT INTO subathon_migration_history VALUES(39,'next-test',zeroblob(32))"},
-                   "(SELECT max(version)=39 FROM subathon_migration_history)");
+            newer(a);
             refused_inside(a, version);
         });
     }
@@ -1117,7 +1136,8 @@ class BackupCheckTests final : public QObject {
 
 // For restore_tests.cpp (#326): a started backup for pair 1 with the change of row 52, 63, 67, 84
 // or 85 after its export. The reader opens it as complete. 64 has no key and names one credential
-// that does not open. Every call has the same `before`.
+// that does not open. Every call has the same `before`. 38 is the last version of format 1, 68 row
+// 68.
 QByteArray changed_backup(int row, const std::function<void(Rig &)> &before) {
     static const auto made = real(true, before);
     auto b = made;
@@ -1125,11 +1145,10 @@ QByteArray changed_backup(int row, const std::function<void(Rig &)> &before) {
         change(b, {"INSERT INTO subathon_retained_configurations VALUES(X'',X'01')"},
                "EXISTS(SELECT 1 FROM subathon_retained_configurations WHERE reference=X'')",
                "CHECK constraint failed in subathon_retained_configurations");
-    else if (row == 67)
-        change(b,
-               {"DROP TABLE subathon_scene_publications",
-                "DELETE FROM subathon_migration_history WHERE version=38"},
-               "(SELECT max(version)=37 FROM subathon_migration_history)");
+    else if (row == 67 || row == 38)
+        older(b, row == 67 ? 37 : 38);
+    else if (row == 68)
+        newer(b);
     else if (row == 84)
         b.image.replace(18, 2, "\2\2");
     else if (row == 85)
