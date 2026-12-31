@@ -8,7 +8,6 @@
 // copies. Only damage is written by hand into subathon_restores.
 #include "../storage_035/format2/domain_checks.hpp"
 #include "../storage_035/v37_sql.hpp"
-#include "../storage_035/v38_sql.hpp"
 #include "../support/credential_key_fixture.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
@@ -31,7 +30,6 @@
 using namespace api_009a;
 namespace keys = credential_test_support;
 namespace adjustments = timer_adjustments_v37;
-namespace scenes = scene_publications_v38;
 namespace domain = storage_035_domain;
 using subathon::server::testing::SqliteWriterWorkAccess;
 using subathon::server::testing::WorkControlFault;
@@ -289,17 +287,9 @@ const QByteArray pair = R"({"interval_hours":"6","keep":"2"})";
 
 // #328. The main file and the WAL of a stopped store. An absent one stays absent.
 using Files = std::array<std::optional<QByteArray>, 2>;
-// From version 38 to 37, and further to 36 and 35.
+// From version 38 to 37.
 const QStringList to_37{"DROP TABLE subathon_scene_publications",
                         "DELETE FROM subathon_migration_history WHERE version=38"};
-#ifdef SUBATHON_OLD_STORE_CASES
-const QStringList to_36 =
-    to_37 + QStringList{"DROP TABLE subathon_timer_adjustments",
-                        "DELETE FROM subathon_migration_history WHERE version=37"};
-const QStringList to_35 =
-    to_36 + QStringList{"DROP TABLE subathon_restores",
-                        "DELETE FROM subathon_migration_history WHERE version=36"};
-#endif /* SUBATHON_OLD_STORE_CASES */
 // From version 3 of the domain list to 2, and further to 1.
 const QStringList to_2{"DROP TABLE fixture_domain_c", "DROP TABLE fixture_domain_b",
                        "DELETE FROM subathon_migration_history WHERE version=3"};
@@ -401,11 +391,7 @@ struct Advance {
     StorageError armed = StorageError::not_open;
 
     explicit Advance(int start) : from(start) {
-#ifndef SUBATHON_OLD_STORE_CASES
         sql::corrupt(donor.db(), from == 1 ? to_1 : to_2);
-#else /* SUBATHON_OLD_STORE_CASES */
-        sql::corrupt(donor.db(), from == 35 ? to_35 : from == 36 ? to_36 : to_37);
-#endif /* SUBATHON_OLD_STORE_CASES */
         donor.move(donor.r.dir.filePath("plain"));
         folder(into);
         require(
@@ -415,13 +401,9 @@ struct Advance {
         require(donor.rows("SELECT main_ms,grace_ms,(SELECT count(*) FROM "
                            "subathon_provider_credentials) FROM subathon_clock_checkpoint") ==
                         SqlRows{{3600000, 120000, 2}} &&
-#ifndef SUBATHON_OLD_STORE_CASES
                     donor.rows("SELECT * FROM subathon_migration_history") ==
                         domain::history(from) &&
                     donor.rows(domain::schema) == domain::whole_schema(from),
-#else /* SUBATHON_OLD_STORE_CASES */
-                    donor.rows(version) == SqlRows{{from}},
-#endif /* SUBATHON_OLD_STORE_CASES */
                 "PREREQUISITE: a started store of the older version with two credentials");
         setup.opened = [this](SqliteWriter &writer) {
             if (++opens == 1 && lose_answer)
@@ -440,42 +422,13 @@ struct Advance {
         return out;
     }
 };
-#ifdef SUBATHON_OLD_STORE_CASES
-// Version 36, restated from tests/qt/storage_035/v36_entry.hpp, which needs that suite's headers.
-const SqlRow history_36{36, "restore-review-v1",
-                        QByteArray::fromHex("4ad6add516325518ea47012a59927e4cdcfefda342d4ab7655cb8c"
-                                            "e1fe29be7b")};
-const QString table_36 = R"sql(CREATE TABLE subathon_restores(
- ordinal INTEGER PRIMARY KEY CHECK(typeof(ordinal)='integer' AND ordinal>0),
- restore_ref BLOB NOT NULL CHECK(typeof(restore_ref)='blob' AND length(restore_ref)=32),
- restored_utc_ms INTEGER NOT NULL CHECK(typeof(restored_utc_ms)='integer'),
- highest_receipt BLOB CHECK(highest_receipt IS NULL OR (typeof(highest_receipt)='blob' AND length(highest_receipt)=8 AND highest_receipt<>zeroblob(8))),
- highest_group INTEGER NOT NULL CHECK(typeof(highest_group)='integer' AND highest_group>=0),
- decision_ref BLOB CHECK(decision_ref IS NULL OR (typeof(decision_ref)='blob' AND length(decision_ref) BETWEEN 1 AND 4096)),
- actor_ref BLOB CHECK(actor_ref IS NULL OR (typeof(actor_ref)='blob' AND length(actor_ref) BETWEEN 1 AND 256)),
- decided_utc_ms INTEGER CHECK(decided_utc_ms IS NULL OR typeof(decided_utc_ms)='integer'),
- UNIQUE(restore_ref),
- CHECK((decision_ref IS NULL)=(actor_ref IS NULL) AND (decision_ref IS NULL)=(decided_utc_ms IS NULL)),
- FOREIGN KEY(restore_ref) REFERENCES subathon_restore_markers(marker_ref)))sql";
-#endif /* SUBATHON_OLD_STORE_CASES */
 QString text(std::string_view sql) { return QString::fromUtf8(sql.data(), qsizetype(sql.size())); }
-#ifndef SUBATHON_OLD_STORE_CASES
 const QString corrections = text(adjustments::table);
-#else /* SUBATHON_OLD_STORE_CASES */
-const QString corrections = text(adjustments::table), publications = text(scenes::table);
-const SqlRow history_37{37, text(adjustments::id),
-                        QByteArray::fromHex(QByteArray(adjustments::digest.data(), 64))};
-const SqlRow history_38{38, text(scenes::id),
-                        QByteArray::fromHex(QByteArray(scenes::digest.data(), 64))};
-const QString added = "SELECT type,name,coalesce(sql,0),sql IS NULL FROM sqlite_schema WHERE "
-                      "tbl_name='%1' ORDER BY type DESC,name";
-#endif /* SUBATHON_OLD_STORE_CASES */
 // Every column of one accepted correction (ED06) after its root and its timer, as quote() spells
 // it.
 const QString ed06 = "X'41',X'4F00FF',X'7231',X'7232',X'0000000000000001',500,X'00FF',-150,1,NULL,"
                      "100,73,7,0,0,1,0,73,57,0,0,2,X'00020005',-100,0,50,0,0";
 
-#ifndef SUBATHON_OLD_STORE_CASES
 // The exact release at version `at`: a started store of the newest version with `changes`.
 void identity_at(int at, const QStringList &changes) {
     Rig r;
@@ -486,7 +439,6 @@ void identity_at(int at, const QStringList &changes) {
     domain::require_release(r.db, at, at == head);
     require(everything(r.db) == before, "The schema and all rows stay");
 }
-#endif
 
 class RestoreTests final : public QObject {
     Q_OBJECT
@@ -494,14 +446,8 @@ class RestoreTests final : public QObject {
     std::optional<QByteArray> tmpdir_;
     static void versions() {
         QTest::addColumn<int>("from");
-#ifndef SUBATHON_OLD_STORE_CASES
         QTest::newRow("H1") << 1;
         QTest::newRow("H2") << 2;
-#else /* SUBATHON_OLD_STORE_CASES */
-        QTest::newRow("v35") << 35;
-        QTest::newRow("v36") << 36;
-        QTest::newRow("v37") << 37;
-#endif /* SUBATHON_OLD_STORE_CASES */
     }
 
   private slots:
@@ -545,7 +491,7 @@ class RestoreTests final : public QObject {
                 identity_at(at, at == 1 ? to_1 : at == 2 ? to_2 : QStringList{});
         });
     }
-#elif !defined(SUBATHON_OLD_STORE_CASES)
+#else
     void release_identity() {
         row([] {
             domain::require_entries(sd::sqlite_successor_catalog(), 1);
@@ -554,7 +500,7 @@ class RestoreTests final : public QObject {
     }
 #endif
 
-#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private:
 #endif
     void U01_older_store() {
@@ -640,7 +586,7 @@ class RestoreTests final : public QObject {
                           Why::feature_not_implemented, restore_wrong_folder);
         });
     }
-#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private slots:
 #else
   private:
@@ -658,20 +604,11 @@ class RestoreTests final : public QObject {
             require(files == files_of(s.donor.db()) &&
                         read_copy(files, "SELECT count(*),min(version),max(version),(SELECT "
                                          "count(*) FROM sqlite_schema WHERE tbl_name="
-#ifndef SUBATHON_OLD_STORE_CASES
                                          "'fixture_domain_a'),(SELECT count(*) FROM sqlite_schema "
                                          "WHERE tbl_name='fixture_domain_b'),(SELECT count(*) "
                                          "FROM sqlite_schema WHERE tbl_name="
                                          "'fixture_domain_c') FROM subathon_migration_history") ==
                             SqlRows{{from, 1, from, from == 1 ? 0 : 2, 0, 0}},
-#else /* SUBATHON_OLD_STORE_CASES */
-                                         "'subathon_restores'),(SELECT count(*) FROM sqlite_schema "
-                                         "WHERE tbl_name='subathon_timer_adjustments'),(SELECT "
-                                         "count(*) FROM sqlite_schema WHERE tbl_name="
-                                         "'subathon_scene_publications') FROM "
-                                         "subathon_migration_history") ==
-                            SqlRows{{from, 1, from, from == 35 ? 0 : 2, from == 37 ? 6 : 0, 0}},
-#endif /* SUBATHON_OLD_STORE_CASES */
                     "The versions up to the older one and no newer table");
         });
     }
@@ -685,34 +622,17 @@ class RestoreTests final : public QObject {
             const auto out = s.run();
             require(out.end == Step::End::verified && s.opens == 2, "Verified by a second open");
             for (const auto &[run, applied] :
-#ifndef SUBATHON_OLD_STORE_CASES
                  {std::pair{out.advance, 3 - from}, {out.verification, 0}})
-#else /* SUBATHON_OLD_STORE_CASES */
-                 {std::pair{out.advance, 38 - from}, {out.verification, 0}})
-#endif /* SUBATHON_OLD_STORE_CASES */
                 require(run && run->work.transaction == Tx::committed &&
                             run->work.error == WorkError::none && run->reason == Why::none &&
                             run->report && run->report->state == CatalogState::current &&
-#ifndef SUBATHON_OLD_STORE_CASES
                             run->report->version == 3 && run->report->target_version == 3 &&
-#else /* SUBATHON_OLD_STORE_CASES */
-                            run->report->version == 38 && run->report->target_version == 38 &&
-#endif /* SUBATHON_OLD_STORE_CASES */
                             run->report->applied == applied,
-#ifndef SUBATHON_OLD_STORE_CASES
                         "An acknowledged commit of version 3");
-#else /* SUBATHON_OLD_STORE_CASES */
-                        "An acknowledged commit of version 38");
-#endif /* SUBATHON_OLD_STORE_CASES */
             s.donor.at = QFileInfo(s.db).path(); // From here on the rows of the copy.
             require(QDir(s.donor.at).entryList(every) == QStringList{"store"}, "One file");
             auto after = s.donor.everything();
-#ifdef SUBATHON_OLD_STORE_CASES
-            require(after.contains(publications) && after.take(publications).isEmpty(),
-                    "No publication");
-#endif /* SUBATHON_OLD_STORE_CASES */
             auto &history = after["subathon_migration_history"];
-#ifndef SUBATHON_OLD_STORE_CASES
             require(history == domain::history(3), "Each version has its one history row");
             history.resize(from);
             QStringList fresh;
@@ -724,47 +644,6 @@ class RestoreTests final : public QObject {
                     continue;
                 fresh << name;
                 require(after.contains(name) && after.take(name).isEmpty(), name + " is empty");
-#else /* SUBATHON_OLD_STORE_CASES */
-            require(history.size() == 38 && history.takeLast() == history_38, "One history row");
-            require(
-                s.donor.rows(added.arg(publications)) ==
-                    SqlRows{
-                        {"trigger", publications + "_no_delete", text(scenes::statements[2]), 0},
-                        {"trigger", publications + "_no_replace", text(scenes::statements[3]), 0},
-                        {"trigger", publications + "_no_update", text(scenes::statements[1]), 0},
-                        {"table", publications, text(scenes::statements[0]), 0},
-                        {"index", "sqlite_autoindex_" + publications + "_1", 0, 1},
-                        {"index", "sqlite_autoindex_" + publications + "_2", 0, 1},
-                        {"index", "sqlite_autoindex_" + publications + "_3", 0, 1},
-                        {"index", "sqlite_autoindex_" + publications + "_4", 0, 1}},
-                "The table of publications, its four indexes and its three triggers");
-            const auto sql = [](int i) { return text(adjustments::statements[i]); };
-            require(s.donor.rows(added.arg(corrections)) ==
-                        SqlRows{{"trigger", corrections + "_no_delete", sql(3), 0},
-                                {"trigger", corrections + "_no_replace", sql(4), 0},
-                                {"trigger", corrections + "_no_update", sql(2), 0},
-                                {"table", corrections, sql(0), 0},
-                                {"index", "sqlite_autoindex_" + corrections + "_1", 0, 1},
-                                {"index", corrections + "_latest", sql(1), 0}},
-                    "The table, its two indexes and its three triggers");
-            require(s.donor.rows(added.arg("subathon_restores")) ==
-                        SqlRows{{"table", "subathon_restores", table_36, 0},
-                                {"index", "sqlite_autoindex_subathon_restores_1", 0, 1}},
-                    "The table of restores and its index");
-            QStringList fresh{publications};
-            if (from < 37) {
-                fresh << corrections;
-                require(after.contains(corrections) && after.take(corrections).isEmpty(),
-                        "No correction");
-                require(history.takeLast() == history_37, "The history row of version 37");
-            }
-            if (from == 35) {
-                fresh << "subathon_restores";
-                require(after.contains("subathon_restores") &&
-                            after.take("subathon_restores").isEmpty(),
-                        "No restore");
-                require(history.takeLast() == history_36, "The history row of version 36");
-#endif /* SUBATHON_OLD_STORE_CASES */
             }
             after["sqlite_schema"].removeIf(
                 [&](const auto &object) { return fresh.contains(object[2].toString()); });
@@ -787,7 +666,7 @@ class RestoreTests final : public QObject {
             require(!out.verification && s.opens == 1, "No second open");
         });
     }
-#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private:
 #else
   private slots:

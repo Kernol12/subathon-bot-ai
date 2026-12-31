@@ -16,9 +16,7 @@ namespace sql = account_sessions_fixture;
 using Tx = TransactionOutcome;
 using Why = MigrationReason;
 using Off = sd::LiveUnavailable;
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-constexpr int head = 38; // The temporary old list (#738).
-#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 constexpr int head = 3; // Release 1 and the two steps of storage_035/format2/domain.hpp (#738).
 #else
 constexpr int head = 1; // Release 1 of catalog format 2 (#738).

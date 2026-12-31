@@ -11,8 +11,7 @@ int main(int argc, char **argv) {
     const QCoreApplication app(argc, argv);
     if (argc == 6 && std::string_view(argv[1]) == "restore-child")
         return run_restore_child(argv);
-#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
-    // #738: only domain_identity, U06, U07 and U09.
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST // #738: only domain_identity, U06, U07 and U09.
     return run_restore_tests(argc, argv);
 #endif
     const int failed = run_restore_tests(argc, argv); // First: it sets TMPDIR back at its end.

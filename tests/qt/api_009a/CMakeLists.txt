@@ -27,19 +27,6 @@ target_compile_definitions(server_api_009a_restore PRIVATE
     $<TARGET_PROPERTY:server_api_009a,COMPILE_DEFINITIONS>)
 target_include_directories(server_api_009a_restore PRIVATE ../storage_021)
 add_dependencies(server_api_009a_restore subathon_server)
-# #738: U06, U07 and U09 advance stores of the versions 35 to 37. They and the second copy of the
-# program, which makes their backups, are linked to the old list and are never shipped.
-subathon_add_old_store_suite(server_api_009a_restore api-009a-restore
-    "restore_operation_main.cpp;restore_tests.cpp;backup_check_tests.cpp;backup_make_tests.cpp")
-target_include_directories(server_api_009a_restore_old_store PRIVATE ../storage_021)
-add_executable(server_api_009a_old_program "${PROJECT_SOURCE_DIR}/server/src/program/main.cpp")
-target_link_libraries(server_api_009a_old_program PRIVATE subathon_server_program)
-subathon_target_options(server_api_009a_old_program)
-target_compile_definitions(server_api_009a_restore_old_store PRIVATE
-    CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
-    API_009A_SAMPLE="${PROJECT_SOURCE_DIR}/deploy/server.example.json"
-    SUBATHON_SERVER_PROGRAM="$<TARGET_FILE:server_api_009a_old_program>")
-add_dependencies(server_api_009a_restore_old_store server_api_009a_old_program)
 # #738: domain_identity, U06, U07 and U09 run on release 1 with two more steps, the domain list of
 # storage_035/format2. They and the second copy of the program, which makes their backups, compile
 # the leaf with it and are never shipped (K23 of sqlite-successor-catalog-v1.md).
