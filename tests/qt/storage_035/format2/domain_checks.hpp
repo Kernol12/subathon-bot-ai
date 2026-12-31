@@ -46,8 +46,8 @@ inline const QString columns = "SELECT type,name,tbl_name,coalesce(sql,0),sql IS
                      schema = columns + "sqlite_schema ORDER BY type,name",
                      schema_of = columns + "sqlite_schema WHERE tbl_name='%1' ORDER BY type,name";
 inline SqlRow schema_row(const Object &o) {
-    return {text(o.type), text(o.name), text(o.table_name), o.sql ? QVariant(text(*o.sql)) : 0,
-            o.sql ? 0 : 1};
+    return {text(o.type), text(o.name), text(o.table_name),
+            o.sql ? QVariant(text(*o.sql)) : QVariant(0), o.sql ? 0 : 1};
 }
 // The rows of one added table with its indexes and triggers.
 inline SqlRows added(Sql table) {
@@ -94,8 +94,9 @@ inline void require_entries(const sd::SuccessorCatalog &list, int count) {
         SqlRows objects;
         for (const auto &o : entry.projection) {
             objects.append(schema_row(o));
-            step.expected_schema.append({text(o.type), text(o.name), text(o.table_name),
-                                         o.sql ? std::optional{text(*o.sql)} : std::nullopt});
+            step.expected_schema.append({text(o.type), text(o.name), text(o.table_name), {}});
+            if (o.sql)
+                step.expected_schema.last().sql = text(*o.sql);
         }
         const auto digest = rows[i][2].toByteArray();
         chain.addData(digest);
