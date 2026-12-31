@@ -1863,11 +1863,12 @@ std::optional<core::Exact> paid_amount(const core::ReceiptRecord &support,
 }
 
 // Every original occurrence must have advanced with exactly the payment's refunds. Requests are
-// cumulative, so the last refund carries them. No value means an ordinary reversal.
+// cumulative, so the last refund carries them. No value means an ordinary reversal. `reached`
+// becomes the number of milestones that the track has reached, for recordable().
 std::optional<FinancialPaymentBalance>
 checked_progress(const SqliteWorkSession &s, Access &access,
                  const RecordedApplicationBundle &source,
-                 const std::vector<FinancialRefundRecord> &refunds) {
+                 const std::vector<FinancialRefundRecord> &refunds, Number &reached) {
     const auto &original = source.intent.operation;
     const auto *last = refunds.empty() ? nullptr : &refunds.back();
     FinancialPaymentBalance result{};
@@ -1884,9 +1885,15 @@ checked_progress(const SqliteWorkSession &s, Access &access,
                            "original_operation=? AND original_component_kind=0)";
     auto values = fs::operation_values(original);
     values.append(fs::operation_values(original));
+    // The same count as milestone_achieved_count(), whose library this one cannot link. It shares
+    // this statement, because the budget of recordable() has no room for another one.
+    values.append({qint64(milestone_achieved_stem.size()), blob(milestone_achieved_stem)});
     const auto rows = s.execute({"SELECT " + exists.arg("subathon_app_reversal_heads") + "+" +
-                                     exists.arg("subathon_app_reversals"),
+                                     exists.arg("subathon_app_reversals") +
+                                     ",(SELECT count(*) FROM main.subathon_milestone_groups WHERE "
+                                     "substr(occurrence_ref,1,?)=?)",
                                  std::move(values)});
+    reached = integer(rows.front().back());
     const auto ordinary = integer(rows.front().front());
     if (ordinary == 1 || (ordinary && last))
         corrupt();
@@ -2074,10 +2081,17 @@ std::variant<FinancialEntitlement, Refusal> propose_refund(const FinancialPaymen
 // statements and 640 rows for the command around them (#2029, part E). They grow with n direct
 // credits and x time additions after the first. Each refund before the latest one, each hold and
 // each resolution costs the reads of v again. The fixed numbers also cover that effects are read in
-// pages of 64: no stored credit has more than three full pages. A first refund that is itself held
-// takes a little more and leaves at least 500 statements for the command.
+// pages of 64: no stored credit has more than three full pages.
+//
+// Every refund reads each of the `reached` milestones of the track, and some more for each one that
+// it takes back. The fixed numbers contain three. The numbers hold for released milestones, and the
+// program records no others (stage_released); one with pending actions costs several times as much,
+// so whoever lets the program record those has to extend this rule.
+//
+// A first refund that takes back its three milestones or is itself held costs a little more and
+// leaves at least 480 statements for the command.
 bool recordable(const std::vector<ApplicationEffect> &effects, Number position, std::size_t holding,
-                std::size_t closed) {
+                std::size_t closed, Number reached) {
     const auto times =
         std::ranges::count(effects, AR::time_addition, &ApplicationEffect::arithmetic_role);
     const core::Exact n =
@@ -2089,7 +2103,8 @@ bool recordable(const std::vector<ApplicationEffect> &effects, Number position, 
         statements = 1138 + 58 * n + 10 * x + v * (100 + 8 * n + x) + 32 * r;
         rows = 1160 + 79 * n + 30 * x + v * (90 + 13 * n + 5 * x) + (p - 1) * n * (v + 7) + 32 * r;
     }
-    return statements <= 4096 && rows <= 8192;
+    const auto more = std::max<Number>(0, reached - 3);
+    return statements + 11 * more <= 4096 && rows + 7 * more <= 8192;
 }
 } // namespace
 
@@ -2100,6 +2115,7 @@ struct SqliteFinancialRefundStore::Selection {
     RecordedApplicationBundle source;
     ApplicationStateSnapshot state;
     std::size_t holding, closed; // refunds that ever held their time, and their resolutions
+    Number reached;              // milestones
 };
 
 std::optional<FinancialPaymentBalance>
@@ -2142,7 +2158,7 @@ SqliteFinancialRefundStore::calculate(const FinancialPaymentKey &payment, core::
         // Last, so that every reason of the amount itself comes first.
         if (std::holds_alternative<FinancialEntitlement>(quote.proposal) &&
             !recordable(selected->source.effects, quote.balance.position, selected->holding,
-                        selected->closed))
+                        selected->closed, selected->reached))
             quote.proposal = Refusal::resource_limit;
         if (std::holds_alternative<FinancialEntitlement>(quote.proposal))
             quote.money = std::move(money);
@@ -2233,7 +2249,8 @@ SqliteFinancialRefundStore::select(const FinancialPaymentKey &payment, core::Con
         }
         if (progress.accepted_money < 0 || progress.accepted_money > *paid)
             corrupt();
-        auto result = checked_progress(session_, access, source, progress.refunds);
+        Number reached = 0;
+        auto result = checked_progress(session_, access, source, progress.refunds, reached);
         if (!result)
             return {};
         result->accepted_money = progress.accepted_money;
@@ -2241,9 +2258,13 @@ SqliteFinancialRefundStore::select(const FinancialPaymentKey &payment, core::Con
         sum_timer(*result, progress);
         const auto holding = std::ranges::count_if(
             progress.refunds, [](const auto &refund) { return refund.hold.has_value(); });
-        return Selection{std::move(*result),         *paid,
-                         std::move(claim->existing), std::move(input.inputs->current_state),
-                         std::size_t(holding),       progress.resolutions.size()};
+        return Selection{std::move(*result),
+                         *paid,
+                         std::move(claim->existing),
+                         std::move(input.inputs->current_state),
+                         std::size_t(holding),
+                         progress.resolutions.size(),
+                         reached};
     });
 }
 
