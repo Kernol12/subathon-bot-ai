@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "contribution_review_wire.hpp"
+#include "json_text.hpp"
 #include "public_reply.hpp"
 #include "review_routes.hpp"
 #include "review_service.hpp"
@@ -87,6 +88,102 @@ std::string encode(const credit::Conversion &shown) {
             }));
     return object(out);
 }
+// ---- Credited support (http-api-credited-support-v1.md) ----
+std::string encode(const core::Exact &value) { // always reduced, with the sign above
+    return encode(credit::Fraction{boost::multiprecision::numerator(value).str(),
+                                   boost::multiprecision::denominator(value).str()});
+}
+std::string encode(const RefundTimerActual &timer) {
+    return object({{"main_removed_ms", number(timer.main_removed)},
+                   {"restored_ms", number(timer.restored)},
+                   {"deficit_debt_ms", number(timer.deficit_debt)},
+                   {"unapplied_main_ms", number(timer.unapplied_main)},
+                   {"unapplied_restoration_ms", number(timer.unapplied_restoration)}});
+}
+std::string encode(const std::optional<FinancialTimerProjection> &shown) {
+    static constexpr const char *dispositions[]{"applied", "held", "finished"};
+    if (!shown)
+        return "null";
+    return object({{"disposition", quote(dispositions[std::size_t(shown->timer.disposition)])},
+                   {"timer", encode(shown->timer.actual)},
+                   {"time_debt_ms", number(shown->time_debt_ms)}});
+}
+std::string encode(const Refunds &refunds) {
+    // By the enums. The list asks for all that is left and makes no choice, so the reasons of an
+    // amount that a person states and `unsupported_choice` do not come up here.
+    static constexpr const char *refusals[]{
+        "exhausted",         "invalid_amount",         "wrong_currency",
+        "exceeds_remaining", "original_time_overflow", "target_out_of_range",
+        "score_overflow",    "resource_limit"},
+        *statuses[]{"unavailable", "unsupported_choice", "choice_required", "debt_overflow",
+                    "determined"};
+    const auto &balance = refunds.balance;
+    std::string time = "null";
+    if (balance.time)
+        time = object({{"main_ms", number(balance.time->main)},
+                       {"restoration_ms", number(balance.time->restoration)},
+                       {"unused_main_ms", number(refunds.unused_time.value().main)},
+                       {"unused_restoration_ms", number(refunds.unused_time->restoration)}});
+    auto unused = refunds.unused_units.begin(); // in the order of the units
+    const auto units = array(balance.units, [&unused](const FinancialReversedUnits &unit) {
+        const bool score = unit.kind == ApplicationComponentKind::score;
+        return object({{"request_ordinal", number(unit.request_ordinal)},
+                       {"kind", quote(score ? "score" : "whole_count")},
+                       {"cumulative", number(unit.cumulative)},
+                       {"unused", number(*unused++)}});
+    });
+    return object(
+        {{"position", number(balance.position)},
+         {"accepted_money", encode(balance.accepted_money)},
+         {"remaining_money", encode(balance.remaining_money)},
+         {"time", time},
+         {"units", units},
+         {"timer", encode(balance.timer)},
+         {"timer_open", balance.timer_open ? "true" : "false"},
+         {"refusal",
+          refunds.refusal ? quote(refusals[std::size_t(*refunds.refusal)]) : std::string("null")},
+         {"status", quote(statuses[std::size_t(refunds.all.status)])},
+         {"outcome", encode(refunds.all.outcome)},
+         {"stop", encode(refunds.all.stop)},
+         {"carry", encode(refunds.all.carry)},
+         {"offer", refunds.offer ? quote(refunds.offer->original_decimal) : std::string("null")}});
+}
+std::string encode(const CreditedTip &tip) {
+    static constexpr const char *histories[]{"shown", "reversed", "unavailable"};
+    const bool reported =
+        tip.settlement == core::UnresolvedSettlementReason::refund_coverage_unverified;
+    Fields out{
+        {"amount", quote(tip.money.original_decimal)},
+        {"currency", quote(tip.money.currency)},
+        {"settlement_reason", quote(reported ? "refund_coverage_unverified" : "unclassified")},
+        {"comparison_currency", quote(tip.comparison_currency)},
+        {"comparison_money", encode(tip.comparison_money)},
+        {"history", quote(histories[std::size_t(tip.history)])}};
+    if (tip.refunds)
+        out.emplace_back("refunds", encode(*tip.refunds));
+    return object(out);
+}
+std::string encode(const CreditedRow &row) {
+    static constexpr const char *kinds[]{"cheer", "gift_bundle", "new_subscription",
+                                         "reported_resub", "tip"};
+    auto out = about(row.subject);
+    out.emplace_back("kind", quote(kinds[std::size_t(row.kind)]));
+    out.emplace_back("amount", row.amount ? number(*row.amount) : std::string("null"));
+    out.emplace_back("arrival_utc_ms", number(row.arrival_utc_ms));
+    out.emplace_back("supporter_name",
+                     row.supporter_name ? server::quote(*row.supporter_name) : std::string("null"));
+    out.emplace_back("timed", row.timed ? "true" : "false");
+    // The loss to the cap is a whole number that 64 bits may not hold.
+    out.emplace_back(
+        "actual", object({{"main_added_ms", number(row.actual.main_added_ms)},
+                          {"debt_repaid_ms", number(row.actual.debt_repaid_ms)},
+                          {"cap_loss_ms",
+                           quote(boost::multiprecision::numerator(row.actual.cap_loss_ms).str())},
+                          {"micro_points", number(row.actual.micro_points)}}));
+    if (row.tip)
+        out.emplace_back("tip", encode(*row.tip));
+    return object(out);
+}
 // A preview and a decision name these four alike.
 template <class Status> const char *undecided(Status status) {
     return status == Status::held           ? "held"
@@ -131,6 +228,9 @@ Reply answer(const Call &call, std::function<RulePorts *()> rules) {
     if (const auto *r = std::get_if<ResumeRequest>(&call.request))
         return either(service.resume(call.session, r->subject, r->unit, r->operation_id),
                       [&](Resumed) { return reply(*r); });
+    if (const auto *r = std::get_if<CreditedRequest>(&call.request))
+        return either(service.credited(call.session, r->after),
+                      [](const CreditedPage &page) { return reply(page); });
     const auto &r = std::get<DecisionRequest>(call.request);
     auto out = reply(Failure::unavailable);
     service.decide({call.session, r.subject, r.intent, r.operation_id, r.expected_revision,
@@ -162,6 +262,25 @@ Reply reply(Failure why) {
     }
 }
 Reply reply(const Page &page) { return ok(body(page)); }
+Reply reply(const CreditedPage &page) {
+    // The size counts the mark that would follow this row, as a client gets it.
+    std::string rows, sent = R"({"items":[],"next_after_receipt_id":null})";
+    for (const auto &row : page.items) {
+        const auto next =
+            &row == &page.items.back() ? page.next : std::optional(row.subject.receipt.value);
+        rows += (rows.empty() ? "" : ",") + encode(row);
+        auto longer =
+            object({{"items", '[' + rows + ']'},
+                    {"next_after_receipt_id", next ? number(*next) : std::string("null")}});
+        if (longer.size() > 65536) {
+            if (&row == &page.items.front())
+                return reply(Failure::unavailable);
+            break;
+        }
+        sent = std::move(longer);
+    }
+    return ok(std::move(sent));
+}
 Reply reply(const PreviewRequest &request, const credit::Preview &view) {
     const auto *status = view.status == credit::Status::ready ? "ready" : undecided(view.status);
     if (!status)

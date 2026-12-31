@@ -115,17 +115,6 @@ std::string item(int contribution, const std::string &kind, const std::string &a
 std::string page(const std::string &items, const std::string &next = "null") {
     return ok_reply(json("{'items':[" + items + "],'next_after_receipt_id':" + next + "}"));
 }
-// Until part C has its encoder, the held list answers for the same support.
-template <class Page> api_negotiation::Reply credited(const Page &page) {
-    if constexpr (requires { rv::reply(page); })
-        return rv::reply(page);
-    rv::Page held;
-    for (const auto &row : page.items)
-        held.items.push_back(
-            {row.subject, row.kind, row.amount, row.arrival_utc_ms, row.supporter_name, {}});
-    held.next = page.next;
-    return rv::reply(held);
-}
 
 struct ReviewRig : Consoles {
     int sent = 0;
@@ -719,11 +708,11 @@ class Review1330 final : public QObject {
             escaped += "\\\"";
         const auto rest = 65536 - body(text(0, escaped) + ',' + text(1, ""), "\"2\"").size();
         const std::string padded(rest, 'x');
-        QVERIFY(is(credited(rv::CreditedPage{{cheer(0, quotes), cheer(1, padded)}, 2}), 200,
+        QVERIFY(is(rv::reply(rv::CreditedPage{{cheer(0, quotes), cheer(1, padded)}, 2}), 200,
                    body(text(0, escaped) + ',' + text(1, padded), "\"2\"")));
-        QVERIFY(is(credited(rv::CreditedPage{{cheer(0, quotes), cheer(1, padded + 'x')}, 2}), 200,
+        QVERIFY(is(rv::reply(rv::CreditedPage{{cheer(0, quotes), cheer(1, padded + 'x')}, 2}), 200,
                    body(text(0, escaped), "\"1\"")));
-        QVERIFY(is(credited(rv::CreditedPage{{cheer(0, std::string(32768, '"'))}, {}}), 503,
+        QVERIFY(is(rv::reply(rv::CreditedPage{{cheer(0, std::string(32768, '"'))}, {}}), 503,
                    json("{'code':'unavailable','correlation_id':null}")));
         rv::CreditedRow tip{{{2}, {3}}, rv::Kind::tip, {}, 1000, "Viewer", {2000, 0, 3000, 2500000},
                             true},
@@ -736,7 +725,7 @@ class Review1330 final : public QObject {
                             rv::CreditedTip::History::reversed,
                             {}};
         QVERIFY(
-            is(credited(rv::CreditedPage{{tip, gift}, {}}), 200,
+            is(rv::reply(rv::CreditedPage{{tip, gift}, {}}), 200,
                body(about(2, ",'kind':'tip','amount':null,'arrival_utc_ms':'1000',"
                              "'supporter_name':'Viewer','timed':true,'actual':{"
                              "'main_added_ms':'2000','debt_repaid_ms':'0','cap_loss_ms':'3000',"

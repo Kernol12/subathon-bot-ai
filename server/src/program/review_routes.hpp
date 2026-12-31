@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1330: the owner's four routes for held Twitch contributions and StreamElements tips
-// (docs/contracts/http-api-contribution-review-v1.md) over the service in review_service.hpp.
+// (docs/contracts/http-api-contribution-review-v1.md) and the read of credited support (#2029,
+// docs/contracts/http-api-credited-support-v1.md) over the service in review_service.hpp.
 // Most programs that link the Host do not link the service. So the Host decodes a request and
 // hands it to a port, and only review_reply.cpp, beside the service, makes the answer.
 #include "protected_post.hpp"
@@ -20,10 +21,12 @@ class RulePorts;
 }
 namespace subathon::server::program::review {
 namespace credit = reviewed_credit;
-inline constexpr std::string_view capability = "api.contribution-review.v1";
+inline constexpr std::string_view capability = "api.contribution-review.v1",
+                                  credited_capability = "api.credited-support.v1";
 // Of review_service.hpp.
 enum class Failure;
 struct Page;
+struct CreditedPage;
 struct Decided;
 
 struct ListRequest {
@@ -48,11 +51,15 @@ struct ResumeRequest {
     credit::Selector subject;
     std::string unit, operation_id; // the operation in decoded bytes
 };
-using Request = std::variant<ListRequest, PreviewRequest, DecisionRequest, ResumeRequest>;
+struct CreditedRequest {
+    std::optional<std::uint64_t> after;
+};
+using Request =
+    std::variant<ListRequest, PreviewRequest, DecisionRequest, ResumeRequest, CreditedRequest>;
 
-// The four POSTs in this order, each with the check of its closed body for the IO owner.
-enum class Route { list, preview, decision, resume };
-const std::array<protected_post::PostRoute, 4> &routes();
+// The five POSTs in this order, each with the check of its closed body for the IO owner.
+enum class Route { list, preview, decision, resume, credited };
+const std::array<protected_post::PostRoute, 5> &routes();
 // The same check, which also gives the request. `out` is a new Request.
 std::optional<auth_body::BodyCause> decode(Route, std::span<const std::byte> body, Request &out);
 
@@ -73,6 +80,8 @@ api_negotiation::Reply answer(const Call &, std::function<RulePorts *()> rules);
 // The bodies and codes of the contract, §§3 to 6.
 api_negotiation::Reply reply(Failure);
 api_negotiation::Reply reply(const Page &);
+// The longest run of whole rows within 65,536 bytes. Without room for the first: unavailable.
+api_negotiation::Reply reply(const CreditedPage &);
 api_negotiation::Reply reply(const PreviewRequest &, const credit::Preview &);
 api_negotiation::Reply reply(const DecisionRequest &, const Decided &);
 api_negotiation::Reply reply(const ResumeRequest &);
