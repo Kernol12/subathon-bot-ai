@@ -59,7 +59,8 @@ target_compile_definitions(server_api_009a_restore_domain PRIVATE
 add_dependencies(server_api_009a_restore_domain server_api_009a_domain_program)
 foreach(target IN ITEMS server_api_009a_restore_domain server_api_009a_domain_program)
     target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp")
-    target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_DOMAIN_LIST)
+    target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+        SUBATHON_SUCCESSOR_DOMAIN_LIST)
     target_include_directories(${target} BEFORE PRIVATE ../storage_035/format2/domain)
 endforeach()
 

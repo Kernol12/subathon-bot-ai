@@ -1795,9 +1795,14 @@ bool detail::CatalogWriterAccess::verified_v38(const SqliteWorkSession &session)
                           scene_publications_v38_identity);
 }
 
-bool detail::CatalogWriterAccess::verified_release(const SqliteWorkSession &session) {
-    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
-                          release_v1_identity, 2);
+const detail::SuccessorIdentity *
+detail::CatalogWriterAccess::verified_release(const SqliteWorkSession &session) {
+    const auto head = live_work_state(session.state_)->verified_catalog_head();
+    const auto releases = sqlite_successor_catalog().releases;
+    const auto match = std::ranges::find_if(releases, [head](const SuccessorIdentity &identity) {
+        return verified_entry(head, identity, 2);
+    });
+    return match == releases.end() ? nullptr : &*match;
 }
 
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {

@@ -58,14 +58,14 @@ Rules007Step rules007_step() {
 }
 
 // [65] §6 step 1: the verified head must be one of RULES-007, v26, v27, v28, v29, v30, v31, v32,
-// v33, v34, v35, v36, v37, v38, release 1 and match the last entry in the successor list. Each
-// later step adds its own exact witness.
+// v33, v34, v35, v36, v37, v38, a release of format 2 and match the last entry in the successor
+// list. Each later step adds its own exact witness.
 bool current_head(const SqliteWorkSession &session) {
     if (sd::CatalogWriterAccess::verified_rules007(session))
         return rules007_step().last;
     const sd::SuccessorIdentity *head = nullptr;
-    if (sd::CatalogWriterAccess::verified_release(session))
-        head = &sd::release_v1_identity;
+    if (const auto *release = sd::CatalogWriterAccess::verified_release(session))
+        head = release;
     else if (sd::CatalogWriterAccess::verified_v26(session))
         head = &sd::acct012_v26_identity;
     else if (sd::CatalogWriterAccess::verified_v27(session))
