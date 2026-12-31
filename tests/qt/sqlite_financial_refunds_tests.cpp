@@ -1566,13 +1566,32 @@ class SqliteFinancialRefundsTests final : public QObject {
             File f;
             (void)accept_quarter(f);
             f.write([](const auto &s) {
-                (void)s.execute({"UPDATE subathon_financial_bases SET position=2 WHERE "
-                                 "original_ordinal=1 AND kind=0",
-                                 {}});
+                (void)s.execute(
+                    {"UPDATE subathon_financial_bases SET position=2 WHERE original_scope=? AND "
+                     "original_operation=? AND original_ordinal=1 AND kind=0",
+                     {bytes(original.operation_scope), bytes(original.operation_ref)}});
                 require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}},
                         "The damage touches one time basis only");
             });
             history_progress(f, 1, fraction(5));
+            read_fails(SqliteBundleStorageReason::invalid_stored_data,
+                       [&] { return read_balance(f, f.payment, f.cid, {"20.0000", "EUR"}); });
+        });
+    }
+
+    // R2029A-1: the head names the refund as its support. The journal still names the original.
+    void a6ContradictoryPaymentHead() {
+        check([] {
+            File f;
+            const auto refunded = accept_quarter(f).refund_receipt.id.value;
+            f.write([&](const auto &s) {
+                (void)s.execute({"UPDATE subathon_financial_payment_heads SET support_receipt=? "
+                                 "WHERE support_receipt=?",
+                                 {encode_receipt_uint64(refunded),
+                                  encode_receipt_uint64(f.payment.support_receipt.value)}});
+                require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}},
+                        "The damage touches the one payment head only");
+            });
             read_fails(SqliteBundleStorageReason::invalid_stored_data,
                        [&] { return read_balance(f, f.payment, f.cid, {"20.0000", "EUR"}); });
         });

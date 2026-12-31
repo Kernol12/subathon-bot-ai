@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/credential_key_fixture.hpp"
+#include "adjustment_cases.hpp"
 #include "program/restore.hpp"
 #include "program/restore_review.hpp"
 #include "program/review_routes.hpp"
@@ -1478,20 +1479,23 @@ struct ByHand : Unvalued {
 const Setup damagedRates{.blockers = {Blocker::valuation_unresolved},
                          .reasons = "valuation_unresolved",
                          .damaged = true};
-// The synthetic full refund of the credited tip. No route offers it: this tests the storage.
+// A synthetic refund of the first credited tip, by default all of it. No route offers it: this
+// tests the storage. `name` is its delivery, its refund, its operation and its audit.
 struct TipRefund final : LiveFinancialRefundInputs, FinancialRefundAuthority {
     Providers &p;
     ApplicationOperationKey credit;
     FinancialRefundCommand command{};
-    explicit TipRefund(Providers &providers)
+    explicit TipRefund(Providers &providers, const std::string &name = "refund",
+                       std::optional<core::ReceiptMoney> money = {}, std::int64_t position = 0)
         : p(providers), credit{"I", unitOperation(1, 1).toStdString()} {
         core::ReceiptInput input;
         p.c.work([&](auto &s) {
             const auto support = read_receipt(s, {1}).value();
             const auto &facts = support.original_facts;
-            input = {{support.identity.origin, "delivery", "refund"},
-                     {"refund", 1, {}, {}, {}, facts.money, facts.payment_reference, {}},
-                     support.original_arrival};
+            input = {
+                {support.identity.origin, "delivery", name},
+                {"refund", 1, {}, {}, {}, money ? money : facts.money, facts.payment_reference, {}},
+                support.original_arrival};
         });
         core::ReceiptId receipt{};
         fin::normal(qt_test_support::run_work(
@@ -1509,21 +1513,21 @@ struct TipRefund final : LiveFinancialRefundInputs, FinancialRefundAuthority {
             const auto now = SqliteApplicationBundleStore(s)
                                  .read_inputs(plan, ApplicationSubjectKind::contribution)
                                  .inputs.value();
-            command = {{"test", "refund"},
+            command = {{"test", name},
                        receipt,
                        VerifiedRefundCorrelation{
                            {input.identity.origin, input.facts.payment_reference.value(), {1}},
-                           {"refund", "refund"},
+                           {"refund", name},
                            "verified",
                            {0},
                            credit,
                            plan},
-                       {"refund-plan", 1},
-                       0,
+                       {name + "-plan", 1},
+                       position,
                        now.current_state.token,
                        now.current_contribution.value().contribution.state,
                        {ApplicationPrincipalKind::account, "I", "A"},
-                       {"A", "refund", "synthetic", fin::document()}};
+                       {"A", name, "synthetic", fin::document()}};
         });
     }
     bool allows(const SqliteWorkSession &, FinancialAuthorityUse use,
@@ -1555,11 +1559,17 @@ struct TipRefund final : LiveFinancialRefundInputs, FinancialRefundAuthority {
     }
     // All of USD 5.04 takes back the 2,000 ms of action 2 and the 2.5 points of action 1.
     FinancialRefundRecord run(FinancialDisposition expected) {
-        auto time = fin::time(0, {}, {2000, 0}, 2000, -2000, 0);
-        time.original = {credit, 2, fin::CK::main_delta};
-        auto score = fin::link(fin::CK::score, 2, 1, 0, 0, 2500000, 1, 2500000, true);
-        score.original.operation = credit;
-        const FinancialEntitlement all{0, core::Exact(504) / 100, 1, true, time, {score}};
+        return run(expected, {0,
+                              core::Exact(504) / 100,
+                              1,
+                              true,
+                              fin::time(0, {}, {2000, 0}, 2000, -2000, 0),
+                              {fin::link(fin::CK::score, 2, 1, 0, 0, 2500000, 1, 2500000, true)}});
+    }
+    // This part of the credit. Its time and its score name the effects of file M here.
+    FinancialRefundRecord run(FinancialDisposition expected, FinancialEntitlement all) {
+        all.time.value().original = {credit, 2, fin::CK::main_delta};
+        all.components.at(0).original.operation = credit;
         const auto result = qt_test_support::run_work(
             *p.c.r.writer,
             [&](auto context) {
@@ -1831,6 +1841,188 @@ struct Planned {
             listed(review, {});
             review.reads(asking(), stopPage());
         }
+    }
+};
+
+// #2029 part B: "Credited support" of sqlite-refund-entitlements-v1.md. One expected row, written
+// by hand. Only a tip has money, and only a readable history has what is left of it.
+struct Credited {
+    struct Left {
+        FinancialPaymentBalance balance;
+        std::optional<RefundTimeAllocation> unused_time;
+        std::vector<std::int64_t> unused_units;
+        std::optional<FinancialQuoteRefusal> refusal; // of all that is left
+        FinancialRefundPreview all;
+        std::optional<core::ReceiptMoney> offer; // the exact receipt text of all that is left
+    };
+    struct Money {
+        core::ReceiptMoney paid;
+        core::Exact value; // in EUR
+        std::optional<Left> left;
+    };
+    Pair pair;
+    rv::Kind kind;
+    std::optional<std::uint64_t> amount;
+    rv::Totals actual;
+    bool timed = true;
+    std::optional<Money> money = {};
+    std::int64_t arrival = 1000;
+};
+const rv::Totals tipTotals{2000, 0, 3000, 2500000};
+FinancialRefundPreview determined(const RefundTimerActual &actual) {
+    return {FinancialPreviewStatus::determined,
+            FinancialTimerProjection{{RefundTimerDisposition::applied, actual}, 0}};
+}
+// A tip of file M that added `added` ms and 2.5 points. `main` and `score` are requested back, and
+// the timer gave back all of `main`. The timer also covers the rest.
+Credited::Left left(std::int64_t position, const core::Exact &accepted, const core::Exact &rest,
+                    std::int64_t added, std::int64_t main, std::int64_t score,
+                    std::variant<core::ReceiptMoney, FinancialQuoteRefusal> offer) {
+    Credited::Left out{{position,
+                        accepted,
+                        rest,
+                        RefundTimeAllocation{main, 0},
+                        {{1, ApplicationComponentKind::score, score}},
+                        {main},
+                        false},
+                       RefundTimeAllocation{added - main, 0},
+                       {2500000 - score},
+                       {},
+                       {FinancialPreviewStatus::unavailable},
+                       {}};
+    if (const auto *refusal = std::get_if<FinancialQuoteRefusal>(&offer))
+        out.refusal = *refusal;
+    else {
+        out.offer = std::get<core::ReceiptMoney>(offer);
+        out.all = determined({added - main});
+    }
+    return out;
+}
+// The untouched tip `pair` of EUR 4.20.
+Credited untouched(const Pair &pair = firstTip, const rv::Totals &actual = tipTotals) {
+    const auto all = fin::fraction(21, 5);
+    return {pair,
+            rv::Kind::tip,
+            {},
+            actual,
+            true,
+            Credited::Money{
+                {"4.20", "EUR"},
+                all,
+                left(0, 0, all, actual.main_added_ms, 0, 0, core::ReceiptMoney{"42e-1", "EUR"})}};
+}
+bool operator==(const FinancialTimerProjection &a, const FinancialTimerProjection &b) {
+    return a.timer == b.timer && a.time_debt_ms == b.time_debt_ms;
+}
+void sameRow(const auto &row, const Credited &expected) {
+    const auto &want = expected.money;
+    require(row.subject.cid == expected.pair.cid && row.subject.receipt == expected.pair.receipt &&
+                row.kind == expected.kind && row.arrival_utc_ms == expected.arrival,
+            "the pair, the kind and the arrival");
+    require(row.amount == expected.amount && row.supporter_name == "Viewer",
+            "the count of a Cheer or a gift, and the name");
+    require(row.actual == expected.actual && row.timed == expected.timed,
+            "the actual effects, and whether there is any time");
+    require(row.tip.has_value() == want.has_value(), "money for a tip only");
+    if (!want)
+        return;
+    const auto &tip = *row.tip;
+    using History = std::remove_cvref_t<decltype(tip.history)>;
+    require(tip.money == want->paid && tip.comparison_money == want->value &&
+                tip.comparison_currency == "EUR" &&
+                tip.settlement == core::UnresolvedSettlementReason::refund_coverage_unverified,
+            "the money as it came, its exact value and the label");
+    require(tip.history == (want->left ? History::shown : History::unavailable) &&
+                tip.refunds.has_value() == want->left.has_value(),
+            "progress and offer only from a readable history");
+    if (!want->left)
+        return;
+    const auto &got = *tip.refunds;
+    const auto fields = [](const FinancialPaymentBalance &b) {
+        return std::tie(b.position, b.accepted_money, b.remaining_money, b.time, b.units, b.timer,
+                        b.timer_open);
+    };
+    require(fields(got.balance) == fields(want->left->balance),
+            "position " + std::to_string(got.balance.position) + ", " +
+                got.balance.remaining_money.str() + " left, and the progress");
+    require(got.unused_time == want->left->unused_time &&
+                got.unused_units == want->left->unused_units,
+            "what is not requested back yet");
+    const auto &all = want->left->all;
+    require(got.refusal == want->left->refusal && got.all.status == all.status &&
+                got.all.outcome == all.outcome && got.all.stop == all.stop &&
+                got.all.carry == all.carry && got.offer == want->left->offer,
+            "the answer for all that is left");
+}
+// Reads the list on the host that credited. The clocks stand still, and no read writes.
+struct Credits final : CurrentSessionClock {
+    Credit &c;
+    std::function<RulePorts *()> host;
+    int checks{}, expires{}; // the session is over from this check on
+    bool pinned = true;
+    char account = 'A';
+    SqliteReader reader{};
+    rv::Service service;
+    Credits(Credit &credit, std::function<RulePorts *()> rules)
+        : c(credit), host(std::move(rules)),
+          service(
+              {*c.r.writer, *this, reader, [this] { return pinned; }, [this] { return host(); }}) {
+        require(reader.open(c.r.db) == StorageError::none, "milestone reader");
+    }
+    explicit Credits(Providers &p) : Credits(p.c, [&p] { return hostOf(p); }) {}
+    SessionClockResolution sample_current() override {
+        ++checks;
+        return SessionClockSample{expires && checks >= expires ? 86'401'000 : 2000};
+    }
+    // Until the list of credits exists, the list of held support answers.
+    static auto ask(auto &list, const SessionLookupRequest &who,
+                    std::optional<std::uint64_t> after) {
+        if constexpr (requires { list.credited(who, after); })
+            return list.credited(who, after);
+        else
+            return list.list(who, after);
+    }
+    static void compared(const auto &row, const Credited &expected) {
+        if constexpr (requires { row.actual; })
+            sameRow(row, expected);
+    }
+    auto read(std::optional<std::uint64_t> after = {}) {
+        checks = 0;
+        const auto image = c.r.image();
+        auto result = ask(service, StartRig::lookup(account), after);
+        require(c.r.image() == image, "only a read");
+        return result;
+    }
+    void fails(rv::Failure expected, std::optional<std::uint64_t> after = {}) {
+        const auto result = read(after);
+        const auto *failure = std::get_if<rv::Failure>(&result);
+        const int got = failure ? int(*failure) : -1;
+        require(got == int(expected),
+                "failure " + std::to_string(got) + ", expected " + std::to_string(int(expected)));
+    }
+    // Exactly these rows, once and in this order, over every page. Returns the size of each page.
+    std::vector<std::size_t> shows(const std::vector<Credited> &rows) {
+        std::vector<std::size_t> pages;
+        std::size_t seen = 0;
+        std::optional<std::uint64_t> after;
+        do {
+            const auto result = read(after);
+            const auto *page = std::get_if<1>(&result);
+            require(page, "a page");
+            for (const auto &row : page->items) {
+                require(seen < rows.size(), "no further row");
+                compared(row, rows[seen]);
+                ++seen;
+            }
+            after = page->next;
+            pages.push_back(page->items.size());
+            require(pages.back() <= 16 && (!after || (pages.back() && seen < rows.size() &&
+                                                      *after == rows[seen - 1].pair.receipt.value)),
+                    "at most 16 rows, and the last receipt while more follow");
+        } while (after);
+        require(seen == rows.size(),
+                std::to_string(seen) + " credited rows, expected " + std::to_string(rows.size()));
+        return pages;
     }
 };
 
@@ -6323,6 +6515,244 @@ class IntakeTests final : public QObject {
             alters(o.p, "intake_entries", "arrival_ms=arrival_ms+1");
             QCOMPARE(arrival(), (SqlRows{{was[0][0].toLongLong() + 1}}));
             Reviewing(o.p).refuses(asking(), 503, "unavailable");
+        });
+    }
+    // #2029 part B: the list of credited support with what is left to refund.
+    void refund_B01_automatic_tip() {
+        row([] {
+            {
+                Converting c(fileIn("EUR"));
+                QVERIFY(c.sends("USD", "5.04"));
+                earned(c.p.c);
+                c.rates.publish(tip_rates::G);
+                const auto all = fin::fraction(126, 25);
+                Credits(c.p).shows({{firstTip,
+                                     rv::Kind::tip,
+                                     {},
+                                     tipTotals,
+                                     true,
+                                     Credited::Money{{"5.04", "USD"},
+                                                     fin::fraction(21, 5),
+                                                     left(0, 0, all, 2000, 0, 0,
+                                                          core::ReceiptMoney{"504e-2", "USD"})},
+                                     tip_rates::on(2, 9)}});
+            }
+            // 1,000 ms are left for a refund of 2,000.
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            earned(p.c);
+            p.now = 81000;
+            p.c.r.now = {81000, 82000};
+            const auto either = [](const RefundTimerActual &actual, std::int64_t debt) {
+                return FinancialTimerProjection{{RefundTimerDisposition::applied, actual}, debt};
+            };
+            auto short_of = untouched();
+            short_of.money->left->all = {FinancialPreviewStatus::choice_required,
+                                         {},
+                                         either({1000, 0, 0, 1000, 0}, 0),
+                                         either({1000, 0, 1000, 0, 0}, 1000)};
+            Credits(p).shows({short_of});
+        });
+    }
+    void refund_B02_reviewed_then_refunded() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            c.publish(tip_rates::F);
+            c.rates.pin();
+            c.tip->restart();
+            Credits credits(c.p);
+            const auto all = fin::fraction(126, 25);
+            Credited tip{
+                firstTip,
+                rv::Kind::tip,
+                {},
+                tipTotals,
+                true,
+                Credited::Money{{"5.04", "USD"},
+                                fin::fraction(21, 5),
+                                left(0, 0, all, 2000, 0, 0, core::ReceiptMoney{"504e-2", "USD"})},
+                tip_rates::on(1, 7)};
+            credits.shows({tip});
+            tip.money->left =
+                left(1, all, 0, 2000, 2000, 2500000, FinancialQuoteRefusal::exhausted);
+            TipRefund refund(c.p);
+            for (const auto expected :
+                 {FinancialDisposition::applied, FinancialDisposition::existing}) {
+                (void)refund.run(expected);
+                credits.shows({tip});
+            }
+        });
+    }
+    void refund_B03_nine_refunds() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            tip.reopen(production_profile.writer);
+            QVERIFY(p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(p.c.follows(82000, 5000000));
+            Credits credits(p);
+            auto first = untouched();
+            const auto second = untouched(secondTip, {0, 0, 5000, 2500000});
+            for (int j = 1; j <= 9; ++j) {
+                const auto paidBack = fin::fraction(42 * j, 100);
+                TipRefund step(p, "refund-" + std::to_string(j), core::ReceiptMoney{"0.42", "EUR"},
+                               j - 1);
+                const auto record =
+                    step.run(FinancialDisposition::applied,
+                             {fin::fraction(42 * (j - 1), 100),
+                              paidBack,
+                              fin::fraction(j, 10),
+                              false,
+                              fin::time(j - 1, {200 * (j - 1), 0}, {200 * j, 0}, 200 * j, -200, 0),
+                              {fin::link(fin::CK::score, 2, 1, j - 1, 250000 * (j - 1), 250000 * j,
+                                         fin::fraction(j, 10), 250000 * j, false)}});
+                require(record.payment_position == j &&
+                            record.entitlement.accepted_money == paidBack && !record.hold &&
+                            record.timer->actual == RefundTimerActual{200},
+                        "one tenth more is refunded");
+                if (j != 1)
+                    continue;
+                first.money->left = left(1, paidBack, fin::fraction(189, 50), 2000, 200, 250000,
+                                         core::ReceiptMoney{"378e-2", "EUR"});
+                credits.shows({first, second});
+            }
+            QVERIFY(p.c.follows(80200, 2750000));
+            first.money->left.reset(); // more refunds than one read may take
+            credits.shows({first, second});
+        });
+    }
+    void refund_B04_twitch() {
+        row([] {
+            Providers p(true, false);
+            QVERIFY(p.welcome());
+            const auto send = [&](const char *type, const char *fields, const char *id) {
+                p.event(ws::Text{1, notification(type, fields, id)});
+                p.drive();
+            };
+            send("channel.cheer", R"("is_anonymous":false,"bits":250)", "m1");
+            send("channel.subscription.gift", R"("tier":"1000","total":3,"is_anonymous":false)",
+                 "m2");
+            send("channel.subscribe", R"("tier":"1000","is_gift":false)", "m3");
+            send("channel.subscription.message", R"("tier":"2000","cumulative_months":7)", "m4");
+            send("channel.subscribe", R"("tier":"1000","is_gift":true)", "m5");
+            QVERIFY(p.c.r.count("subathon_receipts") == 5 && phase(p.c, 4) == 4 &&
+                    phase(p.c, 5) == -1 && p.c.follows(85000));
+            using enum rv::Kind;
+            Credits(p).shows({{firstTip, cheer, 250, {5000, 0, 0, 0}},
+                              {secondTip, gift_bundle, 3, {}, false},
+                              {{{2}, {3}}, new_subscription, {}, {}, false},
+                              {{{3}, {4}}, reported_resub, {}, {}, false}});
+        });
+    }
+    void refund_B05_repaid_debt() {
+        row([] {
+            correction::Case k(fileFor(100));
+            k.accept({-150, "one", correction::carry}, {100}, {0, 120000, 50, 1}, "00020001",
+                     {-150, -100, 0, 50, 0, 0});
+            Cheer(k.c, true).ready();
+            k.c.enter();
+            QVERIFY(k.c.turn(Outcome::committed) && k.c.follows(4950));
+            Credits(k.c, [&k] {
+                return k.c.rules.get();
+            }).shows({{firstTip, rv::Kind::cheer, 250, {4950, 50, 0, 0}}});
+        });
+    }
+    void refund_B06_pages() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p);
+            tip.reopen(production_profile.writer);
+            const core::ReceiptMoney money{"4.199999999999999999", "EUR"};
+            const auto all = core::parse_decimal(money.original_decimal).value();
+            const auto send = [&](std::uint64_t n, int stored) {
+                const auto frame =
+                    paid("t" + std::to_string(n), "success", "EUR", money.original_decimal);
+                QVERIFY(p.final(frame, n, Verdict::admitted));
+                QCOMPARE(phase(p.c, int(n)), stored);
+            };
+            const core::ReceiptMoney text{"4199999999999999999e-18", "EUR"};
+            const Credited::Left nothing{{0, 0, all, {}, {}, {}, false},       {},  {}, {},
+                                         {FinancialPreviewStatus::determined}, text};
+            std::vector<Credited> rows;
+            for (std::uint64_t n = 1; n <= 17; ++n) {
+                send(n, 4);
+                rows.push_back({{{n - 1}, {n}},
+                                rv::Kind::tip,
+                                {},
+                                {},
+                                false,
+                                Credited::Money{money, all, nothing}});
+            }
+            Credits credits(p);
+            const auto pages = credits.shows(rows);
+            qInfo("the first page has %d of 17 rows", int(pages.front()));
+            QVERIFY(pages.front() < 16); // the work ends the page
+            p.c.manual(true);
+            send(18, 3);
+            QVERIFY(credits.shows(rows) == pages);
+        });
+    }
+    void refund_B07_entry_of_another_time() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(p.c.follows(82000, 5000000));
+            Credits credits(p);
+            const auto second = " WHERE receipt_id=" + blob(2);
+            alters(p, "intake_entries", "arrival_ms=arrival_ms+1" + second);
+            credits.fails(rv::Failure::unavailable);
+            alters(p, "intake_entries", "arrival_ms=arrival_ms-1" + second);
+            credits.shows({untouched(), untouched(secondTip, {0, 0, 5000, 2500000})});
+        });
+    }
+    void refund_B08_access() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            earned(p.c);
+            using enum rv::Failure;
+            Credits credits(p);
+            credits.fails(invalid, 0);
+            credits.account = 'B';
+            credits.fails(denied);
+            credits.account = 'A';
+            credits.expires = 2;
+            credits.fails(unauthorized);
+            QCOMPARE(credits.checks, 2);
+            credits.expires = 0;
+            const auto host = std::exchange(credits.host, [] { return nullptr; });
+            credits.fails(unavailable);
+            credits.host = host;
+            credits.pinned = false;
+            credits.fails(unavailable);
+        });
+    }
+    void refund_B09_rest_beyond_a_receipt() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            earned(p.c);
+            const auto x = core::parse_decimal("1e-256").value();
+            const core::Exact part = x / fin::fraction(21, 5);
+            TipRefund tiny(p, "tiny", core::ReceiptMoney{"1e-256", "EUR"});
+            const auto record =
+                tiny.run(FinancialDisposition::applied,
+                         {0,
+                          x,
+                          part,
+                          false,
+                          fin::time(0, {}, {}, 2000 * part, 0, 0),
+                          {fin::link(fin::CK::score, 2, 1, 0, 0, 0, part, 2500000 * part, false)}});
+            QVERIFY(record.payment_position == 1 && p.c.follows(82000, 2500000));
+            auto tip = untouched();
+            tip.money->left = left(1, x, fin::fraction(21, 5) - x, 2000, 0, 0,
+                                   FinancialQuoteRefusal::resource_limit);
+            Credits(p).shows({tip});
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
