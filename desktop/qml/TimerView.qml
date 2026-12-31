@@ -54,23 +54,25 @@ Column {
         duration.wipe()
         reason.wipe()
     }
-    // After Start, Pause, Resume or Retry: where its pressed button left the focus.
+    // After Start, Pause, Resume or Retry: where its pressed button left the focus. The return ends as soon
+    // as another visible item takes it. An empty focus, as in an inactive window, ends nothing.
     property Item parked: null
+    readonly property Item holder: panel.Window.activeFocusItem
+    onHolderChanged: if (holder?.visible && holder !== parked) parked = null
     readonly property bool busy: !!model?.busy
     onBusyChanged: if (!busy) Qt.callLater(resume)
     onVisibleChanged: if (!visible) parked = null
     function command(button, send) {
         const focused = button.activeFocus
         send()
-        parked = focused && busy ? panel.Window.activeFocusItem : null
+        parked = focused && busy ? holder : null
     }
-    // As in OverlayLinksView: the first usable action takes the focus, unless it has gone elsewhere since.
+    // The first usable action takes the focus, unless the return has ended.
     function resume() {
-        const at = panel.Window.activeFocusItem, from = parked
-        if (busy || !from)
+        if (busy || !parked)
             return
         parked = null
-        if (visible && signedIn && (at === from || !at?.visible))
+        if (visible && signedIn)
             [startAction, pauseAction, resumeAction, retryAction]
                 .find(item => item.visible && item.enabled)?.forceActiveFocus(Qt.TabFocusReason)
     }
