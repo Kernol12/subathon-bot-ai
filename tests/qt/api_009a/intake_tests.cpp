@@ -1993,7 +1993,8 @@ struct Credits final : CurrentSessionClock {
         do {
             const auto result = read(after);
             const auto *page = std::get_if<1>(&result);
-            require(page, "a page");
+            require(page, "a page, not failure " +
+                              std::to_string(page ? -1 : int(std::get<rv::Failure>(result))));
             for (const auto &row : page->items) {
                 require(seen < rows.size(), "no further row");
                 sameRow(row, rows[seen++]);
@@ -6737,6 +6738,56 @@ class IntakeTests final : public QObject {
             tip.money->left = left(1, x, fin::fraction(21, 5) - x, 2000, 0, 0,
                                    FinancialQuoteRefusal::resource_limit);
             Credits(p).shows({tip});
+        });
+    }
+    // 2029.7: each time addition costs the read of a history as much as a score.
+    void refund_B10_many_time_additions() {
+        row([] {
+            // File M with 150 additions of 10 ms after the points, instead of one of 5,000.
+            auto root = QJsonDocument::fromJson(tipFile()).object();
+            auto rules = root["rules"].toObject();
+            auto rule = rules["definitions"].toArray().first().toObject();
+            QJsonArray actions{rule["actions"].toArray().first()};
+            std::vector<std::int64_t> later;
+            for (int i = 2; i <= 151; ++i) {
+                actions.append(QJsonObject{{"action_ref", QString("add-%1").arg(i)},
+                                           {"version_ref", "1"},
+                                           {"delta", QJsonObject{{"unit", "milliseconds"},
+                                                                 {"target_ref", "main"},
+                                                                 {"fixed", "10"}}}});
+                if (i > 2)
+                    later.push_back(i);
+            }
+            rule["actions"] = actions;
+            rules["definitions"] = QJsonArray{rule};
+            root["rules"] = rules;
+            Providers p(QJsonDocument(root).toJson());
+            Tip tip(p);
+            tip.reopen(production_profile.writer);
+            // 80,000 + 1,500 ms, then only 500 more up to the cap.
+            QVERIFY(p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(p.c.follows(82000, 5000000));
+            for (int j = 1; j <= 8; ++j) {
+                TipRefund step(p, "refund-" + std::to_string(j), core::ReceiptMoney{"0.42", "EUR"},
+                               j - 1);
+                auto time = fin::time(j - 1, {150 * (j - 1), 0}, {150 * j, 0}, 150 * j, -150, 0);
+                time.additional_ordinals = later;
+                const auto record =
+                    step.run(FinancialDisposition::applied,
+                             {fin::fraction(42 * (j - 1), 100),
+                              fin::fraction(42 * j, 100),
+                              fin::fraction(j, 10),
+                              false,
+                              time,
+                              {fin::link(fin::CK::score, 2, 1, j - 1, 250000 * (j - 1), 250000 * j,
+                                         fin::fraction(j, 10), 250000 * j, false)}});
+                require(record.payment_position == j && !record.hold, "one tenth more is refunded");
+            }
+            QVERIFY(p.c.follows(80800, 3000000));
+            auto first = untouched(firstTip, {1500, 0, 0, 2500000});
+            first.money->left.reset();
+            Credits(p).shows({first, untouched(secondTip, {500, 0, 1000, 2500000})});
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
