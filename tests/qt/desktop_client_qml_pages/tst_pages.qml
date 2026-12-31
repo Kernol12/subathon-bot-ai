@@ -9,6 +9,12 @@ import Subathon.Desktop
 PageCase {
     name: "Pages"
 
+    // #1773: the list of pages does not change while a page opens, and each callback gets one value.
+    function init() {
+        failOnWarning(/Binding loop detected for property "page"/)
+        failOnWarning(/Too many arguments/)
+    }
+
     // What a page alone shows; on Timer and Milestones only the main part, so that no card beside it helps a check.
     function own(page) { return texts({Timer: item("timerPanel"), Milestones: item("milestonePanel")}[page] ?? view().contentItem) }
 
@@ -628,8 +634,8 @@ PageCase {
             press("timeLimits")
             compare(timeTexts("limits-" + language), limitsOf(words, "open", "1:00", words.unlimited))
             const both = ["timeLimits", "timeZero"].map(shown)
-            compare(both.map(orbit.nameOf), [words.limits, words.zero])
-            compare(both.map(orbit.roleOf).concat(both.map(orbit.checkedOf)), [Accessible.RadioButton, Accessible.RadioButton, true, false])
+            compare(both.map(choice => orbit.nameOf(choice)), [words.limits, words.zero])
+            compare(both.map(choice => orbit.roleOf(choice)).concat(both.map(choice => orbit.checkedOf(choice))), [Accessible.RadioButton, Accessible.RadioButton, true, false])
         }
         orbit.time("G end")
         tryVerify(() => timeTexts().includes("20:00"), 3000)
@@ -748,7 +754,7 @@ PageCase {
         signOut(503)
         const foot = timeStops.slice(0, 6).concat("menuTime", "menuTimeState", "signOut", "signOutMessage", "appearanceSystem", "languageChoice").map(shown)
         verify(foot.every((part, i) => orbit.inView(part) && (!i || upper(part) >= upper(foot[i - 1]) + foot[i - 1].height)), "one below the other")
-        compare([foot[6], foot[7], foot[9]].map(orbit.look), ["", "", ""])
+        compare([foot[6], foot[7], foot[9]].map(part => orbit.look(part)), ["", "", ""])
         // Everything said is legible and drawn whole somewhere on the way down.
         const check = (part, expected) => {
             let drawn = []

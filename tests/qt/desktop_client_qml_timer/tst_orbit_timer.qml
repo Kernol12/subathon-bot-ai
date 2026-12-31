@@ -89,29 +89,44 @@ OrbitCase {
         compare(words.filter(text => ["Restzeit", "Hauptzeit", "Nachfrist"].includes(text)), [row.caption])
     }
 
+    // #1749: what the two cards show beside their words: the bar, and anything in the good colour.
+    function signs() {
+        const services = shown("timerServices")
+        verify(orbit.inView(services))
+        return [item("nextBar").visible, orbit.pixels(services, light.good) > 0]
+    }
+
     // O5. A refused read takes its own card's value at once, and only that.
     function test_O5_refused() {
         enter()
         const next = ["Next milestone", "Milestone 2", "50%", "1500 of 2000 points, 500 to go"]
         const facts = (twitch, elements) => ["Connections", "Twitch", twitch, "StreamElements", elements]
         compare(beside(), [next, facts("Connected", "Not set up")])
+        compare(signs(), [true, true])
         tell({progress: 503})
         compare(beside(), [["Next milestone", "Unknown"], facts("Connected", "Not set up")])
+        compare(signs(), [false, true], "no bar")
+        verify(orbit.captureMain("refused-next"), "picture")
         tell({progress: 2})
         tell({services: ["403"]})
         compare(beside(), [next, facts("Unknown", "Unknown")])
+        compare(signs(), [true, false], "no good colour")
+        verify(orbit.captureMain("refused-services"), "picture")
         tell({progress: 4, services: ["connecting", "disconnected"]})
         compare(beside(), [["Next milestone", "Milestone 2", "0%", "800 of 2000 points, 1200 to go"], facts("Connecting", "Disconnected")])
+        compare(signs(), [true, false])
     }
 
     // O6. After a loss the last values stay for three seconds, under the word that the connection is gone.
     function test_O6_loss() {
         enter({timer: "running"})
         const page = shown("timerPage"), before = beside()
+        compare(signs(), [true, true])
         const unknown = [["Next milestone", "Unknown"], ["Connections", "Twitch", "Unknown", "StreamElements", "Unknown"]]
         orbit.loseServer()
         settle()
         compare(beside(), before)
+        compare(signs(), [true, true])
         verify(!texts(page).includes("Disconnected") && texts().includes("Disconnected"), "said at the top")
         pill("retry")
         // One deadline for the three facts, as in I_loss.
@@ -119,6 +134,7 @@ OrbitCase {
         const rest = () => { const left = end - Date.now(); verify(left > 0, "five seconds are over"); return left }
         tryVerify(() => JSON.stringify(beside()) === JSON.stringify(unknown), rest(), "both unknown")
         tryVerify(() => !texts(page).some(text => /[\d%]|^Connected$/.test(text)), rest(), "no old value")
+        compare(signs(), [false, false], "neither is left")
         frame("beside-lost", null)
         orbit.timer("hold")
         now = {setup: null, progress: null, services: null}
@@ -126,9 +142,11 @@ OrbitCase {
         orbit.nextAttempt()
         settle()
         compare(beside(), unknown, "nothing before the first answers")
+        compare(signs(), [false, false])
         tell({setup: 1, progress: 4, services: ["disconnected", "connected"]})
         compare(beside(), [["Next milestone", "Milestone 2", "0%", "800 of 2000 points, 1200 to go"],
                            ["Connections", "Twitch", "Disconnected", "StreamElements", "Connected"]])
+        compare(signs(), [true, true])
     }
 
     // O7. The page at its smallest and at its full width, first with short and then with the longest texts.
