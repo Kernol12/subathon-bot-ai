@@ -2110,9 +2110,9 @@ QJsonObject creditedTip(const Pair &pair, const char *added, const char *lost,
     return row;
 }
 
-// #2066: the rows M02 to M10 refund a tip of EUR 4.20 with many credits. File M with `scores`
-// scores of 2.5 points, then `times` additions of 10 ms each, or one of 5,000.
-QByteArray manyCredits(int scores, int times) {
+// #2066: the rows M02 to M12 refund a tip of EUR 4.20 with many credits. File M with `scores`
+// scores of 2.5 points, then `times` additions of 10 ms each, or one of 5,000, and `targets`.
+QByteArray manyCredits(int scores, int times, const Targets &targets) {
     auto root = QJsonDocument::fromJson(tipFile()).object();
     auto rules = root["rules"].toObject();
     auto rule = rules["definitions"].toArray().first().toObject();
@@ -2131,6 +2131,11 @@ QByteArray manyCredits(int scores, int times) {
     rule["actions"] = actions;
     rules["definitions"] = QJsonArray{rule};
     root["rules"] = rules;
+    QJsonArray milestones;
+    for (const auto target : targets)
+        milestones.append(QJsonObject{{"milestone_ref", QString("m%1").arg(milestones.size() + 1)},
+                                      {"target_points", QString::number(target / point)}});
+    root["milestones"] = QJsonObject{{"track_ref", "track"}, {"targets", milestones}};
     return QJsonDocument(root).toJson();
 }
 using Storage = SqliteBundleStorageReason;
@@ -2170,16 +2175,25 @@ template <class Body> Tried tries(Providers &p, Body body) {
         10000);
     return out;
 }
+Targets pointsUpTo(int last) {
+    Targets out;
+    for (int i = 1; i <= last; ++i)
+        out.push_back(i * point);
+    return out;
+}
 // The credited tip and its refunds: the first and the second are a tenth each, the third is the
 // rest. Every expected number is a product of the tenths and of the numbers in the file.
 struct ManyCredits {
     const int scores, times;
+    const Targets targets;
+    bool whole = false; // the first refund takes all back
     Providers p;
     Tip tip;
     const std::string credit = unitOperation(1, 1).toStdString();
     std::deque<TipRefund> steps;
     int copies = 0;
-    ManyCredits(int n, int m) : scores(n), times(m), p(manyCredits(n, m)), tip(p) {
+    ManyCredits(int n, int m, const Targets &goals = tipTargets)
+        : scores(n), times(m), targets(goals), p(manyCredits(n, m, goals)), tip(p) {
         tip.reopen(production_profile.writer);
         require(p.final(paid(), 1, Verdict::admitted), "the tip is recorded");
         const auto &rules = p.c.file.rules.data().rules;
@@ -2195,13 +2209,15 @@ struct ManyCredits {
                 "the time up to the cap and all points");
         counts(0);
     }
-    static int tenths(int position) { return position == 3 ? 10 : position; }
+    int tenths(int position) const { return position == 3 || (whole && position) ? 10 : position; }
     // The timer, the score and the milestones that stay reached.
     void counts(int position) {
         const auto back = tenths(position);
         require(p.c.follows(82000 - 200 * back, scores * (2500000LL - 250000 * back)),
                 "the time and the points after refund " + std::to_string(position));
-        reached(p.c, tipTargets, {{1, scores * 2500000LL, scores == 1 ? 2 : 3}});
+        const auto score = scores * 2500000LL;
+        const auto count = std::ranges::count_if(targets, [&](auto goal) { return goal <= score; });
+        reached(p.c, targets, {{1, score, int(count)}});
     }
     FinancialEntitlement asks(int position) const {
         const auto before = tenths(position - 1), after = tenths(position);
@@ -2229,7 +2245,10 @@ struct ManyCredits {
     // Records the receipt of the next refund and reads what its command names.
     TipRefund &step(int position) {
         return steps.emplace_back(p, "refund-" + std::to_string(position),
-                                  core::ReceiptMoney{position == 3 ? "3.36" : "0.42", "EUR"},
+                                  core::ReceiptMoney{whole           ? "4.20"
+                                                     : position == 3 ? "3.36"
+                                                                     : "0.42",
+                                                     "EUR"},
                                   position - 1);
     }
     auto quote(const SqliteWorkSession &s, const FinancialRefundAmount &amount) {
@@ -2238,6 +2257,11 @@ struct ManyCredits {
             .calculate({support.identity.origin, *support.original_facts.payment_reference, {1}},
                        {0}, {"4.20", "EUR"}, 8, amount)
             .value();
+    }
+    FinancialRefundAmount amount() const {
+        if (whole)
+            return AllRemainingMoney{};
+        return core::ReceiptMoney{"0.42", "EUR"};
     }
     // The list and the calculations of the rest and of a tenth. Without `rest` the work of
     // recording a refund is refused at this position.
@@ -2300,9 +2324,8 @@ struct ManyCredits {
         const auto image = p.c.r.image();
         const auto tried = tries(p, [&](const auto &s) {
             if (calculated)
-                require(std::holds_alternative<FinancialEntitlement>(
-                            quote(s, core::ReceiptMoney{"0.42", "EUR"}).proposal),
-                        "this tenth is offered");
+                require(std::holds_alternative<FinancialEntitlement>(quote(s, amount()).proposal),
+                        "this refund is offered");
             return stage_live_financial_refund(s, refund.command, all, refund, refund);
         });
         const auto name = "refund " + std::to_string(position);
@@ -2422,7 +2445,7 @@ struct ManyCredits {
             tip.connect();
         }
     }
-    // This tenth and its calculation leave 512 statements and 640 rows of one work for the command
+    // This refund and its calculation leave 512 statements and 640 rows of one work for the command
     // that will record it (#2029, part E).
     void leavesRoom(int position) {
         auto less = production_profile.writer;
@@ -7503,6 +7526,35 @@ class IntakeTests final : public QObject {
             t.restart(closed);
             t.records(2);
             damaged(3, "financial_bases", "operation_ref=CAST('refund-1' AS BLOB) WHERE kind=0");
+        });
+    }
+    // The full refund takes back all 64 milestones that the tip has reached. Calculating and
+    // recording it does not fit into one work, so the list must not offer it.
+    void refund_M11_many_milestones() {
+        row([] {
+            ManyCredits t(81, 1, pointsUpTo(64));
+            t.whole = true;
+            auto &refund = t.step(1);
+            const auto all = t.asks(1);
+            const auto image = t.p.c.r.image();
+            t.refuses(tries(t.p,
+                            [&](const auto &s) {
+                                (void)t.quote(s, t.amount());
+                                return stage_live_financial_refund(s, refund.command, all, refund,
+                                                                   refund);
+                            }),
+                      Storage::resource_limit, image);
+            t.offers(0, nullptr);
+        });
+    }
+    // The largest tip with 64 milestones whose first refund is offered.
+    void refund_M12_last_offer_with_milestones() {
+        row([] {
+            ManyCredits t(63, 1, pointsUpTo(64));
+            t.whole = true;
+            t.offers(0, "42e-1");
+            t.leavesRoom(1);
+            t.repeats();
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
