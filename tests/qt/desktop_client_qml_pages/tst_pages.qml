@@ -402,6 +402,7 @@ PageCase {
             compare(said.map(label => label.text), [language === "de" ? "Warten auf Bestätigung des Endes" : "Awaiting finish confirmation",
                                                    signOutWords[language][0], signOutWords[language][2]])
             compare(said[1].lineCount, 1)
+            verify(said.every(label => [Text.Wrap, Text.WordWrap].includes(label.wrapMode)), "no break inside a word that fits")
             for (const label of said) {
                 whole.font = label.font
                 whole.width = label.width

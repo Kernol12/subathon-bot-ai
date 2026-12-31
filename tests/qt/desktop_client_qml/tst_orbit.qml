@@ -501,7 +501,7 @@ TestCase {
             compare(orbit.fontFile(name), pinned[name], name)
         const [system, failed, usual] = startupFonts
         compare(failed.slice(0, 3), [false, system[1], 0], "one font is missing: nothing has changed")
-        verify(failed[3].length === 1 && /^[^\n\/]+$/.test(failed[3][0]), "one line without a path: " + failed[3])
+        compare(failed[3], ["The built-in font did not load. The font of the system is used."])
         compare([usual[0], usual[2], usual[3]], [true, 2, []])
         for (const [name, weight] of [["NotoSans-Regular.ttf", 400], ["NotoSans-Bold.ttf", 700]]) {
             const face = orbit.selectedFace(weight)
@@ -514,6 +514,7 @@ TestCase {
         const regular = ["Noto Sans", "400", "ec92e0c65c4dbe91f5e7874b83c81eef8aedc263d7ba7d1c2123352bdfe3dcfb"]
         const bold = ["Noto Sans", "700", "78ef67d8a33589f5d0432b2531accbcfc18b8c8de3084bbe147e0c338f695061"]
         const check = () => {
+            compare(shown("addressLabel").font.weight, 700, "requested weight")
             compare(orbit.drawnFaces(shown("addressLabel")), bold.concat("14"))
             compare(orbit.drawnFaces(shown("address")), regular.concat("16"))
             compare(orbit.drawnFaces(shown("appearanceDark").contentItem), bold.concat("14"))
