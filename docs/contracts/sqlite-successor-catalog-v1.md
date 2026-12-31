@@ -184,7 +184,7 @@ The unguarded enqueue_successor_advance always refuses with invalid_options and 
 - **This program and a format-1 store.** Recognition refuses it with `unsupported_catalog_format`, and no catalog or application row changes. Before the program opens a store for writing, `proved_format_1` compares its header and whole history with the 38 known IDs and digests of format 1. The start, `make-backup`, `check-backup` and the restore share that proof. After a proof the database and its WAL keep their bytes (storage-008-upgrade-v1). An unproved history keeps the general refusal of the ordinary open, which may change the journal mode and side files.
 - **Version 2.** Its task appends one entry to the same list: the ordered statements, the full projection, its own ID, digest and prefix. It adds the entry's exact witness to the readers that keep working, extends the tests, and re-seals the limits and both allowances.
 
-`server_storage_035_format_2` compiles the leaf with its own list of three steps (K18). `server_storage_035_format_current` links the shipped list. Their rows G01–G12 (G09–G11 only where the program is built), N01–N03, C01 and C02 are in `tests/qt/storage_035/format2/`.
+`server_storage_035_format_2` compiles the leaf with its own list of three steps (K18). `server_storage_035_format_current` links the shipped list. Their rows G01–G12 (G09–G11 only where the program is built), N01–N03, X08, X09, C01 and C02 are in `tests/qt/storage_035/format2/`.
 
 ## 9. Migration-catalog delta [C2]
 
@@ -248,8 +248,8 @@ E42 runs in `server_storage_035_mismatch` (N = 24). Other fixture rows run in `s
 | X05 | X01 with `at_before_commit` | Consumed equals the independently derived FS6 schedule; remaining statements, rows, values and bindings are 0; width equals the sealed width | FS6 (609.16) |
 | X06 | Shipped-list gate on the production list | The fresh allowance compiles, equals its seal and is within the caps | FS6; L7 |
 | X07 | Fresh entry on the reopened X03 store (head N) | Committed; `applied` 0; writer open; main file and WAL unchanged | FS2; FS5 |
-| X08 | Fresh entry on stores at heads 22, 23 and 24 | `{invalid_options, feature_not_implemented}`; no completion; main file and WAL unchanged | Refusal; not in scope (#855) |
-| X09 | Fresh entry on a v21 store (recognized 0) | Rolled back, `feature_not_implemented`; probe log `{before_begin}`; file unchanged; writer closed without `stopping_`; reopen gives head 0 | Refusal; FS3, FS4 |
+| X08 | Fresh entry on stores of the three-step list at versions 1 and 2 | `{invalid_options, feature_not_implemented}`; no completion; main file and WAL unchanged | Refusal; not in scope (#855) |
+| X09 | A store of version 1 of the three-step list that appears after the open at head 0 | Rolled back, `feature_not_implemented`; probe log `{before_begin}`; file unchanged; writer closed without `stopping_`; reopen gives head 1 | Refusal; FS3, FS4 |
 | X10 | Fresh entry on a file with one foreign table holding one row | Rolled back, `foreign_store`; probe log `{before_begin}`; file unchanged | Refusal; FS4 |
 | X11 | Writer opened on an empty file; a raw connection creates a table before admission | Rolled back, `foreign_store`; probe log `{before_begin}`; writer closed without `stopping_` | Refusal; FS3 |
 | X12 | Off the owner thread; queued batch, active work, Review or live fence; after `shutdown()`; closed writer; null completion; a wrong digest in the first history row | §7 pairs: `wrong_thread`, `{busy, busy}`, `shutting_down`, `not_open`, `invalid_work`, `{invalid_options, catalog_mismatch}`; no SQL | Refusal; FS2 |

@@ -998,7 +998,7 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #738: each suite exactly once, G01-G12 with N01-N03 and C01 with C02, plus both Qt hooks.
+          # #738: each suite exactly once, G01-G12 with N01-N03, K17, X08 and X09, and C01 with C02, plus both Qt hooks.
           expected = {"storage-035-format-2.suite": "22", "storage-035-format-current.suite": "4"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-035-format-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
