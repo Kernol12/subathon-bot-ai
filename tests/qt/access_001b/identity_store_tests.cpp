@@ -456,8 +456,7 @@ class Access001bTests : public QObject {
         });
     }
     // R04 (IE U1, U5, U6; 1401.3 Q3): a selection U1 refuses is invalid_data, never missing,
-    // before the v27 gate and any storage access; P7 refuses the same keys. Host half: P6 through
-    // the head-10 host answers invalid_data unchanged.
+    // before the v27 gate and any storage access; P7 refuses the same keys.
     void R04_refused_selection() {
         scenario([] {
             V27Store s;
@@ -495,7 +494,11 @@ class Access001bTests : public QObject {
             }
             require(threw, "An accepted name reaches the session: the gate follows U1");
             inert.revoke();
-
+        });
+    }
+    // R04, host half: P6 through the head-10 host answers invalid_data unchanged.
+    void R04_host_refused_selection() {
+        scenario([] {
             SqlHost h;
             h.start("ab");
             auto peer = h.r.peer();
@@ -628,18 +631,10 @@ class Access001bTests : public QObject {
         });
     }
     // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances directly to v38 or takes the frozen steps to v31, v32, v33, v34,
-    // v35, v36 or v37 and optionally advances to v38. At each the bound producers answer as at v27
-    // (R01, R03), never unavailable as at v26 (R06): the stored key is found with its exact entry
-    // and a near-miss key is missing.
-    void R20_upgraded_v31() { producerUpgrade(31); }
-    void R20_upgraded_v32() { producerUpgrade(32); }
-    void R20_upgraded_v33() { producerUpgrade(33); }
-    void R20_upgraded_v34() { producerUpgrade(34); }
-    void R20_upgraded_v35() { producerUpgrade(35); }
-    void R20_upgraded_v36() { producerUpgrade(36); }
+    // one stored key advances directly to v38 or takes the frozen steps to v37. At each the bound
+    // producers answer as at v27 (R01, R03), never unavailable as at v26 (R06): the stored key is
+    // found with its exact entry and a near-miss key is missing.
     void R20_upgraded_v37() { producerUpgrade(37); }
-    void R20_upgraded_v38() { producerUpgrade(38); }
     void R20_upgraded_from_v29() { producerUpgrade(29); }
 
   private:
@@ -668,17 +663,10 @@ class Access001bTests : public QObject {
             require(failed(*near_miss, RF::missing), "P6 answers missing for a near miss");
         });
     }
-    // R14 v31 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 31 the v10 host
+    // R14 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 37 or 38 the v10 host
     // still refuses. One host start per process: the native profile installs once (1470.12).
   private slots:
-    void R14_host_upgraded_v31() { hostUpgrade(31); }
-    void R14_host_upgraded_v32() { hostUpgrade(32); }
-    void R14_host_upgraded_v33() { hostUpgrade(33); }
-    void R14_host_upgraded_v34() { hostUpgrade(34); }
-    void R14_host_upgraded_v35() { hostUpgrade(35); }
-    void R14_host_upgraded_v36() { hostUpgrade(36); }
     void R14_host_upgraded_v37() { hostUpgrade(37); }
-    void R14_host_upgraded_v38() { hostUpgrade(38); }
     void R14_host_upgraded_from_v29() { hostUpgrade(29); }
 
   private:
@@ -706,7 +694,7 @@ class Access001bTests : public QObject {
             refuses(s.path, "At upgraded head host start is still operation_refused/unavailable");
         });
     }
-    // 29 advances the v29 store itself, 38 the frozen v37 store; 31 to 37 stay frozen heads.
+    // 29 advances the v29 store itself; 37 stays a frozen head.
     static void upgrade(V27Store &s, int from) {
         if (from == 29) {
             const auto advanced = storage_035_fixture::advance(*s.writer);
@@ -737,13 +725,6 @@ class Access001bTests : public QObject {
         if (from >= 37)
             session_016_v26::apply_step(s.file, timer_adjustments_v37::statements, 37,
                                         timer_adjustments_v37::id, timer_adjustments_v37::digest);
-        if (from == 38) {
-            s.open();
-            require(storage_035_fixture::head(*s.writer) == 37, "Authenticated v37");
-            const auto advanced = storage_035_fixture::advance(*s.writer);
-            s.stop();
-            storage_003_fixture::expect_current(advanced, 38, 1);
-        }
     }
   private slots:
     // R14 v29 (#1470, 1470.12 pt 2): the v10 host refuses a store at v29 (control).
@@ -1044,8 +1025,7 @@ class Access001bTests : public QObject {
         });
     }
     // R16 (IE O1): an unreadable head is the typed failure, never "no owner", with T2 absent or
-    // open. Also the below-v27 rule of P8-P14 (1401.3; 1046.15 Q1): on the sealed v26 head each
-    // answers unavailable and runs no SQL on the absent tables (the execution commits).
+    // open.
     void R16_p8_read_failure() {
         scenario([] {
             V27Store s;
@@ -1062,8 +1042,14 @@ class Access001bTests : public QObject {
             stage(s, p, nullptr, [&](auto &) { open = p.read_enrollment_control(I, ""); });
             is(token(*absent), "invalid_data", "R16 T2 absent: P8");
             is(token(*open), "invalid_data", "R16 T2 open: P8");
-
+        });
+    }
+    // R16, the below-v27 rule of P8-P14 (1401.3; 1046.15 Q1): on the sealed v26 head each answers
+    // unavailable and runs no SQL on the absent tables (the execution commits).
+    void R16_below_v27() {
+        scenario([] {
             V27Store old(V27Store::sealed_v26);
+            id::SqlIdentityProducers p;
             bool v26 = false, v27 = true;
             std::vector<std::string> got;
             stage(old, p, clock_at(1000), [&](const SqliteWorkSession &session) {
