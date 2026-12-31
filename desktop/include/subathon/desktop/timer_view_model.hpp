@@ -4,6 +4,7 @@
 #include "subathon/desktop/login_model.hpp"
 #include "subathon/desktop/timer_status_model.hpp"
 
+#include <QJsonObject>
 #include <QVariantMap>
 
 namespace subathon::desktop {
@@ -42,8 +43,8 @@ class TimerViewModel final : public QObject {
     Q_PROPERTY(CorrectionState correctionState READ correctionState NOTIFY changed)
     // What is wrong with an entry or why the server refused, or empty.
     Q_PROPERTY(QString correctionMessageId READ correctionMessageId NOTIFY changed)
-    // `requested` and, once it is recorded, `main` and those of `repaid`, `limited` and `unapplied`
-    // that are not zero, as durations.
+    // `requested` and, once it is recorded, `main` and those of `repaid`, `added`, `limited` and
+    // `unapplied` that are not zero, as durations.
     Q_PROPERTY(QVariantMap correctionAmounts READ correctionAmounts NOTIFY changed)
 
   public:
@@ -61,6 +62,10 @@ class TimerViewModel final : public QObject {
         Unconfirmed
     };
     Q_ENUM(CorrectionState)
+
+    // What becomes of the part of a removal that is more than the time left.
+    enum class RemovalPolicy { StopAtZero, CarryTimeDebt };
+    Q_ENUM(RemovalPolicy)
 
     TimerViewModel(ConnectionModel &connection, LoginModel &login, TimerTransport &transport,
                    Clock &wake, TimerStatusModel::Clock now, QObject *parent = nullptr);
@@ -96,7 +101,8 @@ class TimerViewModel final : public QObject {
     // The duration as H:MM, H:MM:SS or H:MM:SS.mmm without a sign; the reason may be empty.
     Q_INVOKABLE void addTime(const QString &duration, const QString &reason);
     Q_INVOKABLE void removeTime(const QString &duration, const QString &reason);
-    Q_INVOKABLE void confirmRemoval();
+    // Sends the removal in question. Any other number than the two choices sends nothing.
+    Q_INVOKABLE void confirmRemoval(RemovalPolicy policy);
     Q_INVOKABLE void cancelRemoval();
     Q_INVOKABLE void retryCorrection();
 
@@ -110,10 +116,13 @@ class TimerViewModel final : public QObject {
         Intent intent;
         QByteArray body;
     };
-    // One that is asked about, out or unconfirmed. Every sending has the same bytes.
+    // One that is asked about, out or unconfirmed. The question holds the request until it has a
+    // choice. Every sending has the same bytes.
     struct Correction {
-        QByteArray body;
+        QJsonObject request;
         qint64 requestedMs;
+        std::optional<RemovalPolicy> policy = {}; // of a removal that was sent
+        QByteArray body = {};
         bool uncertain = false; // an earlier sending may have been stored
     };
 
@@ -128,6 +137,7 @@ class TimerViewModel final : public QObject {
     std::optional<Intent> availableIntent() const;
     void submit(Intent intent);
     void correct(const QString &duration, const QString &reason, bool removal);
+    void sendCorrection();
     void settleCorrection(const HttpReply *reply);
     void forgetCorrection();
 

@@ -1442,6 +1442,15 @@ Access::basis_from(const Fixed &f, const ApplicationOriginalComponent &o, bool a
     return {SqliteBundleBasisDisposition::ready, std::move(out)};
 }
 
+ApplicationReversalBasisResult Access::link_basis(const ApplicationOriginalComponent &o,
+                                                  const Fixed *checked) {
+    const bool same_original =
+        checked && checked->record.intent.kind == ApplicationOperationKind::original &&
+        checked->record.intent.operation.operation_scope == o.operation.operation_scope &&
+        checked->record.intent.operation.operation_ref == o.operation.operation_ref;
+    return same_original ? basis_from(*checked, o, false) : basis(o, false);
+}
+
 std::optional<bundle_detail::GroupedTimeEffect>
 Access::grouped_time(const ApplicationOperationKey &k) {
     if (!financial_sql::selected(session_))
@@ -1485,7 +1494,7 @@ std::optional<RecordedApplicationBundle> Access::lookup(const ApplicationOperati
     auto f = fixed(k, false);
     if (!f)
         return std::nullopt;
-    complete_record(*f);
+    complete_record(*f, borrowed_original_);
     return std::move(f->record);
 }
 
@@ -1511,15 +1520,7 @@ void Access::complete_record(Fixed &f, const Fixed *checked_original) {
     for (const auto &r : rows) {
         shape(r, rp.size());
         auto o = occurrence(r, re, k);
-        const bool same_original =
-            checked_original &&
-            checked_original->record.intent.kind == ApplicationOperationKind::original &&
-            checked_original->record.intent.operation.operation_scope ==
-                o.original.operation.operation_scope &&
-            checked_original->record.intent.operation.operation_ref ==
-                o.original.operation.operation_ref;
-        auto source_ = same_original ? basis_from(*checked_original, o.original, false)
-                                     : basis(o.original, false);
+        auto source_ = link_basis(o.original, checked_original);
         if (!source_.basis)
             fail(Reason::invalid_stored_data);
         reversal_algebra(o, source_.basis->actual_credit_units);
@@ -1752,7 +1753,7 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
         const auto key_ = std::make_tuple(
             link.original.operation.operation_scope, link.original.operation.operation_ref,
             qint64(link.original.request_ordinal), int(link.original.component_kind));
-        auto source_ = basis(link.original, false);
+        auto source_ = link_basis(link.original, borrowed_original_);
         if (!source_.basis)
             return {SD::reversal_conflict, {}};
         const auto &source = *source_.basis;

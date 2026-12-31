@@ -56,7 +56,7 @@ subathon_link_plain_catalog(
     server_storage_041_resolution server_storage_047_latch server_storage_836_runtime
     server_storage_836_store sqlite_live_financial_refunds_tests
     server_api_006_streamelements_hold_old_store server_api_882_overflow_old_store
-    server_api_882_repeat_old_store)
+    server_api_882_repeat_old_store server_api_006_policy_old_store)
 # These need the native host selection.
 subathon_link_plain_catalog(
     server_access_001_enrollment server_access_008_local_login server_api_010_host_tests

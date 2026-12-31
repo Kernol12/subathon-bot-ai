@@ -58,6 +58,16 @@ pause. If a command's outcome is uncertain, Retry becomes available only after a
 successful read shows the same action still applies. Retry reuses the original
 operation ID. Reconnecting never resends a command.
 
+Time by hand (#1600): when the server also advertises `api.timer-adjustment.v1`, a form below the timer's
+actions adds or removes a duration, with an optional reason that stays with the record. Before each removal the
+person chooses what happens if less time is left: stop at zero, or keep the rest as time debt. Nothing is
+preselected or remembered. The page shows only what the server answers, and the dial waits for the next read.
+Without a clear answer nothing else can be added or removed until Retry, which sends the same bytes, settles
+the change or the sign-in ends. Both inputs are wiped once the change is recorded or unconfirmed, with a new
+sign-in, a sign-out and at a normal end of the program; after a refusal they stay. Add time then stands where the answers
+were, so after an answer it stays switched off until a double click is over. The model keeps the reason
+until the change is settled. Not wiped are the copies named for the token below.
+
 DESKTOP-006 (#422) shows read-only milestone progress after sign-in when the server
 advertises `api.milestone-progress.v1`. The panel polls once a second independently
 of the timer. It shows exact points, completed targets and any deficit. Before a

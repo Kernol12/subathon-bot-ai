@@ -3721,7 +3721,7 @@
     <message id="timer.command.denied">
       <source>You do not have permission to change the timer.</source>
       <extracomment>The server denied the timer command.</extracomment>
-      <translation>Du darfst den Timer nicht ändern.</translation>
+      <translation>Sie dürfen den Timer nicht ändern.</translation>
     </message>
     <message id="timer.command.failed">
       <source>The timer command failed.</source>
@@ -3753,10 +3753,90 @@
       <extracomment>The result of a timer command could not be confirmed.</extracomment>
       <translation>Befehlsausgang unbestätigt.</translation>
     </message>
+    <message id="timer.correction.add">
+      <source>Add time</source>
+      <extracomment>Button that adds the typed duration to the timer by hand.</extracomment>
+      <translation>Zeit hinzufügen</translation>
+    </message>
+    <message id="timer.correction.ask">
+      <source>Remove this time? The event can end. What if less is left?</source>
+      <extracomment>Question before time is removed by hand. Two buttons say what happens to the part that is more than the time left.</extracomment>
+      <translation>Diese Zeit abziehen? Das Event kann enden. Was, wenn weniger übrig ist?</translation>
+    </message>
+    <message id="timer.correction.carry">
+      <source>Remove, keep the rest as time debt</source>
+      <extracomment>Answer to the question: remove the time and keep the part that is more than the time left as time debt.</extracomment>
+      <translation>Abziehen, Rest als Zeitschuld behalten</translation>
+    </message>
+    <message id="timer.correction.change">
+      <source>Change of the timer</source>
+      <extracomment>Above the amount by which the server really changed the timer.</extracomment>
+      <translation>Änderung am Timer</translation>
+    </message>
+    <message id="timer.correction.conflict">
+      <source>Not changed. The timer or its settings changed in the meantime. Check the timer and try again.</source>
+      <extracomment>The server refused a change of the time because its state is newer.</extracomment>
+      <translation>Nicht geändert. Der Timer oder seine Einstellungen haben sich inzwischen geändert. Timer prüfen und erneut versuchen.</translation>
+    </message>
+    <message id="timer.correction.debt_added">
+      <source>Time debt added</source>
+      <extracomment>Above the part of a removal that became time debt.</extracomment>
+      <translation>Neue Zeitschuld</translation>
+    </message>
+    <message id="timer.correction.debt_first">
+      <source>New time repays a time debt first.</source>
+      <extracomment>Below the two answers to the question before time is removed.</extracomment>
+      <translation>Neue Zeit tilgt zuerst die Zeitschuld.</translation>
+    </message>
+    <message id="timer.correction.duration">
+      <source>Duration</source>
+      <extracomment>Input of the time that is added or removed by hand.</extracomment>
+      <translation>Dauer</translation>
+    </message>
+    <message id="timer.correction.not_positive">
+      <source>Enter a duration greater than zero.</source>
+      <extracomment>Below the duration when it is zero.</extracomment>
+      <translation>Eine Dauer größer als null eingeben.</translation>
+    </message>
+    <message id="timer.correction.reason">
+      <source>Reason (optional)</source>
+      <extracomment>Input of the reason for a change of the time.</extracomment>
+      <translation>Begründung (optional)</translation>
+    </message>
+    <message id="timer.correction.reason_kept">
+      <source>The reason stays with the record.</source>
+      <extracomment>Below the reason: it is stored for good.</extracomment>
+      <translation>Die Begründung bleibt beim Eintrag gespeichert.</translation>
+    </message>
+    <message id="timer.correction.recorded">
+      <source>Correction recorded.</source>
+      <extracomment>The server has stored the change of the time.</extracomment>
+      <translation>Korrektur gespeichert.</translation>
+    </message>
+    <message id="timer.correction.remove">
+      <source>Remove time</source>
+      <extracomment>Button that asks before the typed duration is removed from the timer.</extracomment>
+      <translation>Zeit abziehen</translation>
+    </message>
+    <message id="timer.correction.stop">
+      <source>Remove, stop at zero</source>
+      <extracomment>Answer to the question: remove the time, but not more than is left.</extracomment>
+      <translation>Abziehen, bei null stoppen</translation>
+    </message>
+    <message id="timer.correction.unapplied">
+      <source>Not applied</source>
+      <extracomment>Above the part of a removal that had no effect.</extracomment>
+      <translation>Nicht angewendet</translation>
+    </message>
+    <message id="timer.correction.unconfirmed">
+      <source>No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change.</source>
+      <extracomment>No clear answer to a change of the time arrived. A button that sends the same change again stands below.</extracomment>
+      <translation>Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung.</translation>
+    </message>
     <message id="timer.error.denied">
       <source>You do not have permission to view the timer.</source>
       <extracomment>The account cannot read the timer.</extracomment>
-      <translation>Du darfst den Timer nicht sehen.</translation>
+      <translation>Sie dürfen den Timer nicht sehen.</translation>
     </message>
     <message id="timer.error.protocol">
       <source>Could not read the timer response.</source>

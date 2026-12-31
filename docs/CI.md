@@ -122,7 +122,7 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
     and contribution review (#1330).
   - `qt`: STORAGE-021 fixture, catalog reader routing, guarded successor catalog
     (its two suites of `storage-035-format` run on every PR, #738; `storage-035-old-store`
-    on the temporary list of format 1 has only the label `storage-035`),
+    on the temporary list of format 1 has the label `storage-035` but not that one),
     Twitch (#1549) and StreamElements (#1525) observer and default archive, owner
     review service (#1681), contribution review and the check of its results.
 - On a PR, `changes` prints `moved_tests_local_run=yes` for changes under

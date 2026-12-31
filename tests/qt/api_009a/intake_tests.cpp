@@ -1485,6 +1485,7 @@ struct TipRefund final : LiveFinancialRefundInputs, FinancialRefundAuthority {
     Providers &p;
     ApplicationOperationKey credit;
     FinancialRefundCommand command{};
+    int observed = 0; // how often a refund asked for the clock
     explicit TipRefund(Providers &providers, const std::string &name = "refund",
                        std::optional<core::ReceiptMoney> money = {}, std::int64_t position = 0)
         : p(providers), credit{"I", unitOperation(1, 1).toStdString()} {
@@ -1539,7 +1540,8 @@ struct TipRefund final : LiveFinancialRefundInputs, FinancialRefundAuthority {
     }
     std::optional<LiveFinancialRefundFacts> select(const SqliteWorkSession &s,
                                                    const ApplicationStateSnapshot &h) override {
-        auto cut = p.intake->idle_rules()->credit_cut(s, h);
+        ++observed;
+        auto cut = hostOf(p)->credit_cut(s, h);
         const auto *issued = std::get_if<std::optional<RuleCreditCut>>(&cut);
         if (!issued || !*issued)
             return {};
@@ -2107,6 +2109,383 @@ QJsonObject creditedTip(const Pair &pair, const char *added, const char *lost,
     row["tip"] = tip;
     return row;
 }
+
+// #2066: the rows M02 to M12 refund a tip of EUR 4.20 with many credits. File M with `scores`
+// scores of 2.5 points, then `times` additions of 10 ms each, or one of 5,000, and `targets`.
+QByteArray manyCredits(int scores, int times, const Targets &targets) {
+    auto root = QJsonDocument::fromJson(tipFile()).object();
+    auto rules = root["rules"].toObject();
+    auto rule = rules["definitions"].toArray().first().toObject();
+    QJsonArray actions;
+    for (int i = 1; i <= scores + times; ++i) {
+        const bool score = i <= scores;
+        actions.append(
+            QJsonObject{{"action_ref", QString("add-%1").arg(i)},
+                        {"version_ref", "1"},
+                        {"delta", QJsonObject{{"unit", score ? "micro_points" : "milliseconds"},
+                                              {"target_ref", score ? "track" : "main"},
+                                              {"fixed", score        ? "2500000"
+                                                        : times == 1 ? "5000"
+                                                                     : "10"}}}});
+    }
+    rule["actions"] = actions;
+    rules["definitions"] = QJsonArray{rule};
+    root["rules"] = rules;
+    QJsonArray milestones;
+    for (const auto target : targets)
+        milestones.append(QJsonObject{{"milestone_ref", QString("m%1").arg(milestones.size() + 1)},
+                                      {"target_points", QString::number(target / point)}});
+    root["milestones"] = QJsonObject{{"track_ref", "track"}, {"targets", milestones}};
+    return QJsonDocument(root).toJson();
+}
+using Storage = SqliteBundleStorageReason;
+// One work of the writer. The reason of a storage refusal is taken where it is thrown.
+struct Tried {
+    std::optional<Storage> reason;
+    SqliteWorkResult result;
+    sd::IntakeRecoveryRemaining used{};
+};
+template <class Body> Tried tries(Providers &p, Body body) {
+    using Work = sd::IntakeRecoveryWriterAccess;
+    Tried out;
+    out.result = qt_test_support::run_work(
+        *p.c.r.writer,
+        [&](auto context) {
+            auto s = context.begin();
+            const auto all = Work::remaining(s);
+            try {
+                auto value = QVariant::fromValue(body(s));
+                const auto left = Work::remaining(s);
+                out.used = {all.statements - left.statements, all.bound_bytes - left.bound_bytes,
+                            all.result_rows - left.result_rows,
+                            all.result_bytes - left.result_bytes};
+                s.commit();
+                return value;
+            } catch (const SqliteBundleStorageFailure &e) {
+                out.reason = e.reason();
+                throw;
+            } catch (const SqliteWorkFailure &e) {
+                if (e.error() == WorkError::resource_limit)
+                    out.reason = Storage::resource_limit;
+                if (e.error() == WorkError::result_limit)
+                    out.reason = Storage::result_limit;
+                throw;
+            }
+        },
+        10000);
+    return out;
+}
+Targets pointsUpTo(int last) {
+    Targets out;
+    for (int i = 1; i <= last; ++i)
+        out.push_back(i * point);
+    return out;
+}
+// The credited tip and its refunds: the first and the second are a tenth each, the third is the
+// rest. Every expected number is a product of the tenths and of the numbers in the file.
+struct ManyCredits {
+    const int scores, times;
+    const Targets targets;
+    bool whole = false; // the first refund takes all back
+    Providers p;
+    Tip tip;
+    const std::string credit = unitOperation(1, 1).toStdString();
+    std::deque<TipRefund> steps;
+    int copies = 0;
+    ManyCredits(int n, int m, const Targets &goals = tipTargets)
+        : scores(n), times(m), targets(goals), p(manyCredits(n, m, goals)), tip(p) {
+        tip.reopen(production_profile.writer);
+        require(p.final(paid(), 1, Verdict::admitted), "the tip is recorded");
+        const auto &rules = p.c.file.rules.data().rules;
+        require(rules.size() == 1 && int(rules[0].actions.size()) == n + m, "actions of the file");
+        require(phase(p.c) == 4 && credits(p.c, 1) == SqlRow{1, 1, 1, 1, 0, 0}, "one credit");
+        awards(p.c, 1, n + m);
+        require(p.c.r.inspect("SELECT component_kind,count(*),sum(units) FROM "
+                              "subathon_app_components GROUP BY component_kind") ==
+                    SqlRows{{0, m, 2000},
+                            {1, m, 0},
+                            {2, n, n * 2500000LL},
+                            {5, m, m == 1 ? 3000 : 10 * m - 2000}},
+                "the time up to the cap and all points");
+        counts(0);
+    }
+    int tenths(int position) const { return position == 3 || (whole && position) ? 10 : position; }
+    // The timer, the score and the milestones that stay reached.
+    void counts(int position) {
+        const auto back = tenths(position);
+        require(p.c.follows(82000 - 200 * back, scores * (2500000LL - 250000 * back)),
+                "the time and the points after refund " + std::to_string(position));
+        const auto score = scores * 2500000LL;
+        const auto count = std::ranges::count_if(targets, [&](auto goal) { return goal <= score; });
+        reached(p.c, targets, {{1, score, int(count)}});
+    }
+    FinancialEntitlement asks(int position) const {
+        const auto before = tenths(position - 1), after = tenths(position);
+        const auto part = fin::fraction(after, 10);
+        const ApplicationOperationKey original{"I", credit};
+        auto time = fin::time(position - 1, {200 * before, 0}, {200 * after, 0}, 200 * after,
+                              -200 * (after - before), 0);
+        time.original = {original, scores + 1, fin::CK::main_delta};
+        for (int i = 2; i <= times; ++i)
+            time.additional_ordinals.push_back(scores + i);
+        FinancialEntitlement all{fin::fraction(42 * before, 100),
+                                 fin::fraction(42 * after, 100),
+                                 part,
+                                 after == 10,
+                                 std::move(time),
+                                 {}};
+        for (int i = 1; i <= scores; ++i) {
+            all.components.push_back(fin::link(fin::CK::score, i + 1, i, position - 1,
+                                               250000 * before, 250000 * after, part,
+                                               250000 * after, after == 10));
+            all.components.back().original.operation = original;
+        }
+        return all;
+    }
+    // Records the receipt of the next refund and reads what its command names.
+    TipRefund &step(int position) {
+        return steps.emplace_back(p, "refund-" + std::to_string(position),
+                                  core::ReceiptMoney{whole           ? "4.20"
+                                                     : position == 3 ? "3.36"
+                                                                     : "0.42",
+                                                     "EUR"},
+                                  position - 1);
+    }
+    auto quote(const SqliteWorkSession &s, const FinancialRefundAmount &amount) {
+        const auto support = read_receipt(s, {1}).value();
+        return SqliteFinancialRefundStore(s)
+            .calculate({support.identity.origin, *support.original_facts.payment_reference, {1}},
+                       {0}, {"4.20", "EUR"}, 8, amount)
+            .value();
+    }
+    FinancialRefundAmount amount() const {
+        if (whole)
+            return AllRemainingMoney{};
+        return core::ReceiptMoney{"0.42", "EUR"};
+    }
+    // The list and the calculations of the rest and of a tenth. Without `rest` the work of
+    // recording a refund is refused at this position.
+    void offers(int position, const char *rest) {
+        const std::int64_t back = 200 * position, points = 250000 * position;
+        const auto accepted = fin::fraction(42 * position, 100);
+        using Offer = std::variant<core::ReceiptMoney, FinancialQuoteRefusal>;
+        auto row =
+            shown(left(position, accepted, fin::fraction(21, 5) - accepted, 2000, back, points,
+                       rest ? Offer(core::ReceiptMoney{rest, "EUR"})
+                            : Offer(FinancialQuoteRefusal::resource_limit)));
+        auto &expected = *row.money->left;
+        expected.balance.units.clear();
+        for (int i = 1; i <= scores; ++i)
+            expected.balance.units.push_back({i, fin::CK::score, points});
+        expected.unused_units.assign(std::size_t(scores), 2500000 - points);
+        Credits(p).shows({row});
+        const auto image = p.c.r.image();
+        for (const bool tenth : {false, true}) {
+            const core::ReceiptMoney asked{tenth ? "0.42" : rest ? rest : "", "EUR"};
+            std::optional<FinancialRefundQuote> got;
+            p.c.work([&](auto &s) {
+                got = quote(s, tenth ? FinancialRefundAmount(asked) : AllRemainingMoney{});
+            });
+            const auto &b = got->balance;
+            require(b.position == position && b.accepted_money == accepted &&
+                        b.remaining_money == expected.balance.remaining_money &&
+                        b.time == expected.balance.time && b.units == expected.balance.units &&
+                        b.timer == RefundTimerActual{back} && !b.timer_open,
+                    "the checked balance of a calculation");
+            const auto *all = std::get_if<FinancialEntitlement>(&got->proposal);
+            const auto *no = std::get_if<FinancialQuoteRefusal>(&got->proposal);
+            require(rest ? all && got->money == asked
+                         : no && *no == FinancialQuoteRefusal::resource_limit && !got->money,
+                    "a calculation says what the list says");
+            const int part = tenth ? 1 : 10 - position;
+            require(!all || (all->time->main_request == -200 * part &&
+                             int(all->components.size()) == scores &&
+                             std::ranges::all_of(all->components,
+                                                 [&](const auto &link) {
+                                                     return link.requested_increment ==
+                                                            -250000 * part;
+                                                 })),
+                    "the calculated part of every credit");
+        }
+        require(p.c.r.image() == image, "a calculation only reads");
+    }
+    Credited shown(std::optional<Credited::Left> left) const {
+        auto row = untouched(firstTip,
+                             {2000, 0, times == 1 ? 3000 : 10 * times - 2000, scores * 2500000LL});
+        row.money->left = std::move(left);
+        return row;
+    }
+    // The refund once, or its repeat, which writes nothing.
+    void records(int position, FinancialDisposition expected = FinancialDisposition::applied,
+                 bool calculated = false) {
+        const bool again = expected == FinancialDisposition::existing;
+        auto &refund = again ? steps.at(std::size_t(position - 1)) : step(position);
+        const auto all = asks(position);
+        const auto image = p.c.r.image();
+        const auto tried = tries(p, [&](const auto &s) {
+            if (calculated)
+                require(std::holds_alternative<FinancialEntitlement>(quote(s, amount()).proposal),
+                        "this refund is offered");
+            return stage_live_financial_refund(s, refund.command, all, refund, refund);
+        });
+        const auto name = "refund " + std::to_string(position);
+        require(!tried.reason, name + (tried.reason == Storage::resource_limit ? ": resource_limit"
+                                       : tried.reason == Storage::result_limit ? ": result_limit"
+                                                                               : ": refused"));
+        const auto record =
+            fin::accepted(acknowledged_financial_reply(tried.result).value(), expected);
+        qInfo("%d scores, %d times, %s%s%s: %lld statements, %lld rows, %lld and %lld bytes",
+              scores, times, name.c_str(), again ? " again" : "",
+              calculated ? " with its calculation" : "", qlonglong(tried.used.statements),
+              qlonglong(tried.used.result_rows), qlonglong(tried.used.bound_bytes),
+              qlonglong(tried.used.result_bytes));
+        same(record, all, position);
+        if (again)
+            return require(p.c.r.image() == image, "a repeat writes nothing");
+        counts(position);
+        stored(position);
+    }
+    static void same(const FinancialRefundRecord &record, const FinancialEntitlement &all,
+                     int position) {
+        const auto &got = record.entitlement;
+        const auto time = [](const GroupedRefundEntitlement &t) {
+            return std::tie(t.original.operation.operation_ref, t.original.request_ordinal,
+                            t.request_ordinal, t.expected_basis_position, t.previous, t.cumulative,
+                            t.exact_cumulative, t.residual, t.main_request, t.restoration_request,
+                            t.additional_ordinals);
+        };
+        const auto link = [](const ApplicationReversalLink &l) {
+            return std::tie(l.request_ordinal, l.original.operation.operation_ref,
+                            l.original.request_ordinal, l.original.component_kind,
+                            l.expected_prior_position, l.expected_prior_cumulative, l.cumulative,
+                            l.requested_increment, l.cumulative_fraction, l.exact_entitlement,
+                            l.rounding_residual, l.full_refund);
+        };
+        require(record.payment_position == position && got.previous_money == all.previous_money &&
+                    got.accepted_money == all.accepted_money && got.fraction == all.fraction &&
+                    got.full == all.full && time(got.time.value()) == time(*all.time) &&
+                    std::ranges::equal(got.components, all.components, {}, link, link),
+                "the exact request of refund " + std::to_string(position));
+        const RefundTimerOutcome applied{RefundTimerDisposition::applied,
+                                         {-all.time->main_request}};
+        require(record.timer == applied && !record.hold && record.milestone_observations.empty(),
+                "the time is taken back, with no debt, no hold and no milestone to decide");
+    }
+    // Every head and every occurrence of this refund.
+    void stored(int position) {
+        const auto before = tenths(position - 1), after = tenths(position);
+        const auto name = "refund-" + QByteArray::number(position);
+        SqlRows bases, heads, links;
+        for (int i = 1; i <= scores + times; ++i)
+            bases.append({i, i <= scores ? 2 : 0, position, name});
+        for (int i = 1; i <= scores; ++i) {
+            heads.append({i, 2, position, 250000 * after, name, i + 1});
+            links.append({i + 1, i, 2, position, 250000 * before, 250000 * after,
+                          250000 * (before - after), int(after == 10)});
+        }
+        const auto inspect = [this](const char *sql) { return p.c.r.inspect(sql); };
+        require(inspect("SELECT original_ordinal,kind,position,operation_ref FROM "
+                        "subathon_financial_bases ORDER BY original_ordinal") == bases,
+                "a financial head of every credit");
+        require(inspect("SELECT original_request_ordinal,original_component_kind,basis_position,"
+                        "cumulative,last_operation,last_request_ordinal FROM "
+                        "subathon_app_reversal_heads ORDER BY original_request_ordinal") == heads,
+                "a head of every score");
+        require(p.c.r.inspect("SELECT request_ordinal,original_request_ordinal,"
+                              "original_component_kind,basis_position,previous_cumulative,"
+                              "cumulative,requested_increment,full_refund FROM "
+                              "subathon_app_reversals WHERE operation_ref=CAST('" +
+                              QString::fromLatin1(name) + "' AS BLOB) ORDER BY request_ordinal") ==
+                    links,
+                "one occurrence of every score");
+        require(inspect("SELECT support_receipt,position FROM "
+                        "subathon_financial_payment_heads") ==
+                        SqlRows{{encode_receipt_uint64(1), position}} &&
+                    p.c.r.count("subathon_financial_refunds") == position &&
+                    !p.c.r.count("subathon_financial_resolutions"),
+                "the head of the payment");
+    }
+    // This work ends with a rollback for this reason, and the store stays as it is.
+    void refuses(const Tried &tried, Storage expected, const std::vector<SqlRows> &image) {
+        require(tried.reason == expected,
+                "storage reason " + std::to_string(tried.reason ? int(*tried.reason) : -1));
+        require(!acknowledged_financial_reply(tried.result) &&
+                    tried.result.transaction == Tx::rolled_back && p.c.r.image() == image,
+                "no acknowledged refund and no change");
+    }
+    void refuses(TipRefund &refund, int position, Storage expected) {
+        const auto image = p.c.r.image();
+        const auto all = asks(position);
+        refuses(tries(p,
+                      [&](const auto &s) {
+                          return stage_live_financial_refund(s, refund.command, all, refund,
+                                                             refund);
+                      }),
+                expected, image);
+    }
+    // The next process on this store, or on a new copy of the store `from`, which is closed then.
+    // The intake refuses a writer with less room, so that one has no provider.
+    void restart(const QString &from = {},
+                 const StorageLimits &writer = production_profile.writer) {
+        tip.review.reset();
+        if (p.intake)
+            p.detach();
+        p.c.rules.reset();
+        p.c.r.stop();
+        if (!from.isEmpty()) {
+            p.c.r.db = from + "-" + QString::number(++copies);
+            p.c.r.reads = 100; // the same entropy for every copy
+            require(!QFile::exists(from + "-wal") && QFile::copy(from, p.c.r.db),
+                    "a copy of the closed store");
+        }
+        p.c.launch(writer);
+        if (writer.statements_per_batch == production_profile.writer.statements_per_batch) {
+            p.opens = 0;
+            p.attach();
+            tip.connect();
+        }
+    }
+    // This refund and its calculation leave 512 statements and 640 rows of one work for the command
+    // that will record it (#2029, part E).
+    void leavesRoom(int position) {
+        auto less = production_profile.writer;
+        less.statements_per_batch -= 512;
+        less.result_rows -= 640;
+        restart({}, less);
+        records(position, FinancialDisposition::applied, true);
+        restart();
+    }
+    void repeats() {
+        restart();
+        for (int position = 1; position <= int(steps.size()); ++position)
+            records(position, FinancialDisposition::existing);
+    }
+    // Every cell of every table with its SQLite type and its exact bytes.
+    std::vector<SqlRows> cells() {
+        SqliteReader reader;
+        require(reader.open(p.c.r.db) == StorageError::none, "reader of every cell");
+        std::vector<SqlRows> out;
+        for (const auto &table : p.c.r.inspect("SELECT name FROM sqlite_schema WHERE type='table' "
+                                               "AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
+            const auto name = table[0].toString();
+            QStringList columns, order;
+            for (const auto &column :
+                 p.c.r.inspect("SELECT name FROM pragma_table_info('" + name + "') ORDER BY cid")) {
+                const auto cell = '"' + column[0].toString() + '"';
+                columns += "typeof(" + cell + ")||':'||hex(" + cell + ")";
+                order += QString::number(columns.size());
+            }
+            const auto rows = reader.read({"SELECT " + columns.join(',') + " FROM \"" + name +
+                                               "\" ORDER BY " + order.join(','),
+                                           {}},
+                                          65536);
+            require(rows.error == StorageError::none, "every cell of a table");
+            out.push_back({{name}});
+            out.back() += rows.rows;
+        }
+        return out;
+    }
+};
 
 // #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
 // support event waits in the Qt event loop, as a delivery of either provider does.
@@ -7017,6 +7396,167 @@ class IntakeTests final : public QObject {
             Credits(c.p).replies({row});
         });
     }
+    // #2066: the largest tip whose first refund is offered, and the next one.
+    void refund_M02_last_first_offer() {
+        row([] {
+            ManyCredits t(81, 1);
+            t.offers(0, "42e-1");
+            t.leavesRoom(1);
+            t.repeats();
+        });
+    }
+    void refund_M03_first_offer_withheld() {
+        row([] { ManyCredits(82, 1).offers(0, nullptr); });
+    }
+    // Here the refund itself would fail, too.
+    void refund_M04_far_above_the_limit() {
+        row([] {
+            ManyCredits t(150, 1);
+            t.offers(0, nullptr);
+            t.refuses(t.step(1), 1, Storage::resource_limit);
+        });
+    }
+    // The same for the second refund.
+    void refund_M05_last_second_offer() {
+        row([] {
+            ManyCredits t(51, 1);
+            t.records(1);
+            t.offers(1, "378e-2");
+            t.leavesRoom(2);
+            t.repeats();
+        });
+    }
+    void refund_M06_second_offer_withheld() {
+        row([] {
+            ManyCredits t(52, 1);
+            t.records(1);
+            t.offers(1, nullptr);
+        });
+    }
+    void refund_M08_many_time_additions() {
+        row([] {
+            ManyCredits t(1, 227);
+            t.records(1);
+            Credits(t.p).shows({t.shown({})}); // too long for the list
+            t.leavesRoom(2);
+            t.records(3);
+            t.repeats();
+        });
+    }
+    // Two copies of one store get the same refunds and have the same cells after each.
+    void refund_M09_small_credit() {
+        row([] {
+            ManyCredits t(2, 1);
+            const auto closed = t.p.c.r.db;
+            std::vector<std::vector<SqlRows>> first;
+            for (int copy = 0; copy < 2; ++copy) {
+                t.restart(closed);
+                t.steps.clear();
+                for (int position = 1; position <= 3; ++position) {
+                    t.records(position);
+                    const auto cells = t.cells();
+                    if (copy)
+                        QVERIFY(cells == first.at(std::size_t(position - 1)));
+                    else
+                        first.push_back(cells);
+                }
+                t.repeats();
+            }
+        });
+    }
+    // One stored value contradicts the rest. The refund stops before it looks at the clock.
+    void refund_M10_damaged_facts() {
+        row([] {
+            ManyCredits t(2, 1);
+            auto closed = t.p.c.r.db;
+            const auto of = [&](const char *column, const char *prefix = "") {
+                return QString(" WHERE %1=CAST('%2' AS BLOB)")
+                    .arg(column, prefix + QString::fromStdString(t.credit));
+            };
+            const auto damaged = [&](int position, const QString &table, const QString &change) {
+                auto &refund = t.step(position);
+                alters(t.p, table, change);
+                t.refuses(refund, position, Storage::invalid_stored_data);
+                require(!refund.observed, table.toStdString() + ": refused before the observation");
+            };
+            const auto operation = of("operation_ref"), after = of("token", "rule-chain.state:");
+            for (const auto &[table, change] : std::vector<std::pair<QString, QString>>{
+                     {"app_results", "component_count=component_count-1" + operation},
+                     {"app_effects",
+                      "requested_units=requested_units+1" + operation + " AND request_ordinal=2"},
+                     {"app_components", "units=units+1" + operation + " AND request_ordinal=2"},
+                     {"plan_requests", "target_ref=CAST('other' AS BLOB)" +
+                                           of("plan_ref", "rule-chain.plan:") + " AND ordinal=2"},
+                     {"app_balances", "target_ref=CAST('other' AS BLOB)" + after},
+                     {"app_balances", "units=units+1" + after}}) {
+                t.restart(closed);
+                damaged(1, table, change);
+            }
+            t.restart(closed);
+            t.steps.clear();
+            t.records(1);
+            closed = t.p.c.r.db;
+            t.restart(closed);
+            damaged(2, "app_reversal_heads",
+                    "cumulative=cumulative+1 WHERE original_request_ordinal=2");
+
+            // The journal says 1/11 instead of 1/10.
+            t.restart(closed);
+            const auto exact = [](const QByteArray &denominator) {
+                return QByteArray(7, 0) +
+                       "\1"
+                       "1" +
+                       QByteArray(7, 0) + "\2" + denominator;
+            };
+            auto journal = t.p.c.r.inspect("SELECT document FROM subathon_financial_refunds")
+                               .at(0)[0]
+                               .toByteArray();
+            require(journal.count(exact("10")) == 1, "one fraction");
+            journal.replace(exact("10"), exact("11"));
+            damaged(2, "financial_refunds",
+                    "document=X'" + QString::fromLatin1(journal.toHex()) + "'");
+            const auto image = t.p.c.r.image();
+            const auto read = tries(t.p, [&](const auto &s) {
+                const auto &payment = t.steps.back().command.correlation->payment;
+                return bool(SqliteFinancialRefundStore(s).history(payment, 8));
+            });
+            t.refuses(read, Storage::invalid_stored_data, image);
+
+            // The head of the time names the first refund at the position of the second.
+            t.restart(closed);
+            t.records(2);
+            damaged(3, "financial_bases", "operation_ref=CAST('refund-1' AS BLOB) WHERE kind=0");
+        });
+    }
+    // The full refund takes back all 64 milestones that the tip has reached. Calculating and
+    // recording it does not fit into one work, so the list must not offer it.
+    void refund_M11_many_milestones() {
+        row([] {
+            ManyCredits t(81, 1, pointsUpTo(64));
+            t.whole = true;
+            auto &refund = t.step(1);
+            const auto all = t.asks(1);
+            const auto image = t.p.c.r.image();
+            t.refuses(tries(t.p,
+                            [&](const auto &s) {
+                                (void)t.quote(s, t.amount());
+                                return stage_live_financial_refund(s, refund.command, all, refund,
+                                                                   refund);
+                            }),
+                      Storage::resource_limit, image);
+            t.offers(0, nullptr);
+        });
+    }
+    // The largest tip with 64 milestones whose first refund is offered.
+    void refund_M12_last_offer_with_milestones() {
+        row([] {
+            ManyCredits t(63, 1, pointsUpTo(64));
+            t.whole = true;
+            t.offers(0, "42e-1");
+            t.leavesRoom(1);
+            t.repeats();
+        });
+    }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
     void J01_joins() {
         row([] {
@@ -7566,8 +8106,9 @@ class ProfileIntakeTests final : public QObject {
 };
 QTEST_GUILESS_MAIN(ProfileIntakeTests)
 #else
-// INTAKE_PART runs one half of the rows, in their order here: `first` up to the last row before
-// B01_accepts, `review` from there on. Without it the program runs every row (#1967).
+// INTAKE_PART runs one part of the rows, in their order here: `refund` those that begin with
+// refund_ (#2066), `first` the others up to the last row before B01_accepts, `review` the others
+// from there on. Without it the program runs every row (#1967).
 int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     IntakeTests tests;
@@ -7575,8 +8116,8 @@ int main(int argc, char *argv[]) {
     auto arguments = app.arguments();
     if (qEnvironmentVariableIsSet("INTAKE_PART")) {
         const auto part = qgetenv("INTAKE_PART");
-        if (part != "first" && part != "review")
-            qFatal("INTAKE_PART is first or review");
+        if (part != "first" && part != "review" && part != "refund")
+            qFatal("INTAKE_PART is first, review or refund");
         const auto before = arguments.size();
         const auto *rows = tests.metaObject();
         bool review = false;
@@ -7586,7 +8127,9 @@ int main(int argc, char *argv[]) {
             review = review || name == "B01_accepts";
             if (row.methodType() == QMetaMethod::Slot && row.access() == QMetaMethod::Private &&
                 !row.parameterCount() && !name.endsWith("_data") && name != "init" &&
-                review == (part == "review"))
+                part == (name.startsWith("refund_") ? "refund"
+                         : review                   ? "review"
+                                                    : "first"))
                 arguments += QString::fromLatin1(name);
         }
         if (arguments.size() == before)
