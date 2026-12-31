@@ -27,6 +27,15 @@ The program draws its text with the built-in Noto Sans Regular and Bold (#2049),
 Qt may use that one. Codes and commands keep a fixed-width font of the system, which also supplies the signs that Noto
 Sans lacks. If a built-in font does not load, the program opens with the font of the system and writes one line to the log.
 
+The Windows ZIP (#2055, `deploy/windows/`) has the program, Qt, `BUILD.txt` and `licences/`, but not the C++ runtime of
+Microsoft: `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_2.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`. `BUILD.txt` says:
+
+> Is one of these files missing? Install Microsoft’s free Visual C++ x64 package once and try again. For another missing file, extract the whole ZIP into a new folder.
+>
+> Fehlt eine dieser Dateien? Installieren Sie einmal das kostenlose Visual C++-Paket für x64 von Microsoft und versuchen Sie es erneut. Fehlt eine andere Datei, entpacken Sie die ganze ZIP-Datei in einen neuen Ordner.
+>
+> https://aka.ms/vc14/vc_redist.x64.exe
+
 DESKTOP-001 (#412) adds a Qt Network client and local sign-in when the server advertises
 `api.login.v1`. The address and session stay in memory. Build `subathon_desktop` in the
 `sqlite-reference-capture-debug` test tree with `-DSUBATHON_ACCEPTANCE_SUITES=desktop-client`.

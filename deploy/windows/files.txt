@@ -3,12 +3,13 @@
 subathon_desktop.exe
 platforms/qwindows.dll
 tls/qschannelbackend.dll
-# C++ runtime of Visual Studio 2022, loaded by the program and by Qt
-msvcp140.dll
-msvcp140_1.dll
-msvcp140_2.dll
-vcruntime140.dll
-vcruntime140_1.dll
+# Build facts and licences, written by package.py. Microsoft's C++ runtime is not in the ZIP.
+BUILD.txt
+licences/COPYING
+licences/LGPL-3.0.txt
+licences/OFL.txt
+licences/Qt-third-party.txt
+licences/QtEntryPoint.txt
 # Qt: linked by the program or by a QML module below
 Qt6Core.dll
 Qt6Gui.dll
@@ -42,7 +43,7 @@ qml/QtQuick/Controls/impl/qmldir
 qml/QtQuick/Controls/impl/qtquickcontrols2implplugin.dll
 qml/QtQuick/Templates/qmldir
 qml/QtQuick/Templates/qtquicktemplates2plugin.dll
-# QML source of the style and the controls above: a page loads each file only when it uses that control
+# QML source of the style and the controls above: pages after the first one may need these files
 qml/QtQuick/Controls/Basic/AbstractButton.qml
 qml/QtQuick/Controls/Basic/Action.qml
 qml/QtQuick/Controls/Basic/ActionGroup.qml
