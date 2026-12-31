@@ -31,6 +31,8 @@ struct SuccessorCatalog {
     // §8a FS6: the sealed fresh-store allowance (the 609.16 empty-store profile). A list without
     // one, such as a test fixture list, compiles as before and refuses the fresh entry.
     std::optional<SuccessorAllowance> fresh{};
+    // #738: the catalog format of the whole list. No code reads it yet.
+    qint32 catalog_format{1};
 };
 // The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
 // digest. Each production entry's task adds its constant below; the leaf builds the entry
