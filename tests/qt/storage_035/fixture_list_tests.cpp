@@ -5,8 +5,8 @@
 // lifecycle rows are B2 (943.4). This executable's link is B3's member-selection check (943.5).
 // The rows run against the real compiler and the real leaf, compiled into this executable
 // with the macro. Seals come from the author's script (derive.py (#1523)) over shipped literals,
-// never a run. The E05 variants extend the three steps of catalog format 2 (#738); their digests
-// and seals come from a script of the same kind.
+// never a run. Four of the five E05 variants extend the three steps of catalog format 2 (#738);
+// their digests and seals come from a script of the same kind.
 #include "format2/format2_literals.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
@@ -59,7 +59,7 @@ void expect_refused(const sd::SuccessorCatalog &list, bool literals, const QStri
 }
 
 // Generated statements and objects of the E05 cap variants, in stable storage. The texts
-// equal those of the script.
+// equal those of the scripts.
 struct Generated {
     std::deque<std::string> text;
     std::string_view keep(std::string s) { return text.emplace_back(std::move(s)); }
@@ -106,7 +106,8 @@ std::vector<EntrySpec> format_2_specs() {
             spec(steps[2], {b_table, b_index})};
 }
 
-// One re-sealed cap variant: only step 3 changes. Without `fresh` the list has no fresh allowance.
+// One re-sealed cap variant: only the last step changes. With `fresh` it extends the three steps of
+// format 2, which always carry a fresh allowance, otherwise the two entries of the fixture list.
 struct CapVariant {
     const char *name;
     sd::SealedSuccessorLimits seal;
@@ -119,15 +120,20 @@ struct CapVariant {
 std::vector<std::unique_ptr<VariantList>> build(Generated &g, std::span<const CapVariant> caps) {
     std::vector<std::unique_ptr<VariantList>> lists;
     for (const auto &cap : caps) {
-        auto specs = format_2_specs();
+        auto specs = cap.fresh ? format_2_specs() : std::vector{spec_a(), spec_b()};
         cap.edit(g, specs.back());
         specs.back().digest = cap.digest;
         specs.back().prefix = cap.prefix;
-        lists.push_back(
-            std::make_unique<VariantList>(std::move(specs), cap.seal, nullptr, 2, cap.fresh));
+        lists.push_back(std::make_unique<VariantList>(std::move(specs), cap.seal, nullptr,
+                                                      cap.fresh ? 2 : 1, cap.fresh));
         const auto &catalog = lists.back()->catalog;
         require_literal_digests(catalog);
         QCryptographicHash prefix(QCryptographicHash::Sha256);
+        if (!cap.fresh) {
+            for (const auto *digest : s3::step_digests)
+                prefix.addData(QByteArray::fromHex(digest));
+            prefix.addData(QByteArray::fromHex(s3::v23_digest));
+        }
         for (const auto &entry : catalog.entries) {
             prefix.addData(QByteArray::fromHex(literal(entry.step_sha256_hex)));
             require(prefix.result().toHex() == literal(entry.prefix_sha256_hex),
@@ -260,18 +266,18 @@ class Storage035FixtureListTests final : public QObject {
     }
 
     // C943-2: one re-sealed variant per cap (943.1). Its digest and seal equal the derived values,
-    // so the refusal comes from the cap. A fresh store needs four statements more than the advance,
-    // so `statements` has no fresh allowance and `fresh statements` exceeds the fresh one alone
-    // (#738). The width binds both allowances.
+    // so the refusal comes from the cap. In format 2 a fresh store needs four statements more
+    // than the advance, so only `statements` on format 1 reaches the limit of the advance (#738).
+    // The width binds both allowances.
     void e05_each_cap_exceeded() {
         row([] {
             Generated g;
             const CapVariant caps[]{
                 {"statements",
-                 {{3, 32, 8, 13'265}, {257, 196, 28, 7'188}},
+                 {{25, 55, 297, 2'398'234}, {257, 197, 650, 703'152}},
                  std::nullopt,
-                 "0b78905e1d6cdb8801f37b9f5c1d231f4f236c3d792cef95af41e0b18d679f81",
-                 "bb3cc5bef60a223136b06d3ae7c02a9e4d5efe139d5ad3127eef50db8b823b9c",
+                 "e7ab62f23245ccdcf857a0c42ed32b78ebaf0bca72f80869289fa65d7e6e8392",
+                 "7deb296b59f03b2ff0386396efa94a712d85c0dd9731079742622aec3d75c8f5",
                  [](Generated &gen, EntrySpec &b) { gen.none(b, 240); }},
                 {"fresh statements",
                  {{3, 32, 8, 13'093}, {253, 196, 28, 7'188}},
@@ -311,10 +317,10 @@ class Storage035FixtureListTests final : public QObject {
             Generated g;
             const CapVariant caps[]{
                 {"statements",
-                 {{3, 32, 8, 13'222}, {256, 196, 28, 7'188}},
+                 {{25, 55, 297, 2'398'191}, {256, 197, 650, 703'152}},
                  std::nullopt,
-                 "d3afff9af543452d2fb24f9678c1d00d658f96da9c83a02ffb0260a46692273e",
-                 "e64db61a6408db5c05351ef808021e3e363970a52754c0bceed3f4deaad55627",
+                 "4cc7e83f3b8883ca5c16c9baaa2a05e928cca2e4564b69237121e2d1fe28fa2b",
+                 "29958de7eafe0c38cd3dfeac0571231ef692e2cfe90959a0e2477c27fc986c39",
                  [](Generated &gen, EntrySpec &b) { gen.none(b, 239); }},
                 {"fresh statements",
                  {{3, 32, 8, 13'050}, {252, 196, 28, 7'188}},
