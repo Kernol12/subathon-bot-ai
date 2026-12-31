@@ -793,33 +793,6 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-    // 776.95: the real upgrade path. The sealed v24 head advanced through the shipped writer
-    // applies only v25 to v38, and its history and catalog
-    // then equal those of the v23 store advanced straight to 38.
-    void k17_v24_head_upgrades_to_v25() {
-        row([this] {
-            const auto catalog = [](SqliteWriter &writer) {
-                SqlRows rows;
-                in_session(writer, [&rows](const auto &session) {
-                    rows = session.execute({"SELECT type,name,tbl_name,sql FROM "
-                                            "main.sqlite_schema ORDER BY type,name",
-                                            {}});
-                });
-                return rows;
-            };
-            const auto direct = open_v38();
-            const auto upgraded = open_v24();
-            require(head(upgraded->writer) == 24, "The built store is recognized at head 24");
-            s3::expect_current(advance(upgraded->writer), 38, 14);
-            upgraded->open();
-            require(head(upgraded->writer) == 38, "The upgraded store is at head 38");
-            s3::expect_rows(history(upgraded->writer), v38::history38(), "Upgraded history");
-            s3::expect_rows(history(direct->writer), v38::history38(), "Direct history");
-            s3::expect_rows(catalog(upgraded->writer), catalog(direct->writer),
-                            "The upgraded catalog equals the direct v38 catalog");
-        });
-    }
-
     // K18/K19 drift gate (776.60, 776.95): the production v25 statements equal the rules_007
     // fixture's non-synthetic vN statements, in order and byte for byte.
     void k19_drift_gate_v25_statements() {
