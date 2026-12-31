@@ -1696,9 +1696,9 @@ namespace {
 // against the compiled list's entry at the verified head (L6), so the head is `identity` only
 // when that entry carries exactly its literal ID and step digest. Fixture or other identities
 // at the same version are not this head. No version of another format is (#738).
-bool verified_entry(qint32 head, const detail::SuccessorIdentity &identity) {
+bool verified_entry(qint32 head, const detail::SuccessorIdentity &identity, qint32 format = 1) {
     const auto &list = detail::sqlite_successor_catalog();
-    if (head != identity.version || list.catalog_format != 1)
+    if (head != identity.version || list.catalog_format != format)
         return false;
     const auto entries = list.entries;
     const auto entry =
@@ -1795,6 +1795,11 @@ bool detail::CatalogWriterAccess::verified_v38(const SqliteWorkSession &session)
                           scene_publications_v38_identity);
 }
 
+bool detail::CatalogWriterAccess::verified_release(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          release_v1_identity, 2);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }
@@ -1860,6 +1865,18 @@ MigrationReason detail::CatalogWriterAccess::check_image(
 
     std::array<qsizetype, 5> charge{};
     const auto catalog = inspect_writer_catalog(connection, charge);
+    if (catalog.refusal == MigrationReason::unsupported_catalog_format) {
+        // #738: only a proved store of format 1 is another version. The limits are the allowance of
+        // the advance (sqlite-successor-catalog-v1 K22).
+        qsizetype rows = 824, values = 941'352;
+        if (proved_format_1([&](ClockProbeQuery, const QString &sql) {
+                auto result = statement_result(connection, {sql, {}}, rows, values);
+                if (result.error != StorageError::none)
+                    throw MigrationFailure(recognition_error(result.error));
+                return std::move(result.rows);
+            }))
+            return MigrationReason::unsupported_version;
+    }
     if (catalog.refusal != MigrationReason::none)
         return catalog.refusal;
     if (!catalog.governing())

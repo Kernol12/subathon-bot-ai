@@ -14,6 +14,26 @@
 #include <map>
 #include <optional>
 
+#ifdef SUBATHON_COPY_CASES
+#include "../../support/credential_key_fixture.hpp"
+#include "program/unfinished_copy.hpp"
+
+#include <QDir>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+
+// The only caller of the private step in this program, as in api_009a/restore_tests.cpp.
+namespace subathon::server::program::testing {
+class UnfinishedCopyFixture {
+  public:
+    using End = UnfinishedCopy::End;
+    using Setup = UnfinishedCopy::Setup;
+    static UnfinishedCopy::Outcome run(const QString &db, int from, const Setup &setup) {
+        return UnfinishedCopy::run(db, from, setup);
+    }
+};
+} // namespace subathon::server::program::testing
+#endif
+
 namespace storage_035_format2 {
 using namespace storage_035_fixture;
 

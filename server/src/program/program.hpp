@@ -42,6 +42,15 @@ struct Startup {
     std::string operator_reason, message_id;
 };
 
+// storage-008-upgrade-v1: a store that this program proves to be of another version. The start and
+// make-backup ask before anything else opens the store. Without a result, also if nothing could be
+// read, they go on with all their own checks.
+struct OtherVersion {
+    const char *line; // It names no path.
+    MigrationReason reason;
+};
+[[nodiscard]] std::optional<OtherVersion> other_version(const QString &database);
+
 // One lifetime on the Qt owner thread. The caller owns the ports through the exit callback.
 // Production uses SystemReferenceClockSampler, OsReferenceEntropy and QtLiveScheduler.
 // An empty migration entry selects enqueue_fresh_store. A supplied entry must delegate to

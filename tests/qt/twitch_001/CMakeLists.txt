@@ -47,3 +47,6 @@ subathon_add_qt_suite(server_twitch_001_sqlite_store NAME twitch-001.sqlite-stor
 # #963: the audit rows take a store to the catalog head through the production fresh-store entry
 # (server/src/sqlite_successor_catalog.hpp).
 target_include_directories(server_twitch_001_sqlite_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+# #738: the rows on the v16 store, among them the two below the audit relation.
+subathon_add_old_store_suite(server_twitch_001_sqlite_store twitch-001.sqlite-store
+    sqlite_store_tests.cpp)

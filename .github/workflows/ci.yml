@@ -998,8 +998,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #738: each suite exactly once, G01-G08 with N01-N03 and C01 with C02, plus both Qt hooks.
-          expected = {"storage-035-format-2.suite": "13", "storage-035-format-current.suite": "4"}
+          # #738: each suite exactly once, G01-G12 with N01-N03 and C01 with C02, plus both Qt hooks.
+          expected = {"storage-035-format-2.suite": "19", "storage-035-format-current.suite": "4"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-035-format-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1583,7 +1583,8 @@ jobs:
           # reviewed totals (invocations plus both Qt hooks) and no Qt warning. Each I-PR adds
           # the suites it turns green; the others stay intentional-red and are not run here.
           expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
-                      "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "180",
+                      "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "150",
+                      "twitch-001.sqlite-store-old-store.suite": "32",
                       "twitch-001.setup.suite": "46", "twitch-001.callback.suite": "37",
                       "twitch-001.management.suite": "44", "twitch-001.erasure.suite": "14",
                       "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "79"}

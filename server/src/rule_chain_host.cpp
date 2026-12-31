@@ -58,13 +58,15 @@ Rules007Step rules007_step() {
 }
 
 // [65] §6 step 1: the verified head must be one of RULES-007, v26, v27, v28, v29, v30, v31, v32,
-// v33, v34, v35, v36, v37, v38 and match the last entry in the successor list. Each later step adds
-// its own exact witness.
+// v33, v34, v35, v36, v37, v38, release 1 and match the last entry in the successor list. Each
+// later step adds its own exact witness.
 bool current_head(const SqliteWorkSession &session) {
     if (sd::CatalogWriterAccess::verified_rules007(session))
         return rules007_step().last;
     const sd::SuccessorIdentity *head = nullptr;
-    if (sd::CatalogWriterAccess::verified_v26(session))
+    if (sd::CatalogWriterAccess::verified_release(session))
+        head = &sd::release_v1_identity;
+    else if (sd::CatalogWriterAccess::verified_v26(session))
         head = &sd::acct012_v26_identity;
     else if (sd::CatalogWriterAccess::verified_v27(session))
         head = &sd::access001a_v27_identity;
@@ -2319,7 +2321,8 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
         // A committed handover is no longer pending. On exact selection after
         // reopen, verify its original claim before returning the stored history.
         if (dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals) &&
-            (sd::CatalogWriterAccess::verified_v30(s) || sd::CatalogWriterAccess::verified_v31(s) ||
+            (sd::CatalogWriterAccess::verified_release(s) ||
+             sd::CatalogWriterAccess::verified_v30(s) || sd::CatalogWriterAccess::verified_v31(s) ||
              sd::CatalogWriterAccess::verified_v32(s) || sd::CatalogWriterAccess::verified_v33(s) ||
              sd::CatalogWriterAccess::verified_v34(s) || sd::CatalogWriterAccess::verified_v35(s) ||
              sd::CatalogWriterAccess::verified_v36(s) || sd::CatalogWriterAccess::verified_v37(s) ||

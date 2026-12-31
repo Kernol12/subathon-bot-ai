@@ -150,7 +150,8 @@ template <class Body> void in_session(SqliteWriter &writer, Body body) {
 // The writer's recognized head: 22 and 23 by their witnesses. L5 adds no witness for an entry
 // head, so above 23 it is the authenticated history's last version (L6) on a writer that admits
 // work and is governing: a DDL batch is refused before any SQL. A wrong internal head (A3) is
-// covered by E13 and E14, so head() is not the only check of the writer's head.
+// covered by E13 and E14, so head() is not the only check of the writer's head. A governing store
+// of catalog format 2 has the last version of its own list, from 1 (#738).
 inline qint32 head(SqliteWriter &writer) {
     qint32 head = -1;
     in_session(writer, [&head](const auto &s) {
@@ -163,11 +164,13 @@ inline qint32 head(SqliteWriter &writer) {
                               .isEmpty()) {
             const auto last =
                 s.execute({"SELECT max(version) FROM main.subathon_migration_history", {}});
-            if (last.front().front().toLongLong() > 23)
+            const auto format = s.execute({"SELECT catalog_format FROM main.subathon_catalog", {}});
+            if (last.front().front().toLongLong() > 23 ||
+                (format.front().front().toLongLong() == 2 && sd::CatalogWriterAccess::governing(s)))
                 head = static_cast<qint32>(last.front().front().toLongLong());
         }
     });
-    if (head > 23)
+    if (head > 0 && head != 22 && head != 23)
         require(writer.enqueue({{"CREATE TABLE fixture_governing_probe(v INTEGER)", {}}},
                                [](auto) {}) == StorageError::invalid_batch,
                 "An entry head is governing: the writer refuses DDL before any SQL");
@@ -272,19 +275,19 @@ inline void shipped_list_gate(
                            .arg(static_cast<int>(*reason))
                            .arg(stub_note(*reason)));
     const auto &compiled = std::get<sd::CompiledSuccessorCatalog>(outcome);
-    const auto n = expected.migration.versions;
+    const auto n = expected.migration.versions, base = qsizetype(list.catalog_format == 1 ? 23 : 0);
     const auto &steps = compiled.manifest.steps;
     require(steps.size() == n && compiled.hashes.size() == n &&
-                static_cast<qsizetype>(list.entries.size()) == n - 23 &&
+                static_cast<qsizetype>(list.entries.size()) == n - base &&
                 compiled.manifest.supported_starting_versions.size() == n + 1,
             "The compiled manifest holds v1..vN");
     QCryptographicHash prefix(QCryptographicHash::Sha256);
     for (qsizetype i = 0; i < n; ++i) {
         const auto digest = migration_content_sha256(steps[i]);
-        const auto *entry = i >= 23 ? &list.entries[static_cast<std::size_t>(i - 23)] : nullptr;
-        const QByteArray sealed = i < 22   ? QByteArray(s3::step_digests[i])
-                                  : !entry ? QByteArray(s3::v23_digest)
-                                           : literal(entry->step_sha256_hex);
+        const auto *entry = i >= base ? &list.entries[static_cast<std::size_t>(i - base)] : nullptr;
+        const QByteArray sealed = entry    ? literal(entry->step_sha256_hex)
+                                  : i < 22 ? QByteArray(s3::step_digests[i])
+                                           : QByteArray(s3::v23_digest);
         require(steps[i].version == i + 1 && digest == compiled.hashes[i] &&
                     digest.toHex() == sealed,
                 QString("Step %1 recomputes to its sealed digest").arg(i + 1));

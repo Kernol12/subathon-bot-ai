@@ -129,7 +129,8 @@ class Transaction final : public SceneDraftTransaction {
   public:
     Transaction(SqliteWorkSession session, QByteArray installation)
         : session_(session), installation_(std::move(installation)) {
-        require((detail::CatalogWriterAccess::verified_v32(session_) ||
+        require((detail::CatalogWriterAccess::verified_release(session_) ||
+                 detail::CatalogWriterAccess::verified_v32(session_) ||
                  detail::CatalogWriterAccess::verified_v33(session_) ||
                  detail::CatalogWriterAccess::verified_v34(session_) ||
                  detail::CatalogWriterAccess::verified_v35(session_) ||

@@ -4,6 +4,8 @@
 // and H3 are stores after 1, 2 and 3 steps, written by raw SQL. The meter figures are those of
 // sqlite-successor-catalog-v1.md §5: one inspection costs 9, 11 or 14 rows and 2,174, 2,673 or
 // 3,594 bytes, against the allowance {17, 196, 28, 7,188}.
+// G09-G11 run the program's private step on an unfinished copy, where the program is built. G12
+// has three forged histories.
 #include "format2_support.hpp"
 
 namespace {
@@ -40,6 +42,8 @@ MigrationResult guarded(SqliteWriter &writer, const Log &log, std::optional<Read
 void require_governing(SqliteWriter &writer, int head) {
     in_session(writer, [head](const auto &session) {
         require(sd::CatalogWriterAccess::governing(session), "The session is governing");
+        require(!sd::CatalogWriterAccess::verified_release(session),
+                "Another list of format 2 is not release 1, also at head 1");
         SqlRows expected;
         for (int i = 0; i < head; ++i)
             expected.append({s3::integer(i + 1), text(steps[i].id),
@@ -59,13 +63,48 @@ void require_refused(Store &s, MigrationReason reason) {
     require(log->isEmpty(), "No probe ran");
 }
 
-// A forged second row: recognition refuses the store, and ordinary work with it.
-void require_forged(Store &s) {
-    require_refused(s, MigrationReason::catalog_mismatch);
-    require(s.writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
-                StorageError::invalid_work,
+// A forged history: recognition refuses the store, and ordinary work with it, which never runs.
+void require_forged(Store &s, MigrationReason reason = MigrationReason::catalog_mismatch) {
+    require_refused(s, reason);
+    int calls = 0;
+    require(s.writer.enqueue_work([&](auto) { return QVariant(++calls); },
+                                  [&](auto) { ++calls; }) == StorageError::invalid_work,
             "Ordinary work is refused");
+    QCoreApplication::processEvents();
+    require(calls == 0, "Its body and completion never run");
 }
+
+#ifdef SUBATHON_COPY_CASES
+// The private copy of a stopped store after `head` steps, in an unfinished folder below a safe one.
+struct Copy {
+    using Step = subathon::server::program::testing::UnfinishedCopyFixture;
+    QTemporaryDir outer{(qEnvironmentVariableIsEmpty("TMPDIR")
+                             ? credential_test_support::protected_home()
+                             : QDir::tempPath()) +
+                        "/.format-2-XXXXXX"};
+    QString db = outer.filePath("restore-unfinished-" + QString(64, 'a')) + "/store";
+    Step::Setup setup;
+    int opens = 0;
+    bool lose_answer = false;
+    StorageError armed = StorageError::not_open;
+    explicit Copy(int head) {
+        Store donor;
+        donor.seed(head);
+        QFile file(donor.path());
+        require(outer.isValid() && file.open(QIODevice::ReadOnly) &&
+                    QDir().mkdir(QFileInfo(db).path(),
+                                 QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+                "A private unfinished folder");
+        credential_test_support::KeyFixture::write(QFile::encodeName(db), file.readAll());
+        setup.opened = [this](SqliteWriter &writer) {
+            using namespace subathon::server::testing;
+            if (++opens == 1 && lose_answer)
+                armed = SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    writer, WorkControlFault::lose_next_commit_ack);
+        };
+    }
+};
+#endif
 
 // A change beside the open writer: the first inspection finds it, nothing runs, and the writer
 // closes without stopping, so that the reopen authenticates the file again.
@@ -251,6 +290,86 @@ class Format2Tests final : public QObject {
             require(file_state(s.path()) == files && image(s.path()) == before,
                     "The replay changes neither the files nor their contents");
             require_governing(s.writer, 3);
+        });
+    }
+
+#ifdef SUBATHON_COPY_CASES
+    // A production floor that is absent, and one above the copy, change nothing and open nothing.
+    void g09_floor_refuses() {
+        row([] {
+            for (const auto floor : {std::optional<qint32>{}, std::optional<qint32>{2}}) {
+                Copy c(1);
+                c.setup.supported = floor;
+                const auto before = file_state(c.db);
+                const auto out = Copy::Step::run(c.db, 1, c.setup);
+                require(out.end == Copy::Step::End::refused && !out.advance && !out.verification &&
+                            c.opens == 0 && file_state(c.db) == before,
+                        "Refused before the store is opened");
+            }
+        });
+    }
+
+    void g10_copy_advances() {
+        row([] {
+            Copy c(1);
+            c.setup.supported = 1;
+            const auto out = Copy::Step::run(c.db, 1, c.setup);
+            require(out.end == Copy::Step::End::verified && c.opens == 2,
+                    "Verified by a second open, closed and flushed");
+            s3::expect_current(out.advance.value(), 3, 2);
+            s3::expect_current(out.verification.value(), 3, 0);
+            require(QDir(QFileInfo(c.db).path()).entryList(QDir::Files | QDir::Hidden) ==
+                        QStringList{"store"},
+                    "One file remains");
+            require_image(c.db, 3);
+        });
+    }
+
+    void g11_lost_answer() {
+        row([] {
+            Copy c(1);
+            c.setup.supported = 1;
+            c.lose_answer = true;
+            const auto out = Copy::Step::run(c.db, 1, c.setup); // Nothing opens this path again.
+            require(out.end == Copy::Step::End::unknown && out.advance &&
+                        out.advance->work.transaction == TransactionOutcome::outcome_unknown &&
+                        out.advance->reason == MigrationReason::uncertain_outcome &&
+                        !out.advance->report,
+                    "Nobody knows whether the commit landed");
+            require(c.armed == StorageError::none && !out.verification && c.opens == 1,
+                    "The answer got lost, and nothing is retried or verified");
+        });
+    }
+#endif
+
+    // A history that is not this list's: a version before the head is missing, the first digest is
+    // wrong, or the header names another store besides.
+    void g12_forged_history_data() {
+        QTest::addColumn<QStringList>("changes");
+        QTest::addColumn<MigrationReason>("reason");
+        const QString digest = "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
+                               "WHERE version=1";
+        QTest::newRow("missing") << QStringList{"DELETE FROM subathon_migration_history WHERE "
+                                                "version=2"}
+                                 << MigrationReason::catalog_mismatch;
+        QTest::newRow("digest") << QStringList{digest} << MigrationReason::catalog_mismatch;
+        QTest::newRow("identity") << QStringList{digest, "UPDATE subathon_catalog SET "
+                                                         "store_identity='synthetic.other-store'"}
+                                  << MigrationReason::foreign_store;
+    }
+    void g12_forged_history() {
+        QFETCH(QStringList, changes);
+        QFETCH(MigrationReason, reason);
+        row([&] {
+            Store s;
+            s.seed(3);
+            for (const auto &sql : changes)
+                Raw(s.path()).run(sql);
+            const auto before = s.file.seal();
+            s.open();
+            require_forged(s, reason);
+            s3::shutdown_writer(s.writer);
+            require(s.file.seal() == before, "The store keeps its bytes");
         });
     }
 

@@ -9,6 +9,14 @@
 #include "sqlite_successor_catalog.hpp"
 #include "sqlite_v22_catalog.hpp"
 
+// #738: the temporary old list of tests/qt/storage_035/old is the list of format 1 as it shipped.
+// It shares the statements and projections below, and reserved IDs stay refused as in the program.
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+#error "The old list needs both definitions (K22 of sqlite-successor-catalog-v1.md)"
+#endif
+#undef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+#endif
 #ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
 #include "successor_fixture_entries.inc"
 #endif
@@ -767,10 +775,35 @@ std::array<V23SchemaObject, 408> v38_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
-// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616),
-// v35 (#1682), v36 (#1875), v37 (#1588), v38 (#445). Limits and allowances sealed at N = 38 (#943
-// §4, §5, §8a and K17).
+#ifndef SUBATHON_SUCCESSOR_OLD_LIST
+// The rows that a new store starts with, as the versions 5, 11 and 17 of format 1 wrote them.
+constexpr std::string_view release_seeds[]{
+    "INSERT INTO subathon_receipt_allocator(singleton,last_allocated) VALUES (1,NULL)",
+    "INSERT INTO subathon_contribution_allocator(singleton,last_allocated) VALUES (1,NULL)",
+    "INSERT INTO subathon_rate_revisions VALUES(X'45',NULL,X'"
+    "7375626174686f6e2e696e7465726e616c2e76616c756174696f6e2d736e617073686f742e7631',"
+    "X'525356310000000145000000000000000000000000000000000000')",
+    "INSERT INTO subathon_rate_head VALUES(X'48',X'45')"};
+
+// Every table, then index, then trigger of the projection except the two tables of bootstrap(),
+// then the seeds. Another number of objects gives another digest, and the list refuses (L3).
+std::array<std::string_view, 195> release_statements(const std::array<V23SchemaObject, 408> &all) {
+    std::array<std::string_view, 195> statements{};
+    std::size_t next = 0;
+    for (const std::string_view type : {"table", "index", "trigger"})
+        for (const auto &o : all)
+            if (o.type == type && o.sql && o.name != "subathon_catalog" &&
+                o.name != "subathon_migration_history" && next < 191)
+                statements[next++] = *o.sql;
+    std::ranges::copy(release_seeds, statements.begin() + 191);
+    return statements;
+}
+#endif
+
+// The production list: release 1, the one step of catalog format 2 (#738). Its projection is that
+// of v38, built from the steps of format 1. Version 2 appends one entry with its ordered
+// statements, full projection, own ID, digest and prefix, and re-seals the limits and both
+// allowances (§4, §5, §8a).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -787,58 +820,21 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p36 = v36_projection(p35);
     static const auto p37 = v37_projection(p36);
     static const auto p38 = v38_projection(p37);
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
+#include "successor_fixture_entries.inc"
+#else
+    static const auto statements = release_statements(p38);
     static const SuccessorEntry entries[]{
-        {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
-         rates_v24_identity.step_sha256_hex,
-         "de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7"},
-        {rules007_v25_identity.version, rules007_v25_identity.id, v25_statements, p25,
-         rules007_v25_identity.step_sha256_hex,
-         "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d"},
-        {acct012_v26_identity.version, acct012_v26_identity.id, v26_statements, p26,
-         acct012_v26_identity.step_sha256_hex,
-         "3d80a364d8bb6f7f5a3d6c488ca43f7e6f4cc2557cae3aacfc4a2a6fb7b977e3"},
-        {access001a_v27_identity.version, access001a_v27_identity.id, v27_statements, p27,
-         access001a_v27_identity.step_sha256_hex,
-         "4755fcaba7a47bada4c0735f3ddb8ae8a930602ea5b09bc204cc7918fbf9d0c0"},
-        {api882_v28_identity.version, api882_v28_identity.id, v28_statements, p28,
-         api882_v28_identity.step_sha256_hex,
-         "6598fc36dd4d996b563f96570b613705f2e65877985f176af61433c5192faec1"},
-        {twitch963_v29_identity.version, twitch963_v29_identity.id, v29_statements, p29,
-         twitch963_v29_identity.step_sha256_hex,
-         "e1b98581dadc550dc88f390eeecf726a0becd62c46c316e750acda208e4e54d5"},
-        {rule_intake_v30_identity.version, rule_intake_v30_identity.id, v30_statements, p30,
-         rule_intake_v30_identity.step_sha256_hex,
-         "bb718a1ce6c1f9633c7c149c247a4829ccf820deb34be75f7075686b49fbbe17"},
-        {overlay_v31_identity.version, overlay_v31_identity.id, v31_statements, p31,
-         overlay_v31_identity.step_sha256_hex,
-         "0622d6c4314bb08520e90ba9e2fa50c8174af2e7ba532e61f25460d1703e4656"},
-        {scene_v32_identity.version, scene_v32_identity.id, v32_statements, p32,
-         scene_v32_identity.step_sha256_hex,
-         "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"},
-        {history_v33_identity.version, history_v33_identity.id, v33_statements, p33,
-         history_v33_identity.step_sha256_hex,
-         "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"},
-        {rate_state_v34_identity.version, rate_state_v34_identity.id, v34_statements, p34,
-         rate_state_v34_identity.step_sha256_hex,
-         "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"},
-        {setup_sections_v35_identity.version, setup_sections_v35_identity.id, v35_statements, p35,
-         setup_sections_v35_identity.step_sha256_hex,
-         "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"},
-        {restore_review_v36_identity.version, restore_review_v36_identity.id, v36_statements, p36,
-         restore_review_v36_identity.step_sha256_hex,
-         "9de4002c2e9f61880ce5f010c1cd21fd24b20a7324e0088ed9c03d153f875698"},
-        {timer_adjustments_v37_identity.version, timer_adjustments_v37_identity.id, v37_statements,
-         p37, timer_adjustments_v37_identity.step_sha256_hex,
-         "622c34b186951b396a1b3d88429f7de6fa9f03a152e6de1d59c938858fb8e649"},
-        {scene_publications_v38_identity.version, scene_publications_v38_identity.id,
-         v38_statements, p38, scene_publications_v38_identity.step_sha256_hex,
-         "111aaf9a1aa19198c2ac77c9c16c75425ae6e17b91450ecb0bf3211d9e692bd5"}};
-    // K21: 12 inspection statements plus 54 DDL statements and 15 appends from v23.
-    // At v38 each inspection returns 449 rows and 476,261 value bytes.
-    // FS6: 4 + 3 + (199 + 38) + 6 statements, 2 extra rows and 23 extra bytes.
+        {release_v1_identity.version, release_v1_identity.id, statements, p38,
+         release_v1_identity.step_sha256_hex,
+         "da48dda1a347a3e6ab834a96e0cf5893a273a7ee1d1a104a5ad9ba72fbd2fa48"}};
+    // The advance only verifies: two inspections of 6 statements, 412 rows and 470,676 bytes.
+    // FS6: 4 + 3 + (195 + 1) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{38, 55, 408, 5'024'409}, {81, 3'564, 898, 952'522}},
-                                          SuccessorAllowance{250, 8'804, 451, 476'284}};
+                                          {{1, 20, 408, 396'372}, {12, 187, 824, 941'352}},
+                                          SuccessorAllowance{209, 8'804, 414, 470'699},
+                                          2};
+#endif
     return catalog;
 }
 #endif
