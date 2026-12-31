@@ -2,6 +2,7 @@
 // #1467: the stock composition around the program's writer (host.hpp).
 #include "host.hpp"
 
+#include "adjustment_http.hpp"
 #include "auth_login_parts.hpp"
 #include "auth_routes.hpp"
 #include "identity_console.hpp"
@@ -78,9 +79,9 @@ constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
                         setup_time_index = 7, setup_rules_index = 8, details_index = 9,
                         setup_milestones_index = 10, backup_index = 11, backup_settings_index = 12,
-                        start_index = 13, pause_index = 14, trial_index = 15,
-                        twitch_enter_index = 16, twitch_complete_index = 18, token_enter_index = 19,
-                        token_check_index = 20;
+                        adjustment_state_index = 13, start_index = 14, pause_index = 15,
+                        trial_index = 16, twitch_enter_index = 17, twitch_complete_index = 19,
+                        token_enter_index = 20, token_check_index = 21, adjustment_index = 22;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -210,6 +211,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     void conclude(const SqliteWorkResult &, CheckUnit &);
     void enter_token(ah::CommandHandle, protected_route::Command,
                      std::shared_ptr<streamelements_setup::Request>);
+    void adjust(ah::CommandHandle, protected_route::Command, std::span<const std::byte> body);
 };
 
 // The unit of one request about a check (http-api-streamelements-setup-v1 §6). Only the read of a
@@ -576,6 +578,58 @@ void TimerDispatcher::enter_token(ah::CommandHandle handle, protected_route::Com
         });
 }
 
+// #1588: the read and the correction of the remaining time. The port runs a complete command and
+// asks session and right itself. Any other request, and each one while the clock is not available,
+// gets one read-only unit, so that session and right always come first.
+void TimerDispatcher::adjust(ah::CommandHandle handle, protected_route::Command command,
+                             std::span<const std::byte> body) {
+    namespace http = adjustment_http;
+    const bool post = command.route == adjustment_index;
+    auto op = std::make_shared<Operation>(
+        Operation{std::move(handle), std::move(command), {}, nullptr, nullptr, {}});
+    if (!policy || !policy->is_current(pin)) {
+        op->reply.emplace(public_reply::failure(503, "unavailable"));
+        return Operation::settle(op);
+    }
+    auto request = post ? http::decode(body) : http::Request{};
+    const auto off = program->unavailable();
+    const bool available = !off || *off == detail::LiveUnavailable::not_started;
+    if (request.command && available) {
+        auto &[actor, operation, revision, reason, delta] = *request.command;
+        op->ports = std::make_unique<TimerPorts>(*program, op->command.lookup, *session_clock);
+        op->ports->adjust(
+            delta, std::move(operation), std::move(revision), std::move(reason),
+            [op](const AdjustResult &result) { op->reply.emplace(http::reply(result)); });
+        return Operation::settle(op);
+    }
+    auto answer =
+        std::make_shared<http::Answer>(public_reply::failure(503, "unavailable"), std::nullopt);
+    (void)op->handle.forward(
+        [this, op, answer, post, available,
+         amount = request.amount](SqliteWorkContext context) -> QVariant {
+            auto session = context.begin();
+            const auto now = clock->bind(context);
+            const auto &lookup = op->command.lookup;
+            *answer = post ? http::refuse(session, lookup, fresh_scope(), *now,
+                                          file().timer.timer_ref, amount, available)
+                           : http::read(session, lookup, fresh_scope(), *now, file());
+            session.rollback(); // neither writes anything
+            return 1;
+        },
+        [this, op, answer](const SqliteWorkResult &work) {
+            // The clock's state counts when the read is complete, as for TimerPorts::read_state.
+            const auto after = program->unavailable();
+            const bool fits =
+                !answer->started ||
+                (*answer->started ? !after : after == detail::LiveUnavailable::not_started);
+            const bool sound = work.transaction == TransactionOutcome::rolled_back &&
+                               work.error == WorkError::not_committed && policy->is_current(pin);
+            op->reply.emplace(fits && sound ? std::move(answer->reply)
+                                            : public_reply::failure(503, "unavailable"));
+            Operation::settle(op);
+        });
+}
+
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !program->configuration() ||
         !clock || !session_clock)
@@ -621,6 +675,10 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
                 protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
         return read(std::move(handle), std::move(input->command), 0, std::move(request));
     }
+    if (input && input->command.route == adjustment_index)
+        return adjust(std::move(handle), std::move(input->command), input->body);
+    if (get && get->route == adjustment_state_index)
+        return adjust(std::move(handle), std::move(*get), {});
     if (logout && logout->handles(view)) {
         // The service publishes once at startup. Check that same pin on Qt before forwarding.
         if (!policy || !policy->is_current(pin))
@@ -1017,7 +1075,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    setup_milestones::capability,
                    backup_routes::capability,
                    backup_routes::settings_capability,
-                   backup_routes::now_capability};
+                   backup_routes::now_capability,
+                   adjustment_http::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1053,7 +1112,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(details_target), false},
                                      {std::string(setup_milestones::target), false},
                                      {std::string(backup_routes::status_target), false},
-                                     {std::string(backup_routes::settings_target), false}};
+                                     {std::string(backup_routes::settings_target), false},
+                                     {std::string(adjustment_http::state_target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
@@ -1065,7 +1125,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
              twitch_setup::check<twitch_setup::Complete>},
             {std::string(streamelements_setup::token_target), true, streamelements_setup::check},
             {std::string(streamelements_setup::check_target), true,
-             streamelements_setup::check_request}};
+             streamelements_setup::check_request},
+            {std::string(adjustment_http::command_target), false, adjustment_http::check_body}};
         const auto logout_index =
             restricted ? restore_routes::logout_index
                        : static_cast<std::uint32_t>(composition.base.commands.size() +

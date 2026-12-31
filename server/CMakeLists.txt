@@ -990,7 +990,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         src/program/streamelements_setup.cpp src/program/review_routes.cpp
         src/program/setup_time.cpp src/program/setup_rules.cpp src/program/rule_draft.cpp
         src/program/setup_milestones.cpp src/program/streamelements_check.cpp
-        src/program/backup_routes.cpp src/program/restore_routes.cpp)
+        src/program/backup_routes.cpp src/program/restore_routes.cpp
+        src/program/adjustment_http.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program

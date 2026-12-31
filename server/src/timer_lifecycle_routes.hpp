@@ -58,6 +58,8 @@ struct NoCut {};            // an empty store: the timer is Ready (TL §2 step 2
 struct StateUnavailable {}; // the clock is latched or entering, a pending cut, another head or
                             // no LiveConfig (TL §2 steps 1-3)
 using StateRead = std::variant<NoCut, StateCut, StateUnavailable>;
+// TL §2 step 4, the reply of the GET. The overlay read and the read of a correction use it too.
+api_negotiation::Reply state_reply(const StateRead &read);
 
 // One Start work's result, as the TL §3 table lists the producers: LiveClock::issue_start() ->
 // admit_timer_start -> stage_timer_start -> retain the server file -> COMMIT -> started().
