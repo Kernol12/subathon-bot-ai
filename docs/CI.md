@@ -153,7 +153,13 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   `build/sqlite-reference-capture-debug` in `qt` and `build/api-host-native-debug` in
   `native`, one cache for each job. Full runs on `main` restore nothing, compile
   everything from zero and save the files directly after the build, before the tests.
-  Pull requests restore the newest saved files and save nothing. If the files or
+  [Refill ccache](../.github/workflows/ccache-refill.yml) (#2079) runs on pushes to `main` except
+  documentation-only pushes. It restores the newest files for each build, compiles the same
+  targets in turn and saves each successful build under a fresh key with the same prefix. It runs
+  no tests, is never required and does not count as a full run. A missing cache starts a cold
+  build. If ccache itself is unavailable, that refill job stops. Its steps are copies of `ci.yml`:
+  change both. `tests/tooling/test_ccache_refill.py` compares them.
+  Pull requests restore the newest saved files and save nothing. In `ci.yml`, if the files or
   ccache itself are missing or cannot be loaded, the job compiles everything. The log
   shows the hits in "Print the ccache counters". Direct mode is off
   (`CCACHE_NODIRECT`), because it returns the old object when a new header comes first
