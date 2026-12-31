@@ -33,8 +33,9 @@ std::string hex(std::string_view text) { return review_detail::bytes(text).toHex
 class Owner final : public credit::Reviewer {
   public:
     Owner(const Ports &ports, const SessionLookupRequest &proof) : ports_(ports), proof_(proof) {}
-    // `again` in the same work: the session is read again, and of the permission graph only its
-    // revision, because the whole graph can grow.
+    // `again` after a permitted check of the same work: the session is read again, and of the
+    // permission graph only its revision. It is one transaction of the only writer, so the graph
+    // cannot change after the first check, and its whole read can grow.
     credit::Decision now(const SqliteWorkSession &s, bool again = false) {
         refused = Failure::unavailable;
         AccountSessionReadScope scope;

@@ -2714,6 +2714,13 @@ struct OneTip {
         p.c.r.now = {elapsed, 1000 + elapsed};
     }
 };
+// 64 milestones, of which a tip with 10 scores reaches the first three.
+Targets farGoals() {
+    Targets goals{point, 2 * point, 4 * point};
+    for (int i = 26; i <= 86; ++i)
+        goals.push_back(i * point);
+    return goals;
+}
 // The whole refund or two of a tenth, and each again in the next process.
 void refunds(ManyCredits &t, bool whole) {
     Reported r(t);
@@ -8108,12 +8115,36 @@ class IntakeTests final : public QObject {
     // 2,090 ms, of which the cap loses 90. The list cannot show the second refund any more.
     void refund_E11_many_times() {
         row([] {
-            Targets goals{point, 2 * point, 4 * point};
-            for (int i = 26; i <= 86; ++i)
-                goals.push_back(i * point);
-            QCOMPARE(goals.size(), 64u);
-            ManyCredits t(10, 209, goals);
+            QCOMPARE(farGoals().size(), 64u);
+            ManyCredits t(10, 209, farGoals());
             refunds(t, false);
+        });
+    }
+    // The dearest offered refund, the second of E11, beside further accounts in the permission
+    // graph. Each one costs the first check of the owner two rows of the 555 that it may take.
+    void refund_E13_large_graph() {
+        row([] {
+            ManyCredits t(10, 209, farGoals());
+            Reported r(t);
+            r.records(r.previews({.money = "0.42"}, tenths(0, 1, 10), determined({200})),
+                      tenths(0, 1, 10), projects({200}).timer, {81800, 22500000});
+            t.p.c.work([](auto &s) {
+                for (int i = 1; i <= 271; ++i)
+                    (void)s.execute({"INSERT INTO main.subathon_accounts "
+                                     "VALUES(X'49',?,1,X'43',X'4b')",
+                                     {"more-" + QByteArray::number(i)}});
+            });
+            RefundAsk ask{.money = "0.42", .operation = "two", .position = 1};
+            const Taking nothing{fin::fraction(21, 50), {}};
+            r.fails(r.previews(ask, nothing, noPreview, FinancialQuoteRefusal::resource_limit),
+                    rv::Failure::conflict);
+            t.p.c.work([](auto &s) {
+                (void)s.execute({"DELETE FROM main.subathon_accounts "
+                                 "WHERE account_ref=CAST('more-271' AS BLOB)",
+                                 {}});
+            });
+            ask = r.previews(ask, tenths(1, 2, 10), determined({200}));
+            r.records(ask, tenths(1, 2, 10), projects({200}).timer, {81600, 20000000});
         });
     }
     void refund_E12_many_milestones() {
