@@ -5,7 +5,9 @@
 // lifecycle rows are B2 (943.4). This executable's link is B3's member-selection check (943.5).
 // The rows run against the real compiler and the real leaf, compiled into this executable
 // with the macro. Seals come from the author's script (derive.py (#1523)) over shipped literals,
-// never a run.
+// never a run. Four of the five E05 variants extend the three steps of catalog format 2 (#738);
+// their digests and seals come from a script of the same kind.
+#include "format2/format2_literals.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 
@@ -57,7 +59,7 @@ void expect_refused(const sd::SuccessorCatalog &list, bool literals, const QStri
 }
 
 // Generated statements and objects of the E05 cap variants, in stable storage. The texts
-// equal derive.py (#1523)'s.
+// equal those of the scripts.
 struct Generated {
     std::deque<std::string> text;
     std::string_view keep(std::string s) { return text.emplace_back(std::move(s)); }
@@ -88,24 +90,55 @@ struct Generated {
     static constexpr std::string_view none_sql = "DROP TABLE IF EXISTS fixture_successor_none";
 };
 
-// One re-sealed cap variant. K21 needs changes only at v25.
+// The three steps of format2_literals.hpp as separate entries. The last one names its table first,
+// for Generated::indexes.
+std::vector<EntrySpec> format_2_specs() {
+    using namespace storage_035_format2;
+    const auto spec = [](const sd::V23StepData &step, std::vector<sd::V23SchemaObject> added) {
+        return EntrySpec{step.version,
+                         step.id,
+                         {step.statements.begin(), step.statements.end()},
+                         std::move(added),
+                         step.step_sha256_hex,
+                         step.prefix_sha256_hex};
+    };
+    return {spec(steps[0], {std::begin(objects_1), std::end(objects_1)}), spec(steps[1], {a_table}),
+            spec(steps[2], {b_table, b_index})};
+}
+
+// One re-sealed cap variant: only the last step changes. With `fresh` it extends the three steps of
+// format 2, which always carry a fresh allowance, otherwise the two entries of the fixture list.
 struct CapVariant {
     const char *name;
     sd::SealedSuccessorLimits seal;
-    std::string_view b_digest, b_prefix;
-    void (*edit)(Generated &, EntrySpec &b);
+    std::optional<sd::SuccessorAllowance> fresh;
+    std::string_view digest, prefix;
+    void (*edit)(Generated &, EntrySpec &last);
 };
 
-// Builds each variant and checks its derived digests (on main too) before any compilation.
+// Builds each variant and checks its derived digests and prefixes before any compilation.
 std::vector<std::unique_ptr<VariantList>> build(Generated &g, std::span<const CapVariant> caps) {
     std::vector<std::unique_ptr<VariantList>> lists;
     for (const auto &cap : caps) {
-        auto a = spec_a(), b = spec_b();
-        cap.edit(g, b);
-        b.digest = cap.b_digest;
-        b.prefix = cap.b_prefix;
-        lists.push_back(std::make_unique<VariantList>(std::vector{a, b}, cap.seal));
-        require_literal_digests(lists.back()->catalog);
+        auto specs = cap.fresh ? format_2_specs() : std::vector{spec_a(), spec_b()};
+        cap.edit(g, specs.back());
+        specs.back().digest = cap.digest;
+        specs.back().prefix = cap.prefix;
+        lists.push_back(std::make_unique<VariantList>(std::move(specs), cap.seal, nullptr,
+                                                      cap.fresh ? 2 : 1, cap.fresh));
+        const auto &catalog = lists.back()->catalog;
+        require_literal_digests(catalog);
+        QCryptographicHash prefix(QCryptographicHash::Sha256);
+        if (!cap.fresh) {
+            for (const auto *digest : s3::step_digests)
+                prefix.addData(QByteArray::fromHex(digest));
+            prefix.addData(QByteArray::fromHex(s3::v23_digest));
+        }
+        for (const auto &entry : catalog.entries) {
+            prefix.addData(QByteArray::fromHex(literal(entry.step_sha256_hex)));
+            require(prefix.result().toHex() == literal(entry.prefix_sha256_hex),
+                    QString("%1: the prefix of step %2").arg(cap.name).arg(entry.version));
+        }
     }
     return lists;
 }
@@ -232,32 +265,44 @@ class Storage035FixtureListTests final : public QObject {
         });
     }
 
-    // C943-2: one re-sealed variant per cap (943.1). Each exceeds exactly that cap; its digest
-    // and seal equal the derived values, so the refusal comes from the cap.
+    // C943-2: one re-sealed variant per cap (943.1). Its digest and seal equal the derived values,
+    // so the refusal comes from the cap. In format 2 a fresh store needs four statements more
+    // than the advance, so only `statements` on format 1 reaches the limit of the advance (#738).
+    // The width binds both allowances.
     void e05_each_cap_exceeded() {
         row([] {
             Generated g;
             const CapVariant caps[]{
                 {"statements",
                  {{25, 55, 297, 2'398'234}, {257, 197, 650, 703'152}},
+                 std::nullopt,
                  "e7ab62f23245ccdcf857a0c42ed32b78ebaf0bca72f80869289fa65d7e6e8392",
                  "7deb296b59f03b2ff0386396efa94a712d85c0dd9731079742622aec3d75c8f5",
                  [](Generated &gen, EntrySpec &b) { gen.none(b, 240); }},
+                {"fresh statements",
+                 {{3, 32, 8, 13'093}, {253, 196, 28, 7'188}},
+                 sd::SuccessorAllowance{257, 196, 16, 3'617},
+                 "ed6ca2bd565c0cc4781a0ff258e52db68355f4818f1f09870130b1cc5b5950da",
+                 "3afd955f6d906c70ff05ac7917b32bc0c2bb3e5fa955577e9bb6bd1a07e199cb",
+                 [](Generated &gen, EntrySpec &b) { gen.none(b, 236); }},
                 {"width",
-                 {{25, 55, 297, 2'453'451}, {18, 65'537, 650, 703'152}},
-                 "2e4972317ec1f2b24c53bd279600809043226f8fdbb1b2857b0b2a427f684d3d",
-                 "cf8960c035f17214929341fa3778a594b6d84c8a4fdc2c36f1e4c73679162385",
+                 {{3, 32, 8, 68'482}, {18, 65'537, 28, 7'188}},
+                 sd::SuccessorAllowance{22, 65'537, 16, 3'617},
+                 "cdee358602c503e7fb1f2f24171fe73542aee73afda5e7ecd1b757cadea0601a",
+                 "12f70cd0ad5e19567b090ffc52b6af630ac8c7e4f4d7e26ff1828cab9701ef03",
                  [](Generated &gen, EntrySpec &b) { gen.wide(b, 65'537); }},
                 {"rows",
-                 {{25, 55, 2'021, 2'498'867}, {17, 197, 4'098, 1'533'140}},
-                 "85227589e4930fdad628e6f8da506e758824014c1cc28e27ef8bed09e7693fbd",
-                 "0e2c3cae264deb9086a7353b9f1444f0cd9fc3bcdd75a82061d1569c64d07144",
-                 [](Generated &gen, EntrySpec &b) { gen.indexes(b, 1724); }},
+                 {{3, 32, 2'043, 134'113}, {17, 196, 4'098, 987'700}},
+                 sd::SuccessorAllowance{21, 196, 2'051, 493'873},
+                 "6ad1e7c7efbf03f7da1b95c13c39254a2f2c54a60c29dc7aa260017cee612783",
+                 "90017832d3d0bbcb0479750918aaa678cf139bf784e8bc276aa07e107fda04af",
+                 [](Generated &gen, EntrySpec &b) { gen.indexes(b, 2035); }},
                 {"value bytes",
-                 {{25, 55, 305, 3'260'255}, {17, 197, 666, 4'194'308}},
-                 "7b81e5a84fa2eeb59e8e05eeeb9e0fdb058245d9701650e8b40bff17a215aa21",
-                 "2602f7bf9ab00896b2f1befd11914f2a7ce6084c6b660b2ece11d5a63456f218",
-                 [](Generated &gen, EntrySpec &b) { gen.views(b, {108944, 108949}); }},
+                 {{3, 32, 16, 1'049'277}, {17, 196, 44, 4'194'308}},
+                 sd::SuccessorAllowance{21, 196, 24, 2'097'177},
+                 "8acc1d00a0e1b1a626a92c436a2b94f30cb36d516cc73b674d442112cb621665",
+                 "71484729efdc03677a69b234af4d3e8981bbbc88a5f765fe52cbae2461b02869",
+                 [](Generated &gen, EntrySpec &b) { gen.views(b, {130'693, 130'697}); }},
             };
             const auto lists = build(g, caps); // every digest checked before any refusal
             for (std::size_t i = 0; i < lists.size(); ++i)
@@ -273,34 +318,49 @@ class Storage035FixtureListTests final : public QObject {
             const CapVariant caps[]{
                 {"statements",
                  {{25, 55, 297, 2'398'191}, {256, 197, 650, 703'152}},
+                 std::nullopt,
                  "4cc7e83f3b8883ca5c16c9baaa2a05e928cca2e4564b69237121e2d1fe28fa2b",
                  "29958de7eafe0c38cd3dfeac0571231ef692e2cfe90959a0e2477c27fc986c39",
                  [](Generated &gen, EntrySpec &b) { gen.none(b, 239); }},
+                {"fresh statements",
+                 {{3, 32, 8, 13'050}, {252, 196, 28, 7'188}},
+                 sd::SuccessorAllowance{256, 196, 16, 3'617},
+                 "3f8f67da30d9333af0a998050146221b68dd1a178df5f6a1b8562fe3ccad2afb",
+                 "368267ff5d4342729d109daa4d3f0c8b2a1bb7428e07c6aff850d9ad0a1b5f2d",
+                 [](Generated &gen, EntrySpec &b) { gen.none(b, 235); }},
                 {"width",
-                 {{25, 55, 297, 2'453'450}, {18, 65'536, 650, 703'152}},
-                 "7df5c6847bfa1411905835ee251400ff4b592f3229c4b1aa8256d97613b85d46",
-                 "ca8958526e0cbb3f4cc03f11e1503712abc4e575bb6c7efab0201c2875a21563",
+                 {{3, 32, 8, 68'481}, {18, 65'536, 28, 7'188}},
+                 sd::SuccessorAllowance{22, 65'536, 16, 3'617},
+                 "74655dbe2844c51c9567a2c857add67a247a669679d1438f418b06bdf249ae24",
+                 "b4e77ddbea9e9738140fe3b7ea37e893f312de105a99729e03572ec0ffa0fdb3",
                  [](Generated &gen, EntrySpec &b) { gen.wide(b, 65'536); }},
                 {"rows",
-                 {{25, 55, 2'020, 2'498'802}, {17, 197, 4'096, 1'532'656}},
-                 "16d10f3197759fc2168c9ee45f0cea12bdd3f0f145c022a5d11ad984c23db1b4",
-                 "feb7091a0f34f2637a2a269625b4930f35311c830f756fdbd007e41344b56154",
-                 [](Generated &gen, EntrySpec &b) { gen.indexes(b, 1723); }},
+                 {{3, 32, 2'042, 134'048}, {17, 196, 4'096, 987'216}},
+                 sd::SuccessorAllowance{21, 196, 2'050, 493'631},
+                 "8c11ba9f16f0a6f105ba1e96ddc5737378953883e9a0df2d15877a180c8f7225",
+                 "27931068b402b42d6eedf65852fde79060a1dba1b8a6320a7ca4f14ad5718f5f",
+                 [](Generated &gen, EntrySpec &b) { gen.indexes(b, 2034); }},
                 {"value bytes",
-                 {{25, 55, 305, 3'260'254}, {17, 197, 666, 4'194'304}},
-                 "bf5c47f99a1b556ace4963a6dab39f23f94b34ddb1a2f78ea0c5d23806d23727",
-                 "23d441c77dc7c45af764c3dc7c2f2b43676084e4136a483adbeac393f4c0d027",
-                 [](Generated &gen, EntrySpec &b) { gen.views(b, {108944, 108948}); }},
+                 {{3, 32, 16, 1'049'276}, {17, 196, 44, 4'194'304}},
+                 sd::SuccessorAllowance{21, 196, 24, 2'097'175},
+                 "1efd078bb12f18253e23044b2841115ac962bb109b1cb22281e7e6d5e8a54c0e",
+                 "9bfc2b41422168ab5cd76a0758ab2542fea2aa8f3fb5b41b406b77cb509e4299",
+                 [](Generated &gen, EntrySpec &b) { gen.views(b, {130'693, 130'696}); }},
             };
             const auto lists = build(g, caps); // every digest checked before any compilation
             QStringList refused;
             for (std::size_t i = 0; i < lists.size(); ++i) {
                 const auto &list = lists[i]->catalog;
                 const auto result = sd::compile_successor_catalog(list);
-                if (std::holds_alternative<MigrationReason>(result))
+                const auto *compiled = std::get_if<sd::CompiledSuccessorCatalog>(&result);
+                if (!compiled) {
                     refused.append(caps[i].name);
-                else
-                    shipped_list_gate(list, caps[i].seal, &result);
+                    continue;
+                }
+                shipped_list_gate(list, caps[i].seal, &result);
+                const auto &fresh = compiled->fresh, &expected = caps[i].fresh;
+                require(expected ? fresh && same(*fresh, *expected) : !fresh,
+                        QString("%1: the exact fresh allowance, or none").arg(caps[i].name));
             }
             require(refused.isEmpty(), "Refused at exact cap: " + refused.join(", "));
         });

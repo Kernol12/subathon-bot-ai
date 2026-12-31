@@ -5,7 +5,8 @@
 // sqlite-successor-catalog-v1.md §5: one inspection costs 9, 11 or 14 rows and 2,174, 2,673 or
 // 3,594 bytes, against the allowance {17, 196, 28, 7,188}.
 // G09-G11 run the program's private step on an unfinished copy, where the program is built. G12
-// has three forged histories.
+// has three forged histories. K17, X08 and X09 are the rows of these names for a list with lower
+// heads: two ways to version 3, and the fresh entry on an older store of this list.
 #include "format2_support.hpp"
 
 namespace {
@@ -38,17 +39,23 @@ MigrationResult guarded(SqliteWriter &writer, const Log &log, std::optional<Read
     return result;
 }
 
+// The literal history rows of the first `head` steps.
+SqlRows history_rows(int head) {
+    SqlRows rows;
+    for (int i = 0; i < head; ++i)
+        rows.append({s3::integer(i + 1), text(steps[i].id),
+                     s3::blob(QByteArray::fromHex(literal(steps[i].step_sha256_hex)))});
+    return rows;
+}
+
 // The writer is open, was authenticated at `head` and therefore refuses DDL before any SQL.
 void require_governing(SqliteWriter &writer, int head) {
     in_session(writer, [head](const auto &session) {
         require(sd::CatalogWriterAccess::governing(session), "The session is governing");
         require(!sd::CatalogWriterAccess::verified_release(session),
                 "Another list of format 2 is not release 1, also at head 1");
-        SqlRows expected;
-        for (int i = 0; i < head; ++i)
-            expected.append({s3::integer(i + 1), text(steps[i].id),
-                             s3::blob(QByteArray::fromHex(literal(steps[i].step_sha256_hex)))});
-        s3::expect_rows(session.execute({s3::select_history, {}}), expected, "The exact history");
+        s3::expect_rows(session.execute({s3::select_history, {}}), history_rows(head),
+                        "The exact history");
     });
     require(writer.enqueue({{"CREATE TABLE fixture_governing_probe(v INTEGER)", {}}},
                            [](auto) {}) == StorageError::invalid_batch,
@@ -427,6 +434,89 @@ class Format2Tests final : public QObject {
                 s.open();
                 require_refused(s, MigrationReason::unsupported_catalog_format);
             }
+        });
+    }
+
+    // K17: the advance from H1 and the one from H2 end in the same history and the same catalog.
+    void k17_direct_and_staged() {
+        row([] {
+            const auto catalog = [](SqliteWriter &writer) {
+                SqlRows rows;
+                in_session(writer, [&rows](const auto &session) {
+                    rows = session.execute({"SELECT type,name,tbl_name,sql FROM "
+                                            "main.sqlite_schema ORDER BY type,name",
+                                            {}});
+                });
+                return rows;
+            };
+            Store direct, upgraded;
+            for (const int from : {1, 2}) {
+                auto &s = from == 1 ? direct : upgraded;
+                s.seed(from);
+                s.open();
+                require_governing(s.writer, from);
+                std::optional<Reading> reading;
+                s3::expect_current(guarded(s.writer, std::make_shared<QList<Probe>>(), reading), 3,
+                                   3 - from);
+                require_closed_unstopped(s.writer);
+                require_image(s.path(), 3);
+                s.open();
+                require_governing(s.writer, 3);
+            }
+            s3::expect_rows(history(upgraded.writer), history_rows(3), "Upgraded history");
+            s3::expect_rows(history(direct.writer), history_rows(3), "Direct history");
+            s3::expect_rows(catalog(upgraded.writer), catalog(direct.writer),
+                            "The upgraded catalog equals the direct catalog");
+        });
+    }
+
+    void x08_populated_heads_refuse() {
+        row([] {
+            for (const int at : {1, 2}) {
+                Store s;
+                s.seed(at, at == 2 ? QStringList{"1,'kept'"} : QStringList{});
+                s.open();
+                require_governing(s.writer, at);
+                const auto before = image(s.path());
+                const auto log = std::make_shared<QList<Probe>>();
+                refuse(s.path(), {refused, MigrationReason::feature_not_implemented},
+                       [&](auto done) {
+                           return sd::enqueue_fresh_store(s.writer, recording(log), done);
+                       });
+                require(log->isEmpty() && image(s.path()) == before,
+                        "No probe ran and the store keeps its image");
+            }
+        });
+    }
+
+    // X09: the older store appears after the open at head 0, so only the transaction finds it.
+    void x09_known_store_after_open() {
+        row([] {
+            Store s;
+            s.file.create_blank();
+            s.open();
+            require(head(s.writer) == 0, "The blank store is recognized at head 0");
+            {
+                Raw raw(s.path());
+                raw.run("BEGIN IMMEDIATE");
+                raw.run(text(header_ddl));
+                raw.run(text(history_ddl));
+                raw.run("INSERT INTO subathon_catalog VALUES (1,2,'subathon.sqlite-store')");
+                raw.apply(1);
+                raw.run("INSERT INTO fixture_clock VALUES (1,3600000,120000)");
+                raw.run("INSERT INTO fixture_evidence VALUES (1,X'410042')");
+                raw.run("COMMIT");
+            }
+            require_image(s.path(), 1);
+            const auto before = image(s.path());
+            const auto log = std::make_shared<QList<Probe>>();
+            s3::expect_migration_rollback(fresh(s.writer, log),
+                                          MigrationReason::feature_not_implemented);
+            require(*log == only_begin, "Probe log {before_begin}");
+            require(image(s.path()) == before, "The file is unchanged");
+            require_closed_unstopped(s.writer);
+            s.open();
+            require_governing(s.writer, 1);
         });
     }
 

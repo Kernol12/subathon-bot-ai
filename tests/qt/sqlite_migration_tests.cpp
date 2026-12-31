@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "../../server/src/sqlite_successor_catalog.hpp"
+#include "../../server/src/sqlite_catalog_inspection.hpp"
+#include "storage_035/frozen_v38_compare.hpp"
+#include "storage_035/v38_entry.hpp"
 #include "support/sqlite_test_support.hpp"
 #include "support/writer_connections.hpp"
 #include <QFile>
@@ -135,6 +137,22 @@ class CatalogFixture final {
     QString name_;
     QSqlDatabase db_;
 };
+
+// #738: each vector's version, its name and the objects of its statements in their order.
+const std::tuple<int, const char *, QStringList> frozen_steps[]{
+    {32, "scene_drafts", {"scene_drafts", "scene_revisions"}},
+    {33, "historical_display", {"reporting_currency", "manual_history", "history_days"}},
+    {34, "rate_sync_state", {"rate_sync_state"}},
+    {35, "setup_sections", {"setup_sections"}},
+    {36, "restore_review", {"restores"}},
+    {37,
+     "timer_adjustments",
+     {"timer_adjustments", "timer_adjustments_latest", "timer_adjustments_no_update",
+      "timer_adjustments_no_delete", "timer_adjustments_no_replace"}},
+    {38,
+     "scene_publications",
+     {"scene_publications", "scene_publications_no_update", "scene_publications_no_delete",
+      "scene_publications_no_replace"}}};
 
 MigrationStep step_from_json(const QJsonObject &input) {
     MigrationStep step;
@@ -308,35 +326,75 @@ class SqliteMigrationTests final : public QObject {
         QCOMPARE(parse.error, QJsonParseError::NoError);
         QCOMPARE(literals_["base"].toObject()["steps"].toArray().size(), 2);
     }
-    void sceneDraftsVector() { catalogVector("scene_drafts", 8); }
-    void historicalDisplayVector() { catalogVector("historical_display", 9); }
-    void rateSyncStateVector() { catalogVector("rate_sync_state", 10); }
-    void setupSectionsVector() { catalogVector("setup_sections", 11); }
-    void restoreReviewVector() { catalogVector("restore_review", 12); }
-    void timerAdjustmentsVector() { catalogVector("timer_adjustments", 13); }
-    void scenePublicationsVector() { catalogVector("scene_publications", 14); }
+    void sceneDraftsVector() { catalogVector("scene_drafts", 32); }
+    void historicalDisplayVector() { catalogVector("historical_display", 33); }
+    void rateSyncStateVector() { catalogVector("rate_sync_state", 34); }
+    void setupSectionsVector() { catalogVector("setup_sections", 35); }
+    void restoreReviewVector() { catalogVector("restore_review", 36); }
+    void timerAdjustmentsVector() { catalogVector("timer_adjustments", 37); }
+    void scenePublicationsVector() { catalogVector("scene_publications", 38); }
 
   private:
-    void catalogVector(const char *name, std::size_t index) {
-        const auto vector = literals_["vectors"].toObject()[name].toObject();
+    // #738: one step of the retired chain. Its literals equal the frozen store of version 38 and
+    // the chain of v38_entry.hpp, and its complete history is the program's own table of format 1.
+    void catalogVector(const char *name, int version) {
+        const auto vectors = literals_["vectors"].toObject();
+        const auto vector = vectors[name].toObject();
         auto step = step_from_json(vector);
-        const auto entries = detail::sqlite_successor_catalog().entries;
-        QVERIFY2(entries.size() > index, "The catalog holds this entry");
-        const auto &tail = entries[index];
-        const auto text = [](std::string_view v) { return QString::fromUtf8(v.data(), v.size()); };
-        QCOMPARE(tail.version, step.version);
-        QCOMPARE(text(tail.id), step.id);
-        QCOMPARE(qsizetype(tail.statements.size()), step.sql.size());
-        for (qsizetype i = 0; i < step.sql.size(); ++i)
-            QCOMPARE(text(tail.statements[i]), step.sql[i]);
-        for (const auto &o : tail.projection)
-            step.expected_schema.append({text(o.type), text(o.name), text(o.table_name),
-                                         o.sql ? std::optional{text(*o.sql)} : std::nullopt});
+        auto history = scene_publications_v38::history38().first(31);
+        QCOMPARE(step.version, version);
+        const auto hex = [](std::string_view v) { return QString::fromUtf8(v.data(), v.size()); };
+        const auto frozen = frozen_v38::read_reference(
+            SUBATHON_FIXTURE_DIRECTORY "/frozen_v38.jsonl", hex(scene_publications_v38::digest),
+            hex(scene_publications_v38::prefix));
+        QStringList later; // The tables of the steps after this one.
+        for (const auto &[ordinal, vector_name, objects] : frozen_steps) {
+            if (ordinal > version)
+                for (const auto &object : objects)
+                    later.append("subathon_" + object);
+            else if (ordinal < version)
+                history.append({ordinal, vectors[vector_name]["id"].toString(),
+                                QByteArray::fromHex(
+                                    vectors[vector_name]["sha256_hex"].toString().toLatin1())});
+        }
+        // The frozen objects of the tables up to this step, in the order of the catalog.
+        std::map<QString, QString> sql_of;
+        for (const auto &row : frozen.objects) {
+            const auto cell = [&row](int i) { return QString::fromUtf8(row[i].bytes); };
+            if (later.contains(cell(2)))
+                continue;
+            const bool automatic = row[3].type == 'n';
+            step.expected_schema.append(
+                {cell(0), cell(1), cell(2), automatic ? std::nullopt : std::optional{cell(3)}});
+            sql_of[cell(1)] = cell(3);
+        }
+        const auto &own = std::get<2>(frozen_steps[version - 32]);
+        QCOMPARE(step.sql.size(), own.size());
+        for (qsizetype i = 0; i < own.size(); ++i)
+            QCOMPARE(step.sql[i], sql_of["subathon_" + own[i]]);
         QCOMPARE(step.expected_schema.size(), vector["objects"].toInt());
-        QCOMPARE(text(tail.prefix_sha256_hex), vector["prefix_hex"].toString());
-        QCOMPARE(text(tail.step_sha256_hex), vector["sha256_hex"].toString());
-        QCOMPARE(migration_content_sha256(step).toHex(),
-                 vector["sha256_hex"].toString().toLatin1());
+        const auto digest = migration_content_sha256(step);
+        QCOMPARE(digest.toHex(), vector["sha256_hex"].toString().toLatin1());
+        history.append({version, step.id, digest});
+        QCOMPARE(history, scene_publications_v38::history38().first(version));
+        QCryptographicHash prefix(QCryptographicHash::Sha256);
+        for (const auto &row : history)
+            prefix.addData(row[2].toByteArray());
+        QCOMPARE(prefix.result().toHex(), vector["prefix_hex"].toString().toLatin1());
+
+        CatalogFixture store(":memory:");
+        QVERIFY(store.open() && store.exec(header_ddl) && store.exec(history_ddl));
+        QVERIFY(store.exec("INSERT INTO subathon_catalog VALUES (?,?,?)",
+                           {1, 1, "subathon.sqlite-store"}));
+        for (const auto &row : history)
+            QVERIFY(store.exec("INSERT INTO subathon_migration_history VALUES (?,?,?)", row));
+        const SqlRows cardinality{{qlonglong(version), qlonglong(version)}};
+        QCOMPARE(store.rows("SELECT count(*),max(version) FROM subathon_migration_history"),
+                 cardinality);
+        QVERIFY2(detail::proved_format_1([&store](detail::ClockProbeQuery, const QString &sql) {
+                     return store.rows(sql);
+                 }),
+                 "The program's table of format 1 holds every version, ID and digest");
     }
 
   private slots:
