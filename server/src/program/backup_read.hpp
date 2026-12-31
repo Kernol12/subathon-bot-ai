@@ -6,6 +6,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 
 // Opens an encrypted backup offline with the owner's recovery key and checks the database inside
@@ -86,6 +87,12 @@ struct BackupRead {
 [[nodiscard]] bool key_file_refused(const struct stat &key_info, uid_t caller);
 // The recovery key is erased and both files are closed before this returns.
 [[nodiscard]] BackupRead read_backup(const char *archive, const char *key, const BackupTake &take);
+
+// For check-backup and restore. The line for a refusal of the reader.
+[[nodiscard]] const char *backup_refusal(BackupReadStatus status);
+// Writes all of `text` without a buffer, but nothing into one of the two files or into a regular
+// file that could be one of them.
+bool print_safely(int fd, std::string_view text, const BackupRead &read);
 
 // Tests can observe the steps. Production calls this overload with an empty observer. Arguments and
 // environment cannot install one.

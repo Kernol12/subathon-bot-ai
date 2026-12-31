@@ -7,7 +7,13 @@
 #include <limits>
 
 // Restores an encrypted backup into a new folder (#326 part A, storage-007-restore-v1 §§1-3,
-// decisions 326.6 and 326.7). Linux. No command calls it yet.
+// decisions 326.6 and 326.7). Linux.
+//
+// Console revision 1. Run subathon-server restore ARCHIVE --recovery-key FILE --into FOLDER. Stop
+// the server and workers first. Use an existing absolute parent. Only a complete success reports
+// the new folder name, installation and presence of a credential key on stdout and exits 0. Failure
+// exits 1 with a reason on stderr when safe. Never write into either input. The operator selects
+// the copy separately.
 //
 // The caller has a QCoreApplication, has stopped the server and its workers, has the parent for
 // itself and trusts the origin of the backup. The operation cannot check any of this. `archive` and
@@ -64,6 +70,7 @@ struct RestoreOutcome {
 };
 [[nodiscard]] RestoreOutcome restore_backup(const char *archive, const char *recovery_key,
                                             const char *parent);
+[[nodiscard]] int run_restore(int argc, char **argv);
 
 // For tests only. Production uses an empty setup. No argument or environment value reaches it.
 namespace testing {
