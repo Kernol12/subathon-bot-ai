@@ -800,16 +800,17 @@ class ProgramTests final : public QObject {
             if (rules) {
                 give(r, 2, 64);
                 starts(r, seen(r), 2);
-            } else { // the corrupt store of A06
-                SqliteWriter w;
-                require(w.open(r.db, sql::limits()) == StorageError::none, "Setup store");
-                sql::Data{}.schema(w);
+            } else { // the store of A06, corrupt-shipped
+                r.migrate();
             }
             const QString damage =
                 rules ? "INSERT INTO subathon_setup_sections VALUES(X'49','rules',1,'{',X'41',500)"
                       : "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
                         "WHERE version=1";
-            api009a_seed::commit(r.db, [&](const auto &s) { (void)s.execute({damage, {}}); });
+            if (rules)
+                api009a_seed::commit(r.db, [&](const auto &s) { (void)s.execute({damage, {}}); });
+            else
+                sql::corrupt(r.db, {damage});
             give(r, 2, 65);
             const auto result = r.launch();
             const bool armed = bool(r.wake);

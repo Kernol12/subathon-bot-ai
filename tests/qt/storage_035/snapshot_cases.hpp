@@ -284,7 +284,7 @@ void invalid_source(const QString &fault) {
     else if (fault == "history")
         Raw(rig.store.path())
             .run("UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE "
-                 "version=2");
+                 "version=1");
     else {
         rig.start();
         if (fault == "rules")
