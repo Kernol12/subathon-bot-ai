@@ -13,6 +13,31 @@ function(subathon_add_old_store_suite target name source)
     target_compile_definitions(${target}_old_store PRIVATE SUBATHON_OLD_STORE_CASES)
 endfunction()
 
+# #738: the target compiles the leaf with the domain list of storage_035/format2, ahead of the
+# archives (K23 of sqlite-successor-catalog-v1.md). Its stores of format 1 stay on one open writer.
+function(subathon_link_domain_catalog target)
+    target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp")
+    target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+        SUBATHON_SUCCESSOR_DOMAIN_LIST)
+    target_include_directories(${target} BEFORE PRIVATE
+        "${PROJECT_SOURCE_DIR}/tests/qt/storage_035/format2/domain")
+endfunction()
+# A second program from the same sources on the domain list. storage_035/plain links the first one.
+function(subathon_add_domain_suite target name)
+    foreach(property IN ITEMS SOURCES LINK_LIBRARIES INCLUDE_DIRECTORIES COMPILE_DEFINITIONS)
+        get_target_property(${property} ${target} ${property})
+    endforeach()
+    get_test_property(${name}.suite LABELS labels)
+    get_test_property(${name}.suite TIMEOUT timeout)
+    subathon_add_qt_suite(${target}_domain NAME ${name}-domain SOURCES ${SOURCES}
+        LIBRARIES ${LINK_LIBRARIES} LABELS "${labels}" TIMEOUT ${timeout})
+    target_include_directories(${target}_domain PRIVATE ${INCLUDE_DIRECTORIES})
+    if(COMPILE_DEFINITIONS)
+        target_compile_definitions(${target}_domain PRIVATE ${COMPILE_DEFINITIONS})
+    endif()
+    subathon_link_domain_catalog(${target}_domain)
+endfunction()
+
 if(SUBATHON_BUILD_CONNECTOR_LIFECYCLE_TESTS)
     subathon_add_qt_suite(server_connector_lifecycle_acceptance
         NAME connector-lifecycle SOURCES connector_lifecycle_tests.cpp
@@ -864,6 +889,7 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
         LABELS "storage-036;acceptance;qt;server" TIMEOUT 900)
     target_include_directories(server_storage_036_readers PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    subathon_add_domain_suite(server_storage_036_readers storage-036-readers)
 endif()
 
 # STORAGE-035 (#943), run by the required qt CI job: the production-list rows of

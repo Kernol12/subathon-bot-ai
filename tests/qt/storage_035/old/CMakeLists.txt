@@ -3,9 +3,8 @@
 # the versions 22 to 38 compile the leaf with the list of format 1 as it shipped (K22 of
 # sqlite-successor-catalog-v1.md). Test sources see the definition and expect head 38 there.
 foreach(target IN ITEMS
-        server_storage_036_readers server_rates_015_controls
-        server_storage_003_head_writers server_storage_035_suite_old_store
-        server_acct_012_reader_controls server_access_001a_storage server_api_882_step
+        server_rates_015_controls server_storage_035_suite_old_store
+        server_access_001a_storage server_api_882_step
         server_overlay_484_upgrade server_scene_drafts_1262_upgrade server_rates_009_plan_store
         server_rates_016_codec server_rates_016_rules007_control server_api_009a_4a
         server_access_001b_old_list)

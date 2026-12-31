@@ -50,7 +50,11 @@
 // current() (832.40 Note A). G-val: validate_initial keeps its place first. G-int: the intake's
 // work.error is work_exception with a confirmed rollback (1005.5, 1005.6 Q1). Row (v) is in
 // tests/qt/sqlite_application_bundle_tests.cpp.
-#include "../storage_035/v38_entry.hpp"
+//
+// #738: the same source is two programs. storage-003-head-writers has the plain list and every row
+// on v22 and v23. storage-003-head-writers-domain has the domain list and the rows of the later
+// heads with their old names: "v24" now stands on version 2 and "v25" on version 3, and each
+// "FromOverlay" row takes the advance from version 2.
 #include "../support/reference_intake_fixture.hpp"
 #include "../support/session_installation_epoch_fixture.hpp"
 #include "head_writers_fixture.hpp"
@@ -141,9 +145,17 @@ ApplicationStateSnapshot stored_state(const s3::DisposableFile &store) {
     return *state;
 }
 
-// A blank file advanced to v22 by the shipped W1 path (as storage_033 create_v22), then one
-// unit retains configuration K, so a candidate on K fails nothing but the head check.
-Owned empty_v22() {
+// A blank file advanced to v22 by the shipped W1 path (as storage_033 create_v22), or version 1 of
+// the domain list with its four seeds. Then one unit retains configuration K, so a candidate on K
+// fails nothing but the head check.
+Owned empty_store() {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    auto file = release_store(nullptr);
+    expect_domain_head(*file, 1);
+    SqliteWriter writer;
+    require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+            "#1005: open the empty version 1");
+#else
     auto file = std::make_unique<s3::DisposableFile>();
     file->create_blank();
     const auto witness = s3::candidate(*file, {0, sd::ClockPredecessor::blank, {}, {}});
@@ -151,11 +163,12 @@ Owned empty_v22() {
     require(writer.open(file->path(), s3::profile(s3::blank_advance)) == StorageError::none,
             "#1005: open the blank store");
     s3::expect_guarded_v22_advance(writer, s3::compiled_successor(), witness);
+#endif
     s35::in_session(writer, [](const auto &s) {
         require(SqliteRetainedContextStore(s).retain(
                     {{RetainedKind::configuration, "K"}, "configuration", {}}) ==
                     RetainDisposition::inserted,
-                "#1005: configuration K is retained on the empty v22 store");
+                "#1005: configuration K is retained on the empty store");
     });
     s3::shutdown_writer(writer);
     return file;
@@ -193,15 +206,22 @@ void expect_initial(const s3::DisposableFile &store, const ApplicationStateSnaps
 class Storage003HeadWritersTests final : public QObject {
     Q_OBJECT
 
-    MigrationResult empty_report_;
     Family family_;
     RefundFamily refunds_;
-    Owned e22_, e23_, e25_, u24_;
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    MigrationResult empty_report_;
+    Owned e25_;
+#else
+    Owned e22_, e23_;
+#endif
 
     Owned governing_copy(int store) const {
-        const Owned *bases[] = {&e22_, &family_.u22, &e23_,       &family_.u23,
-                                &u24_, &e25_,        &family_.u25};
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+        return copy_of(store == u24 ? *family_.u24 : store == e25 ? *e25_ : *family_.u25);
+#else
+        const Owned *bases[] = {&e22_, &family_.u22, &e23_, &family_.u23};
         return copy_of(**bases[store]);
+#endif
     }
 
     // H1-a and H1-d: the head move commits, the slot follows to S(2,2) and one root is
@@ -254,6 +274,7 @@ class Storage003HeadWritersTests final : public QObject {
                         evidence, row + ": one root is appended");
     }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // H1-c: on a slotless upgraded store the head statement aborts through
     // subathon_clock_head_update (867.3 point 2); nothing changes; the writer is reusable.
     void aborts(bool live, const QString &row) {
@@ -326,6 +347,7 @@ class Storage003HeadWritersTests final : public QObject {
         s3::shutdown_writer(writer);
         require(cut(store) == old, row + ": nothing changes");
     }
+#endif
 
     // H2-a and H2-d: the refund acceptance commits, the slot follows to S(2,2) with Main =
     // Grace = 0 (the fixture's {Finished, Main, 0, 0}; the finished outcome leaves the time
@@ -370,6 +392,7 @@ class Storage003HeadWritersTests final : public QObject {
                         evidence, row + ": one root is appended");
     }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // H2-c: on a slotless upgraded store the acceptance's head statement aborts through
     // subathon_clock_head_update (867.3 point 2): rolled back, nothing changes, writer reusable.
     void refund_aborts(bool live, const QString &row) {
@@ -652,6 +675,7 @@ class Storage003HeadWritersTests final : public QObject {
                 row + ": the retained refund's operation, before and after tokens");
         require(refund_cut(*accepted.store) == old, row + ": the replay writes nothing");
     }
+#endif
 
   private slots:
     void initTestCase() {
@@ -667,32 +691,30 @@ class Storage003HeadWritersTests final : public QObject {
                     "The revised slot document changes only the installation field");
             family_.build();
             refunds_.build();
-            // #1005: the empty heads at v22, v23 and N by the shipped advances (e25 and u25 are
-            // at N = 38 since #445), and an
-            // occupied v24 from Family's v23 (rates_015::build_v24, as STORAGE-036's S24).
-            e22_ = empty_v22();
+            // #1005: the empty heads at v22 and v23 by the shipped advances, or at version 3.
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+            e25_ = empty_store();
+            empty_report_ = advance_domain(*e25_);
+#else
+            e22_ = empty_store();
             e23_ = copy_of(*e22_);
             advance_v23(*e23_);
-            e25_ = copy_of(*e23_);
-            SqliteWriter writer;
-            require(writer.open(e25_->path(), s3::setup_profile) == StorageError::none,
-                    "#1005: open the empty v23 copy");
-            empty_report_ = s35::advance(writer);
-            s3::shutdown_writer(writer);
-            u24_ = copy_of(*family_.u23);
-            advance_v24(*u24_);
+#endif
         });
     }
 
     void governingHeads() {
         s3::check([this] {
-            s3::expect_current(family_.advance_report, 38, 15);
-            s3::expect_current(refunds_.advance_report, 38, 15);
-            s3::expect_current(empty_report_, 38, 15);
             // Each #1005 store is governing at its head (storage_035 head(): 22 and 23 by their
-            // witnesses, above 23 by the history, with DDL refused before any SQL).
-            const std::pair<int, qint32> heads[] = {{e22, 22}, {u22, 22}, {e23, 23}, {u23, 23},
-                                                    {u24, 24}, {e25, 38}, {u25, 38}};
+            // witnesses, the domain list's by the history, with DDL refused before any SQL).
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+            s3::expect_current(family_.advance_report, 3, 2);
+            s3::expect_current(refunds_.advance_report, 3, 2);
+            s3::expect_current(empty_report_, 3, 2);
+            const std::pair<int, qint32> heads[] = {{u24, 2}, {e25, 3}, {u25, 3}};
+#else
+            const std::pair<int, qint32> heads[] = {{e22, 22}, {u22, 22}, {e23, 23}, {u23, 23}};
+#endif
             for (const auto &[store, head] : heads) {
                 const auto copy = governing_copy(store);
                 SqliteWriter governed;
@@ -706,6 +728,7 @@ class Storage003HeadWritersTests final : public QObject {
 
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void h1a1PortCallerFollowsAtV22() {
         s3::check([this] { follows(family_.u22, false, "H1-a1"); });
     }
@@ -715,17 +738,20 @@ class Storage003HeadWritersTests final : public QObject {
     void h1d23LiveCallerFollowsAtV23() {
         s3::check([this] { follows(family_.u23, true, "H1-d23"); });
     }
+#else
     void h1FromOverlay() {
         s3::check([this] {
-            auto store = copy_of(*family_.u23);
-            scene_publications_v38::upgrade(*store);
+            auto store = copy_of(*family_.u24);
+            s3::expect_current(advance_domain(*store), 3, 1);
             follows(store, true, "H1 from v37");
         });
     }
     void h1d25LiveCallerFollowsAtV25() {
         s3::check([this] { follows(family_.u25, true, "H1-d25"); });
     }
+#endif
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // H1-b (867.1, v22 schema): the writer's own head statement
     // (sqlite_financial_refunds.cpp:1666) without the slot CAS passes the head trigger but
     // fails the deferred slot FK at COMMIT: sql_failure, nothing changes, the writer is reusable.
@@ -846,16 +872,19 @@ class Storage003HeadWritersTests final : public QObject {
     void h2d23LiveCallerFollowsAtV23() {
         s3::check([this] { accepts(refunds_.u23, true, "H2-d23"); });
     }
+#else
     void h2FromOverlay() {
         s3::check([this] {
-            auto store = copy_of(*refunds_.u23);
-            scene_publications_v38::upgrade(*store);
+            auto store = copy_of(*refunds_.u24);
+            s3::expect_current(advance_domain(*store), 3, 1);
             accepts(store, true, "H2 from v37");
         });
     }
     void h2d25LiveCallerFollowsAtV25() {
         s3::check([this] { accepts(refunds_.u25, true, "H2-d25"); });
     }
+#endif
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void h2rLiveCallerReadsBackBeforeCommit() {
         s3::check([this] { readback_witness(); });
     }
@@ -927,6 +956,7 @@ class Storage003HeadWritersTests final : public QObject {
     void rphLiveReplayAfterHeadMove() {
         s3::check([this] { refund_replays_after_head_move(true, "RP-h2"); });
     }
+#endif
 
     // #1005 G-i..G-iv (C1 l.47, rows (i)-(iv)): on every governing head the entry throws
     // exactly SqliteWorkFailure(invalid_statement), in place of inserted, already_present and
@@ -935,14 +965,17 @@ class Storage003HeadWritersTests final : public QObject {
     void r1005GoverningHeadRefusesBeforeAnyWrite_data() {
         QTest::addColumn<int>("store");
         QTest::addColumn<bool>("different");
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
         QTest::newRow("G-i v22 empty") << int(e22) << false;
         QTest::newRow("G-ii v22 occupied, equal") << int(u22) << false;
         QTest::newRow("G-ii v22 occupied, different") << int(u22) << true;
         QTest::newRow("G-iii v23 empty") << int(e23) << false;
         QTest::newRow("G-iii v23 occupied, equal") << int(u23) << false;
+#else
         QTest::newRow("G-iv v24 occupied, equal") << int(u24) << false;
         QTest::newRow("G-iv v25 empty") << int(e25) << false;
         QTest::newRow("G-iv v25 occupied, equal") << int(u25) << false;
+#endif
     }
     void r1005GoverningHeadRefusesBeforeAnyWrite() {
         QFETCH(int, store);
@@ -957,6 +990,7 @@ class Storage003HeadWritersTests final : public QObject {
         });
     }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // #1005 G-cur (C1 l.47 "before current()"; 832.40 Note A): the occupied v22 head's stored
     // state declares one balance more than it has, so Access::state fails it (bundle-v1 l.451,
     // group shape -> invalid_stored_data; the precondition shows read_state trips on it). The
@@ -990,6 +1024,7 @@ class Storage003HeadWritersTests final : public QObject {
                            std::nullopt);
         });
     }
+#endif
 
     // #1005 G-val (C1 l.47, l.135-136): validate_initial keeps its place first. A candidate
     // whose only fault is time_debt_ms -1 fails with its existing input failure, invalid_state
@@ -997,13 +1032,16 @@ class Storage003HeadWritersTests final : public QObject {
     // l.200), not invalid_statement, on every governing head state.
     void r1005ValidateInitialPrecedesHeadCheck_data() {
         QTest::addColumn<int>("store");
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
         QTest::newRow("G-val v22 empty") << int(e22);
         QTest::newRow("G-val v22 occupied") << int(u22);
         QTest::newRow("G-val v23 empty") << int(e23);
         QTest::newRow("G-val v23 occupied") << int(u23);
+#else
         QTest::newRow("G-val v24 occupied") << int(u24);
         QTest::newRow("G-val v25 empty") << int(e25);
         QTest::newRow("G-val v25 occupied") << int(u25);
+#endif
     }
     void r1005ValidateInitialPrecedesHeadCheck() {
         QFETCH(int, store);
@@ -1016,6 +1054,7 @@ class Storage003HeadWritersTests final : public QObject {
         });
     }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // #1005 G-int (C1 l.82-96; 1005.5, 1005.6 Q1): the only caller, the reference intake's
     // initial work, on a governing head without state: the empty v22 store with the owner's
     // identity and permission graph, seeded as session_installation_epoch_tests.cpp's
@@ -1096,6 +1135,7 @@ class Storage003HeadWritersTests final : public QObject {
                 "G-int: no head, state or configuration stays");
         });
     }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Storage003HeadWritersTests)

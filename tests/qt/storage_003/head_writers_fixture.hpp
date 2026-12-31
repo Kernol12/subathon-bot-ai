@@ -4,12 +4,17 @@
 // built as STORAGE-036's F1 family (storage_036/reader_stores.hpp:689-750) and carried at
 // v21 to "ready to resolve": the ordinary hold is closed by the linked resolution and the
 // timer is Finished, because the 867.5 probe refuses Active predecessors. The stopped store
-// is then advanced by the shipped paths to v22, v23 and v25 (head, no slot). A slotted
-// variant adds one slot and its kind-0 root on a separate connection. Every slot and root
-// literal is encoded here field by field from the contract, never read from product output.
-// T2 (H2) reuses this fixture.
+// is then advanced by the shipped paths to v22 and v23 or, on the domain list (#738), brought to
+// its versions 1, 2 and 3 (storage_036/domain_stores.hpp); none has a slot. A slotted variant adds
+// one slot and its kind-0 root on a separate connection. Every slot and root literal is encoded
+// here field by field from the contract, never read from product output. T2 (H2) reuses this
+// fixture.
 #include "../storage_035/successor_support.hpp"
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#include "../storage_036/domain_stores.hpp"
+#else
 #include "../storage_036/reader_stores.hpp"
+#endif
 #include "sqlite_clock_follow_p.hpp"
 
 #include <algorithm>
@@ -226,12 +231,30 @@ inline void expect_reusable(SqliteWriter &writer) {
 }
 
 // The held-refund family: the fixture that owns the hold and the authority, the H1
-// command, and the stopped slotless stores at v22, v23 and v25.
+// command, and the stopped slotless stores: v22 and v23, or version 2 of the domain list (u24) and
+// version 3 that one advance made from version 1 (u25).
 struct Family {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     MigrationResult advance_report;
+    Owned u24, u25;
+    void stop(Owned p) {
+        u25 = release_store(p.get());
+        expect_domain_head(*u25, 1);
+        u24 = second_store(*u25);
+        expect_domain_head(*u24, 2);
+        advance_report = advance_domain(*u25);
+    }
+#else
+    Owned u22, u23;
+    void stop(Owned p) {
+        u22 = std::move(p);
+        advance_v22(*u22);
+        u23 = copy_of(*u22);
+        advance_v23(*u23);
+    }
+#endif
     std::unique_ptr<live::Fixture> fin;
     std::optional<FinancialTimerCommand> closure;
-    Owned u22, u23, u25;
 
     void build() {
         // Steps of reader_stores.hpp:690-728 and :738-741 (F1, then F2's linked resolution).
@@ -274,17 +297,7 @@ struct Family {
                   {core::TimerLifecycle::Finished, core::CountdownPhase::Main, 0, 0, false});
         closure = file.continuation("financial-exact", hold, {hold.locator});
 
-        const auto p = snapshot(file.path);
-        u22 = copy_of(*p);
-        advance_v22(*u22);
-        u23 = copy_of(*u22);
-        advance_v23(*u23);
-        u25 = copy_of(*u23);
-        SqliteWriter writer;
-        require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
-                "Open the v23 copy");
-        advance_report = s35::advance(writer);
-        s3::shutdown_writer(writer);
+        stop(snapshot(file.path));
     }
 
     // A copy of `base`, slotted with `seed`; std::nullopt leaves it slotless.
@@ -305,8 +318,8 @@ struct Family {
 };
 
 // T2 (H2, 949.2 Q3 (a)): a fresh live store whose timer is Finished before any refund, with a
-// first-refund command made at v21 and the same shipped v22/v23/v25 advances. It reuses
-// Family's members and store(); `closure` stays empty.
+// first-refund command made at v21 and the same stopped stores. It reuses Family's members and
+// store(); `closure` stays empty.
 struct RefundFamily : Family {
     std::optional<FinancialRefundCommand> refund;
     // #1139 RP-h (C1139I-1): a second refund on the same payment (EUR 2.00, payment position 1,
@@ -372,17 +385,7 @@ struct RefundFamily : Family {
         second = fin->command("second-refund", "2", 1);
         advance_financial(file);
 
-        const auto p = snapshot(file.path);
-        u22 = copy_of(*p);
-        advance_v22(*u22);
-        u23 = copy_of(*u22);
-        advance_v23(*u23);
-        u25 = copy_of(*u23);
-        SqliteWriter writer;
-        require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
-                "Open the v23 copy");
-        advance_report = s35::advance(writer);
-        s3::shutdown_writer(writer);
+        stop(snapshot(file.path));
     }
 
     // H2 through stage_financial_refund (the effect-port caller).
