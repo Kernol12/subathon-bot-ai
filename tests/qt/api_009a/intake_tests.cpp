@@ -2704,8 +2704,9 @@ struct OneTip {
     Providers p;
     Tip tip;
     Reported r;
-    explicit OneTip(const QByteArray &file = tipFile()) : p(file), tip(p), r(p) {
-        require(p.final(paid(), 1, Verdict::admitted), "the tip is recorded");
+    explicit OneTip(const QByteArray &file = tipFile(), const std::string &frame = paid())
+        : p(file), tip(p), r(p) {
+        require(p.final(frame, 1, Verdict::admitted), "the tip is recorded");
         earned(p.c);
         r.list->shows({untouched()});
     }
@@ -8120,31 +8121,55 @@ class IntakeTests final : public QObject {
             refunds(t, false);
         });
     }
-    // The dearest offered refund, the second of E11, beside further accounts in the permission
-    // graph. Each one costs the first check of the owner two rows of the 555 that it may take.
+    // The dearest offered refund: the rest of the credit of E11, which takes back its three
+    // milestones, beside further accounts in the permission graph. Each one costs the first check
+    // of the owner two rows of the 549 that it may take.
     void refund_E13_large_graph() {
         row([] {
             ManyCredits t(10, 209, farGoals());
             Reported r(t);
             r.records(r.previews({.money = "0.42"}, tenths(0, 1, 10), determined({200})),
                       tenths(0, 1, 10), projects({200}).timer, {81800, 22500000});
-            t.p.c.work([](auto &s) {
-                for (int i = 1; i <= 271; ++i)
-                    (void)s.execute({"INSERT INTO main.subathon_accounts "
-                                     "VALUES(X'49',?,1,X'43',X'4b')",
-                                     {"more-" + QByteArray::number(i)}});
-            });
-            RefundAsk ask{.money = "0.42", .operation = "two", .position = 1};
+            const auto joins = [&](int first, int last) {
+                t.p.c.work([&](auto &s) {
+                    for (int i = first; i <= last; ++i)
+                        (void)s.execute({"INSERT INTO main.subathon_accounts "
+                                         "VALUES(X'49',?,1,X'43',X'4b')",
+                                         {"more-" + QByteArray::number(i)}});
+                });
+            };
+            const auto leaves = [&] {
+                t.p.c.work([](auto &s) {
+                    (void)s.execute({"DELETE FROM main.subathon_accounts "
+                                     "WHERE account_ref=CAST('more-268' AS BLOB)",
+                                     {}});
+                });
+            };
+            joins(1, 268);
+            RefundAsk ask{.money = "378e-2", .operation = "two", .position = 1};
             const Taking nothing{fin::fraction(21, 50), {}};
             r.fails(r.previews(ask, nothing, noPreview, FinancialQuoteRefusal::resource_limit),
                     rv::Failure::conflict);
-            t.p.c.work([](auto &s) {
-                (void)s.execute({"DELETE FROM main.subathon_accounts "
-                                 "WHERE account_ref=CAST('more-271' AS BLOB)",
-                                 {}});
-            });
-            ask = r.previews(ask, tenths(1, 2, 10), determined({200}));
-            r.records(ask, tenths(1, 2, 10), projects({200}).timer, {81600, 20000000});
+            leaves();
+            ask = r.previews(ask, tenths(1, 10, 10), determined({1800}));
+            joins(268, 268); // without another revision of the graph
+            r.fails(ask, rv::Failure::conflict);
+            leaves();
+            r.records(ask, tenths(1, 10, 10), projects({1800}).timer, {80000, 0});
+        });
+    }
+    // After a restore the tip of another payment can take the place of the old one.
+    void refund_E14_other_payment() {
+        row([] {
+            const auto old = OneTip().r.tenth();
+            {
+                OneTip same;
+                QVERIFY(same.r.tenth().revision == old.revision);
+                same.r.records(old);
+            }
+            OneTip other(tipFile(), altered(tip("one"), "shared", "paid-other"));
+            (void)other.r.tenth();
+            other.r.fails(old, rv::Failure::conflict);
         });
     }
     void refund_E12_many_milestones() {
