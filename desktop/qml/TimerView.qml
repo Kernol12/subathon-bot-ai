@@ -73,6 +73,15 @@ Column {
             abandoned()
     }
 
+    // Set by an answer. After a refusal Add time stands where the answers were, and the entry is still there. It stays
+    // switched off until changes have been possible again for the time of a double click without a break.
+    property bool answered: false
+    Timer {
+        interval: Application.styleHints.mouseDoubleClickInterval
+        running: panel.answered && !panel.asking && !!panel.model?.canCorrect
+        onTriggered: panel.answered = false
+    }
+
     component Line: Label {
         width: parent.width
         Accessible.name: text
@@ -110,7 +119,10 @@ Column {
         visible: panel.asking
         enabled: panel.asking && !!panel.model?.canCorrect
         Accessible.description: panel.question + " " + debt.text
-        onClicked: panel.model.confirmRemoval(policy)
+        onClicked: {
+            panel.answered = true
+            panel.model.confirmRemoval(policy)
+        }
     }
     component Action: OrbitButton {
         id: action
@@ -320,7 +332,7 @@ Column {
                 spacing: 10
                 Half {
                     objectName: "correctionAdd"
-                    enabled: !!panel.model?.canCorrect && !panel.asking
+                    enabled: !!panel.model?.canCorrect && !panel.asking && !panel.answered
                     text: qsTrId("timer.correction.add")
                     onClicked: panel.submit(this)
                 }
