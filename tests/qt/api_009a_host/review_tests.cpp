@@ -66,7 +66,8 @@ namespace rv = pg::review;
 namespace rc = reviewed_credit;
 using Fields = QJsonObject;
 constexpr auto list_path = "/api/v1/review/list"sv, preview_path = "/api/v1/review/preview"sv,
-               decision_path = "/api/v1/review/decision"sv, resume_path = "/api/v1/review/resume"sv;
+               decision_path = "/api/v1/review/decision"sv, resume_path = "/api/v1/review/resume"sv,
+               credited_path = "/api/v1/support/credited"sv;
 const auto conflict = failure("HTTP/1.1 409 Conflict", "conflict");
 const auto invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const auto broken_json = failure("HTTP/1.1 400 Bad Request", "invalid_json");
@@ -645,6 +646,100 @@ class Review1330 final : public QObject {
            about("reject", operation + "'rejected','actual':null"));
         is(rv::reply(rv::ResumeRequest{subject, "U4294967295", "\x01"}), 200,
            about(0, ",'unit':'U4294967295','operation_id':'01','status':'resumed'"));
+    }
+    // #2029 part C (http-api-credited-support-v1): one credited Cheer over HTTP. No reply with a
+    // name is printed.
+    void HR18() {
+        ReviewRig r;
+        const auto after = [](const QJsonValue &mark) {
+            return Fields{{"after_receipt_id", mark}};
+        };
+        const auto first = body_of(after({}));
+        const std::string unknown(64, 'c');
+        QVERIFY(r.post(credited_path, first) == unavailable);
+        QVERIFY(r.post(credited_path, first, unknown) == unauthorized);
+        QVERIFY(r.open() && r.cheer());
+        SAME(r.decide("accept", "01", r.revision()), ok_reply(example("review-decision-applied")));
+        const auto other = r.stranger();
+        const auto before = r.written();
+        QVERIFY(r.ask(credited_path, after({}), unknown) == unauthorized);
+        QVERIFY(r.ask(credited_path, after({}), other) == forbidden);
+        // The body comes before the session.
+        for (const auto &wrong :
+             {Fields{}, with(after({}), {{"limit", "1"}}), Fields{{"stopped_after_receipt_id", {}}},
+              with(after({}), {{"stopped_after_receipt_id", {}}}), after(1), after("0"),
+              after("01"), after("18446744073709551616")})
+            for (const auto &who : {unknown, r.token})
+                QVERIFY(r.post(credited_path, body_of(wrong), who) == invalid);
+        QVERIFY(r.ask(credited_path, after({})) ==
+                page(about(0, ",'kind':'cheer','amount':'250','arrival_utc_ms':'1000',"
+                              "'supporter_name':'Ada','timed':true,'actual':{"
+                              "'main_added_ms':'2000','debt_repaid_ms':'0',"
+                              "'cap_loss_ms':'3000','micro_points':'2500000'}")));
+        for (const char *mark : {"1", "18446744073709551615"})
+            QVERIFY(r.ask(credited_path, after(mark)) == page(""));
+        QVERIFY(r.written() == before);
+    }
+    // The size of the encoded reply, and the rows that no row over the store has.
+    void HR19() {
+        const auto cheer = [](std::uint64_t id, std::string name) {
+            return rv::CreditedRow{{{id}, {id + 1}}, rv::Kind::cheer,          250, 1000,
+                                   std::move(name),  {2000, 0, 3000, 2500000}, true};
+        };
+        // The text of such a row, with the name as the reply has to escape it.
+        const auto text = [](int id, const std::string &name) {
+            return about(id, ",'kind':'cheer','amount':'250','arrival_utc_ms':'1000',"
+                             "'supporter_name':'" +
+                                 name +
+                                 "','timed':true,'actual':{"
+                                 "'main_added_ms':'2000','debt_repaid_ms':'0',"
+                                 "'cap_loss_ms':'3000','micro_points':'2500000'}");
+        };
+        const auto body = [](const std::string &rows, const char *next) {
+            return "{\"items\":[" + rows + "],\"next_after_receipt_id\":" + next + "}";
+        };
+        const auto is = [](const api_negotiation::Reply &reply, int status,
+                           const std::string &expected) {
+            return reply.status == status && reply.body == expected;
+        };
+        const std::string quotes(20000, '"');
+        std::string escaped;
+        for (int i = 0; i < 20000; ++i)
+            escaped += "\\\"";
+        const auto rest = 65536 - body(text(0, escaped) + ',' + text(1, ""), "\"2\"").size();
+        const std::string padded(rest, 'x');
+        QVERIFY(is(rv::reply(rv::CreditedPage{{cheer(0, quotes), cheer(1, padded)}, 2}), 200,
+                   body(text(0, escaped) + ',' + text(1, padded), "\"2\"")));
+        QVERIFY(is(rv::reply(rv::CreditedPage{{cheer(0, quotes), cheer(1, padded + 'x')}, 2}), 200,
+                   body(text(0, escaped), "\"1\"")));
+        QVERIFY(is(rv::reply(rv::CreditedPage{{cheer(0, std::string(32768, '"'))}, {}}), 503,
+                   json("{'code':'unavailable','correlation_id':null}")));
+        rv::CreditedRow tip{{{2}, {3}}, rv::Kind::tip, {}, 1000, "Viewer", {2000, 0, 3000, 2500000},
+                            true},
+            gift{{{3}, {4}}, rv::Kind::gift_bundle, 3, 1000};
+        tip.tip =
+            rv::CreditedTip{{"4.20", "EUR"},
+                            subathon::core::Exact(21) / 5,
+                            "EUR",
+                            subathon::core::UnresolvedSettlementReason::refund_coverage_unverified,
+                            rv::CreditedTip::History::reversed,
+                            {}};
+        QVERIFY(
+            is(rv::reply(rv::CreditedPage{{tip, gift}, {}}), 200,
+               body(about(2, ",'kind':'tip','amount':null,'arrival_utc_ms':'1000',"
+                             "'supporter_name':'Viewer','timed':true,'actual':{"
+                             "'main_added_ms':'2000','debt_repaid_ms':'0','cap_loss_ms':'3000',"
+                             "'micro_points':'2500000'},'tip':{'amount':'4.20','currency':'EUR',"
+                             "'settlement_reason':'refund_coverage_unverified',"
+                             "'comparison_currency':'EUR',"
+                             "'comparison_money':{'numerator':'21','denominator':'5'},"
+                             "'history':'reversed'}") +
+                        ',' +
+                        about(3, ",'kind':'gift_bundle','amount':'3','arrival_utc_ms':'1000',"
+                                 "'supporter_name':null,'timed':false,'actual':{"
+                                 "'main_added_ms':'0','debt_repaid_ms':'0','cap_loss_ms':'0',"
+                                 "'micro_points':'0'}"),
+                    "null")));
     }
 };
 } // namespace

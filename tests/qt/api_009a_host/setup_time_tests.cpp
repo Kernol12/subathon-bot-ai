@@ -311,7 +311,7 @@ const std::string ordinary_offer = ok_reply(
     R"("api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1",)"
     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
     R"("api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1",)"
-    R"("api.backup-now.v1","api.timer-adjustment.v1"]})");
+    R"("api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1"]})");
 std::string offer(const std::string &required = {}) {
     return post("/api/v1/negotiate",
                 R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required + "]}",
@@ -658,7 +658,7 @@ class SetupTimeTests final : public QObject {
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                      R"("api.setup-milestones.v1","api.backup-status.v1",)"
                      R"("api.backup-settings.v1","api.backup-now.v1",)"
-                     R"("api.timer-adjustment.v1"]})"));
+                     R"("api.timer-adjustment.v1","api.credited-support.v1"]})"));
     }
     void V10() {
         TimeRig r;
@@ -936,6 +936,7 @@ class SetupTimeTests final : public QObject {
                         false);
         };
         const auto old = offer(""), required = offer('"' + capability + '"'),
+                   credited = offer(R"("api.credited-support.v1")"),
                    full = offer(R"("api.timer-editorial.v1")");
         const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                                      "X-Subathon-Upgrade: compatible-client-or-server\r\n");
@@ -946,12 +947,13 @@ class SetupTimeTests final : public QObject {
             REPLY(r.wire(old).bytes,
                   ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
             REPLY(r.wire(required).bytes, refused);
+            REPLY(r.wire(credited).bytes, refused);
             REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
         r.open();
-        for (const auto &text : {old, required})
+        for (const auto &text : {old, required, credited})
             r.same(
                 capability, r.exchange(text),
                 ok_reply(
@@ -962,7 +964,8 @@ class SetupTimeTests final : public QObject {
                     R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                     R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                    R"("api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1"]})"));
+                    R"("api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1",)"
+                    R"("api.credited-support.v1"]})"));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
     }
@@ -1437,6 +1440,9 @@ class SetupTimeTests final : public QObject {
         REPLY(r.wire(offer(R"("api.timer-adjustment.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        REPLY(r.wire(offer(R"("api.credited-support.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         const correction::Ask one{"1", std::string(66, '0')};
         const auto excluded = [&](std::string_view lines) {
             for (const auto path :
@@ -1445,7 +1451,8 @@ class SetupTimeTests final : public QObject {
                   "/overlay/progress"sv, "/api-host/ws"sv, "/api/v1/events"sv, "/"sv})
                 REPLY(r.wire(request("GET", path, lines)).bytes, unmatched);
             for (const auto path : {"/api/v1/owner-setup"sv, savePath, "/api/v1/timer/start"sv,
-                                    "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv})
+                                    "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv,
+                                    "/api/v1/support/credited"sv})
                 REPLY(r.wire(TimeRig::post_json(path, "{}", lines)).bytes, unmatched);
             REPLY(r.wire(correction::Client::asking(lines)).bytes, unmatched);
             REPLY(r.wire(correction::Client::sending(one.body(), lines)).bytes, unmatched);

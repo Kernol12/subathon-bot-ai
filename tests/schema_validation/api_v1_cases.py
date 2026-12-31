@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 39,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 40,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
@@ -13,7 +13,8 @@ http-api-streamelements-setup-v1 revision 5,
 http-api-contribution-review-v1 revision 1 to 7 (#1847, #1576, #1967, #1986),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960),
-http-api-restore-v1 revision 1 (#1877)).
+http-api-restore-v1 revision 1 (#1877),
+http-api-credited-support-v1 revision 1 (#2029)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -174,6 +175,30 @@ _ROW = {**_PAIR, "kind": "cheer", "amount": "500", "arrival_utc_ms": "1234", "su
         "needs_resume": False, "resume_unit": None}
 _TIP = {"amount": "4.20", "currency": "EUR", "settlement_reason": "refund_coverage_unverified",
         "reasons": ["settlement_review_required"]}
+# #2029: credited support. The first tip of EUR 4.20 lost more to the cap than 64 bits hold, and nothing of it is refunded.
+_ZERO, _MONEY = {"numerator": "0", "denominator": "1"}, {"numerator": "21", "denominator": "5"}
+_LEFT_TIME = {"main_ms": "0", "restoration_ms": "0", "unused_main_ms": "2000", "unused_restoration_ms": "0"}
+_LEFT_UNIT = {"request_ordinal": "1", "kind": "score", "cumulative": "0", "unused": "2500000"}
+_OUT = dict.fromkeys(("main_removed_ms", "restored_ms", "deficit_debt_ms", "unapplied_main_ms", "unapplied_restoration_ms"), "0")
+_PLAN = {"disposition": "applied", "timer": {**_OUT, "main_removed_ms": "2000"}, "time_debt_ms": "0"}
+_BACK = {"position": "0", "accepted_money": _ZERO, "remaining_money": _MONEY, "time": _LEFT_TIME, "units": [_LEFT_UNIT],
+         "timer": _OUT, "timer_open": False, "refusal": None, "status": "determined", "outcome": _PLAN, "stop": None,
+         "carry": None, "offer": "42e-1"}
+_NO_OFFER = {**_BACK, "status": "unavailable", "outcome": None, "offer": None}
+_EITHER = {**_BACK, "status": "choice_required", "outcome": None, "stop": _PLAN, "carry": _PLAN}
+_PAID = {"amount": "4.20", "currency": "EUR", "settlement_reason": "refund_coverage_unverified",
+         "comparison_currency": "EUR", "comparison_money": _MONEY, "history": "shown", "refunds": _BACK}
+_UNSHOWN = {**{k: v for k, v in _PAID.items() if k != "refunds"}, "history": "unavailable"}
+_ACTUAL = {"main_added_ms": "2000", "debt_repaid_ms": "0", "cap_loss_ms": "9223372036854775808", "micro_points": "2500000"}
+_UNTIMED = {**_ACTUAL, "main_added_ms": "0", "cap_loss_ms": "0"}
+_GIVEN = {**_PAIR, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "timed": True,
+          "actual": _ACTUAL, "tip": _PAID}
+_GIVEN_CHEER = {**{k: v for k, v in _GIVEN.items() if k != "tip"}, "kind": "cheer", "amount": "250"}
+def _credited(name, component, base, *cases):
+    yield f"credited.{name}", component, base, True
+    yield f"credited.{name}_extra", component, {**base, "note": ""}, False
+    yield from ((f"credited.{name}_no_{key}", component, {k: v for k, v in base.items() if k != key}, False) for key in base)
+    yield from ((f"credited.{name}_{case}", component, {**base, **change}, valid) for case, change, valid in cases)
 _STOP = {**_PAIR, "provider": "twitch", "reason": "paused"}
 _TIP_ROW = {**_ROW, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "tip": _TIP}
 _AUTOMATIC = {**_ROW, "automatic": True, "needs_resume": True, "resume_unit": "U1"}
@@ -644,6 +669,49 @@ API_V1_CASES = (
     ("review.resume_request_missing", "ReviewResumeRequest", {**_PAIR, "unit": "U1"}, False),
     ("review.resumed", "ReviewResumed", _RESUMED, True),
     ("review.resumed_status", "ReviewResumed", {**_RESUMED, "status": "applied"}, False),
+    *_credited("request", "CreditedListRequest", {"after_receipt_id": None},
+               ("last", {"after_receipt_id": "18446744073709551615"}, True), ("over", {"after_receipt_id": "18446744073709551616"}, False),
+               ("zero", {"after_receipt_id": "0"}, False), ("number", {"after_receipt_id": 1}, False),
+               ("stopped", {"stopped_after_receipt_id": None}, False)),
+    *_credited("list", "CreditedList", {"items": [], "next_after_receipt_id": None},
+               ("16", {"items": [_GIVEN] * 16, "next_after_receipt_id": "16"}, True), ("17", {"items": [_GIVEN] * 17}, False),
+               ("next_zero", {"next_after_receipt_id": "0"}, False)),
+    *_credited("fraction", "CreditedFraction", _MONEY, ("zero", _ZERO, True), ("zero_fifths", {"numerator": "0"}, False),
+               ("longest", {"numerator": "9" * 1023, "denominator": "9" * 512}, True), ("numerator_over", {"numerator": "9" * 1024}, False),
+               ("denominator_over", {"denominator": "9" * 513}, False), ("denominator_zero", {"denominator": "0"}, False),
+               ("negative", {"numerator": "-1"}, False), ("leading_zero", {"numerator": "021"}, False), ("number", {"numerator": 21}, False)),
+    *_credited("timer", "CreditedTimer", _OUT, ("most", {"restored_ms": "9223372036854775807"}, True),
+               ("over", {"restored_ms": "9223372036854775808"}, False), ("null", {"restored_ms": None}, False)),
+    *_credited("projection", "CreditedProjection", _PLAN, ("held", {"disposition": "held"}, True), ("finished", {"disposition": "finished"}, True),
+               ("other", {"disposition": "open"}, False), ("debt_negative", {"time_debt_ms": "-1"}, False)),
+    *_credited("refunds", "CreditedRefunds", _BACK,
+               ("untimed", {"time": None, "outcome": None}, True), ("untimed_zero", {"time": None, "outcome": _PLAN}, False),
+               ("timed_no_outcome", {"outcome": None}, False), ("untimed_choice", {**_EITHER, "time": None}, False),
+               ("used_up", {**_NO_OFFER, "refusal": "exhausted", "accepted_money": _MONEY, "remaining_money": _ZERO}, True),
+               ("not_started", _NO_OFFER, True), ("unavailable_offer", {**_NO_OFFER, "offer": "42e-1"}, False),
+               ("refused_determined", {"refusal": "resource_limit"}, False), ("refusal_other", {**_NO_OFFER, "refusal": "wrong_currency"}, False),
+               ("choice", _EITHER, True), ("choice_outcome", {**_EITHER, "outcome": _PLAN}, False),
+               ("choice_stop", {**_EITHER, "carry": None}, True), ("choice_carry", {**_EITHER, "stop": None}, True),
+               ("choice_none", {**_EITHER, "stop": None, "carry": None, "offer": None}, True),
+               ("choice_none_offer", {**_EITHER, "stop": None, "carry": None}, False), ("choice_no_offer", {**_EITHER, "offer": None}, False),
+               ("determined_stop", {"stop": _PLAN}, False), ("determined_no_offer", {"offer": None}, False),
+               ("debt", {**_NO_OFFER, "status": "debt_overflow"}, True), ("debt_offer", {**_NO_OFFER, "status": "debt_overflow", "offer": "42e-1"}, False),
+               ("units_none", {"units": []}, True), ("units_1024", {"units": [_LEFT_UNIT] * 1024}, True), ("units_1025", {"units": [_LEFT_UNIT] * 1025}, False),
+               ("count", {"units": [{**_LEFT_UNIT, "kind": "whole_count"}]}, True), ("unit_zero", {"units": [{**_LEFT_UNIT, "request_ordinal": "0"}]}, False),
+               ("unit_time", {"units": [{**_LEFT_UNIT, "kind": "time"}]}, False), ("offer_zero", {"offer": "0e-1"}, False), ("offer_513", {"offer": "1" * 513}, False)),
+    *_credited("row", "CreditedRow", _GIVEN, ("loss", {"actual": {**_ACTUAL, "cap_loss_ms": "9223372036854777808"}}, True),
+               ("loss_negative", {"actual": {**_ACTUAL, "cap_loss_ms": "-1"}}, False), ("loss_zeros", {"actual": {**_ACTUAL, "cap_loss_ms": "00"}}, False),
+               ("added_over", {"actual": {**_ACTUAL, "main_added_ms": "9223372036854775808"}}, False), ("anonymous", {"supporter_name": None}, True),
+               ("count", {"amount": "1"}, False), ("untimed", {"timed": False, "actual": _UNTIMED}, False),
+               ("untimed_null", {"timed": False, "actual": _UNTIMED, "tip": {**_PAID, "refunds": {**_BACK, "time": None, "outcome": None}}}, True),
+               ("untimed_added", {"timed": False, "tip": _UNSHOWN}, False), ("reversed", {"tip": {**_UNSHOWN, "history": "reversed"}}, True),
+               ("unavailable", {"tip": _UNSHOWN}, True), ("shown_no_refunds", {"tip": {**_UNSHOWN, "history": "shown"}}, False),
+               *((f"{history}_refunds", {"tip": {**_PAID, "history": history}}, False) for history in ("reversed", "unavailable")),
+               ("money_zero", {"tip": {**_PAID, "comparison_money": _ZERO}}, False), ("money_2979", {"tip": {**_PAID, "comparison_money": {**_MONEY, "numerator": "9" * 2979}}}, True),
+               ("money_2980", {"tip": {**_PAID, "comparison_money": {**_MONEY, "numerator": "9" * 2980}}}, False),
+               ("tip_payment", {"tip": {**_PAID, "transaction": "a"}}, False)),
+    *_credited("cheer", "CreditedRow", _GIVEN_CHEER, ("tip", {"tip": _PAID}, False), ("no_count", {"amount": None}, False), ("zero", {"amount": "0"}, False),
+               ("subscription", {"kind": "new_subscription", "amount": None}, True)),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),

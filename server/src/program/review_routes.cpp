@@ -26,7 +26,8 @@ std::span<const MemberRule> members(Route route) {
         preview[]{cid, receipt, intent, settle, forward, inverse},
         decision[]{cid, receipt, intent, operation, revision, reason, settle, forward, inverse},
         resume[]{cid, receipt, unit, operation};
-    static constexpr std::span<const MemberRule> all[]{list, preview, decision, resume};
+    static constexpr std::span<const MemberRule> all[]{list, preview, decision, resume,
+                                                       std::span(list).first<1>()};
     return all[std::size_t(route)];
 }
 
@@ -85,7 +86,8 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     if (auto cause = scan_body(body, rules, std::span(slots).first(rules.size()), root))
         return cause;
     const bool accepts = route == Route::preview || route == Route::decision;
-    const bool lists = route == Route::list; // One of its two members.
+    const bool credited = route == Route::credited;      // Only the ordinary mark.
+    const bool lists = route == Route::list || credited; // One of the members.
     const auto required = lists ? 0 : rules.size() - (accepts ? optional : 0);
     const auto extra = std::span(slots).first(rules.size()).subspan(required);
     const auto given = std::size_t(std::ranges::count(extra, true, &MemberSlot::present));
@@ -105,7 +107,7 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     if (lists) {
         if (given != 1)
             return wrong;
-        const bool stopped = slots[1].present;
+        const bool stopped = !slots[0].present;
         std::optional<std::uint64_t> after; // Null is the first page.
         if (slots[stopped].kind != ValueKind::null) {
             if (decode_slot(stopped))
@@ -113,7 +115,9 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
             if (!after || !*after)
                 return wrong;
         }
-        if (out)
+        if (out && credited)
+            *out = CreditedRequest{after};
+        else if (out)
             *out = ListRequest{after, stopped};
         return {};
     }
@@ -176,12 +180,13 @@ template <Route route> std::optional<BodyCause> check(std::span<const std::byte>
 std::optional<BodyCause> decode(Route route, std::span<const std::byte> body, Request &out) {
     return read(route, body, &out);
 }
-const std::array<protected_post::PostRoute, 4> &routes() {
-    static const std::array<protected_post::PostRoute, 4> all{
+const std::array<protected_post::PostRoute, 5> &routes() {
+    static const std::array<protected_post::PostRoute, 5> all{
         {{"/api/v1/review/list", false, check<Route::list>},
          {"/api/v1/review/preview", false, check<Route::preview>},
          {"/api/v1/review/decision", false, check<Route::decision>},
-         {"/api/v1/review/resume", false, check<Route::resume>}}};
+         {"/api/v1/review/resume", false, check<Route::resume>},
+         {"/api/v1/support/credited", false, check<Route::credited>}}};
     return all;
 }
 } // namespace subathon::server::program::review

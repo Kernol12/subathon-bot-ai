@@ -2014,7 +2014,99 @@ struct Credits final : CurrentSessionClock {
                 std::to_string(seen) + " credited rows, expected " + std::to_string(rows.size()));
         return pages;
     }
+    // The same list over its route (part C), as the Host calls it. A reply is never printed.
+    api_negotiation::Reply sends(const QJsonValue &after = QJsonValue::Null) {
+        const auto &all = rv::routes();
+        const auto route = std::ranges::find(all, std::string("/api/v1/support/credited"),
+                                             &protected_post::PostRoute::target);
+        require(route != all.end(), "the route of credited support");
+        const auto text = QJsonDocument(QJsonObject{{"after_receipt_id", after}})
+                              .toJson(QJsonDocument::Compact)
+                              .toStdString();
+        const auto body = std::as_bytes(std::span(text));
+        rv::Request request;
+        require(!route->check(body) && !rv::decode(rv::Route(route - all.begin()), body, request),
+                "a valid request");
+        checks = 0;
+        const auto image = c.r.image();
+        auto reply = rv::answer({*c.r.writer, *this, reader, [this] { return pinned; },
+                                 StartRig::lookup(account), request},
+                                [this] { return host(); });
+        require(c.r.image() == image, "only a read");
+        return reply;
+    }
+    void replies(const QJsonArray &rows, const QJsonValue &after = QJsonValue::Null) {
+        const auto reply = sends(after);
+        require(reply.status == 200 &&
+                    parsed(reply.body) ==
+                        QJsonObject{{"items", rows}, {"next_after_receipt_id", QJsonValue::Null}},
+                "the whole page over the route");
+    }
+    void refuses(int status, const std::string &code) {
+        const auto reply = sends();
+        require(reply.status == status &&
+                    reply.body == R"({"code":")" + code + R"(","correlation_id":null})",
+                "a closed failure over the route");
+    }
 };
+// #2029 part C: rows of http-api-credited-support-v1.md, written by hand. Removed Main, new debt
+// and unapplied Main of a timer.
+QJsonObject taken(const char *removed, const char *debt = "0", const char *unapplied = "0") {
+    return {{"main_removed_ms", removed},
+            {"restored_ms", "0"},
+            {"deficit_debt_ms", debt},
+            {"unapplied_main_ms", unapplied},
+            {"unapplied_restoration_ms", "0"}};
+}
+QJsonObject projected(const QJsonObject &timer, const char *debt = "0") {
+    return {{"disposition", "applied"}, {"timer", timer}, {"time_debt_ms", debt}};
+}
+// Nothing of EUR 4.20 is refunded, and the timer covers the `added` ms.
+QJsonObject nothingBack(const char *added) {
+    return {{"position", "0"},
+            {"accepted_money", ratio("0/1")},
+            {"remaining_money", ratio("21/5")},
+            {"time", QJsonObject{{"main_ms", "0"},
+                                 {"restoration_ms", "0"},
+                                 {"unused_main_ms", added},
+                                 {"unused_restoration_ms", "0"}}},
+            {"units", QJsonArray{QJsonObject{{"request_ordinal", "1"},
+                                             {"kind", "score"},
+                                             {"cumulative", "0"},
+                                             {"unused", "2500000"}}}},
+            {"timer", taken("0")},
+            {"timer_open", false},
+            {"refusal", QJsonValue::Null},
+            {"status", "determined"},
+            {"outcome", projected(taken(added))},
+            {"stop", QJsonValue::Null},
+            {"carry", QJsonValue::Null},
+            {"offer", "42e-1"}};
+}
+// A tip of EUR 4.20 with 2.5 points. Without `refunds` its history is unavailable.
+QJsonObject creditedTip(const Pair &pair, const char *added, const char *lost,
+                        const std::optional<QJsonObject> &refunds) {
+    QJsonObject tip{{"amount", "4.20"},
+                    {"currency", "EUR"},
+                    {"settlement_reason", "refund_coverage_unverified"},
+                    {"comparison_currency", "EUR"},
+                    {"comparison_money", ratio("21/5")},
+                    {"history", refunds ? "shown" : "unavailable"}};
+    if (refunds)
+        tip["refunds"] = *refunds;
+    auto row = about(pair);
+    row["kind"] = "tip";
+    row["amount"] = QJsonValue::Null;
+    row["arrival_utc_ms"] = "1000";
+    row["supporter_name"] = "Viewer";
+    row["timed"] = true;
+    row["actual"] = QJsonObject{{"main_added_ms", added},
+                                {"debt_repaid_ms", "0"},
+                                {"cap_loss_ms", lost},
+                                {"micro_points", "2500000"}};
+    row["tip"] = tip;
+    return row;
+}
 
 // #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
 // support event waits in the Qt event loop, as a delivery of either provider does.
@@ -6812,6 +6904,117 @@ class IntakeTests final : public QObject {
             first.loss = core::Exact("9223372036854775808");
             second.loss = core::Exact("9223372036854777808"); // it adds nothing of the 2,000
             Credits(p).shows({first, second});
+        });
+    }
+    // #2029 part C: the list over HTTP. The two tips of B11, then 1,000 ms before the end.
+    void refund_C01_wide_cap_loss() {
+        row([] {
+            const QByteArray points = R"("fixed":"2500000"}},)";
+            auto file = edit(tipFile(), R"("5000")", R"("2001")");
+            file = edit(file, points, points + R"({"action_ref":"huge","version_ref":"1","delta":{
+"unit":"milliseconds","target_ref":"main","fixed":"9223372036854775807"}},)");
+            Providers p(file);
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(phase(p.c) == 4 && phase(p.c, 2) == 4 && p.c.follows(82000, 5000000));
+            auto all = nothingBack("2000");
+            const auto second =
+                creditedTip(secondTip, "0", "9223372036854777808", nothingBack("0"));
+            Credits credits(p);
+            credits.replies({creditedTip(firstTip, "2000", "9223372036854775808", all), second});
+            p.now = 81000;
+            p.c.r.now = {81000, 82000};
+            all["status"] = "choice_required";
+            all["outcome"] = QJsonValue::Null;
+            all["stop"] = projected(taken("1000", "0", "1000"));
+            all["carry"] = projected(taken("1000", "1000"), "1000");
+            credits.replies({creditedTip(firstTip, "2000", "9223372036854775808", all), second});
+        });
+    }
+    // The tips of B03 with one and with nine refunds of a tenth, then a session that ends during
+    // the read, and the damage of B07.
+    void refund_C02_refunds_and_failures() {
+        row([] {
+            {
+                Providers p(tipFile());
+                Tip tip(p);
+                tip.reopen(production_profile.writer);
+                QVERIFY(p.final(paid(), 1, Verdict::admitted) &&
+                        p.final(paid("two"), 2, Verdict::admitted));
+                QVERIFY(p.c.follows(82000, 5000000));
+                Credits credits(p);
+                const auto second = creditedTip(secondTip, "0", "5000", nothingBack("0"));
+                for (int j = 1; j <= 9; ++j) {
+                    TipRefund step(p, "refund-" + std::to_string(j),
+                                   core::ReceiptMoney{"0.42", "EUR"}, j - 1);
+                    const auto record = step.run(
+                        FinancialDisposition::applied,
+                        {fin::fraction(42 * (j - 1), 100),
+                         fin::fraction(42 * j, 100),
+                         fin::fraction(j, 10),
+                         false,
+                         fin::time(j - 1, {200 * (j - 1), 0}, {200 * j, 0}, 200 * j, -200, 0),
+                         {fin::link(fin::CK::score, 2, 1, j - 1, 250000 * (j - 1), 250000 * j,
+                                    fin::fraction(j, 10), 250000 * j, false)}});
+                    require(record.payment_position == j && !record.hold,
+                            "one tenth more is refunded");
+                    if (j != 1)
+                        continue;
+                    auto rest = nothingBack("1800");
+                    rest["position"] = "1";
+                    rest["accepted_money"] = ratio("21/50");
+                    rest["remaining_money"] = ratio("189/50");
+                    rest["time"] = QJsonObject{{"main_ms", "200"},
+                                               {"restoration_ms", "0"},
+                                               {"unused_main_ms", "1800"},
+                                               {"unused_restoration_ms", "0"}};
+                    rest["units"] = QJsonArray{QJsonObject{{"request_ordinal", "1"},
+                                                           {"kind", "score"},
+                                                           {"cumulative", "250000"},
+                                                           {"unused", "2250000"}}};
+                    rest["timer"] = taken("200");
+                    rest["offer"] = "378e-2";
+                    credits.replies({creditedTip(firstTip, "2000", "3000", rest), second});
+                }
+                credits.replies({creditedTip(firstTip, "2000", "3000", {}), second});
+                credits.replies({second}, "1");
+                credits.expires = 2;
+                credits.refuses(401, "not_authorized");
+                QCOMPARE(credits.checks, 2);
+            }
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            alters(p, "intake_entries", "arrival_ms=arrival_ms+1 WHERE receipt_id=" + blob(2));
+            Credits(p).refuses(503, "unavailable");
+        });
+    }
+    // The tip of M18. No rule matched, so it has neither time nor points.
+    void refund_C03_reviewed_at_an_inverse_rate() {
+        row([] {
+            ByHand c({.amount = "5.039999999999999999"});
+            auto less = byHand;
+            less.value = "5039999999999999999/1200000000000000000";
+            c.applies(c.offers(less, "", nothingEarned()), "0 0 0 0");
+            auto all = nothingBack("0");
+            all["remaining_money"] = ratio("5039999999999999999/1000000000000000000");
+            all["time"] = QJsonValue::Null;
+            all["units"] = QJsonArray{};
+            all["outcome"] = QJsonValue::Null;
+            all["offer"] = "5039999999999999999e-18";
+            auto row = creditedTip(firstTip, "0", "0", all);
+            row["arrival_utc_ms"] = QString::number(tip_rates::on(1, 7));
+            row["timed"] = false;
+            row["actual"] = QJsonObject{{"main_added_ms", "0"},
+                                        {"debt_repaid_ms", "0"},
+                                        {"cap_loss_ms", "0"},
+                                        {"micro_points", "0"}};
+            auto tip = row["tip"].toObject();
+            tip["amount"] = "5.039999999999999999";
+            tip["currency"] = "USD";
+            tip["comparison_money"] = ratio(less.value);
+            row["tip"] = tip;
+            Credits(c.p).replies({row});
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
