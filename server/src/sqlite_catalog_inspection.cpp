@@ -166,7 +166,8 @@ class CatalogInspection final {
         const auto &row = headers[0];
         if (stored_integer(row[0], row[3]) != 1)
             throw MigrationFailure(MigrationReason::catalog_mismatch);
-        if (stored_integer(row[1], row[4]) != 1)
+        // Before any history or version decision: another format has other versions.
+        if (stored_integer(row[1], row[4]) != manifest_.catalog_format)
             throw MigrationFailure(MigrationReason::unsupported_catalog_format);
         if (stored_text(row[2], row[5], row[6], MigrationReason::catalog_mismatch) !=
             store_identity)
