@@ -11,6 +11,9 @@ int main(int argc, char **argv) {
     const QCoreApplication app(argc, argv);
     if (argc == 6 && std::string_view(argv[1]) == "restore-child")
         return run_restore_child(argv);
+#ifdef SUBATHON_OLD_STORE_CASES // #738: only U06, U07 and U09.
+    return run_restore_tests(argc, argv);
+#endif
     const int failed = run_restore_tests(argc, argv); // First: it sets TMPDIR back at its end.
     return failed + run_restore_operation_tests(argc, argv);
 }

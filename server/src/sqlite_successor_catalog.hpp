@@ -31,7 +31,7 @@ struct SuccessorCatalog {
     // §8a FS6: the sealed fresh-store allowance (the 609.16 empty-store profile). A list without
     // one, such as a test fixture list, compiles as before and refuses the fresh entry.
     std::optional<SuccessorAllowance> fresh{};
-    // #738: 1 continues the sealed v1-v23; 2 starts at version 1. The shipped list has format 1.
+    // #738: 1 continues the sealed v1-v23; 2 starts at version 1. The shipped list has format 2.
     qint32 catalog_format{1};
 };
 // The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
@@ -43,6 +43,9 @@ struct SuccessorIdentity {
     std::string_view id;
     std::string_view step_sha256_hex;
 };
+// #738: release 1 of catalog format 2, the whole schema of v38 in one step.
+inline constexpr SuccessorIdentity release_v1_identity{
+    1, "release-bootstrap-v1", "45248f907e42e94f6dec4028281cd6a2447246171b37647ef25537e0fda2ca17"};
 // RATES-015 (#872): docs/contracts/rate-sync-publication-v1.md "The v24 step entry".
 inline constexpr SuccessorIdentity rates_v24_identity{
     24, "rate-sync-publications-v1",

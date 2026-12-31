@@ -44,15 +44,20 @@ inline const QByteArray slot_document = QByteArray::fromHex(
     "0100000000000000000000");
 // clang-format on
 
-// The fresh-store entry on the empty writer file; the store reaches the head N = 38 (#445).
+// The fresh-store entry on the empty writer file; the store reaches the head of the program's list.
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
+inline constexpr qint32 head = 38; // The temporary old list (#738).
+#else
+inline constexpr qint32 head = 1; // Release 1 of catalog format 2 (#738).
+#endif
 inline qint64 store(SqliteWriter &writer) {
     const auto migration = completed<MigrationResult>(
         [&](auto done) { return detail::enqueue_fresh_store(writer, {}, std::move(done)).error; });
     normal(migration.work);
     require(migration.reason == MigrationReason::none && migration.report &&
                 migration.report->state == CatalogState::current &&
-                migration.report->version == 38 && migration.report->applied == 38,
-            "The production fresh-store entry takes the empty file to head 38");
+                migration.report->version == head && migration.report->applied == head,
+            "The production fresh-store entry takes the empty file to its head");
     return migration.report->version;
 }
 

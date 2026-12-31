@@ -1026,5 +1026,12 @@ if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)
     add_executable(subathon_dev_server dev/main.cpp dev/development_setup.cpp)
     target_link_libraries(subathon_dev_server PRIVATE subathon_reference_intake subathon_password_hashing)
     set_target_properties(subathon_dev_server PROPERTIES OUTPUT_NAME subathon-dev-server)
+    # #738 (K18): the development server keeps the stores of its early list. It compiles the leaf with
+    # the plain list, ahead of the archives, also with BUILD_TESTING=OFF.
+    set(plain_catalog "${PROJECT_SOURCE_DIR}/tests/qt/storage_035/plain")
+    target_sources(subathon_dev_server PRIVATE src/sqlite_successor_entries.cpp
+        "${plain_catalog}/successor_fixture_entries.inc")
+    target_compile_definitions(subathon_dev_server PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(subathon_dev_server BEFORE PRIVATE "${plain_catalog}")
     subathon_target_options(subathon_dev_server)
 endif()

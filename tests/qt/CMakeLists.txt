@@ -2,7 +2,7 @@ include("${PROJECT_SOURCE_DIR}/cmake/AcceptanceRegistration.cmake")
 
 # #738: builds the source of a suite a second time, with its libraries, labels and time limit. The
 # definition leaves only the functions on old stores in the second program; the first has all others.
-# storage_035/plain links the second one to the plain list.
+# storage_035/plain or storage_035/old links the second one to its list.
 function(subathon_add_old_store_suite target name source)
     get_target_property(libraries ${target} LINK_LIBRARIES)
     get_test_property(${name}.suite LABELS labels)
@@ -877,8 +877,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
         SOURCES storage_035/suite_tests.cpp storage_035/fresh_store_tests.cpp
-            storage_035/history_day_tests.cpp storage_035/rate_sync_tests.cpp
-            storage_035/rate_request_tests.cpp storage_035/frozen_v38_tests.cpp
+            storage_035/frozen_v38_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support subathon_sqlite_rate_overrides Qt6::Sql
@@ -896,7 +895,13 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
             SUBATHON_SNAPSHOT_CASES
             CONFIG_1305_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/config_1305/fixtures")
     endif()
-    set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+    # #738: the rows on stores of format 1, also those of the past days, the rate state and requests.
+    subathon_add_old_store_suite(server_storage_035_suite storage-035
+        "storage_035/suite_tests.cpp;storage_035/fresh_store_tests.cpp;storage_035/history_day_tests.cpp;storage_035/rate_sync_tests.cpp;storage_035/rate_request_tests.cpp;storage_021/fake_ops02_update_hold.cpp;storage_021/v23_inspection_fixture.cpp")
+    target_include_directories(server_storage_035_suite_old_store PRIVATE storage_021)
+    target_compile_definitions(server_storage_035_suite_old_store PRIVATE
+        $<TARGET_PROPERTY:server_storage_035_suite,COMPILE_DEFINITIONS>)
+    set_tests_properties(storage-035-old-store.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
     # The fixture list (N = 25). Only this executable defines the macro for #943's list (943.2;
     # K18 lets the rules_007 targets define it for their own list). It compiles
@@ -945,6 +950,11 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     target_compile_definitions(server_storage_035_format_2 PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(server_storage_035_format_2 PRIVATE
         storage_035/format2 "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    if(TARGET subathon_server_program) # G09-G11 run the program's step on an unfinished copy.
+        target_link_libraries(server_storage_035_format_2 PRIVATE subathon_server_program
+            Sodium::Sodium)
+        target_compile_definitions(server_storage_035_format_2 PRIVATE SUBATHON_COPY_CASES)
+    endif()
     subathon_add_qt_suite(server_storage_035_format_current
         NAME storage-035-format-current
         SOURCES storage_035/format2/current_tests.cpp
@@ -1350,3 +1360,4 @@ endif()
 
 # #738: last, because it links programs of the folders above.
 add_subdirectory(storage_035/plain)
+add_subdirectory(storage_035/old)

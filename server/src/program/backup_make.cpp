@@ -5,6 +5,7 @@
 #include "backup_public_key.hpp"
 #include "backup_request.hpp"
 #include "credential_repository_internal.hpp"
+#include "program.hpp"
 #include "sqlite_snapshot.hpp"
 #include "store_lock.hpp"
 
@@ -250,6 +251,9 @@ struct Part final : backup::Sink {
 
 snapshot::Image take_image(const QString &database, const QString &stage,
                            const snapshot::CredentialVisitor &visit) {
+    // #738: before the capture, whose read could create a WAL beside the store of another version.
+    if (other_version(database))
+        throw Refusal{bad_database};
     const std::atomic_bool stop{false};
     auto result = snapshot::capture(database, stage, qint64(backup::max_content_size), stop, visit);
     if (auto *image = std::get_if<snapshot::Image>(&result))

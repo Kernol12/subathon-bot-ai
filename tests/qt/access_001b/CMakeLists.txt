@@ -23,14 +23,22 @@ target_link_libraries(server_access_001b_identity PRIVATE subathon_sqlite_permis
 # #738: the rows below start the host on an old store. The same sources, linked to the plain list by
 # storage_035/plain, run them.
 set(access_001b_old_store_cases R12_candidate_collision R34_bind R35_revoke)
+# These build a store of format 1 by its frozen steps, R04 starts the host on one beside a fresh
+# store. storage_035/old links their program.
+set(access_001b_old_list_cases R04_refused_selection R06_below_v27 R14_host_v29 R16_p8_read_failure)
+foreach(version v30 v31 v32 v33 v34 v35 v36 v37 v38 from_v29)
+    list(APPEND access_001b_old_list_cases R14_host_upgraded_${version} R20_upgraded_${version})
+endforeach()
 foreach(property SOURCES INCLUDE_DIRECTORIES LINK_LIBRARIES)
     get_target_property(access_001b_${property} server_access_001b_identity ${property})
 endforeach()
-add_executable(server_access_001b_old_store ${access_001b_SOURCES})
-set_target_properties(server_access_001b_old_store PROPERTIES AUTOMOC ON)
-target_include_directories(server_access_001b_old_store PRIVATE ${access_001b_INCLUDE_DIRECTORIES})
-target_link_libraries(server_access_001b_old_store PRIVATE ${access_001b_LINK_LIBRARIES})
-subathon_target_options(server_access_001b_old_store)
+foreach(program server_access_001b_old_store server_access_001b_old_list)
+    add_executable(${program} ${access_001b_SOURCES})
+    set_target_properties(${program} PROPERTIES AUTOMOC ON)
+    target_include_directories(${program} PRIVATE ${access_001b_INCLUDE_DIRECTORIES})
+    target_link_libraries(${program} PRIVATE ${access_001b_LINK_LIBRARIES})
+    subathon_target_options(${program})
+endforeach()
 
 set(access_001b_cases R01_found R02_fold R03_absent R04_refused_selection R05_installation_scope
     R06_below_v27 R07_unbound R08_insert_on_absence R09_key_bound R10_account_keyed
@@ -51,6 +59,8 @@ foreach(access_001b_case IN LISTS access_001b_cases)
     set(program server_access_001b_identity)
     if(access_001b_case IN_LIST access_001b_old_store_cases)
         set(program server_access_001b_old_store)
+    elseif(access_001b_case IN_LIST access_001b_old_list_cases)
+        set(program server_access_001b_old_list)
     endif()
     add_test(NAME "access-001b.${access_001b_case}" COMMAND ${program} "${access_001b_case}")
     set_tests_properties("access-001b.${access_001b_case}" PROPERTIES

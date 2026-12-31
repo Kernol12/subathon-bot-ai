@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// #738. The stored reference of a fresh v38 store: the strict reader of
-// tests/fixtures/frozen_v38.jsonl and its three separate comparisons (objects, seeds, header with
-// history). Each names every difference by its place, never by a count or a hash. The objects and
-// the seeds of this file are never changed by the merging; the header and the history are replaced
-// only in the reviewed pull request that switches the format.
+// #738. The stored reference of a fresh store: the strict reader of tests/fixtures/frozen_v38.jsonl
+// and its three separate comparisons (objects, seeds, header with history). Each names every
+// difference by its place, never by a count or a hash. The objects and the seeds are those of
+// version 38 and never change; the header and the history are those of release 1. The pins of the
+// release step come from a separate script (migration-catalog-v1.md, the frozen objects, the four
+// seeds and the ID), never from the program.
 #include "../support/sqlite_test_support.hpp"
 
 #include <QCryptographicHash>
@@ -25,7 +26,17 @@ using qt_test_support::require;
 // The merged revision that wrote the store, and the hash of the stored file.
 inline constexpr auto source_commit = "0c49fac53553c987b616b80c275be4490571561f";
 inline constexpr auto file_sha256 =
-    "b5f182107e97037b85074b87a2f813bafd47cbcf763920ed5b10300e6652d87f";
+    "a6e1d2f0dd254318005a356bd3fb8303df3710e8ee0e39aef213fd88c64e500a";
+inline constexpr std::string_view release_id = "release-bootstrap-v1";
+inline constexpr std::string_view release_digest =
+    "45248f907e42e94f6dec4028281cd6a2447246171b37647ef25537e0fda2ca17";
+inline constexpr std::string_view release_prefix =
+    "da48dda1a347a3e6ab834a96e0cf5893a273a7ee1d1a104a5ad9ba72fbd2fa48";
+// The one history row of a store of release 1.
+inline subathon::server::SqlRows release_history() {
+    return {{qlonglong(1), QString::fromLatin1(release_id.data(), qsizetype(release_id.size())),
+             QByteArray::fromHex(QByteArray(release_digest.data(), 64))}};
+}
 
 // One SQLite value: its storage class, 'n' (NULL), 'i' (decimal text), 't' or 'b', and its bytes.
 // The order is the catalog's: NULL before text, then unsigned bytes.
@@ -133,25 +144,49 @@ inline QStringList compare_catalog(const Contents &actual, const Contents &expec
                         {"version", "migration_id", "content_sha256"});
 }
 
+// The 195 statements of the release step: the application's tables, indexes and triggers in the
+// order of the catalog, then the seeds as the versions 5, 11 and 17 of format 1 wrote them.
+inline QStringList release_statements(const Rows &objects) {
+    QStringList out;
+    for (const char *type : {"table", "index", "trigger"})
+        for (const auto &o : objects)
+            if (o[0].bytes == type && o[3].type == 't' && o[1].bytes != "subathon_catalog" &&
+                o[1].bytes != "subathon_migration_history")
+                out << QString::fromUtf8(o[3].bytes);
+    require(out.size() == 191, "191 statements create the tables, indexes and triggers");
+    return out
+           << "INSERT INTO subathon_receipt_allocator(singleton,last_allocated) VALUES (1,NULL)"
+           << "INSERT INTO subathon_contribution_allocator(singleton,last_allocated) VALUES "
+              "(1,NULL)"
+           << "INSERT INTO subathon_rate_revisions VALUES(X'45',NULL,X'7375626174686f6e2e696e74657"
+              "26e616c2e76616c756174696f6e2d736e617073686f742e7631',"
+              "X'525356310000000145000000000000000000000000000000000000')"
+           << "INSERT INTO subathon_rate_head VALUES(X'48',X'45')";
+}
+
 // Reads the stored file, never writes it: pinned bytes, one canonical JSON array per LF line, and
-// one meta record, 408 objects, one header, 38 history rows and four seeds in this order.
-inline Contents read_reference(const QString &path, const QString &digest, const QString &prefix) {
+// one meta record, 408 objects, one header, one history row and four seeds in this order. With
+// `only_objects` it stops after the objects, before every pin of the release.
+inline Contents read_reference(const QString &path, const QString &digest, const QString &prefix,
+                               bool only_objects = false) {
     QFile file(path);
     require(!path.isEmpty() && file.open(QIODevice::ReadOnly), "Open the stored reference");
     const auto bytes = file.readAll();
-    require(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == file_sha256,
+    require(only_objects ||
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == file_sha256,
             "The stored reference has its pinned hash");
     const auto lines = bytes.chopped(1).split('\n');
-    require(bytes.endsWith('\n') && lines.size() == 452, "452 records, each ended by LF");
+    require(bytes.endsWith('\n') && (only_objects ? lines.size() >= 409 : lines.size() == 415),
+            "415 records, each ended by LF");
     Contents out;
-    for (qsizetype i = 0; i < lines.size(); ++i) {
+    for (qsizetype i = 0; i < (only_objects ? 409 : lines.size()); ++i) {
         const auto record = QJsonDocument::fromJson(lines[i]).array();
         const auto tag = record.first().toString();
         require(QJsonDocument(record).toJson(QJsonDocument::Compact) == lines[i] &&
                     tag == (i == 0     ? "frozen-store"
                             : i <= 408 ? "object"
                             : i == 409 ? "header"
-                            : i <= 447 ? "history"
+                            : i == 410 ? "history"
                                        : "seed"),
                 QString("Record %1 is canonical and in its place").arg(i + 1));
         if (i == 0) {

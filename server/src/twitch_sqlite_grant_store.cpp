@@ -388,7 +388,8 @@ StageOutcome SqliteGrantStore::stage_management(std::span<const SlotGuard> guard
         const auto session = unit.begin();
         // Step 1: v29 adds the audit relation and v30 through v38 retain it. On any other head
         // roll back before the first statement (963.4).
-        if (!server::detail::CatalogWriterAccess::verified_v29(session) &&
+        if (!server::detail::CatalogWriterAccess::verified_release(session) &&
+            !server::detail::CatalogWriterAccess::verified_v29(session) &&
             !server::detail::CatalogWriterAccess::verified_v30(session) &&
             !server::detail::CatalogWriterAccess::verified_v31(session) &&
             !server::detail::CatalogWriterAccess::verified_v32(session) &&

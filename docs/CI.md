@@ -121,7 +121,8 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
     status (#290), setup trial (#1527), provider status (#978), Twitch setup (#1573)
     and contribution review (#1330).
   - `qt`: STORAGE-021 fixture, catalog reader routing, guarded successor catalog
-    (its two suites of `storage-035-format` run on every PR, #738),
+    (its two suites of `storage-035-format` run on every PR, #738; `storage-035-old-store`
+    on the temporary list of format 1 has only the label `storage-035`),
     Twitch (#1549) and StreamElements (#1525) observer and default archive, owner
     review service (#1681), contribution review and the check of its results.
 - On a PR, `changes` prints `moved_tests_local_run=yes` for changes under
@@ -153,7 +154,13 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   `build/sqlite-reference-capture-debug` in `qt` and `build/api-host-native-debug` in
   `native`, one cache for each job. Full runs on `main` restore nothing, compile
   everything from zero and save the files directly after the build, before the tests.
-  Pull requests restore the newest saved files and save nothing. If the files or
+  [Refill ccache](../.github/workflows/ccache-refill.yml) (#2079) runs on pushes to `main` except
+  documentation-only pushes. It restores the newest files for each build, compiles the same
+  targets in turn and saves each successful build under a fresh key with the same prefix. It runs
+  no tests, is never required and does not count as a full run. A missing cache starts a cold
+  build. If ccache itself is unavailable, that refill job stops. Its steps are copies of `ci.yml`:
+  change both. `tests/tooling/test_ccache_refill.py` compares them.
+  Pull requests restore the newest saved files and save nothing. In `ci.yml`, if the files or
   ccache itself are missing or cannot be loaded, the job compiles everything. The log
   shows the hits in "Print the ccache counters". Direct mode is off
   (`CCACHE_NODIRECT`), because it returns the old object when a new header comes first
@@ -163,6 +170,11 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
 - Add a suite to the matching job when its module lands. Add Windows/MSVC, Qt/QML,
   browser/OBS, deployment and performance jobs as their harnesses exist. Generic CI
   cannot substitute live provider, actual OBS or compositor evidence.
+- [Windows ZIP handoff](../.github/workflows/windows-handoff.yml) (#2055) is not a check. It stores the Windows ZIP
+  and its two Qt source archives as one download for the owner's trial. Only the coordinator starts it, after the
+  advisor's word. Every signed-in reader can take the download while it exists. The coordinator deletes it right
+  after the one download; GitHub deletes it after one day in any case. The job is a copy of `windows-desktop`:
+  change both. One test, H1 in `tests/tooling/test_windows_handoff.py`, compares them.
 
 ## Required checks
 

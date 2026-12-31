@@ -51,7 +51,8 @@ QByteArray target(int tag) { return tag == int(Projection::timer) ? "timer" : "p
 // §4: the grant row against the newest console row and the newest account row. Zero is reserved
 // for a link that was never made. Keep malformed values out of the result.
 std::optional<Current> current(const SqliteWorkSession &s, const QByteArray &id, int tag) {
-    if ((!detail::CatalogWriterAccess::verified_v31(s) &&
+    if ((!detail::CatalogWriterAccess::verified_release(s) &&
+         !detail::CatalogWriterAccess::verified_v31(s) &&
          !detail::CatalogWriterAccess::verified_v32(s) &&
          !detail::CatalogWriterAccess::verified_v33(s) &&
          !detail::CatalogWriterAccess::verified_v34(s) &&

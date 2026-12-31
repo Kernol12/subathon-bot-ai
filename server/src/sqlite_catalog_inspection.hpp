@@ -23,6 +23,15 @@ using CatalogQuery = qxp::function_ref<SqlRows(ClockProbeQuery, const QString &)
 
 [[nodiscard]] qint32 inspect_store(const MigrationManifest &manifest,
                                    const QList<QByteArray> &hashes, CatalogQuery execute);
+// #738: what the catalog of a store proves beside the active list. `older`: a version before the
+// list's last one, or a complete history of format 1 where the list has format 2. `newer`: every
+// version of the list and then a well-formed one. Everything else is `none`, also our own version.
+enum class ProvedVersion { none, older, newer };
+[[nodiscard]] ProvedVersion proved_version(const MigrationManifest &manifest,
+                                           const QList<QByteArray> &hashes, CatalogQuery execute);
+// The proof of format 1 alone: the encoding, the catalog tables, the header and a history that is
+// wholly the first rows of its 38 known versions. It never looks at the application's schema.
+[[nodiscard]] bool proved_format_1(CatalogQuery execute);
 [[nodiscard]] QList<CatalogObject> read_catalog_schema(CatalogQuery execute);
 void verify_catalog_schema(const QList<CatalogObject> &actual,
                            const QList<CatalogObject> &expected);

@@ -100,7 +100,10 @@ UnfinishedCopy::Outcome UnfinishedCopy::run(const QString &database, qint32 from
     Outcome out;
     const auto *catalog = compiled();
     const CopyFiles files(database);
-    if (!catalog || !setup.supported || *setup.supported < detail::sqlite_v23_step_data().version ||
+    // Format 1 never advances a store below v23 (#738).
+    if (!catalog || !setup.supported ||
+        *setup.supported <
+            (catalog->manifest.catalog_format == 1 ? detail::sqlite_v23_step_data().version : 1) ||
         from < *setup.supported || from >= catalog->manifest.steps.size() || !files.intact(true))
         return out;
     const auto head = static_cast<qint32>(catalog->manifest.steps.size());

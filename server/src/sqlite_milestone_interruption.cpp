@@ -115,13 +115,14 @@ void require_v21_marker(const SqliteWorkSession &s) {
 }
 
 // X4 of STORAGE-036: the header check and the schema probe run at every head;
-// an authenticated v22/v23 head skips only the v21 top-row marker.
+// an authenticated v22/v23 head skips only the v21 top-row marker. Only release 1 has format 2.
 void require_catalog(const SqliteWorkSession &s) {
     const auto store = s.execute({"SELECT singleton,catalog_format FROM subathon_catalog "
                                   "WHERE singleton=1 AND store_identity=? LIMIT 2",
                                   {QString("subathon.sqlite-store")}});
     const auto *row = unique(store);
-    if (!row || integer((*row)[0]) != 1 || integer((*row)[1]) != 1)
+    const qint64 format = server::detail::CatalogWriterAccess::verified_release(s) ? 2 : 1;
+    if (!row || integer((*row)[0]) != 1 || integer((*row)[1]) != format)
         corrupt();
     if (!server::detail::routed_successor(s))
         require_v21_marker(s);

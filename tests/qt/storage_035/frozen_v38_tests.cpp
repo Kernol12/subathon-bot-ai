@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #738 rows F1-F7: a fresh v38 store equals its stored reference, what the production entry wrote
-// at the merged v38 revision before any installation or business write. F1 and F2 show that
-// equality on the tested driver only; F3-F7 change one place of an in-memory copy and show that
-// its own comparison names it. The expected data are the file and the independent test literals,
-// never the shipped list.
+// #738 rows F1-F7: a fresh store of release 1 equals its stored reference: what the production
+// entry wrote at the merged v38 revision before any installation or business write, under the
+// header and the one history row of catalog format 2. Each row makes its store before it reads the
+// file. F1 and F2 show that equality on the tested driver only; F3-F7 change one place of an
+// in-memory copy and show that its own comparison names it. The expected data are the file and the
+// independent test literals, never the shipped list.
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
@@ -101,35 +102,36 @@ Contents observe(const QString &path) {
     return out;
 }
 
-// The production entry; at 38 it only verifies and leaves the writer open.
-void advance_to_38(SqliteWriter &writer, const QString &path, qsizetype applied) {
+// The production entry; at release 1 it only verifies and leaves the writer open.
+void to_release_1(SqliteWriter &writer, const QString &path, qsizetype applied) {
     require(writer.open(path, s3::setup_profile) == StorageError::none, "Open the store");
     s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
                            return sd::enqueue_fresh_store(writer, {}, std::move(done));
                        }),
-                       38, applied);
+                       1, applied);
 }
 Contents create(const QString &path) {
     SqliteWriter writer;
-    advance_to_38(writer, path, 38);
+    to_release_1(writer, path, 1);
     require(writer.enqueue({{"PRAGMA foreign_keys", {}}}, [](auto) {}) == StorageError::not_open,
             "The commit closed the writer");
     return observe(path);
 }
 
-// The file against the independent literals: step 38 framed here (migration-catalog-v1.md) from
-// its four test SQL literals and the 408 stored objects, history38() and the four seeds.
-void require_literals(const Contents &file) {
+// The file against the independent literals: the release step framed here (migration-catalog-v1.md)
+// from its 195 statements and the 408 stored objects, its history row and the four seeds. It
+// returns the 38 history rows of format 1 from history38(), checked against their prefixes.
+Rows require_literals(const Contents &file) {
     std::map<QByteArray, int> kinds;
     QByteArray payload;
     const auto frame = [&payload](const QByteArray &bytes) {
         payload += QByteArray::number(bytes.size()) + ':' + bytes;
     };
-    for (const auto &field :
-         {QByteArray("migration-catalog-v1"), QByteArray("38"), literal(v38::id), QByteArray("4")})
+    for (const auto &field : {QByteArray("migration-catalog-v1"), QByteArray("1"),
+                              literal(release_id), QByteArray("195")})
         frame(field);
-    for (const auto statement : v38::statements)
-        frame(literal(statement));
+    for (const auto &statement : release_statements(file.objects))
+        frame(statement.toUtf8());
     frame("408");
     for (const auto &object : file.objects) {
         const bool sql = object[3].type == 't';
@@ -145,10 +147,13 @@ void require_literals(const Contents &file) {
                                                {"index without", 215},
                                                {"trigger with sql", 11}},
             "151 tables, 31 explicit and 215 automatic indexes and 11 triggers");
-    require(sha256_hex(payload) == literal(v38::digest), "Step 38 hashes to its digest");
+    const auto raw = QByteArray::fromHex(literal(release_digest));
+    require(sha256_hex(payload) == literal(release_digest) &&
+                sha256_hex(raw) == literal(release_prefix),
+            "The step hashes to its digest and prefix");
 
     Contents want;
-    want.header = {{{'i', "1"}, {'i', "1"}, {'t', "subathon.sqlite-store"}}};
+    want.header = {{{'i', "1"}, {'i', "2"}, {'t', "subathon.sqlite-store"}}};
     QByteArray digests;
     for (const auto &r : v38::history38()) {
         require(want.history.size() != 37 || sha256_hex(digests) == literal(v37::prefix),
@@ -159,6 +164,8 @@ void require_literals(const Contents &file) {
                                 {'b', r[2].toByteArray()}});
     }
     require(sha256_hex(digests) == literal(v38::prefix), "The prefix of v38");
+    const auto old =
+        std::exchange(want.history, {{{'i', "1"}, {'t', literal(release_id)}, {'b', raw}}});
     const auto root = "RSV1" + QByteArray::fromHex("00000001") + 'E' + QByteArray(18, '\0');
     want.tables["subathon_receipt_allocator"] = {{{'i', "1"}, {}}};
     want.tables["subathon_contribution_allocator"] = {{{'i', "1"}, {}}};
@@ -167,15 +174,22 @@ void require_literals(const Contents &file) {
         {{'b', "E"}, {}, {'b', "subathon.internal.valuation-snapshot.v1"}, {'b', root}}};
     const auto differences = compare_catalog(file, want) + compare_seeds(file, want);
     require(differences.isEmpty(), "The file and the literals: " + differences.join('\n'));
+    return old;
 }
 } // namespace
 
 class FrozenV38Tests final : public QObject {
     Q_OBJECT
 
-    Contents file_;
+    mutable Contents file_;
+    mutable Rows old_;
 
     QStringList differences(const Contents &store) const {
+        if (old_.empty()) {
+            file_ = read_reference(QFINDTESTDATA("../fixtures/frozen_v38.jsonl"), text(v38::digest),
+                                   text(v38::prefix));
+            old_ = require_literals(file_);
+        }
         return compare_objects(store, file_) + compare_seeds(store, file_) +
                compare_catalog(store, file_);
     }
@@ -209,14 +223,6 @@ class FrozenV38Tests final : public QObject {
     }
 
   private slots:
-    void initTestCase() {
-        row([this] {
-            file_ = read_reference(QFINDTESTDATA("../fixtures/frozen_v38.jsonl"), text(v38::digest),
-                                   text(v38::prefix));
-            require_literals(file_);
-        });
-    }
-
     void f1_fresh_store() {
         row([this] {
             const s3::DisposableFile store;
@@ -229,7 +235,7 @@ class FrozenV38Tests final : public QObject {
             const s3::DisposableFile store;
             require_equal(create(store.path()));
             SqliteWriter writer;
-            advance_to_38(writer, store.path(), 0);
+            to_release_1(writer, store.path(), 0);
             s3::shutdown_writer(writer);
             require_equal(observe(store.path()));
         });
@@ -293,17 +299,26 @@ class FrozenV38Tests final : public QObject {
 
     void f7_history_digest() {
         row([this] {
-            const auto sealed = text(v37::digest); // ends in c, and in d with its last bit flipped
-            control(compare_catalog,
-                    "history version 37 column 3 content_sha256: found b " + sealed.chopped(1) +
-                        "d, expected b " + sealed,
-                    [](Contents &store, bool) {
-                        auto &digest = store.history.at(36).at(2).bytes;
-                        digest[31] = static_cast<char>(digest[31] ^ 1);
-                        require(digest.size() == 32 && store.history.size() == 38 &&
-                                    store.history[37][0] == Cell{'i', "38"},
-                                "The digest keeps its length and the head stays 38");
-                    });
+            const auto report = [](int version, const QString &sealed, const QString &flipped) {
+                return QString(
+                           "history version %1 column 3 content_sha256: found b %2, expected b %3")
+                    .arg(QString::number(version), sealed.chopped(1) + flipped, sealed);
+            };
+            const auto flip = [](Rows &history, std::size_t at) { // The last bit of one digest.
+                auto &digest = history.at(at).at(2).bytes;
+                digest[31] = static_cast<char>(digest[31] ^ 1);
+                require(digest.size() == 32, "The digest keeps its length");
+            };
+            control(compare_catalog, report(1, text(release_digest), "6"),
+                    [&](Contents &store, bool) { flip(store.history, 0); });
+            // The same comparison names a row before the last of the 38 of format 1.
+            Contents old, changed;
+            old.history = changed.history = old_;
+            flip(changed.history, 36);
+            require(changed.history.size() == 38 && changed.history[37][0] == Cell{'i', "38"} &&
+                        compare_catalog(changed, old) ==
+                            QStringList{report(37, text(v37::digest), "d")},
+                    "Exactly version 37 is named, and the head stays 38");
         });
     }
 };

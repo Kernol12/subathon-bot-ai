@@ -56,7 +56,7 @@ struct Rig {
     qint64 maximum = 64 * 1024 * 1024;
     Controls controls;
 
-    // A donor is a v23 store, taken to v37 by the frozen steps and then advanced.
+    // A donor is a v23 store, taken to v37 by the frozen steps and then advanced to 38.
     explicit Rig(const s3::DisposableFile *donor = nullptr) {
         qt_test_support::fail_on_sql_warnings();
         require(scratch.isValid() && ::mkdir(QFile::encodeName(staging).constData(), 0700) == 0,
@@ -130,9 +130,9 @@ struct Rig {
         require(std::holds_alternative<Image>(result),
                 "Expected a snapshot image (missing in tests-stage stub)");
         auto image = std::get<Image>(std::move(result));
-        require(image.installation == "I" && image.catalog == 38 && image.file && image.bytes > 0 &&
-                    image.bytes <= maximum,
-                "Installed v38 image within budget");
+        require(image.installation == "I" && image.catalog == head_n && image.file &&
+                    image.bytes > 0 && image.bytes <= maximum,
+                "Installed image within budget");
         struct stat st{};
         const int fd = fileno(image.file.get());
         require(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600 &&
@@ -219,7 +219,7 @@ void committed_cut() {
             "Entire image read");
     copy.close();
     Raw db(copy.fileName());
-    s3::expect_rows(db.run(s3::select_history), v38::history38(), "All sealed migrations");
+    s3::expect_rows(db.run(s3::select_history), sealed_history(), "All sealed migrations");
     require(db.run("SELECT installation_ref FROM subathon_account_installation") ==
                     SqlRows{{QByteArray("I")}} &&
                 db.run("SELECT configuration_ref FROM subathon_app_head JOIN subathon_app_states "
@@ -284,7 +284,7 @@ void invalid_source(const QString &fault) {
     else if (fault == "history")
         Raw(rig.store.path())
             .run("UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE "
-                 "version=2");
+                 "version=1");
     else {
         rig.start();
         if (fault == "rules")

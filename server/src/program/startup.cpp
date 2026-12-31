@@ -86,12 +86,6 @@ const char *refused_restore(const SqliteWorkSession &session, const RestoreFolde
     return restore_decided(session, folder.restore_ref) ? nullptr : restore_waiting;
 }
 
-// storage-008-upgrade-v1: a store that this program proves to be of another version.
-struct OtherVersion {
-    const char *line; // It names no path.
-    MigrationReason reason;
-};
-
 // Whether the main file is the whole store, without WAL frames. Absent: there is any journal, the
 // main file is empty, or a file is unsafe or cannot be judged.
 std::optional<bool> stands_alone(const QByteArray &store) {
@@ -142,33 +136,23 @@ std::optional<OtherVersion> proved_version(detail::Connection &db,
         need(!query.lastError().isValid(), MigrationReason::inspection_failed);
         return rows;
     };
-    const auto newest = read("SELECT version FROM main.subathon_migration_history ORDER BY version "
-                             "DESC LIMIT 1");
-    if (newest.size() != 1 || !detail::integer_value(newest[0][0]))
+    switch (detail::proved_version(
+        catalog.manifest, catalog.hashes,
+        [&](detail::ClockProbeQuery, const auto &sql) { return read(sql); })) {
+    case detail::ProvedVersion::older:
+        return OtherVersion{"This database needs its matching older server.",
+                            MigrationReason::feature_not_implemented};
+    case detail::ProvedVersion::newer:
+        return OtherVersion{"This database needs a newer server.",
+                            MigrationReason::unsupported_version};
+    default:
         return {};
-    const auto found = newest[0][0].toLongLong();
-    const auto ours = catalog.manifest.steps.size();
-    if (found == ours)
-        return {};
-    try {
-        const auto proved = detail::inspect_store(
-            catalog.manifest, catalog.hashes,
-            [&](detail::ClockProbeQuery, const auto &sql) { return read(sql); });
-        if (proved == found && found > 0 && found < ours)
-            return OtherVersion{"This database needs its matching older server.",
-                                MigrationReason::feature_not_implemented};
-    } catch (const MigrationFailure &failure) {
-        // The first row beyond ours is well formed, and every row before it is ours.
-        if (failure.reason() == MigrationReason::unsupported_version && found > ours)
-            return OtherVersion{"This database needs a newer server.", failure.reason()};
     }
-    return {};
 }
+} // namespace
 
-// Under the store lock and before the writer opens the store. It never writes to the database or
-// its WAL and creates neither: the ordinary read, which could create a WAL, needs one with frames.
-// Its connection is closed when it returns. Without a result, also if nothing could be read, the
-// start goes on with all its own checks.
+// It never writes to the database or its WAL and creates neither: the ordinary read, which could
+// create a WAL, needs one with frames. Its connection is closed when it returns.
 std::optional<OtherVersion> other_version(const QString &database) {
     const auto path = QFileInfo(database).canonicalFilePath();
     const auto *catalog =
@@ -203,6 +187,7 @@ std::optional<OtherVersion> other_version(const QString &database) {
     return other;
 }
 
+namespace {
 std::string fresh_ref() {
     std::string ref(32, '\0');
     randombytes_buf(ref.data(), ref.size());

@@ -21,7 +21,7 @@ https://aka.ms/vc14/vc_redist.x64.exe
 This program uses Qt, copyright The Qt Company Ltd. and other contributors: the files Qt6*.dll and the folders platforms, qml and tls, under the GNU Lesser General Public License, version 3 (licences/LGPL-3.0.txt). They are unchanged files of the kit above. Parts of other authors in Qt: licences/Qt-third-party.txt. The start code of Qt in the program: licences/QtEntryPoint.txt.
 Noto Sans 2.015 is inside the program, under the SIL Open Font License 1.1 (licences/OFL.txt).
 
-To build it, you need Visual Studio 2022 with C++, CMake, Ninja, Git, Python 3 and the Qt kit above. In PowerShell 7, open the tools with Launch-VsDevShell.ps1 -Arch amd64 -HostArch amd64 from the folder of Visual Studio. The tests also need the variables that the job windows-desktop in .github/workflows/ci.yml sets.
+To build it, you need Visual Studio 2022 with C++, CMake 3.25 or newer, Ninja, Git, Python 3.10 or newer and the Qt kit above. In PowerShell 7, open the tools with Launch-VsDevShell.ps1 -Arch amd64 -HostArch amd64 from the folder of Visual Studio. The tests also need the variables that the job windows-desktop in .github/workflows/ci.yml sets.
   git clone https://github.com/Kernol12/subathon-bot-ai
   cd subathon-bot-ai
   git checkout {commit}

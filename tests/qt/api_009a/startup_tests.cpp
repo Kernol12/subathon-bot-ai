@@ -351,18 +351,50 @@ class ProgramTests final : public QObject {
     }
     void A06_refusedStore_data() {
         QTest::addColumn<Why>("reason");
-        QTest::newRow("intermediate") << Why::feature_not_implemented;
-        QTest::newRow("foreign") << Why::foreign_store;
-        QTest::newRow("corrupt") << Why::catalog_mismatch;
-        QTest::newRow("cancelled") << Why::cancelled;
-        QTest::newRow("uncertain") << Why::uncertain_outcome;
+        QTest::addColumn<Tx>("transaction");
+        QTest::newRow("intermediate") << Why::feature_not_implemented << Tx::rolled_back;
+        // #738: found when the writer opens the store, or only in the transaction (-later).
+        QTest::newRow("foreign") << Why::foreign_store << Tx::not_started;
+        QTest::newRow("foreign-later") << Why::foreign_store << Tx::rolled_back;
+        QTest::newRow("corrupt") << Why::unsupported_catalog_format << Tx::not_started;
+        QTest::newRow("corrupt-shipped-later") << Why::catalog_mismatch << Tx::rolled_back;
+        QTest::newRow("corrupt-shipped") << Why::catalog_mismatch << Tx::not_started;
+        QTest::newRow("cancelled") << Why::cancelled << Tx::rolled_back;
+        QTest::newRow("uncertain") << Why::uncertain_outcome << Tx::outcome_unknown;
     }
     void A06_refusedStore() {
         QFETCH(Why, reason);
+        QFETCH(Tx, transaction);
         row([&] {
-            Rig r;
+            Rig r, shipped;
+            const QByteArray tag = QTest::currentDataTag();
             bool lost = reason == Why::uncertain_outcome;
             Program::FreshStore entry;
+            const auto contents = [&r] {
+                sql::Observer store(r.db);
+                QMap<QString, SqlRows> all{{"", store.rows("SELECT * FROM sqlite_schema")}};
+                for (const auto &object : all[""])
+                    if (object[0] == "table")
+                        all[object[1].toString()] =
+                            store.rows("SELECT * FROM " + object[1].toString());
+                return all;
+            };
+            QMap<QString, SqlRows> before;
+            const QString history = "subathon_migration_history",
+                          damage = "UPDATE " + history +
+                                   " SET content_sha256=zeroblob(32) WHERE version=1",
+                          foreign = "CREATE TABLE other AS SELECT 1 AS id",
+                          installation = "INSERT INTO subathon_account_installation "
+                                         "VALUES(1,X'49',X'69',X'6a')";
+            QByteArray sound;
+            if (tag.startsWith("corrupt-shipped")) {
+                shipped.migrate();
+                sound = shipped
+                            .inspect("SELECT hex(content_sha256) FROM " + history +
+                                     " WHERE version=1")[0][0]
+                            .toByteArray();
+                sql::corrupt(shipped.db, {installation, damage});
+            }
             if (lost || reason == Why::cancelled) {
                 entry = [lost](SqliteWriter &w, auto done) {
                     using namespace subathon::server::testing;
@@ -378,17 +410,37 @@ class ProgramTests final : public QObject {
                         },
                         std::move(done));
                 };
+            } else if (tag.endsWith("-later")) {
+                entry = [&](SqliteWriter &w, auto done) {
+                    sql::Observer store(r.db);
+                    if (tag == "foreign-later") {
+                        (void)store.rows(foreign);
+                    } else {
+                        sql::Observer image(shipped.db);
+                        (void)store.rows("ATTACH '" + shipped.db + "' AS shipped");
+                        (void)store.rows("BEGIN IMMEDIATE");
+                        for (const auto &object : image.rows(
+                                 "SELECT sql,type,name FROM sqlite_schema WHERE sql IS NOT NULL")) {
+                            (void)store.rows(object[0].toString());
+                            if (object[1] == "table")
+                                (void)store.rows(QString("INSERT INTO main.%1 SELECT * FROM "
+                                                         "shipped.%1")
+                                                     .arg(object[2].toString()));
+                        }
+                        (void)store.rows("COMMIT");
+                    }
+                    before = contents();
+                    return sd::enqueue_fresh_store(w, {}, std::move(done));
+                };
+            } else if (tag == "corrupt-shipped") {
+                require(QFile::copy(shipped.db, r.db), "The damaged image");
             } else {
                 SqliteWriter w;
                 require(w.open(r.db, sql::limits()) == StorageError::none, "Setup store");
-                QString change = "CREATE TABLE other AS SELECT 1 AS id";
+                QString change = foreign;
                 if (reason != Why::foreign_store) {
                     sql::Data{}.schema(w);
-                    change = reason == Why::catalog_mismatch
-                                 ? "UPDATE subathon_migration_history SET "
-                                   "content_sha256=zeroblob(32) WHERE version=1"
-                                 : "INSERT INTO subathon_account_installation "
-                                   "VALUES(1,X'49',X'69',X'6a')";
+                    change = tag == "corrupt" ? damage : installation;
                 }
                 sql::run(w, [&](SqliteWorkContext ctx) -> QVariant {
                     auto s = ctx.begin();
@@ -397,12 +449,22 @@ class ProgramTests final : public QObject {
                     return 1;
                 });
             }
+            if (!entry)
+                before = contents();
             auto result = r.launch(entry);
             QCOMPARE(result.status, Status::store_refused);
             QCOMPARE(result.reason, reason);
-            QCOMPARE(result.transaction, lost ? Tx::outcome_unknown : Tx::rolled_back);
+            QCOMPARE(result.transaction, transaction);
             QVERIFY(!result.report && !r.wake && r.reads == 0);
             r.stop();
+            if (!before.isEmpty())
+                QVERIFY(contents() == before);
+            if (tag == "corrupt-shipped") { // Only the digest was wrong.
+                sql::corrupt(r.db, {"UPDATE " + history + " SET content_sha256=X'" + sound +
+                                    "' WHERE version=1"});
+                QCOMPARE(r.launch().status, Status::ready);
+                r.stop();
+            }
             if (reason == Why::cancelled)
                 QCOMPARE(r.inspect("SELECT count(*) FROM sqlite_schema"), (SqlRows{{0}}));
         });
@@ -738,16 +800,17 @@ class ProgramTests final : public QObject {
             if (rules) {
                 give(r, 2, 64);
                 starts(r, seen(r), 2);
-            } else { // the corrupt store of A06
-                SqliteWriter w;
-                require(w.open(r.db, sql::limits()) == StorageError::none, "Setup store");
-                sql::Data{}.schema(w);
+            } else { // the store of A06, corrupt-shipped
+                r.migrate();
             }
             const QString damage =
                 rules ? "INSERT INTO subathon_setup_sections VALUES(X'49','rules',1,'{',X'41',500)"
                       : "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
                         "WHERE version=1";
-            api009a_seed::commit(r.db, [&](const auto &s) { (void)s.execute({damage, {}}); });
+            if (rules)
+                api009a_seed::commit(r.db, [&](const auto &s) { (void)s.execute({damage, {}}); });
+            else
+                sql::corrupt(r.db, {damage});
             give(r, 2, 65);
             const auto result = r.launch();
             const bool armed = bool(r.wake);
