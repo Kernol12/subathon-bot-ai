@@ -5,9 +5,8 @@ $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $tru
 $work = "$env:RUNNER_TEMP\windows-zip"
 $target, $empty, $user = "$work\Mein Büro", "$work\empty", "$work\user"
 New-Item -ItemType Directory $work, $target, $empty, "$user\AppData\Roaming", "$user\AppData\Local\Temp" | Out-Null
-python "$PSScriptRoot\package.py" build $env:QT_KIT "$env:VCToolsRedistDir/x64/Microsoft.VC143.CRT" $env:GITHUB_SHA $work $target
+python "$PSScriptRoot\package.py" build $env:QT_KIT build/desktop/desktop/subathon_desktop.exe "$env:VCToolsVersion" $env:GITHUB_SHA $work $target
 $folder = "$target\Subathon"
-Get-ChildItem "$folder\*140*.dll" | ForEach-Object { "$($_.Name) $($_.VersionInfo.FileVersion)" }
 
 $start = [Diagnostics.ProcessStartInfo]::new("$folder\subathon_desktop.exe")
 $start.UseShellExecute = $false
@@ -23,9 +22,10 @@ $variables = @{
 }
 foreach ($name in $variables.Keys) { $start.Environment[$name] = $variables[$name] }
 
+$errors = $null
 $process = [Diagnostics.Process]::Start($start)
-$errors = $process.StandardError.ReadToEndAsync()
 try {
+  $errors = $process.StandardError.ReadToEndAsync()
   $clock = [Diagnostics.Stopwatch]::StartNew()
   if (-not $process.WaitForInputIdle(30000)) { throw 'The program was not ready within 30 seconds' }
   while ($process.MainWindowHandle -eq [IntPtr]::Zero -or $process.MainWindowTitle -cne 'Subathon') {
@@ -33,6 +33,8 @@ try {
     Start-Sleep -Milliseconds 100
     $process.Refresh()
   }
+  $clock.Stop()
+  if ($clock.Elapsed.TotalSeconds -ge 30) { throw "The window opened too late, after $($clock.Elapsed)" }
   "The window opened after $($clock.Elapsed)"
   $process.Refresh()
   $process.Modules.FileName | Set-Content -Encoding utf8NoBOM "$work\modules.txt"
@@ -41,9 +43,15 @@ try {
   if (-not $process.WaitForExit(10000)) { throw 'The program did not end within ten seconds' }
   if ($process.ExitCode -ne 0) { throw "The program ended with $($process.ExitCode)" }
 } finally {
-  if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
-  $text = $errors.GetAwaiter().GetResult()
-  Write-Host "Error output of the program: [$text]"
+  # No wait without a limit: the pipe may stay open after the end of the program.
+  $text = $null
+  try {
+    if (-not $process.HasExited) { $process.Kill(); Write-Host "Ended by force: $($process.WaitForExit(10000))" }
+    if ($errors -and [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($errors), 10000) -eq 0 -and
+        $errors.IsCompletedSuccessfully) { $text = $errors.Result }
+    Write-Host "Error output of the program: [$text]"
+  } finally { $process.Dispose() }
 }
+if ($null -eq $text) { throw 'The error output could not be read' }
 if ($text -ne '') { throw 'The error output is not empty' }
 'The program started from the ZIP and ended with 0'

@@ -61,7 +61,13 @@ void TimerViewModel::sessionChanged() {
         forgetCorrection();
     }
     if (enabled) {
-        if (connected_ && !forgotten)
+        // The answer to a read of an earlier sign-in must not count under this one.
+        const bool outdated = pending_ && isRead(*pending_) && session_ != session;
+        if (outdated) {
+            cancel();
+            nextPoll_ = now_();
+        }
+        if (connected_ && !forgotten && !outdated)
             return;
         connected_ = visible_ = true;
         update();

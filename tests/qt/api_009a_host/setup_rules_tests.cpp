@@ -955,7 +955,7 @@ class SetupRulesTests final : public QObject {
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                      R"("api.setup-milestones.v1","api.backup-status.v1",)"
                      R"("api.backup-settings.v1","api.backup-now.v1",)"
-                     R"("api.timer-adjustment.v1"]})"));
+                     R"("api.timer-adjustment.v1","api.credited-support.v1"]})"));
     }
     void Y14() {
         RulesRig r;
@@ -2088,7 +2088,7 @@ class SetupRulesTests final : public QObject {
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                      R"("api.setup-milestones.v1","api.backup-status.v1",)"
                      R"("api.backup-settings.v1","api.backup-now.v1",)"
-                     R"("api.timer-adjustment.v1"]})"));
+                     R"("api.timer-adjustment.v1","api.credited-support.v1"]})"));
     }
     void MS02() {
         const auto example = readFile(SETUP_EXAMPLES "/setup-milestones.json").trimmed();

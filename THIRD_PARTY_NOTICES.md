@@ -1,7 +1,10 @@
 # Third-party inventory
 
-No dependency binaries or complete upstream source trees are bundled. The selected
+No dependency binaries or complete upstream source trees are in this repository. The selected
 native profile's exact correction patches are tracked. System tools are not redistributed.
+The Windows ZIP of the desktop program (#2055) has 26 unchanged Qt 6.12.0 libraries and QML files under LGPL-3.0-only.
+Its texts are in `deploy/windows/licences/`: `Qt-third-party.txt` names the kit, the source archives and the 45 parts
+of other authors inside Qt.
 
 | Component | Intended use | State |
 | --- | --- | --- |
