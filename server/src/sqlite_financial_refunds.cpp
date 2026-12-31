@@ -2084,9 +2084,10 @@ std::variant<FinancialEntitlement, Refusal> propose_refund(const FinancialPaymen
 // pages of 64: no stored credit has more than three full pages.
 //
 // Every refund reads each of the `reached` milestones of the track, and some more for each one that
-// it takes back. The fixed numbers contain three. The numbers hold for released milestones, and the
-// program records no others (stage_released); one with pending actions costs several times as much,
-// so whoever lets the program record those has to extend this rule.
+// it takes back. The fixed numbers contain three. The definition also reads every configured target,
+// including unreached ones. With 64 configured and three reached, budget the command against 593
+// remaining rows. These figures cover released targets only. Extend the rule before admitting
+// pending actions.
 //
 // A first refund that takes back its three milestones or is itself held costs a little more and
 // leaves at least 480 statements for the command.
@@ -2130,9 +2131,10 @@ SqliteFinancialRefundStore::balance(const FinancialPaymentKey &payment, core::Co
 std::optional<FinancialRefundQuote>
 SqliteFinancialRefundStore::calculate(const FinancialPaymentKey &payment, core::ContributionId cid,
                                       const core::ReceiptMoney &paid, qsizetype max_entries,
-                                      const FinancialRefundAmount &amount) const {
+                                      const FinancialRefundAmount &amount,
+                                      const Observer &observer) const {
     return guarded(session_, [&]() -> std::optional<FinancialRefundQuote> {
-        auto selected = select(payment, cid, paid, max_entries);
+        auto selected = select(payment, cid, paid, max_entries, observer);
         if (!selected)
             return {};
         const auto debt = selected->state.time_debt_ms;
@@ -2211,7 +2213,8 @@ FinancialRefundPreview preview_financial_refund(const FinancialRefundQuote &quot
 
 std::optional<SqliteFinancialRefundStore::Selection>
 SqliteFinancialRefundStore::select(const FinancialPaymentKey &payment, core::ContributionId cid,
-                                   const core::ReceiptMoney &money, qsizetype max_entries) const {
+                                   const core::ReceiptMoney &money, qsizetype max_entries,
+                                   const Observer &observer) const {
     return guarded(session_, [&]() -> std::optional<Selection> {
         require_catalog(session_);
         if (!valid_payment(payment) || max_entries < 1 ||
@@ -2256,6 +2259,8 @@ SqliteFinancialRefundStore::select(const FinancialPaymentKey &payment, core::Con
         result->accepted_money = progress.accepted_money;
         result->remaining_money = *paid - progress.accepted_money;
         sum_timer(*result, progress);
+        if (observer)
+            observer(source, *input.inputs);
         const auto holding = std::ranges::count_if(
             progress.refunds, [](const auto &refund) { return refund.hold.has_value(); });
         return Selection{std::move(*result),

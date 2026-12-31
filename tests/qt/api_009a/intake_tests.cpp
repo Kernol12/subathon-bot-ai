@@ -2503,7 +2503,8 @@ struct Taking {
 };
 // From one tenth to another of a tip with 2,000 ms and `scores` credits of 2.5 points each.
 Taking tenths(int from, int to, int scores = 1, const core::Exact &total = fin::fraction(21, 5)) {
-    Taking out{total * from / 10, total * to / 10, total, RefundTimeAllocation{200 * (to - from)}};
+    Taking out{total * from / 10, total * to / 10, total,
+               RefundTimeAllocation{200 * (to - from), 0}};
     for (int i = 1; i <= scores; ++i)
         out.units.push_back({i, int(fin::CK::score), 250000 * (to - from)});
     return out;
@@ -2519,7 +2520,6 @@ using Quote =
 using Report = std::tuple<std::uint64_t, std::string, std::string, std::int64_t, std::int64_t,
                           core::ReceiptMoney, Policy, std::optional<RefundTimeAllocation>, Taken,
                           std::optional<RefundTimerOutcome>, std::int64_t>;
-// Neither a failure nor a value: the program has only the list of credited support.
 template <class T> struct Answered {
     std::optional<rv::Failure> failure{};
     std::optional<T> value{};
@@ -2558,54 +2558,38 @@ struct Reported {
             out.push_back({one.request_ordinal, int(one.kind), one.units});
         return out;
     }
-    // ADAPTER until the entry points exist: the list has this support, and nothing else about it.
-    template <class T> Answered<T> listed(const RefundAsk &ask) {
-        const auto before = ask.pair.receipt.value - 1;
-        const auto page =
-            list->service.credited(who(), before ? std::optional(before) : std::nullopt);
-        require(page.index() == 1 && std::get<1>(page).items.at(0).subject.cid == ask.pair.cid,
-                "the list has this support");
-        return {};
-    }
-    template <class Service> Answered<Quote> preview(Service &service, const RefundAsk &ask) {
+    Answered<Quote> preview(const RefundAsk &ask) {
         const core::ReceiptMoney money{ask.money, ask.currency};
         list->checks = 0;
-        if constexpr (requires { service.refund_preview(who(), ask.pair, money); }) {
-            const auto result = service.refund_preview(who(), ask.pair, money);
-            if (const auto *failure = std::get_if<rv::Failure>(&result))
-                return {*failure};
-            const auto &got = std::get<1>(result);
-            const auto &[status, outcome, stop, carry] = got.effects;
-            return {{},
-                    Quote{got.position, got.accepted_money, got.remaining_money, got.asked.time,
-                          taken(got.asked.units), got.refusal, status, outcome, stop, carry},
-                    got.expected_revision};
-        } else {
-            return listed<Quote>(ask);
-        }
+        const auto result = list->service.refund_preview(who(), ask.pair, money);
+        if (const auto *failure = std::get_if<rv::Failure>(&result))
+            return {*failure};
+        const auto &got = std::get<1>(result);
+        const auto &[status, outcome, stop, carry] = got.effects;
+        return {{},
+                Quote{got.position, got.accepted_money, got.remaining_money, got.asked.time,
+                      taken(got.asked.units), got.refusal, status, outcome, stop, carry},
+                got.expected_revision};
     }
-    template <class Service> Answered<Report> refund(Service &service, const RefundAsk &ask) {
+    Answered<Report> refund(const RefundAsk &ask) {
         const core::ReceiptMoney money{ask.money, ask.currency};
         list->checks = 0;
-        if constexpr (requires { service.refund({who(), ask.pair}); }) {
-            const auto result = service.refund({who(), ask.pair, money, ask.position, ask.revision,
-                                                ask.policy, ask.operation, ask.reason});
-            if (const auto *failure = std::get_if<rv::Failure>(&result))
-                return {*failure};
-            const auto &got = std::get<1>(result);
-            return {{},
-                    Report{got.receipt.value, got.actor_ref, got.reason, got.recorded_utc_ms,
-                           got.position, got.money, got.policy, got.asked.time,
-                           taken(got.asked.units), got.timer, got.time_debt_ms}};
-        } else {
-            return listed<Report>(ask);
-        }
+        const auto result =
+            list->service.refund({who(), ask.pair, money, ask.position, ask.revision, ask.policy,
+                                  ask.operation, ask.reason});
+        if (const auto *failure = std::get_if<rv::Failure>(&result))
+            return {*failure};
+        const auto &got = std::get<1>(result);
+        return {{},
+                Report{got.receipt.value, got.actor_ref, got.reason, got.recorded_utc_ms,
+                       got.position, got.money, got.policy, got.asked.time, taken(got.asked.units),
+                       got.timer, got.time_debt_ms}};
     }
     // Gives the request that confirms this preview at `ask.position`.
     RefundAsk previews(RefundAsk ask, const Taking &t, const FinancialRefundPreview &effects,
                        std::optional<FinancialQuoteRefusal> refusal = {}) {
         const auto image = p.c.r.image();
-        const auto got = preview(list->service, ask);
+        const auto got = preview(ask);
         require(got.value == Quote{ask.position, t.before, t.total - t.before, t.time, t.units,
                                    refusal, effects.status, effects.outcome, effects.stop,
                                    effects.carry},
@@ -2619,12 +2603,12 @@ struct Reported {
     RefundAsk tenth() { return previews({.money = "0.42"}, tenths(0, 1), determined({200})); }
     void unseen(const RefundAsk &ask, rv::Failure expected) {
         const auto image = p.c.r.image();
-        require(preview(list->service, ask).failure == expected && p.c.r.image() == image,
+        require(preview(ask).failure == expected && p.c.r.image() == image,
                 "the failure of a preview");
     }
     // Reads no store, because an uncertain end has closed it.
     void answers(const RefundAsk &ask, rv::Failure expected) {
-        const auto got = refund(list->service, ask);
+        const auto got = refund(ask);
         require(!got.value && got.failure == expected,
                 "failure " + std::to_string(got.failure ? int(*got.failure) : -1) + ", expected " +
                     std::to_string(int(expected)));
@@ -2644,7 +2628,7 @@ struct Reported {
     Report records(const RefundAsk &ask, const Taking &t, std::optional<RefundTimerOutcome> timer,
                    const Balances &now) {
         const auto want = report(ask, t, timer, now.debt);
-        require(refund(list->service, ask).value == want, "the report of this refund");
+        require(refund(ask).value == want, "the report of this refund");
         kept(ask, t, timer, now);
         return want;
     }
@@ -2653,7 +2637,7 @@ struct Reported {
     }
     void repeats(const RefundAsk &ask, const Report &want) {
         const auto image = p.c.r.image();
-        require(refund(list->service, ask).value == want && p.c.r.image() == image,
+        require(refund(ask).value == want && p.c.r.image() == image,
                 "the first report again, and nothing written");
     }
     // What the store says about this refund, read apart from the answer.
@@ -2706,7 +2690,8 @@ struct Reported {
                     arrival.connection_ref != tip.original_arrival.connection_ref &&
                     std::exchange(facts.event_type, "") != tip.original_facts.event_type,
                 "the receipt of the owner's report and its one attempt");
-        core::ReceiptFacts only{.schema_version = facts.schema_version};
+        core::ReceiptFacts only{};
+        only.schema_version = facts.schema_version;
         only.money = {ask.money, ask.currency};
         only.payment_reference = tip.original_facts.payment_reference;
         require(facts == only, "the money and its payment, and no fact of the provider");

@@ -302,11 +302,16 @@ class SqliteFinancialRefundStore final {
                                                                  core::ContributionId,
                                                                  const core::ReceiptMoney &,
                                                                  qsizetype max_entries) const;
+    using Observer =
+        std::function<void(const RecordedApplicationBundle &, const ApplicationBundleInputs &)>;
     // Calculate one refund of this payment from the same single read as balance, and write nothing.
-    // No value means that there is no checked balance.
+    // No value means that there is no checked balance. An optional observer may copy the verified
+    // original and current inputs during this calculation on the caller’s session. It grants no
+    // authority and may not write or retain borrowed references.
     [[nodiscard]] std::optional<FinancialRefundQuote>
     calculate(const FinancialPaymentKey &, core::ContributionId, const core::ReceiptMoney &paid,
-              qsizetype max_entries, const FinancialRefundAmount &) const;
+              qsizetype max_entries, const FinancialRefundAmount &,
+              const Observer &observer = {}) const;
     // The read limit bounds materialization of the selected payment's history.
     // It does not constrain what a payment can retain.
     [[nodiscard]] std::optional<FinancialPaymentHistory> history(const FinancialPaymentKey &,
@@ -320,8 +325,8 @@ class SqliteFinancialRefundStore final {
   private:
     struct Selection;
     [[nodiscard]] std::optional<Selection> select(const FinancialPaymentKey &, core::ContributionId,
-                                                  const core::ReceiptMoney &,
-                                                  qsizetype max_entries) const;
+                                                  const core::ReceiptMoney &, qsizetype max_entries,
+                                                  const Observer &observer = {}) const;
     SqliteWorkSession session_;
 };
 

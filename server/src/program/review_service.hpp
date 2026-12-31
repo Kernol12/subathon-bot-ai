@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1681, contract revision 6: the owner's list, preview, decision and Resume of held Twitch
+// #1681, contract revision 7: the owner's list, preview, decision and Resume of held Twitch
 // contributions and StreamElements tips (#1847), over reviewed_credit.hpp. Typed results only.
 // List and Resume also cover the interrupted first automatic credit of either provider.
 // review_reply.cpp maps them to HTTP (#1330).
@@ -81,6 +81,30 @@
 //     body() of one row: {"items":[{"contribution_id":"7","receipt_id":"12","kind":"cheer",
 //     "amount":"500","arrival_utc_ms":"1234","supporter_name":"Ada","needs_resume":true,
 //     "resume_unit":"U1"}],"next_after_receipt_id":null} without the line breaks and indents.
+//
+// refund_preview checks a credited StreamElements tip by contribution and receipt for the enrolled
+// owner. It takes positive money in the original currency, with the exact spelling of the full
+// offer or a smaller amount. The preview writes nothing and grants no authority. Check again before
+// disclosure and return only after confirmed rollback.
+// Show the position, exact accepted and remaining amounts, requested time and points, projected
+// timer effects and resulting debt. Preserve absence separately from zero. Show both choices on a
+// shortfall and no revision for an impossible choice. Preserve the calculation’s refusal reason. No
+// actionable result is available with missing facts or before Start. While the timer runs, the time
+// removed, the unapplied time and the debt of a shortfall can still change until the confirmation.
+// The report holds the actual effects.
+// refund records the owner’s report. It sends no money and makes no claim about provider evidence.
+// Require the same pair, money, position and preview revision, an explicit Stop or Carry, an
+// operation ID and a reason as for decide. Never select a policy by default. Recheck the owner,
+// payment, state and effects in the recording transaction. A stale confirmation changes nothing.
+// Return the immutable report receipt, actor, UTC milliseconds, reason, position, money, policy,
+// requested and actual effects and resulting debt. Replay requires current execution and disclosure
+// rights. An exact repeat returns that result even after other work or restart. Changed intent on
+// that key or a competing confirmation at the old position is conflict. Unverified history is
+// unavailable.
+// A refusal rolls back everything including the new receipt. An unknown command commit or rollback
+// is outcome_unknown. Only an acknowledged commit with its verified result permits success. Refresh
+// clock and milestones after a new commit. A failed refresh leaves the record in place and gives
+// unavailable. Never retry automatically.
 #include "intake.hpp"
 #include <subathon/server/sqlite_financial_refunds.hpp>
 
@@ -165,6 +189,44 @@ struct CreditedPage {
     std::vector<CreditedRow> items;
     std::optional<std::uint64_t> next;
 };
+// What one refund takes back, never negative.
+struct RefundRequest {
+    struct Units {
+        std::int64_t request_ordinal;
+        ApplicationComponentKind kind;
+        std::int64_t units;
+    };
+    std::optional<RefundTimeAllocation> time{}; // absent without a time basis
+    std::vector<Units> units{};                 // each score or count, by original ordinal
+};
+struct RefundPreview {
+    std::int64_t position{};
+    core::Exact accepted_money, remaining_money; // in the original currency
+    RefundRequest asked{};                       // empty with a refusal
+    std::optional<FinancialQuoteRefusal> refusal{};
+    FinancialRefundPreview effects{};
+    std::optional<credit::Basis> expected_revision{}; // only of a possible refund
+};
+struct Refund {
+    SessionLookupRequest session;
+    credit::Selector subject;
+    core::ReceiptMoney money{};
+    std::int64_t position{};
+    credit::Basis expected_revision{};
+    std::optional<core::RefundDeficitPolicy> policy{}; // Stop or Carry
+    std::string operation_id{};                        // decoded bytes
+    std::string reason{};
+};
+struct RefundReport {
+    core::ReceiptId receipt; // of this report
+    std::string actor_ref, reason;
+    std::int64_t recorded_utc_ms, position;
+    core::ReceiptMoney money;
+    core::RefundDeficitPolicy policy;
+    RefundRequest asked;
+    std::optional<RefundTimerOutcome> timer; // absent without a time basis
+    std::int64_t time_debt_ms;
+};
 struct Decided {
     credit::DecisionStatus status{}; // applied, rejected, held, finished, needs_resume, unsupported
     std::optional<Totals> actual{};  // Applied only, zero for no matching rule.
@@ -197,6 +259,9 @@ class Service final {
     Result<StopPage> stopped(const SessionLookupRequest &, std::optional<std::uint64_t> after);
     Result<CreditedPage> credited(const SessionLookupRequest &,
                                   std::optional<std::uint64_t> after = {});
+    Result<RefundPreview> refund_preview(const SessionLookupRequest &, credit::Selector,
+                                         const core::ReceiptMoney &);
+    Result<RefundReport> refund(const Refund &);
     Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
                                     credit::Settle = {});
     void decide(const Decide &, std::function<void(Result<Decided>)> done);

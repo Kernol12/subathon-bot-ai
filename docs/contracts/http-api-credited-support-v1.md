@@ -1,6 +1,6 @@
-# HTTP API — credited support v1, revision 2
+# HTTP API — credited support v1, revision 3
 
-POST `/api/v1/support/credited` reads one page under `api.credited-support.v1`. Apply [HTTP API v1](http-api-v1.md) §§1–6 and the protected POST envelope of [contribution review](http-api-contribution-review-v1.md) §§1 and 6 for an ordinary list. Use either account session, without fresh authentication or a query. Only the current enrolled owner may read. No route or capability during restore review.
+POST `/api/v1/support/credited` reads one page under `api.credited-support.v1`. Apply [HTTP API v1](http-api-v1.md) §§1–6 and the protected POST envelope of [contribution review](http-api-contribution-review-v1.md) §§1 and 6 for an ordinary list. Use a desktop account session without fresh authentication or a query. The shipped listener returns 503 for a prepared browser session (#1303). Only the current enrolled owner may read. No route or capability during restore review.
 
 Apply [Credited support](sqlite-refund-entitlements-v1.md#credited-support) unchanged. Send only `after_receipt_id`, null to start or the last receipt as a positive unsigned 64-bit decimal string. A 200 returns `items` in strictly increasing receipt order after that mark and `next_after_receipt_id`, the last returned receipt when more follow, otherwise null. Read current facts anew on each page. Return at most 16 whole rows within 65,536 UTF-8 body bytes including escapes and the mark. Work or space can end a page early. An oversized first row or a failed read gives 503 `unavailable` without facts.
 
