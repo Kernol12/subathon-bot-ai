@@ -1239,4 +1239,392 @@ OrbitCase {
         focused("menuMilestones")
         compare([orbit.describe(shown("milestoneName")), orbit.targetsSaves().length], [saved.en.wrong, 2])
     }
+
+    // U. #1600 part B: time that is added or removed by hand. The server's answers and what was sent stand in the
+    // fake, which compares every request itself; a reason is never printed. The amounts follow S B03 and C03, H D03 and T01.
+    readonly property var withCorrections: everything.concat("api.timer-adjustment.v1")
+    readonly property var form: ({
+        en: {duration: "Duration", format: "Enter H:MM, H:MM:SS or H:MM:SS.mmm.", zero: "Enter a duration greater than zero.", reason: "Reason (optional)",
+             keeps: "The reason stays with the record.", tooLong: "Check the reason or shorten it.", add: "Add time", remove: "Remove time", wait: "Please wait…",
+             ask: "Remove this time? The event can end. What if less is left?", cancel: "Cancel", stop: "Remove, stop at zero",
+             carry: "Remove, keep the rest as time debt", debt: "New time repays a time debt first.", done: "Correction recorded.", requested: "Requested",
+             change: "Change of the timer", repaid: "Time debt repaid", added: "Time debt added", limited: "Time limited by the cap", unapplied: "Not applied",
+             conflict: "Not changed. The timer or its settings changed in the meantime. Check the timer and try again.", retry: "Retry",
+             open: "No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change."},
+        de: {duration: "Dauer", format: "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben.", zero: "Eine Dauer größer als null eingeben.", reason: "Begründung (optional)",
+             keeps: "Die Begründung bleibt beim Eintrag gespeichert.", tooLong: "Prüfen oder kürzen Sie die Begründung.", add: "Zeit hinzufügen", remove: "Zeit abziehen", wait: "Bitte warten…",
+             ask: "Diese Zeit abziehen? Das Event kann enden. Was, wenn weniger übrig ist?", cancel: "Abbrechen", stop: "Abziehen, bei null stoppen",
+             carry: "Abziehen, Rest als Zeitschuld behalten", debt: "Neue Zeit tilgt zuerst die Zeitschuld.", done: "Korrektur gespeichert.", requested: "Angefordert",
+             change: "Änderung am Timer", repaid: "Getilgte Zeitschuld", added: "Neue Zeitschuld", limited: "Zeit durch Höchstzeit begrenzt", unapplied: "Nicht angewendet",
+             conflict: "Nicht geändert. Der Timer oder seine Einstellungen haben sich inzwischen geändert. Timer prüfen und erneut versuchen.", retry: "Erneut versuchen",
+             open: "Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung."}})
+    readonly property string why: "ä & <b>x</b>"
+
+    // The page with this main time, paused by hand, and the empty form.
+    function enterCorrections(main, options = {}) {
+        enter(Object.assign({capabilities: withCorrections, timer: "held " + main}, options))
+        formReady()
+    }
+    function formReady() {
+        compare(usable(), ["timerResume"])
+        shown("correctionDuration")
+        verify(formEmpty(), "both entries are empty")
+        formSays(w => [])
+    }
+    function fields() { return ["correctionDuration", "correctionReason"].map(item) }
+    function formEmpty() { return fields().every(field => field.text === "" && !field.canUndo && !field.canRedo) }
+    function fill(duration, reason = "") { [duration, reason].forEach((text, i) => orbit.setByTool(fields()[i], text)) }
+    function filled(duration, reason = "") { return fields()[0].text === duration && fields()[1].text === reason }
+    // All that the form says in both languages, this below its two buttons and this instead of Remove time.
+    function formSays(more, second = "remove") {
+        for (const [language, w] of Object.entries(form)) {
+            choose(language, false)
+            compare(texts(shown("timerCorrection")), [w.duration, w.format, w.reason, w.keeps, w.add, w[second]].concat(more(w)))
+        }
+        choose("en", false)
+    }
+    function receipt(w, requested, main, ...more) { return [w.done, w.requested, requested, w.change, main, ...more] }
+    // Dots in the amounts, whatever the machine writes. Its own format is back afterwards.
+    function withDots(run) {
+        orbit.fixLocale(true)
+        try { run() } finally { orbit.fixLocale(false) }
+    }
+    // Contrast and width in both languages and themes, and a picture of each at both sizes when they are wanted.
+    function shoot(name, subject = item("timerCorrection")) {
+        const sizes = orbit.picturing() ? [[1300, 800], [940, 600]] : [[win.width, win.height]]
+        for (const [width, height] of sizes) {
+            win.width = width
+            win.height = height
+            tryVerify(() => win.contentItem.width === width && win.contentItem.height === height)
+            for (const [language, darkTheme] of [["en", false], ["en", true], ["de", false], ["de", true]]) {
+                frame("correction-" + name, subject, language, darkTheme)
+                --turn
+            }
+        }
+    }
+
+    function test_U1_older() {
+        for (const more of [[], ["api.timer-editorial.v1", "api.timer-adjustment.v10"]]) {
+            enter({capabilities: everything.concat(more), timer: "running"})
+            const alone = action => {
+                compare([usable(), stops(item("timerPanel"))], [[action], ["timerStart", "timerPause", "timerResume"]])
+                verify(hidden("timerCorrection", "correctionDuration", "correctionAdd", "correctionRemove", "correctionRetry"), "no correction")
+                const words = w => [w.duration, w.reason, w.keeps, w.add, w.remove, w.retry, w.open]
+                compare(texts(shown("timerPage")).filter(text => words(form.en).concat(words(form.de)).includes(text)), [])
+            }
+            alone("timerPause")
+            press("timerPause")
+            orbit.timer("paused")
+            take(orbit.command("applied"))
+            alone("timerResume")
+            compare(sent(), ["pause"])
+            shoot(more.length ? "newer-offer" : "no-offer", item("timerPanel"))
+            orbit.close()
+        }
+    }
+
+    function test_U2_entries() {
+        enterCorrections("60100")
+        const [duration, reason] = fields(), controls = ["correctionDuration", "correctionReason", "correctionAdd", "correctionRemove"]
+        walk(["timerResume"].concat(controls))
+        for (const [language, w] of Object.entries(form)) {
+            choose(language, false)
+            compare(names(controls), [w.duration, w.reason, w.add, w.remove])
+            compare([orbit.nameOf(shown("correctionNotice")), orbit.describe(duration), orbit.describe(reason)], [w.keeps, "", ""])
+        }
+        choose("en", false)
+        view().contentY = 0
+        shoot("first-view", null)
+        shoot("blank")
+        for (const [text, words, id, field, other] of [["0:00", "", "zero", duration, reason], ["0:01", "ä".repeat(128) + "x", "tooLong", reason, duration]]) {
+            for (const opener of ["correctionAdd", "correctionRemove"]) {
+                fill(text, words)
+                press(opener)
+                verify(filled(text, words) && !duration.readOnly && !reason.readOnly, "the entries stay")
+                focused(field.objectName)
+                for (const [language, w] of Object.entries(form)) {
+                    choose(language, false)
+                    const said = [w.duration, w.format, w.reason, w.keeps, w.add, w.remove]
+                    said.splice(field === duration ? 1 : 3, 0, w[id])
+                    compare(texts(shown("timerCorrection")), said)
+                    compare([orbit.describe(field), orbit.describe(other)], [w[id], ""])
+                }
+                choose("en", false)
+            }
+            if (field === duration)
+                shoot("zero")
+        }
+        compare(orbit.corrections(), [])
+        fill("", why)
+        duration.forceActiveFocus(Qt.TabFocusReason)
+        for (const key of ["0", ":", "0", "1"])
+            keyClick(key)
+        verify(duration.canUndo, "typed")
+        press("correctionAdd")
+        compare(orbit.corrections(why), ["60000 why"])
+        verify(filled("0:01", why) && duration.readOnly && reason.readOnly, "locked on its way")
+        formSays(w => [w.wait])
+        orbit.timer("held 120100 newer")
+        take(orbit.correction("60000 60000 0 0 0 0"))
+        verify(formEmpty() && !duration.readOnly && !reason.readOnly, "wiped")
+        formSays(w => receipt(w, "+0:01:00", "+0:01:00"))
+        shoot("added")
+        compare(orbit.corrections(why).length, 1)
+    }
+
+    function test_U3_removal() {
+        const answers = ["correctionCancel", "correctionStop", "correctionCarry"], amount = "-0:00:00.150"
+        withDots(() => {
+            for (const [choice, amounts, sends, more] of [
+                    ["correctionStop", "-150 -100 0 0 0 -50", "-150 stop_at_zero", w => [w.unapplied, "-0:00:00.050"]],
+                    ["correctionCarry", "-150 -100 0 50 0 0", "-150 carry_time_debt", w => [w.added, "0:00:00.050"]]]) {
+                enterCorrections("100")
+                fill("0:00:00,150")
+                // Opened with the button at two places of the window.
+                for (const margin of [100, 540]) {
+                    scrollTo(item("correctionRemove"), margin)
+                    const button = at(item("correctionRemove")), x = (button.x + button.right) / 2, y = (button.y + button.bottom) / 2
+                    mouseClick(item("correctionRemove"))
+                    settle()
+                    settle()
+                    focused("correctionCancel")
+                    answers.forEach(name => inWindow(shown(name), "after the click"))
+                    for (const name of answers.slice(1)) {
+                        const box = at(item(name))
+                        verify(x < box.x || x > box.right || y < box.y || y > box.bottom, "not under the click: " + name)
+                    }
+                    if (margin === 100) {
+                        keyClick(Qt.Key_Escape)
+                        settle()
+                        focused("correctionRemove")
+                        verify(filled("0:00:00,150"), "the entry stays")
+                        formSays(w => [])
+                    }
+                }
+                compare([item("correctionAdd").enabled, hidden("correctionRemove"), fields().map(field => field.readOnly)], [false, true, [true, true]])
+                if (choice === answers[1])
+                    shoot("question", item(answers[0]))
+                for (const [language, w] of Object.entries(form)) {
+                    choose(language, language === "de")
+                    compare(names(answers), [w.cancel, w.stop, w.carry])
+                    for (const text of [w.ask, amount, w.debt])
+                        plain(shown("timerCorrection"), text)
+                    const described = answers.map(name => orbit.describe(item(name)))
+                    verify(described.every(text => text.includes(w.ask) && text.includes(amount)), "question and amount")
+                    verify(described.slice(1).every(text => text.includes(w.debt)), "what follows")
+                    legible(shown("timerCorrection"), w.ask, amount, w.cancel, w.stop, w.carry, w.debt)
+                }
+                formSays(w => [w.requested, amount, w.ask, w.stop, w.carry, w.debt], "cancel")
+                walk(answers)
+                compare(orbit.corrections(), [], "nothing before the choice")
+                for (let i = 0; i < answers.indexOf(choice); ++i)
+                    keyClick(Qt.Key_Tab)
+                focused(choice)
+                orbit.timer("hold")
+                keyClick(Qt.Key_Space)
+                keyClick(Qt.Key_Space)
+                settle()
+                compare(orbit.corrections(), [sends])
+                take(orbit.correction(amounts))
+                formSays(w => receipt(w, amount, "-0:00:00.100", ...more(w)))
+                for (const text of receipt(form.en, amount, "-0:00:00.100", ...more(form.en)))
+                    plain(shown("timerCorrection"), text)
+                verify(texts(item("timerPanel")).includes("Time left"), "no phase from the answer")
+                orbit.timer("paused-grace newer")
+                settle()
+                verify(texts(item("timerPanel")).includes("Grace period"), "the phase of the read")
+                formSays(w => receipt(w, amount, "-0:00:00.100", ...more(w)))
+                shoot("removed-" + choice.slice(10).toLowerCase())
+                compare([orbit.corrections(), formEmpty()], [[sends], true])
+            }
+        })
+    }
+
+    // The cap of 82000 and then of 60, with a debt of 5, are the server's; the page knows only the answer.
+    function test_U4_credit() {
+        withDots(() => {
+            for (const [main, time, amounts, change, after, more] of [
+                    ["81998", "0:01:21", "8 2 0 0 6 0", "+0:00:00.002", "82000", w => [w.limited, "0:00:00.006"]],
+                    ["100", "0:00:00", "8 0 5 0 3 0", "0:00:00", "100", w => [w.repaid, "0:00:00.005", w.limited, "0:00:00.003"]]]) {
+                enterCorrections(main)
+                fill("0:00:00.008")
+                press("correctionAdd")
+                compare(orbit.corrections(), ["8"])
+                orbit.timer("hold")
+                take(orbit.correction(amounts))
+                compare(item("timerCountdown").text, time, "the dial waits for a read")
+                formSays(w => receipt(w, "+0:00:00.008", change, ...more(w)))
+                orbit.timer("held " + after + " newer")
+                shoot("credit-" + main)
+            }
+        })
+    }
+
+    // Once with a reason and once without, for the pictures.
+    function test_U5_refused() {
+        withDots(() => {
+            for (const reason of [why, ""]) {
+                const mark = reason ? " why" : ""
+                enterCorrections("100000")
+                fill("0:00:00.004")
+                press("correctionAdd")
+                orbit.timer("held 100004")
+                take(orbit.correction("4 4 0 0 0 0"))
+                formSays(w => receipt(w, "+0:00:00.004", "+0:00:00.004"))
+                fill("0:00:00.004", reason)
+                press("correctionAdd")
+                orbit.timer("held 100004 newer")
+                take(orbit.correction("409"))
+                formSays(w => [w.conflict])
+                verify(filled("0:00:00.004", reason), "both entries stay")
+                compare(item("timerCountdown").text, "0:01:40")
+                if (!reason)
+                    shoot("conflict")
+                compare(orbit.corrections(reason), ["4", "4" + mark])
+                press("correctionAdd")
+                compare(orbit.corrections(reason), ["4", "4" + mark, "4 newer" + mark], "a new operation with the same entries")
+                orbit.timer("hold")
+                take(orbit.correction("403"))
+                verify(filled("0:00:00.004", reason), "both entries stay")
+                compare(texts(shown("timerCorrection")).slice(6), ["You do not have permission to change the timer."])
+                compare(item("timerCountdown").text, "0:01:40")
+                orbit.timer("403")
+                settle()
+                verify(hidden("timerCountdown"), "no dial without a read")
+                verify(texts(item("timerPanel")).includes("You do not have permission to view the timer."))
+                compare([item("correctionAdd").enabled, item("correctionRemove").enabled, filled("0:00:00.004", reason)], [false, false, true])
+                if (!reason)
+                    shoot("denied")
+                compare(orbit.corrections(reason).length, 3, "nothing is repeated")
+            }
+        })
+    }
+
+    // A window that keeps its preferences in a file, up to its first reads. As enter() without a launch.
+    function signInAt(window) {
+        win = window
+        verify(!!win && win.visible)
+        win.width = 940
+        win.height = 600
+        orbit.timer("held 3600000")
+        now = {setup: 1, progress: 2, services: known}
+        choose("en", false)
+        win.requestActivate()
+        tryVerify(() => win.active)
+        item("address").text = origin
+        press("connectButton")
+        item("username").text = item("password").text = "u".repeat(8)
+        press("signIn")
+        formReady()
+    }
+    // Sends +7 ms and loses the answer. The server is back at once with a later read.
+    function loseChange(reason) {
+        fill("0:00:00.007", reason)
+        press("correctionAdd")
+        orbit.serve(withCorrections)
+        orbit.timer("held 3600000 newer")
+        take(orbit.correction("lost"))
+        verify(formEmpty(), "wiped")
+        const lost = w => [w.requested, "+0:00:00.007", w.open, w.retry]
+        formSays(lost)
+        return lost
+    }
+    function test_U6_unconfirmed() {
+        withDots(() => {
+            signInAt(orbit.launch(withCorrections, true))
+            const lost = loseChange(why)
+            const gap = at(shown("correctionRetry")).y - at(shown("correctionWarning")).bottom
+            verify(gap >= 0 && gap < 20, "directly below: " + gap)
+            for (const [language, w] of Object.entries(form)) {
+                choose(language, false)
+                compare([orbit.nameOf(item("correctionWarning")), orbit.describe(item("correctionRetry"))], [w.open, w.open])
+            }
+            choose("en", false)
+            compare(["correctionAdd", "correctionRemove", "correctionRetry"].map(name => item(name).enabled), [false, false, true])
+            shoot("unconfirmed", item("correctionWarning"))
+            go("Server")
+            go("Timer")
+            formSays(lost)
+            compare([orbit.corrections(why), usable()], [["7 why"], ["timerResume"]])
+            press("correctionRetry")
+            compare(orbit.corrections(why), ["7 why", "again"])
+            take(orbit.correction("7 7 0 0 0 0"))
+            formSays(w => receipt(w, "+0:00:00.007", "+0:00:00.007"))
+
+            // The password once more, and then the end of the program, forget the change and what was typed.
+            loseChange(why)
+            fill("0:02", why)
+            orbit.account(1)
+            verify(orbit.renew())
+            settle()
+            verify(formEmpty() && hidden("correctionRetry", "correctionWarning"))
+            formSays(w => [])
+            loseChange(why)
+            compare(orbit.corrections(why), ["7 why", "again", "7 newer why", "7 newer why"])
+            win = null
+            orbit.close()
+            signInAt(orbit.launchAt(withCorrections, orbit.inProfile("preferences.ini")))
+            compare([hidden("correctionRetry", "correctionWarning"), orbit.corrections()], [true, []])
+        })
+    }
+
+    // Every text of the form is drawn whole, and nothing is wider than the page.
+    function formWhole(when) {
+        const flick = view(), own = shown("timerCorrection"), drawn = new Set()
+        compare(flick.contentWidth, flick.width, "no scrolling sideways")
+        for (const label of labels(own))
+            verify(label.contentHeight <= label.height + 1 && label.contentWidth <= label.width + 1, when + ": " + label.text)
+        for (let y = own.mapToItem(flick.contentItem, 0, 0).y - 20, end = false; !end; y += flick.height - 100) {
+            end = y >= flick.contentHeight - flick.height
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            const seen = orbit.survey(win.contentItem)
+            compare(seen.problems, "", when + " at " + y)
+            seen.drawn.forEach(text => drawn.add(text))
+        }
+        compare(texts(own).filter(text => !drawn.has(text)), [], when)
+    }
+    // The same with these texts half as large again, only here in the test. None of them shrinks.
+    function formEnlarged(when) {
+        const all = labels(shown("timerCorrection")), sizes = all.map(label => label.font.pixelSize), large = sizes.map(size => Math.round(size * 1.5))
+        const set = pixels => {
+            all.forEach((label, i) => label.font.pixelSize = pixels[i])
+            settle()
+            compare(all.map(label => label.font.pixelSize), pixels)
+        }
+        set(large)
+        formWhole(when + " enlarged")
+        set(sizes)
+    }
+    function test_U7_fit() {
+        const least = "2562047788015:12:55.808", sends = "-9223372036854775808 stop_at_zero"
+        withDots(() => {
+            for (const row of test_O7_fit_data()) {
+                const w = form[row.language], picture = (name, subject) => { frame("correction-" + name, subject, row.language, row.darkTheme); --turn }
+                enterCorrections("9223372036854775807", {width: row.width, height: row.height})
+                choose(row.language, row.darkTheme)
+                fits(row)
+                view().contentY = 0
+                for (const name of ["timerDial", "timerStart", "timerPause", "timerResume"])
+                    inWindow(shown(name), "first view")
+                fill(least)
+                click("correctionRemove")
+                focused("correctionCancel")
+                inWindow(win.activeFocusItem, "after the click")
+                verify(marked(item("correctionCancel")), "focus mark")
+                compare(texts(shown("timerCorrection")).slice(5), [w.cancel, w.requested, "-" + least, w.ask, w.stop, w.carry, w.debt])
+                formWhole("question")
+                picture("longest-question", item("correctionCancel"))
+                formEnlarged("question")
+                click("correctionStop")
+                compare(orbit.corrections(), [sends])
+                take(orbit.correction("-9223372036854775808 -9223372036854775807 0 0 0 -1"))
+                compare(texts(shown("timerCorrection")).slice(6), receipt(w, "-" + least, "-2562047788015:12:55.807", w.unapplied, "-0:00:00.001"))
+                formWhole("receipt")
+                picture("longest-receipt", item("timerCorrection"))
+                formEnlarged("receipt")
+                fits(row)
+            }
+        })
+    }
 }
