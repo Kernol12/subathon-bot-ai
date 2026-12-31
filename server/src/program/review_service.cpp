@@ -321,7 +321,8 @@ struct PageWork {
 
 // Whether the history of a payment is read: `entries` refunds and resolutions of an original with
 // so many credits, direct ones and time additions. After a full quarter of a page and the closing
-// check at least 3,021 statements and 6,089 result rows are left. Measured, the whole row at 90:
+// check at least 3,021 statements and 6,089 result rows are left, if the opening check takes at
+// most 26 and 28 (measured: 13 and 14; it grows with the roles and accounts). The whole row at 90:
 // 88 direct credits, one time addition and one refund take 2,381 and 3,745; 43, one and two
 // refunds 1,779 and 2,799.
 constexpr std::int64_t history_entries = 8, history_work = 90;
