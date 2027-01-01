@@ -301,6 +301,11 @@ OrbitCase {
         pasts(["0", "1", "0"], ["0", "1", "1"], ["0", "1", "0"])
         compare(labels(item("creditsPanel")).filter(label => label.textFormat !== Text.PlainText), [])
         reads(null)
+        // A reason can be this one character, which the server sends as it is.
+        const mark = "\ufeff", body = history(refund("2", {reason: mark}))
+        verify(body.includes('"' + mark + '"'))
+        refresh(body)
+        says("Earlier refund", "Close", ...spent, second[0], ...mine("Remove, keep the rest as time debt", mark), ...second.slice(5))
     }
 
     function test_R3_untimed_and_unknown() {
@@ -337,8 +342,10 @@ OrbitCase {
     function test_R5_held() {
         const held = {amount: "4.20", source: "unknown", actor: null, reason: null, policy: null, asked: wanted("2000", "2500000", "1000"), disposition: "held", timer: legs("0", "0", "0", "2000", "1000")}
         const waits = [head(1, "4.20 EUR"), "Origin unknown.", ...asked("0:00:02", "2.5", "0:00:01"), "Time change pending.", moved(zero, zero, zero, "0:00:02", "0:00:01"), debt()], card = paid(none)
+        card[card.indexOf("Time debt repaid") + 1] = "0:00:01"
         open(both)
-        answer(page([tip()]))
+        answer(page([tip(0, {refunds: refunds(0, {time: {main_ms: "0", restoration_ms: "0", unused_main_ms: "2000", unused_restoration_ms: "1000"}, outcome: {disposition: "applied", timer: legs("2000", "1000"), time_debt_ms: "1000"}})},
+                         {actual: Object.assign(actual("2000", "3000"), {debt_repaid_ms: "1000"})})]))
         past(card, history(refund("1", held)))
         says("Close", ...card, ...waits)
         refresh(history(refund("1", held), {disposition: "applied", timer: legs("500", "1000", "1500"), time_debt_ms: "2500"}))
@@ -382,11 +389,16 @@ OrbitCase {
     }
 
     function test_R7_late() {
+        const states = {1: [tip(1), paid("Refunds recorded: 1 · Refunded 0.42 EUR · Left 3.78 EUR"), ["Close"], first], 2: [tip(2), spent, ["Earlier refund", "Close"], second]}
+        let last = history(null)
         open(both)
-        answer(page([tip(2)]))
-        past(spent, history(refund("2")))
-        // The page is left, or the person signs out and another account signs in. The late answer comes last.
-        for (const [account, status] of [[0, 200], [0, 401], [1, 200], [2, 401]]) {
+        answer(page([tip()]))
+        past(paid(none), last)
+        // The page is left, or the person signs out and another account signs in. The late answer comes last. A late
+        // report is older than the one that was read since.
+        for (const [account, status, count] of [[0, 200, 1], [0, 401, 1], [1, 200, 2], [2, 401, 2]]) {
+            const [fresh, card, buttons, report] = states[count], before = last
+            last = history(refund("" + count))
             press("creditsRefresh")
             press(account ? "signOut" : "menuTimer")
             if (account) {
@@ -398,10 +410,10 @@ OrbitCase {
                 press("signIn")
             }
             press("menuCredits")
-            answer(page([tip(2)]))
-            past(spent, history(refund("1")))
-            answer(status === 200 ? history(refund("2")) : "", status, true)
-            says("Close", ...spent, ...first)
+            answer(page([fresh]))
+            past(card, last)
+            answer(status === 200 ? before : "", status, true)
+            says(...buttons, ...card, ...report)
         }
         reads(null, null, null, null, null)
     }
@@ -446,7 +458,8 @@ OrbitCase {
         past(spent, good)
         for (const [tag, body] of Object.entries({pair: history(refund("1", {contribution_id: "1"})), position: good, amount: history(refund("1", {amount: "0"})),
                 actor: history(refund("1", {source: "unknown", reason: null, policy: null})), number: history(refund("1", {asked: wanted("200", 250000)})),
-                basis: history(refund("1", {asked: without, disposition: null, timer: null})), resolution: history(refund("1"), {disposition: "applied", timer: legs("200"), time_debt_ms: "0"}), none: history(null)})) {
+                basis: history(refund("1", {asked: Object.assign(wanted("200", "250000"), {time: null}), disposition: null, timer: null})), resolution: history(refund("1"), {disposition: "applied", timer: legs("200"), time_debt_ms: "0"}), none: history(null),
+                escape: history(refund("1", {reason: "@"})).replace("@", "\\\ufeff")})) {
             press("refundEarlier")
             answer(body)
             compare(texts(item("creditsPanel")), ["Refresh from start", "Close", gone, ...spent], tag)
@@ -455,7 +468,7 @@ OrbitCase {
         }
         // A timer without a time, on a tip that has neither.
         press("refundClose")
-        refresh(page([tip(0, {history: "unavailable", refunds: undefined}, {timed: false, actual: actual("0", "0")})]))
+        refresh(page([tip(0, {history: "unavailable", refunds: undefined}, {timed: false, actual: actual("0", "0", "0")})]))
         press("refundHistory0")
         answer(history(refund("1", {asked: without, disposition: null})))
         compare([texts(item("creditsPanel")).slice(0, 3), texts(item("creditsPanel")).includes(first[0])], [["Refresh from start", "Close", gone], false])
@@ -484,6 +497,7 @@ OrbitCase {
         press("signOut")
         verify(orbit.signOutReply(503))
         shown("refundHistory0")
+        compare(names(["refundHistory0"]), ["History"])
         reach("refundHistory0")
         answer(body)
         for (const [language, [buttons, said]] of Object.entries(words)) {
