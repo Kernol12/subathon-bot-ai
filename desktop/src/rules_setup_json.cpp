@@ -740,7 +740,7 @@ QString ofTrial(const QString &why) {
                                              {kMalformed, "guided.trial_invalid"}};
     return own.value(why, why);
 }
-// The answers are all ASCII; Qt would drop a U+FEFF at the start of a text.
+// The answers are all ASCII.
 bool isPlain(const HttpReply &reply) {
     return reply.body.size() <= 65536 && !reply.body.contains("\xEF\xBB\xBF");
 }
@@ -749,12 +749,8 @@ bool isPlain(const HttpReply &reply) {
 Reading decode(const HttpReply &reply) {
     if (reply.status != 200)
         return {{}, refusal(reply)};
-    auto body = http_json::successObject(reply, {"configuration_ref", "maximum_chain_depth",
-                                                 "maximum_generated_events", "definitions"});
-    // Qt drops a U+FEFF at the start of a text, unless it is escaped.
-    if (!body.isEmpty() && reply.body.contains("\xEF\xBB\xBF"))
-        body = QJsonDocument::fromJson(QByteArray(reply.body).replace("\xEF\xBB\xBF", "\\ufeff"))
-                   .object();
+    const auto body = http_json::successObject(reply, {"configuration_ref", "maximum_chain_depth",
+                                                       "maximum_generated_events", "definitions"});
     Rules rules;
     const auto why = reply.body.size() > 65536 ? kMalformed : read(body, rules);
     return why.isEmpty() ? Reading{rules, {}} : Reading{{}, why};

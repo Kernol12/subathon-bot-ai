@@ -2759,6 +2759,114 @@
         "text": "Ja"
       }
     },
+    "refund.asked": {
+      "parameters": {
+        "main": "text",
+        "restore": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen"
+      }
+    },
+    "refund.count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Abgezogene Anzahl {units}"
+      }
+    },
+    "refund.effects": {
+      "parameters": {
+        "added": "text",
+        "kept": "text",
+        "left": "text",
+        "removed": "text",
+        "restored": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Abgezogen {removed} · Zeitschuld wiederhergestellt {restored} · Neue Zeitschuld {added} · Nicht abgezogen {left} · Nicht wiederhergestellt {kept}"
+      }
+    },
+    "refund.entry": {
+      "parameters": {
+        "amount": "text",
+        "number": "text",
+        "when": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Rückerstattung {number} · {amount} · {when}"
+      }
+    },
+    "refund.held": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeitänderung ausstehend."
+      }
+    },
+    "refund.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine Rückerstattungen erfasst."
+      }
+    },
+    "refund.other": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein anderer Inhaber hat diese Rückerstattung erfasst. Begründung"
+      }
+    },
+    "refund.points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Abgezogene Punkte {units}"
+      }
+    },
+    "refund.policy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auswahl bei der Erfassung"
+      }
+    },
+    "refund.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frühere Rückerstattung"
+      }
+    },
+    "refund.resolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Spätere Zeitänderung"
+      }
+    },
+    "refund.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Herkunft unbekannt."
+      }
+    },
+    "refund.you": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie haben diese Rückerstattung erfasst. Begründung"
+      }
+    },
     "restore.access": {
       "parameters": {},
       "plural": null,
