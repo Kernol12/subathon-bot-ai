@@ -10,6 +10,7 @@ export type Selected<T> = { known: T } | { unavailable: 'absent' | 'unknown' | '
 export type Ratio = { n: bigint; d: bigint };
 // The milestone track: the score, all current targets in order, the exact reference of each and how
 // many are completed. `progress` says whether the fraction between two targets is available.
+// The caller guarantees one reference for each target and no reference twice.
 type Availability = { progress: 'known' | 'unknown' | 'undisclosed' };
 type Goals = { targetsMicro: readonly bigint[]; milestoneRefs: readonly string[]; completedCount: number };
 export type TrackState = { scoreMicro: bigint } & Goals & Availability;
@@ -157,7 +158,7 @@ function fixed(n: bigint, d: bigint, places: number): string {
 // the catalog must have every label that the operand can reach, also when there is no value to show.
 export function format(operand: Operand, { localeId, format: { kind, pattern, precision = 0 } }: Formatting, values: Values, catalogs: Catalogs) {
   const { type, value } = read(operand, values);
-  if (localeId !== 'en' || kind !== formatters[type]) refuse('formatter');
+  if (kind !== formatters[type]) refuse('formatter');
   const [id, ends] = kind === 'catalog-label' ? (labels[operand.field] ?? refuse('label')) : ['', []];
   const texts = ends.map((end) => catalogs[localeId]?.messages[`${id}.${end}`]?.forms['text'] ?? refuse('catalog'));
   if (!('known' in value)) return null;

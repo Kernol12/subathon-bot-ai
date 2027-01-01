@@ -86,6 +86,9 @@ function project({ content, bindings }: Scene, seen: Observation, { features, fo
   const nodes = index(content.nodes, 4096, (node) => node.nodeId);
   const styles = index(content.styles, 4096, (style) => style.styleId);
   const definitions = index(bindings.definitions, 32768, key);
+  // One supported locale for all formatters, also where nothing is drawn (scene-formatter-locale-v1 §1).
+  const locales = new Set(bindings.definitions.filter(({ kind }) => kind === 'Formatting').map(({ localeId }) => localeId));
+  if (locales.size > 1 || ![...locales].every((localeId) => localeId === 'en')) refuse('locale');
   const values = observe(seen);
 
   // Each condition is evaluated once, however many nodes use it.

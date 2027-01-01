@@ -76,10 +76,10 @@ test('S03 phase and pause decide the grace timer, one reason is compared alone',
   const manual = f.compare('boolean', 'pause.reason', 'eq', true, { reason: 'Manual' });
   const scene = f.gated(f.compare('phase', 'timer.phase', 'eq', 'Grace'), f.pausedGrace, manual);
   const at = (state: Partial<TimerState>) => shows(scene, f.seen(state));
-  expect(at({ phase: 'grace', graceMs: 2300n, pauseReasons: ['manual'] })).toStrictEqual([true, true, true]);
+  expect(at({ phase: 'grace', mainMs: 0n, graceMs: 2300n, pauseReasons: ['manual'] })).toStrictEqual([true, true, true]);
   expect(at({})).toStrictEqual([false, false, false]);
   // Finished has no phase, also when the reply still names one: all(U, F) = F.
-  expect(at({ lifecycle: 'finished', phase: 'grace' })).toStrictEqual([null, false, false]);
+  expect(at({ lifecycle: 'finished', phase: 'grace', mainMs: 0n })).toStrictEqual([null, false, false]);
 });
 
 test('S04 three-valued conditions show only on true, an invalid branch behind true refuses', () => {
@@ -180,10 +180,10 @@ test('S09 lifecycle, phase and confirmation have their labels, the last two only
   const at = (state: Partial<TimerState>) => words(scene, f.seen(state));
   expect(at(ready)).toStrictEqual([['Ready'], ['wait'], [null]]);
   expect(at({})).toStrictEqual([['Active'], ['Main time'], ['Not awaiting confirmation']]);
-  expect(at({ phase: 'grace' })).toStrictEqual([['Active'], ['Grace period'], ['Not awaiting confirmation']]);
-  expect(at({ awaitingConfirmation: true })).toStrictEqual([['Active'], ['Main time'], ['Awaiting confirmation']]);
+  expect(at({ phase: 'grace', mainMs: 0n })).toStrictEqual([['Active'], ['Grace period'], ['Not awaiting confirmation']]);
+  expect(at({ mainMs: 0n, awaitingConfirmation: true })).toStrictEqual([['Active'], ['Main time'], ['Awaiting confirmation']]);
   // The reply of a finished timer keeps its last phase.
-  expect(at({ lifecycle: 'finished', phase: 'grace' })).toStrictEqual([['Finished'], ['wait'], [null]]);
+  expect(at({ lifecycle: 'finished', phase: 'grace', mainMs: 0n })).toStrictEqual([['Finished'], ['wait'], [null]]);
 });
 
 test('S10 the pause and each of its six reasons have their own label', () => {
@@ -259,7 +259,9 @@ test('S14 a hidden label has the same checks: its formatter, its locale and its 
     found.content.nodes[1].visibility = f.hidden;
     return found;
   };
-  const look = (found: f.Scene) => nodes(shown(found, f.seen(ready)), (node) => [node.shows, node.texts.map((t) => t.text)]);
+  // The same complete labels under every key, so that only the locale itself can refuse.
+  const catalogs = Object.fromEntries(['en', 'de', 'en-US', 'de-DE', 'fr', 'DE'].map((localeId) => [localeId, f.resources.catalogs.en]));
+  const look = (found: f.Scene) => nodes(f.projectScene(found, f.seen(ready), { ...f.resources, catalogs }), (node) => [node.shows, node.texts.map((t) => t.text)]);
   expect(look(scene())).toStrictEqual([[true, ['Ready']], [false, [null]]]);
   expect(look(scene({}, {}, 'pause.active'))).toStrictEqual([[true, ['Ready']], [false, ['Countdown not paused']]]);
   const de = { localeId: 'de' };
@@ -268,6 +270,7 @@ test('S14 a hidden label has the same checks: its formatter, its locale and its 
     scene(de),
     scene({ localeId: 'en-US' }),
     scene(de, de),
+    ...['en-US', 'de-DE', 'fr', 'DE'].map((localeId) => scene({ localeId }, { localeId })),
     scene({}, {}, 'pause.streamUnknownNotice'),
   ])
     expect(look(refusal)).toBe('unavailable');
@@ -373,4 +376,22 @@ test('S20 only an exact typed milestone area is supported, also when it is hidde
     ])
       expect(look(refusal)).toBe('unavailable');
   }
+});
+
+test('S21 a style that no node uses has the locale of the drawn text too', () => {
+  const scene = f.lines(f.label('timer.lifecycle'));
+  const [spare, points] = [f.style('626172'), f.formatting('706f696e7473', { kind: 'points', precision: 2 })];
+  scene.content.styles.push(spare);
+  scene.content.externalReferences.push(spare.layout);
+  scene.bindings.definitions.push(f.layout({}), points);
+  expect(words(scene, f.seen(ready))).toStrictEqual([['Ready']]);
+  points.localeId = 'de';
+  expect(words(scene, f.seen(ready))).toBe('unavailable');
+});
+
+test('S22 English and German numbers in one scene refuse it', () => {
+  const score = { operand: { field: 'track.score' }, format: { kind: 'points', precision: 2 } };
+  const at = (...locales: string[]) => words(f.lines(...locales.map((localeId) => ({ ...score, localeId }))), f.seen({}, f.track(125000n, [], 0)));
+  expect(at('en', 'en')).toStrictEqual([['0.12'], ['0.12']]);
+  for (const mixed of [at('en', 'de'), at('de', 'en')]) expect(mixed).toBe('unavailable');
 });

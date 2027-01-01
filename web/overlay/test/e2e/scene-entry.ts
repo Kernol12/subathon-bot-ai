@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The browser side of the rows G01–G07 (#1395), built in memory by scene.spec.ts only. It loads
+// The browser side of every G row (#1395), built in memory by scene.spec.ts only. It loads
 // the built-in font from its local bytes, draws into #scene and reads the live document back.
 // Positions are output pixels from the top left of #scene.
 import font from '../../../../assets/fonts/noto-sans/NotoSans-Regular.ttf?inline';

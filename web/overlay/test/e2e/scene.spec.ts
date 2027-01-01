@@ -191,7 +191,7 @@ test('G06 the grace timer in its loaded face, and no scene without that face', a
       f.definition('TimerBinding', 'aa', { operand: { field: 'timer.grace' }, format: f.ref('Formatting', '6475726174696f6e') }),
     ],
   });
-  await draw(scene, f.seen({ phase: 'grace', graceMs: 2300n, pauseReasons: ['manual'] }));
+  await draw(scene, f.seen({ phase: 'grace', mainMs: 0n, graceMs: 2300n, pauseReasons: ['manual'] }));
   expect(await ask('words')).toStrictEqual(['0:00:02.300']);
   expect(await ask('family')).toStrictEqual(['"Scene Body"']);
   expect(await draw(scene)).toBe('shown');
@@ -216,7 +216,7 @@ test('G08 a catalog label follows the timer, a description stays authored text',
   const { ask, draw, requests } = await open(page);
   const scene = f.lines(f.label('timer.phase'), f.description('41', 'Grüße <b>&'));
   for (const [phase, text] of [['main', 'Main time'], ['grace', 'Grace period']] as const) {
-    await draw(scene, f.seen({ phase }, f.track(0n, [90n], 0, 'known', ['41'])));
+    await draw(scene, f.seen({ phase, mainMs: phase === 'main' ? 60000n : 0n }, f.track(0n, [90n], 0, 'known', ['41'])));
     expect(await ask('words')).toStrictEqual([text, 'Grüße <b>&']);
     expect([await ask('count', 'b'), requests]).toStrictEqual([0, []]);
   }
@@ -224,7 +224,7 @@ test('G08 a catalog label follows the timer, a description stays authored text',
 
 test('G09 an announcement at its place, its fallback in the gap, and nothing of an unsupported area', async ({ page }) => {
   const { ask, draw } = await open(page);
-  const panel = f.node('41', { attachment: f.plain });
+  const panel = f.node('41', { attachment: f.plain, frame: { x: '100' } });
   const area = (fallback?: object) => f.area([f.milestone('42', 'B', 7, 9)], fallback, panel);
   const [now, gap] = [f.seen({}, undefined, { known: '42' }), f.seen()];
   // The words, the place of their box and how many panels are drawn.
@@ -239,10 +239,12 @@ test('G09 an announcement at its place, its fallback in the gap, and nothing of 
   expect([...(await look()), await ask('count', 'i')]).toStrictEqual([['<i>&'], [17, 19], 1, 0]);
   await draw(area(), gap);
   expect(await look()).toStrictEqual([[], undefined, 1]);
-  await draw(area(), now);
-  expect(await look()).toStrictEqual([['B'], [7, 9], 1]);
   const event = area();
   event.content.nodes[0].visibility = f.hidden;
+  expect(await draw(event, now)).toBe('shown');
+  expect(await look()).toStrictEqual([[], undefined, 1]);
+  await draw(area(), now);
+  expect(await look()).toStrictEqual([['B'], [7, 9], 1]);
   event.content.nodes[0].binding.contentKind = 'event';
   expect(await draw(event, now)).toBe('unavailable');
   expect(await ask('children')).toStrictEqual([]);
