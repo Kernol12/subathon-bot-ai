@@ -994,9 +994,12 @@ jobs:
             --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/storage-035.xml"
           python3 - "$RUNNER_TEMP/storage-035.xml" <<'PYTHON'
           import re, sys, xml.etree.ElementTree as ET
-          # #738: the rate state, the requests and the past days in this order, on each list once with both Qt hooks.
+          # #738: every entry without the label storage-035-format once, the classes of each program in their order, each with both Qt hooks.
           expected = {"storage-035-rates.suite": ("215", "319", "70"), "storage-035-rates-plain.suite": ("3", "3", "3"),
-                      "storage-035-rates-domain.suite": ("4", "4", "4")}
+                      "storage-035-rates-domain.suite": ("4", "4", "4"), "storage-035.suite": ("8", "167", "9"),
+                      "storage-035-old-store.suite": ("14",), "storage-035-domain.suite": ("19", "3"),
+                      "storage-035-fixture.suite": ("12", "34"), "storage-035-fixture-v25.suite": ("5",),
+                      "storage-035-mismatch.suite": ("3",)}
           cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
           for name, passed in expected.items():
               found = [case for case in cases if case.get("name") == name]
@@ -1232,7 +1235,24 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run API-009a server startup acceptance
-        run: ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/api-009a.xml"
+          python3 - "$RUNNER_TEMP/api-009a.xml" <<'PYTHON'
+          import re, sys, xml.etree.ElementTree as ET
+          # #2101: 371, 141 and 7 cases, the classes of each suite in their order with both Qt hooks. The rows on a failed backup warn.
+          expected = {"api-009a.suite": ("71", "74", "77", "84", "75"), "api-009a-restore.suite": ("52", "93"),
+                      "api-009a-restore-domain.suite": ("9",)}
+          cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
+          names = sorted(case.get("name") for case in cases)
+          if names != sorted(expected):
+              raise SystemExit(f"API-009a ran {names}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", case.findtext("system-out", ""), re.MULTILINE)
+              if any(case.find(tag) is not None for tag in ("failure", "skipped")) or totals != [(count, "0", "0", "0") for count in expected[name]]:
+                  raise SystemExit(f"{name} must pass {expected[name]} with both Qt hooks of each class, got {totals}")
+          PYTHON
       - name: Run API-009a-3 first Start, timer port and provider gate acceptance (#1468)
         # One suite of 94 cases and two hooks (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
         run: |

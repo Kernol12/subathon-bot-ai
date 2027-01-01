@@ -56,7 +56,8 @@ struct Rig {
     qint64 maximum = 64 * 1024 * 1024;
     Controls controls;
 
-    // A donor is a v23 store, taken to v37 by the frozen steps and then advanced to 38.
+    // A donor is version 2 of the domain list. It gets the installation there and is then advanced
+    // to version 3, which keeps every row.
     explicit Rig(const s3::DisposableFile *donor = nullptr) {
         qt_test_support::fail_on_sql_warnings();
         require(scratch.isValid() && ::mkdir(QFile::encodeName(staging).constData(), 0700) == 0,
@@ -64,15 +65,17 @@ struct Rig {
         write_file(unrelated, "unrelated");
         const WriteBatch installation{
             {"INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')", {}}};
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
         if (donor) {
             donor->copy_to(store.file);
-            v38::build_v37(store.file);
             store.open();
             commit(installation);
-            s3::expect_current(advance(store.writer), head_n, 1);
+            storage_035_domain::advance(store.writer, store.path(), 2);
             store.open();
             return;
         }
+#endif
+        require(!donor, "Only the domain list has a second version");
         store.open();
         s3::expect_current(fresh(store.writer), head_n, head_n);
         store.open();
@@ -144,6 +147,19 @@ struct Rig {
     }
 };
 
+// A private copy of the whole image, as a file for a raw connection.
+QString copied(const Rig &rig, const Image &image) {
+    QFile copy(rig.scratch.filePath("copy.sqlite"));
+    require(copy.open(QIODevice::WriteOnly | QIODevice::NewOnly),
+            "Create a private inspection copy");
+    char buffer[8192];
+    while (auto n = std::fread(buffer, 1, sizeof buffer, image.file.get()))
+        require(copy.write(buffer, qint64(n)) == qint64(n), "Stream image bytes");
+    require(std::feof(image.file.get()) && copy.flush() && copy.size() == image.bytes,
+            "Entire image read");
+    return copy.fileName();
+}
+
 // Signal on early exit too. Release the worker even if a writer assertion throws.
 template <class During> Result paused(Rig &rig, bool simulated, During during) {
     std::binary_semaphore ready{0}, resume{0};
@@ -209,16 +225,7 @@ void committed_cut() {
     require(image.configuration == reference &&
                 image.key_ids == QSet<QByteArray>{QByteArray(16, 'A')},
             "Both bindings come from the earlier cut");
-    QFile copy(rig.scratch.filePath("copy.sqlite"));
-    require(copy.open(QIODevice::WriteOnly | QIODevice::NewOnly),
-            "Create a private inspection copy");
-    char buffer[8192];
-    while (auto n = std::fread(buffer, 1, sizeof buffer, image.file.get()))
-        require(copy.write(buffer, qint64(n)) == qint64(n), "Stream image bytes");
-    require(std::feof(image.file.get()) && copy.flush() && copy.size() == image.bytes,
-            "Entire image read");
-    copy.close();
-    Raw db(copy.fileName());
+    Raw db(copied(rig, image));
     s3::expect_rows(db.run(s3::select_history), sealed_history(), "All sealed migrations");
     require(db.run("SELECT installation_ref FROM subathon_account_installation") ==
                     SqlRows{{QByteArray("I")}} &&
@@ -246,6 +253,10 @@ void installed(const s3::DisposableFile *donor) {
         const auto image = rig.success(rig.run());
         require(!image.configuration && image.key_ids.isEmpty(),
                 "Pre-Start store without credentials");
+        Raw db(copied(rig, image));
+        s3::expect_rows(db.run(s3::select_history), sealed_history(), "Every row of the history");
+        s3::expect_rows(db.run("SELECT * FROM subathon_account_installation"),
+                        {{1LL, QByteArray("I"), QByteArray("E"), QByteArray("R")}}, "Installation");
         fd = fileno(image.file.get());
     }
     require(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "Image destruction closes the file");

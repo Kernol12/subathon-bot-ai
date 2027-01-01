@@ -2,8 +2,11 @@
 
 The two MVP browser overlay pages (#451, narrowed by #1303 S4): `/overlay/timer` and
 `/overlay/progress`. Each page polls the server once a second and renders the
-authoritative state it reads. The general declarative scene renderer is not part of
-this package; any page input other than the credential is refused visibly. A changed
+authoritative state it reads. `src/pages/scene.ts` draws a supplied scene (#1395) and is
+tested in Chromium, but no page or URL uses it yet: `/overlay/scene` and its reads are #1404.
+Its built-in labels come from the generated English catalog, `localization/generated/web/en.json`,
+which the caller supplies. A scene with any number or label format other than `en` stays blank.
+Any page input other than the credential is refused visibly. A changed
 fragment stops the poll and reloads the page, so a replaced credential takes effect
 without a manual refresh and no read uses the old one after the change (#455).
 

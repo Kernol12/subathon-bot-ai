@@ -56,7 +56,7 @@ removes the row without an indexed hole, count, identity or existence signal.
 | `track.deficit`, `target.deficit`, `track.remaining`, `track.progress` | M unsigned64 micro-point differences (track deficit, selected completed target deficit, remaining to next) and exact rational fraction in `[0,1)`. Optional result slots stay absent. |
 | `support.rows` | S ordered, bounded, already-selected recent support rows. Kind is the closed presentation classification Subscription/Gift/Bits/Donation, only for a source fact known to belong to it. Name is literal UTF-8 from a source-permitted display name or authorized anonymization. Original money is exact source decimal plus currency. Gift count and Bits quantity are separately typed unsigned64 counts (E) only on their matching row kind and only when supplied. Apply source privacy and configured hiding to every applicable slot. A source-anonymous name or hidden amount cannot be recovered through another field, valuation, format or comparison. |
 | `announcement.current` | P optional current presentation of the area’s declared kind under the typed announcement binding profile. Event uses the exact authorized E presentation version and producer elapsed/duration. Milestone uses the selected authorized milestone identity and its elapsed/duration. Presentation content is the bound authored literal for that selected identity/version. A job, trigger, queued group or old snapshot alone cannot select a current announcement. |
-| Authored text and layout | D literal labels, including milestone descriptions and announcement text, can be bound explicitly to the selected typed milestone identity or presentation version. A missing label has no ID-derived fallback. Authored strings remain literal. |
+| Authored text and layout | D literal labels, including milestone descriptions and announcement text, can be bound explicitly to the selected typed milestone identity or presentation version. A missing label has no ID-derived fallback. Authored strings remain literal. A milestone description shows its authored text while that goal exists on the current track, reached or not, and otherwise uses its authored fallback or omits the text if none is supplied. |
 
 ### Typed announcement binding (#831)
 
@@ -92,7 +92,7 @@ common visibility, animation and the optional common opacity attachment.
 | Image | Intrinsic 011 asset/fit. The common opacity attachment, visibility and animation are its dynamic destinations. |
 | Shape/group | Intrinsic shape or group structure from 009. Common opacity affects the group's composed subtree as specified by 009. |
 | Recent support | Already-selected rows in supplied order. Row layout selects kind, display name, original money, gift count and Bits quantity slots. No receipt indexing, local reclassification or inferred quantity. |
-| Announcement area | Selected current announcement and authored content layout. Milestone timing follows §5, even when no local label was authored. |
+| Announcement area | Selected current announcement and authored content layout. Milestone timing follows §5, even when no local label was authored. Draw all labels for the currently presented milestone in array order, with later labels on top, and if none match, use the authored fallback or omit the text if none is supplied. |
 
 The common opacity attachment selects one disclosed exact progress fraction and
 uses it as the node's absolute base opacity. A present fraction is below 1, so
