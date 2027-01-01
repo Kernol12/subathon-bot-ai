@@ -647,6 +647,52 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #1599 R1: so are the refunds of a tip, and only once a person asks for them.
+    void CreditedR1_history() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const QStringList known{"api.login.v1", "api.credited-support.v1", "api.support-refund.v1"};
+        peer.answers = {negotiatedWith({known[0], known[1], "api.support-refund.v10", known[2]}),
+                        loginSuccess(),
+                        reply(200,
+                              R"({"items":[{"contribution_id":"0","receipt_id":"1","kind":"tip",)"
+                              R"("amount":null,"arrival_utc_ms":"1000","supporter_name":null,)"
+                              R"("timed":false,"actual":{"main_added_ms":"0","debt_repaid_ms":"0",)"
+                              R"("cap_loss_ms":"0","micro_points":"0"},"tip":{"amount":"4.20",)"
+                              R"("currency":"EUR","settlement_reason":"unclassified",)"
+                              R"("comparison_currency":"EUR","comparison_money":{"numerator":"21",)"
+                              R"("denominator":"5"},"history":"unavailable"}}],)"
+                              R"("next_after_receipt_id":null})"),
+                        reply(200, R"({"entry":null,"resolution":null})")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.connection()->capabilities(), known);
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        checkPost(peer.requests[0], "/api/v1/negotiate");
+        checkPost(peer.requests[1], "/api/v1/login");
+        auto *credits = desktop.property("credits").value<QObject *>();
+        QVERIFY(credits && QMetaObject::invokeMethod(credits, "enter"));
+        const auto listed = [&] { return credits->property("rows").toList().size() == 1; };
+        QVERIFY(QTest::qWaitFor(listed, 2000));
+        QCOMPARE(peer.requests.size(), 3);
+        QCOMPARE(peer.requests[2].line, "POST /api/v1/support/credited HTTP/1.1");
+        QVERIFY(QMetaObject::invokeMethod(credits, "history", Q_ARG(int, 0)));
+        const auto none = [&] { return credits->property("historyStatusId") == "refund.none"; };
+        QVERIFY(QTest::qWaitFor(none, 2000));
+        QCOMPARE(peer.requests.size(), 4);
+        const auto &r = peer.requests.at(3);
+        const auto line = "POST /api/v1/support/refund/history HTTP/1.1";
+        QVERIFY(protectedEnvelope(r, line, peer.serverPort()));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        const QJsonObject pair{{"contribution_id", "0"}, {"receipt_id", "1"}, {"position", "0"}};
+        QCOMPARE(QJsonDocument::fromJson(r.body).object(), pair);
+        QCOMPARE(r.body.count(':'), 3); // no member twice
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
     // #416 X: a Resume between two reads.
     void ReviewX_resume() {
         Peer peer;
