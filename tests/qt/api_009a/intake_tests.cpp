@@ -2809,12 +2809,12 @@ struct Posted {
     }
     // Reads no store, because an uncertain end has closed it.
     QJsonObject answers(const std::string &path, const QJsonObject &body, int status = 200) {
+        static const std::vector<api_negotiation::Header> headers{
+            {"Cache-Control", "no-store"},
+            {"Content-Type", "application/json"},
+            {"X-Content-Type-Options", "nosniff"}};
         const auto reply = sends(path, body);
-        require(reply.status == status &&
-                    reply.headers ==
-                        std::vector<api_negotiation::Header>{{"Cache-Control", "no-store"},
-                                                             {"Content-Type", "application/json"},
-                                                             {"X-Content-Type-Options", "nosniff"}},
+        require(reply.status == status && reply.headers == headers,
                 "status " + std::to_string(reply.status) + ", expected " + std::to_string(status));
         return parsed(reply.body);
     }
