@@ -26,10 +26,11 @@ Numbers and dates can have a format of their own (#501). Close the program, writ
 `formatLocale=en_US` under `[General]` in that file, on Linux usually `~/.config/subathon-desktop/preferences.ini`,
 and open it again: the line is read once at the start. English words with `de_DE` show `0:00:10,250` and
 `15. März 2027`, German words with `en_US` show `0:00:10.250` and `15 March 2027`. Three views follow it: the guided
-setup with its trial and the maximum below the dial, the page Time, and the live progress of the milestones with the
-dates at which they were reached. The others do not yet, and no page offers the choice. Without the line, or with
-any other value or spelling, every view stays as it was. Remove the line to return to that. The program never
-adds or changes it, and what is typed, saved or shown on stream does not depend on it.
+setup with its trial and the maximum below the dial, the live progress of the milestones with the dates at which they
+were reached, and on the page Time the month and the day mark of the hard end, but not the durations. The others do
+not yet, and no page offers the choice. Without the line, or with any other value or spelling, every view stays as it
+was. Remove the line to return to that. The program never sets this line itself, and what is typed, saved or shown on
+stream does not depend on it.
 
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
 `assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
