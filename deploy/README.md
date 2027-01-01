@@ -240,6 +240,7 @@ makes a new folder and changes nothing else. Everything after the backup is miss
    this inside the new folder while the server is stopped. It changes nothing and creates no file.
    Then `$HEX` is the ID for the deployment record. In the start command write `"$ID"` with the
    quotes, in the same shell. Only line breaks at the very end of an ID are lost.
+   **Stop if a command reports an error or `echo "$HEX"` shows an empty line.**
    ```sh
    HEX=$(sqlite3 -readonly 'file:store.sqlite?immutable=1' 'SELECT lower(hex(installation_ref)) FROM subathon_account_installation')
    ID=$(python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$HEX")

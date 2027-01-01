@@ -194,9 +194,18 @@ Never recreate a store that is only missing. **A new computer or a new, empty di
 site. Before step 2 [provision it](#provision-the-site-while-stopped) as in its steps 3 and 4, with
 the empty `state/store.sqlite` but without a new credential key, and do not start the service. In
 step 3 provision exactly the key of the new folder, or a new one if it has none. In step 4 also
-enter the exact installation ID, as [step 7](../README.md#restore-a-backup) says. A unit file does not know `$ID`. If you need
-it, run step 7 as root, then `printf '%s\n' "$ID" >> /etc/systemd/system/subathon-server.service.d/installation.conf`, and move that new line into `ExecStart` in an editor. Write the [deployment
+enter the installation ID as below, and write the [deployment
 record](#deployment-record) only now, with the same ID. The empty store stays unused.
+
+**The ID in `ExecStart`:** from an old `ExecStart` copy the value of `--installation` exactly as it is
+written there, with all its signs and quotes. Without one, run the command below and put the printed
+text after `--installation`, unchanged and without quotes. If nothing is printed, stop. The command
+needs `$HEX`. From an old deployment record set it with `HEX=` and the value of `installation_ref`.
+Without a record [step 7](../README.md#restore-a-backup) reads `$HEX` from the new folder, also if the
+restore printed an ID without a `?`. A new record gets `$HEX` as its `installation_ref`.
+```sh
+python3 -c 'import sys; print("".join("\\x%02x" % c for c in bytes.fromhex(sys.argv[1]).replace(b"%", b"%%").replace(b"$", b"$$")))' "$HEX"
+```
 
 ## Certificate renewal
 
