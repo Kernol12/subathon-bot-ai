@@ -38,6 +38,7 @@ bool ready_to_start(const SqliteWorkSession &session, const std::string &install
                              saved->milestones.document, saved->streamelements.document);
     const auto *effective = std::get_if<ServerFileConfiguration>(&applied);
     return effective && effective->milestones.targets.size() <= maximum_saved_milestones &&
+           read_live_rules(session, installation, nullptr, 0).has_value() &&
            detail::LiveClockStore::sound(session, installation, effective->timer.timer_ref, {});
 }
 
@@ -45,8 +46,9 @@ bool ready_to_start(const SqliteWorkSession &session, const std::string &install
 bool started(const SqliteWorkSession &session, const std::string &installation,
              const ApplicationStateSnapshot &state, const ServerFileConfiguration &bound) {
     const detail::LiveConfig clock{bound.configuration_ref, bound.timer.config};
-    return state.configuration_ref == bound.configuration_ref &&
-           revisions_in_force(session, installation, bound) &&
+    const auto sections = revisions_in_force(session, installation, bound);
+    return state.configuration_ref == bound.configuration_ref && sections &&
+           read_live_rules(session, installation, &bound, sections->rules).has_value() &&
            detail::LiveClockStore::sound(session, installation, bound.timer.timer_ref, &clock,
                                          state.balances);
 }
