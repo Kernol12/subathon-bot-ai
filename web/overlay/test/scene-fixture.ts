@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Closed scenes for the rows S01–S08 and G01–G07 (#1395), put together from the shared records
+// Closed scenes for the rows S01–S20 and G01–G09 (#1395), put together from the shared records
 // by their IDs: sd01, sd02, sd15, sd18 and bt07 of the schema cases, and the frozen example.
 // Both suites reach the renderer only through this file.
 import frozen from '../../../schemas/http/api-v1/examples/scene-frozen.json' with { type: 'json' };
 import records from '../../../tests/schema_validation/fixtures/scene/v1/cases.json' with { type: 'json' };
-import type { Observation } from '../src/scene-values';
+import english from '../../../localization/generated/web/en.json' with { type: 'json' };
+import type { Observation as Reads, Selected } from '../src/scene-values';
 import type { TimerState } from '../src/wire';
 
 export { drawScene } from '../src/pages/scene';
 export { projectScene, type NodeView, type Projection } from '../src/scene-model';
-export type { Observation };
+// One sample, with the exact reference of the milestone that is presented at this moment.
+export type Observation = Reads & { presentation: Selected<string> };
 
 // Authored JSON as it arrives: the rows also write records that no type allows.
 type Json = any;
@@ -23,8 +25,9 @@ const library = record('bt07-authored-bindings').definitions;
 // The synthetic capability of SD01 (scene-document-v1 §9) and one upright 400 face. Every face has
 // a family of its own, and scene-entry.ts loads the face under the name given here.
 export const resources = {
-  features: ['example.rectangle.v1'],
+  features: ['example.rectangle.v1', 'scene.announcement-binding-r2'],
   fonts: [{ resourceId: '626f6479', revisionId: '7231', face: 0, slant: 'upright', weight: 400, family: 'Scene Body' }],
+  catalogs: { en: english },
 };
 
 export const empty = (): Scene => structuredClone({ content: frozen.content, bindings: frozen.bindings });
@@ -85,6 +88,52 @@ export function closed(nodes: Json[], { roots = nodes.map((n) => n.nodeId), defi
   return structuredClone({ content, bindings: { version: bindingsVersion, definitions: [...used.values()] } });
 }
 
+// One text node for each line, in order, every line with a binding and a formatter of its own.
+type Line = { operand: Json; format: Json; localeId?: string; unavailableText?: string; condition?: Json };
+export const lines = (...entries: Line[]): Scene =>
+  closed(
+    entries.map(({ condition }, i) =>
+      node('58', { nodeId: `d${i}`, content: ref('TextBinding', `d${i}`), ...(condition && { visibility: ref('Condition', `c${i}`) }) }),
+    ),
+    {
+      definitions: entries.flatMap(({ operand, format, localeId = 'en', condition: expression, ...fallback }, i) => [
+        definition('TextBinding', `d${i}`, { operand, format: ref('Formatting', `e${i}`), ...fallback }),
+        definition('Formatting', `e${i}`, { localeId, format }),
+        definition('Condition', `c${i}`, { expression }),
+      ]),
+    },
+  );
+export const label = (field: string, more: Json = {}): Line => ({ operand: { field, ...more }, format: { kind: 'catalog-label' } });
+export const target = (field: 'current' | 'deficit', milestoneId: string, precision = 6): Line => ({
+  operand: { field: `target.${field}`, milestoneId },
+  format: { kind: 'points', precision },
+});
+export const description = (milestoneId: string, text: string): Line => ({
+  operand: { field: 'milestone.description', milestoneId, text },
+  format: { kind: 'literal-text' },
+});
+
+// An authored text of an announcement layout at (x, y), in the look of bt07.
+const banner = library.find((entry: Json) => entry.resourceId === '62616e6e6572');
+export const placed = (text: string, x: number, y: number): Json => {
+  const { box, presentation } = structuredClone(banner.layout.labels[1]);
+  return { text, box: { ...box, x: String(x), y: String(y) }, presentation };
+};
+export const milestone = (milestoneId: string, ...text: Parameters<typeof placed>) => ({ kind: 'milestone', milestoneId, ...placed(...text) });
+// The announcement area of sd15 at the origin with the typed milestone binding (#831), then `others`.
+export function area(labels: Json[], unavailableText?: Json, ...others: Json[]): Scene {
+  const typed = { version: 'subathon.scene-announcement-binding.v2', contentKind: 'milestone' };
+  const id = '616e6e6f756e63656d656e7473';
+  const scene = closed([node('4e', { binding: { ...ref('AnnouncementBinding', id), ...typed } }), ...others], {
+    definitions: [
+      definition('AnnouncementBinding', id, { ...typed, operand: { field: 'announcement.current' } }),
+      { ...banner, layout: { kind: 'announcement', labels, ...(unavailableText && { unavailableText }) } },
+    ],
+  });
+  scene.content.requiredFeatures = ['scene.announcement-binding-r2'];
+  return scene;
+}
+
 // One panel for each condition, in order.
 export const gated = (...expressions: Json[]): Scene =>
   closed(
@@ -103,12 +152,15 @@ export const some = (...children: Json[]): Json => ({ kind: 'any', children });
 export const pausedGrace = every(compare('phase', 'timer.phase', 'eq', 'Grace'), compare('boolean', 'pause.active', 'eq', true));
 
 const timer: TimerState = { lifecycle: 'active', phase: 'main', mainMs: 60000n, graceMs: 1251n, awaitingConfirmation: false, pauseReasons: [], observedUtcMs: '0' };
-// One sample: an active unpaused Main timer and no track, unless `state` and `track` say more.
-export const seen = (state: Partial<TimerState> = {}, track: Observation['track'] = { unavailable: 'absent' }): Observation => ({
+const none = { unavailable: 'absent' } as const;
+// One sample: an active unpaused Main timer, no track and no presentation, unless the arguments say more.
+export const seen = (state: Partial<TimerState> = {}, track: Observation['track'] = none, presentation: Selected<string> = none): Observation => ({
   timer: { known: { ...timer, ...state } },
   track,
+  presentation,
 });
-// The track of a score and its targets in micro-points, `completed` of them reached.
-export const track = (scoreMicro: bigint, targetsMicro: bigint[], completedCount: number, progress: 'known' | 'unknown' = 'known') => ({
-  known: { scoreMicro, targetsMicro, completedCount, progress },
+// The track of a score and its targets in micro-points, `completed` of them reached. The
+// milestones have the references 00, 01 … unless `goals` names them.
+export const track = (scoreMicro: bigint, targetsMicro: bigint[], completedCount: number, progress: 'known' | 'unknown' = 'known', goals?: string[]) => ({
+  known: { scoreMicro, targetsMicro, completedCount, progress, milestoneRefs: goals ?? targetsMicro.map((_, i) => `0${i}`) },
 });
