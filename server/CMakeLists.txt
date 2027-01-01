@@ -356,12 +356,13 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
 
             if(TARGET subathon_modifier_stacking_handoff)
                 add_library(subathon_modifier_capture STATIC EXCLUDE_FROM_ALL
-                    src/modifier_capture.cpp src/modifier_capture_codec.cpp)
+                    src/modifier_capture.cpp src/modifier_capture_codec.cpp
+                    src/modifier_recovery.cpp)
                 target_include_directories(subathon_modifier_capture
                     PRIVATE "${PROJECT_SOURCE_DIR}/core/src")
                 target_link_libraries(subathon_modifier_capture PUBLIC
                     subathon_modifier_stacking_handoff subathon_sqlite_modifier_activations
-                    subathon_sqlite_application_plans)
+                    subathon_sqlite_application_plans subathon_modifier_clock)
                 subathon_target_options(subathon_modifier_capture)
             endif()
 
@@ -920,7 +921,7 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
         AND TARGET subathon_combined_permissions)
     add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp
         src/program/timer_adjustment.cpp src/program/timer_adjustment_record.cpp
-        src/program/restore_review.cpp)
+        src/program/timer_limits.cpp src/program/restore_review.cpp)
     target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
         subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium
         subathon_sqlite_milestone_target_edits subathon_server_milestones)

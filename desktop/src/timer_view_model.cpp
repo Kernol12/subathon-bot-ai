@@ -390,25 +390,29 @@ void TimerViewModel::correct(const QString &duration, const QString &reason, boo
     }
 
     QJsonObject payload{{"kind", "signed_delta"}, {"requested_ms", amount.fixed}};
-    // The only place that decides what happens if less time is left than is removed.
-    if (removal)
-        payload.insert("negative_policy", "stop_at_zero");
     QJsonObject object{
         {"operation_id", newOperation()}, {"expected_revision", revision_}, {"payload", payload}};
     if (!reason.isEmpty())
         object.insert("reason", QString::fromLatin1(reason.toUtf8().toHex()));
-    correction_ = {QJsonDocument(object).toJson(QJsonDocument::Compact), requestedMs};
+    correction_ = {object, requestedMs};
     correctionAmounts_ = {{"requested", guided::duration(requestedMs, QLocale(), true)}};
     correctionState_ = CorrectionState::Question;
     if (!removal)
-        return dispatch(Kind::Correction);
+        return sendCorrection();
     emit changed();
+}
+
+// The first sending. A repeat takes the bytes that are made here.
+void TimerViewModel::sendCorrection() {
+    correction_->body = QJsonDocument(correction_->request).toJson(QJsonDocument::Compact);
+    dispatch(Kind::Correction);
 }
 
 // Null for a lost answer. Only Conflict, Refused and Recorded let go of the bytes.
 void TimerViewModel::settleCorrection(const HttpReply *reply) {
     const auto answer =
-        reply ? timer_json::correction(*reply, correction_->requestedMs) : timer_json::Correction{};
+        reply ? timer_json::correction(*reply, correction_->requestedMs, correction_->policy)
+              : timer_json::Correction{};
     correctionMessage_ = answer.message;
     correctionState_ = answer.state;
     // The server looks for a stored result before it compares the revision, so a conflict or a full
@@ -425,6 +429,7 @@ void TimerViewModel::settleCorrection(const HttpReply *reply) {
     const QLocale locale;
     correctionAmounts_["main"] = guided::duration(answer.main, locale, true);
     for (const auto &[name, ms] : {std::pair("repaid", answer.repaid),
+                                   {"added", answer.added},
                                    {"limited", answer.limited},
                                    {"unapplied", answer.unapplied}})
         if (ms)
@@ -437,9 +442,16 @@ void TimerViewModel::addTime(const QString &duration, const QString &reason) {
 void TimerViewModel::removeTime(const QString &duration, const QString &reason) {
     correct(duration, reason, true);
 }
-void TimerViewModel::confirmRemoval() {
-    if (correctionState_ == CorrectionState::Question && canCorrect())
-        dispatch(Kind::Correction);
+void TimerViewModel::confirmRemoval(RemovalPolicy policy) {
+    const bool carries = policy == RemovalPolicy::CarryTimeDebt;
+    if (correctionState_ != CorrectionState::Question || !canCorrect() ||
+        (!carries && policy != RemovalPolicy::StopAtZero))
+        return;
+    auto payload = correction_->request["payload"].toObject();
+    payload.insert("negative_policy", carries ? "carry_time_debt" : "stop_at_zero");
+    correction_->request.insert("payload", payload);
+    correction_->policy = policy;
+    sendCorrection();
 }
 void TimerViewModel::cancelRemoval() {
     if (correctionState_ != CorrectionState::Question)

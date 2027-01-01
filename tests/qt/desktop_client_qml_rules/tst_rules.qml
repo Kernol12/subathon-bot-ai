@@ -925,6 +925,11 @@ PageCase {
         }
         settle()
         verify(orbit.framePixels(field, ink) > plain, "focus mark")
+        for (const name of ["rulesFirstPoints", "rulesFirstTime"]) {
+            keyClick(Qt.Key_Backtab)
+            settle()
+            verify(item(name).activeFocus && orbit.capture(["amounts-back", row.tag, name.toLowerCase()].join("-")), "the way back")
+        }
         orbit.rules("hold")
         use("rulesSave")
         compare([orbit.drafts(), orbit.ruleSaves()], [["100 1. Alpha on"], ["1. Alpha on from 0"]])
@@ -958,6 +963,9 @@ PageCase {
         press("rulesSave")
         verify(orbit.ruleSaveAnswer("author_grant rules.definitions[0].actions[1].delta"))
         settle()
+        const warning = labels(item("rulesTrial")).slice(-2)
+        compare([warning.map(line => line.text), warning.map(line => orbit.look(line))], [switchWords.de.refused, ["", ""]])
+        verify(orbit.capture("amounts-refused-seen"))
         for (const language of ["de", "en"]) {
             choose(language)
             compare([trialTexts("amounts-refused-" + language), amounts(), item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems],
@@ -965,6 +973,19 @@ PageCase {
         }
         press("rulesDiscard")
         compare([trialTexts(), rulesTexts(), orbit.ruleSaves()], [switchOf("en", "off"), pairOf(ruleWords.en, 1), ["1. Alpha on from 0"]])
+    }
+
+    // #1883: a change that is accepted at the last revision there is could not be saved.
+    function test_RulesAV5_last() {
+        begin("G", "G")
+        press("rulesSwitch")
+        type("rulesBits", "100")
+        tryOrder("G off last")
+        compare([hidden("rulesSave"), item("rulesSave").enabled, orbit.ruleSaves(), item("rulesBits").text], [true, false, [], "100"])
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(trialTexts("draft-last-" + language), draftOf(language, "1. Subscription or cheer", "off", trialWords[language].unusable))
+        }
     }
 
     // #1838: one rule inserted, copied, renamed, removed or moved. Rows OV1-OV3 are the brief's table.
@@ -1008,7 +1029,13 @@ PageCase {
         press("rulesRun")
         compare([name.activeFocus, orbit.describe(name), orbit.drafts()], [true, words.missing, []])
         verify(texts(item("rulesTrial")).includes(words.missing) && orbit.inView(name))
+        // The whole text is drawn as it is in the field that has the focus.
+        const drawnIn = field => {
+            compare([field.activeFocus, orbit.look(field)], [true, ""])
+            verify(orbit.capture(["order-focus", row.tag, field.objectName.toLowerCase()].join("-")))
+        }
         type("rulesName", "猫")
+        drawnIn(name)
         keyClick(Qt.Key_Return)
         compare([name.text, description.activeFocus, description.text], ["猫", true, about])
         keyClick(Qt.Key_Backtab)
@@ -1019,6 +1046,7 @@ PageCase {
         keyClick(Qt.Key_Return)
         compare(description.text, "a\n")
         type("rulesDescription", ownText)
+        drawnIn(description)
         for (const next of ["rulesDiscard", "rulesBits", "rulesRun"]) {
             keyClick(Qt.Key_Tab)
             verify(item(next).activeFocus, next)

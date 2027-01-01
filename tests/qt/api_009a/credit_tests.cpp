@@ -4,6 +4,7 @@
 #include "reviewed_attempt_cases.hpp"
 #include "reviewed_credit_cases.hpp"
 #include "reviewed_decision_cases.hpp"
+#include "timer_limit_cases.hpp"
 
 using namespace api009a4;
 namespace {
@@ -561,6 +562,17 @@ class CreditTests final : public QObject {
     void correction_C13_negative_policy() { row(correction::C13); }
     void correction_C14_signed_minimum() { row(correction::C14); }
     void correction_C15_beside_a_credit() { row(correction::C15); }
+    // #1845 part A: timer-limit-proposals-v1.md, A01 to A10.
+    void limits_A01_read_and_revision() { row(timer_limits::A01); }
+    void limits_A02_lower_maximum() { row(timer_limits::A02); }
+    void limits_A03_no_reduction() { row(timer_limits::A03); }
+    void limits_A04_after_heartbeat() { row(timer_limits::A04); }
+    void limits_A05_beside_a_credit() { row(timer_limits::A05); }
+    void limits_A06_paused_to_zero() { row(timer_limits::A06); }
+    void limits_A07_in_grace() { row(timer_limits::A07); }
+    void limits_A08_paused_fixed_end() { row(timer_limits::A08); }
+    void limits_A09_end_already_reached() { row(timer_limits::A09); }
+    void limits_A10_finished_or_other_cut() { row(timer_limits::A10); }
 
   private:
     static void debtCase(bool previewDebt) {
@@ -638,8 +650,9 @@ class CreditTests final : public QObject {
         });
     }
 };
-// CREDIT_PART runs one half of the rows, in their order here: `first` up to the last row before
-// J_clear of reviewedDecision, `second` from there on. Without it the program runs every row.
+// CREDIT_PART runs one part of the rows, in their order here: `limits` those whose name begins so,
+// `first` the others up to the last row before J_clear of reviewedDecision, `second` from there on.
+// Without it the program runs every row.
 int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     CreditTests tests;
@@ -647,12 +660,15 @@ int main(int argc, char *argv[]) {
     auto arguments = app.arguments();
     if (qEnvironmentVariableIsSet("CREDIT_PART")) {
         const auto part = qgetenv("CREDIT_PART");
-        if (part != "first" && part != "second")
-            qFatal("CREDIT_PART is first or second");
-        bool second = false;
+        if (part != "first" && part != "second" && part != "limits")
+            qFatal("CREDIT_PART is first, second or limits");
+        bool second = false, any = false;
         const auto add = [&](const QByteArray &row) {
-            if (second == (part == "second"))
-                arguments += QString::fromLatin1(row);
+            const char *own = second ? "second" : "first";
+            if (part != (row.startsWith("limits_") ? "limits" : own))
+                return;
+            arguments += QString::fromLatin1(row);
+            any = true;
         };
         const auto *rows = tests.metaObject();
         for (int i = rows->methodOffset(); i < rows->methodCount(); ++i) {
@@ -670,8 +686,10 @@ int main(int argc, char *argv[]) {
                 add(name + ':' + one.name);
             }
         }
-        if (!second) // In both halves: otherwise the second would be empty and the first whole.
+        if (!second) // In every part: otherwise the second would be empty and the first whole.
             qFatal("CREDIT_PART misses its boundary row");
+        if (!any) // Without a name the program would run every row.
+            qFatal("CREDIT_PART selects no row");
     }
     return QTest::qExec(&tests, arguments);
 }

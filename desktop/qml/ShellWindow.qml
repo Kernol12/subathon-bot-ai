@@ -132,10 +132,11 @@ Window {
     function arrange() {
         timePage.arrange()
         timePage.arrange(rulesPage)
+        timePage.arrange(timer)
         timePage.arrange(trialCard)
         timePage.arrange(targetsPage)
         timePage.arrange(restorePage)
-        for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
+        for (const part of [access, setup, setupCard, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, panels])
             part.forceLayout()
@@ -518,6 +519,10 @@ Window {
                         facts: setup.facts
                         twitchHint: window.twitchHint
                         model: window.timerView
+                        login: window.login
+                        signedIn: access.signedIn
+                        onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                        onAnnounced: item => Qt.callLater(window.reveal, item)
                     }
                 }
                 Column {

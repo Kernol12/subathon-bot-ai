@@ -313,11 +313,14 @@ struct ProviderConsoles::State : QObject {
             renew();
     }
 
+    // A start that a stop overtakes ends with the drain, without `done` (#2099).
     void listen(const QStringList &args, std::function<void(ConsoleReport)> done) {
+        if (stopping)
+            return;
         auto i = args.indexOf("--credential-key");
         report.state = IntakeState::refused;
         report.reason = IntakeReason::key;
-        if (i < 0 || i + 1 >= args.size() || args.count("--credential-key") != 1 || key || stopping)
+        if (i < 0 || i + 1 >= args.size() || args.count("--credential-key") != 1 || key)
             return done(report);
         auto path = QFile::encodeName(args[i + 1]);
         auto provisioned =
@@ -365,6 +368,8 @@ struct ProviderConsoles::State : QObject {
             }
             if (stopping)
                 update();
+            if (ok && stopping)
+                return; // not a failure
             done(report);
         };
         if (!callback)

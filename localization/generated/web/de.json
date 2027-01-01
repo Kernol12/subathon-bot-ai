@@ -5223,7 +5223,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Du darfst den Timer nicht ändern."
+        "text": "Sie dürfen den Timer nicht ändern."
       }
     },
     "timer.command.failed": {
@@ -5268,11 +5268,123 @@
         "text": "Befehlsausgang unbestätigt."
       }
     },
+    "timer.correction.add": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit hinzufügen"
+      }
+    },
+    "timer.correction.ask": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Zeit abziehen? Das Event kann enden. Was, wenn weniger übrig ist?"
+      }
+    },
+    "timer.correction.carry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abziehen, Rest als Zeitschuld behalten"
+      }
+    },
+    "timer.correction.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Änderung am Timer"
+      }
+    },
+    "timer.correction.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht geändert. Der Timer oder seine Einstellungen haben sich inzwischen geändert. Timer prüfen und erneut versuchen."
+      }
+    },
+    "timer.correction.debt_added": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Neue Zeitschuld"
+      }
+    },
+    "timer.correction.debt_first": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Neue Zeit tilgt zuerst die Zeitschuld."
+      }
+    },
+    "timer.correction.duration": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dauer"
+      }
+    },
+    "timer.correction.not_positive": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Dauer größer als null eingeben."
+      }
+    },
+    "timer.correction.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Begründung (optional)"
+      }
+    },
+    "timer.correction.reason_kept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Begründung bleibt beim Eintrag gespeichert."
+      }
+    },
+    "timer.correction.recorded": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Korrektur gespeichert."
+      }
+    },
+    "timer.correction.remove": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit abziehen"
+      }
+    },
+    "timer.correction.stop": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abziehen, bei null stoppen"
+      }
+    },
+    "timer.correction.unapplied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht angewendet"
+      }
+    },
+    "timer.correction.unconfirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung."
+      }
+    },
     "timer.error.denied": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Du darfst den Timer nicht sehen."
+        "text": "Sie dürfen den Timer nicht sehen."
       }
     },
     "timer.error.protocol": {
