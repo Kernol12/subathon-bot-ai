@@ -397,17 +397,18 @@ void storage_021_cases(auto run) {
     run("tampered stored schema", from_each([](int v) { changed(v, Change::object); }, 3));
     run("exact version 3 advance", exact_advance);
     run("exact versions reopen", from_each(exact_reopen, 3));
-    for (const auto &[name, specimen] : {std::pair{"", OrdinaryCase::advance},
-                                         {" with changed starts", OrdinaryCase::changed_starts},
-                                         {" with changed prefix", OrdinaryCase::changed_prefix},
-                                         {" with caller-chosen ID", OrdinaryCase::caller_id},
-                                         {" inspect", OrdinaryCase::inspect}})
-        run(QString("ordinary v23 advance") + name, from_each(
-                                                        [specimen](int v) {
-                                                            Store s(v);
-                                                            ordinary_v23(s, specimen);
-                                                        },
-                                                        3));
+    for (const auto &[name, specimen] :
+         {std::pair{"advance", OrdinaryCase::advance},
+          {"advance with changed starts", OrdinaryCase::changed_starts},
+          {"advance with changed prefix", OrdinaryCase::changed_prefix},
+          {"advance with caller-chosen ID", OrdinaryCase::caller_id},
+          {"inspect", OrdinaryCase::inspect}}) {
+        const auto refused = [specimen](int v) {
+            Store s(v);
+            ordinary_v23(s, specimen);
+        };
+        run(QString("ordinary v23 ") + name, from_each(refused, 3));
+    }
     run("mutual exclusion", from_each(exclusion));
     run("before history 2", [] { cancelled(1, {At::before_history, 2, 1}); });
     run("after history 2", [] { cancelled(1, {At::before_statement, 3, 1}); });

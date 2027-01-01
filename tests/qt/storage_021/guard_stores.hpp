@@ -162,10 +162,10 @@ void expect_contents(const QString &path, Kind kind, bool exact = false) {
            "hex(modifier_context_ref),(SELECT count(*) FROM subathon_plan_headers h WHERE "
            "h.receipt_id=r.receipt_id),CAST(money_original_decimal AS TEXT),CAST(money_currency "
            "AS TEXT)) FROM subathon_receipts r ORDER BY receipt_id",
-           bare ? "1 4B 43 128" : "1 4B 43 128, 7 43 58 1" + money);
+           bare ? QString("1 4B 43 128") : "1 4B 43 128, 7 43 58 1" + money);
     expect("SELECT concat_ws(' ',ltrim(hex(receipt_id),'0'),ordinal,CAST(money_original_decimal AS "
            "TEXT),CAST(money_currency AS TEXT)) FROM subathon_receipt_attempts",
-           bare ? "" : "7 1" + money);
+           bare ? QString() : "7 1" + money);
     expect("SELECT concat_ws(' ',hex(reference),length(document),hex(substr(document,1,4))) FROM "
            "subathon_retained_configurations ORDER BY reference",
            bare ? "4B 1 01" : "43 116 53524331, 4B 1 01, 57 13 636F6E66");
