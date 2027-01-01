@@ -24,7 +24,7 @@ Rectangle {
     signal signedOut()
 
     readonly property var titles: ({restore: qsTrId("restore.title"), timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
-                                    connections: qsTrId("page.connections"), review: qsTrId("review.title"), links: qsTrId("page.links"),
+                                    connections: qsTrId("page.connections"), review: qsTrId("review.title"), credits: qsTrId("credit.title"), links: qsTrId("page.links"),
                                     timeSettings: qsTrId("page.time"), rules: qsTrId("guided.rules"), server: qsTrId("page.server")})
     readonly property string title: titles[page] ?? ""
 
@@ -69,6 +69,9 @@ Rectangle {
                 path([8, 8.5], [16, 8.5])
                 path([8, 12.5], [16, 12.5])
                 path([8, 16.5], [12, 16.5])
+            } else if (shape === "credits") {
+                ring(12, 12, 8.5)
+                path([8, 12.5], [11, 15.5], [16, 9])
             } else if (shape === "restore") {
                 path([4.8, 4], [4.8, 9.6], [10.4, 9.6])
                 c.moveTo(4.8, 9.6)
@@ -104,7 +107,7 @@ Rectangle {
         Accessible.name: qsTrId("page.menu")
         Repeater {
             id: entries
-            model: ["restore", "timer", "milestones", "connections", "review", "links", "timeSettings", "rules", "server"]
+            model: ["restore", "timer", "milestones", "connections", "review", "credits", "links", "timeSettings", "rules", "server"]
             T.AbstractButton {
                 id: entry
                 required property string modelData
@@ -122,8 +125,8 @@ Rectangle {
                     }
                 }
                 width: menu.room
-                // All eight leave room for the longest texts below them in the smallest window.
-                height: menu.offered.length > 7 ? 26 : menu.offered.length > 6 ? 30 : 34
+                // All nine leave room for the longest texts below them in the smallest window.
+                height: menu.offered.length > 8 ? 24 : menu.offered.length > 7 ? 26 : menu.offered.length > 6 ? 30 : 34
                 text: menu.titles[modelData]
                 Accessible.role: Accessible.PageTab
                 Accessible.name: text
@@ -136,7 +139,7 @@ Rectangle {
                     color: entry.open || entry.hovered ? palette.button : "transparent"
                     border.width: entry.visualFocus ? 2 : 0
                     border.color: palette.highlight
-                    Rectangle { visible: entry.open; y: entry.height > 26 ? 8 : 4; width: 3; height: 18; radius: 1.5; color: palette.highlight }
+                    Rectangle { visible: entry.open; y: entry.height > 26 ? 8 : (entry.height - 18) / 2; width: 3; height: 18; radius: 1.5; color: palette.highlight }
                 }
                 contentItem: Item {
                     Sign { x: 12; anchors.verticalCenter: parent.verticalCenter; shape: entry.modelData }

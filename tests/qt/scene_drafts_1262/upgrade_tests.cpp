@@ -2,7 +2,7 @@
 #include "../api_009a/fixture.hpp"
 #include "../api_009a/old_stores.hpp"
 #include "../storage_035/format2/domain_advance.hpp"
-#include "fixture.hpp"
+#include "live_fixture.hpp"
 
 using namespace storage_035_fixture;
 namespace {
@@ -147,7 +147,30 @@ class Upgrade : public QObject {
             const auto based = [](std::string id, bool replay) {
                 return scene_sql::accepted(std::move(id), replay, scene_sql::live, "T");
             };
-            before.call(named).expect(based("A", false));
+            // T/D comes from a store where L is live: only its two rows, not the publication.
+            scene_sql::Store donor;
+            donor.init();
+            scene_sql::publish(donor, 1, 'T');
+            donor.call(named).expect(based("A", false));
+            QStringList moved;
+            for (const QString table : {"revisions", "drafts"})
+                for (const auto &row : donor.sql("SELECT * FROM subathon_scene_" + table +
+                                                 " WHERE scene_id=X'54' AND draft_id=X'44'"))
+                    moved << scene_sql::insert(table, row);
+            auto around = domain::contents(file.path());
+            scene_sql::write(file.path(), moved);
+            scene_sql::Tables hand;
+            scene_sql::append(hand, "A");
+            scene_sql::append(hand, "B", QByteArray("A"));
+            scene_sql::append(hand, "A", {}, QByteArray("L\0x", 3), "T");
+            scene_sql::kept(before, hand, {});
+            const auto whole = domain::contents(file.path());
+            for (const auto *table : {"subathon_scene_drafts", "subathon_scene_revisions"})
+                around[table] = whole.at(table);
+            require(around == whole, "The rows around the two copied ones stay");
+            before.call(CreateSceneDraft{{"T"}, {"E"}, scene_sql::live, scene_sql::empty("C", "T")})
+                .expect(SceneDraftRefusal{SceneDraftFault::stale_head}, scene_sql::Tx::rolled_back);
+            require(domain::contents(file.path()) == whole, "The refused create changes no row");
             const auto rows = before.rows();
             s3::shutdown_writer(before.writer);
             SqliteWriter writer;

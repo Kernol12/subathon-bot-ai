@@ -150,9 +150,9 @@ installation before draft use. Never seed missing data on restart.
 On use check selected rows only (1262.2 E1, overlay grants §4). Check types, lengths,
 keys and links for both tables and §3 content for selected revisions. Damage or
 disagreement means storage failure, never absence, partial results or repair
-(P50–65, [architecture](../ARCHITECTURE.md) lines 41–52).
+(P50–68, [architecture](../ARCHITECTURE.md) lines 41–52).
 
-WT lines 37–60,122–159 and P50–72,121–145 apply to every primitive.
+WT lines 37–60,122–159 and P50–75,124–149 apply to every primitive.
 Enter one ordinary `enqueue_work` body on the authoritative Qt owner with
 owned input. Bind the adapter to its SqliteWorkContext for this call only.
 No second connection, event pumping, nested work or deferred commit.
@@ -172,7 +172,7 @@ No second connection, event pumping, nested work or deferred commit.
   after establishing no commit (N-4). This includes busy, constraint, budget,
   gate and data failures. Cleanup uncertainty follows §6.
 
-`SceneDrafts` alone classifies requests (`scene_drafts.cpp:19–90`, N-3,5,9).
+`SceneDrafts` alone classifies requests (`scene_drafts.cpp:19–93`, N-3,5,9).
 Valid request IDs are a caller precondition (#1286). N-1 leaves retired
 NodeId non-reuse to the downstream generator. Content refusal precedes
 scene_mismatch, both before begin. Within one transaction check replay,
@@ -246,7 +246,7 @@ server and tests/qt CMake, qt preset closure and required qt job.
 
 ## 8. Examples
 
-P74–145 and §§2–7. One installation and scene unless specified. D points
+P77–149 and §§2–7. One installation and scene unless specified. D points
 to its head, A→B means B records parent A. L is a PublicationId. Live state
 never changes. Acceptance shows the resulting head and replayed flag.
 
@@ -298,3 +298,7 @@ and 443,415 bytes. The advance from v23 uses 60 statements, 735 rows and
 and the FS6 seal is (229, 8804, 417, 443438). Each lists statements, width,
 rows and result bytes. E2 and E4 shorten each statement by 63 bytes,
 reducing the ruling's estimate by 252 per v32 inspection and 504 at peak.
+
+## 10. Current creation (433.11)
+
+The shipped catalog uses format 2 and the verified release witness. Within the draft transaction, after replay and draft existence but before revision reuse, a fresh create compares its base with this installation’s latest publication of the scene. Only equal publication IDs or two proved absences match. Mismatch gives stale_head. An unknown or damaged selection raises SceneDraftStorageError after known rollback. Edits and retries keep the original base even when no publication matches it. The empty-draft example on L now requires L live. Earlier versions and their examples describe the earlier program.

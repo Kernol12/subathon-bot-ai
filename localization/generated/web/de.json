@@ -171,6 +171,52 @@
         "text": "Mit dem Server verbinden"
       }
     },
+    "credit.balance": {
+      "parameters": {
+        "left": "text",
+        "number": "text",
+        "paid": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Erfasste Rückerstattungen: {number} · Erstattet {paid} · Übrig {left}"
+      }
+    },
+    "credit.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Noch nichts gutgeschrieben."
+      }
+    },
+    "credit.reversed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wegen einer anderen Rückbuchung ist kein Restbetrag verfügbar."
+      }
+    },
+    "credit.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gutgeschrieben"
+      }
+    },
+    "credit.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Gutschriften sind gerade nicht verfügbar."
+      }
+    },
+    "credit.untimed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zu dieser Gutschrift gehörte keine Zeit."
+      }
+    },
     "elements.cancelled": {
       "parameters": {},
       "plural": null,
@@ -5378,6 +5424,22 @@
       "plural": null,
       "forms": {
         "text": "Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung."
+      }
+    },
+    "timer.debt.amount": {
+      "parameters": {
+        "duration": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Offene Zeitschuld: {duration}."
+      }
+    },
+    "timer.debt.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zeitschuld ist auf diesem Server unbekannt."
       }
     },
     "timer.error.denied": {

@@ -44,6 +44,7 @@ class DesktopApplication final : public QObject {
     Q_PROPERTY(TimerViewModel *timerView READ timerView NOTIFY modelsChanged)
     Q_PROPERTY(LoginModel *login READ login NOTIFY modelsChanged)
     Q_PROPERTY(OwnerSetupModel *ownerSetup READ ownerSetup NOTIFY modelsChanged)
+    Q_PROPERTY(QObject *credits READ credits CONSTANT) // a CreditedModel
 
   public:
     explicit DesktopApplication(QObject *parent = nullptr);
@@ -64,6 +65,7 @@ class DesktopApplication final : public QObject {
     class MilestoneSetupModel *milestoneSetup() const;
     class ReviewModel *review() const;
     class RestoreModel *restore() const;
+    QObject *credits() const;
     // Offered next to login on the same connection (#1187).
     OwnerSetupModel *ownerSetup() const;
     const Clock *clock() const;

@@ -14,6 +14,13 @@ class SqliteSceneDraftRepository final : public SceneDraftRepository {
     QByteArray installation_;
 };
 
+// The live publication of a scene with its revision, or nullopt for its proved absence. Reads in
+// the caller's open transaction for its verified installation. Throws SceneDraftStorageError for a
+// damaged row and passes writer failures on.
+using SceneLiveHead = std::pair<PublicationId, SceneRevisionId>;
+[[nodiscard]] std::optional<SceneLiveHead>
+live_head(const SqliteWorkSession &, const QByteArray &installation, const SceneId &);
+
 // No callback on refused admission. Monostate preserves the writer failure alone.
 using DraftCompletion = std::function<void(
     SqliteWorkResult, std::variant<std::monostate, SceneDraftResult, SceneDraftStorageError>)>;

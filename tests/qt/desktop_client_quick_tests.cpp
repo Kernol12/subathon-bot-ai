@@ -200,22 +200,28 @@ class MilestoneScenario : public QObject {
         TimerTransport::Completion timerRead, timerWrite, timerLate;
         bool commandLate = false; // timerLate is a command, not a read
         int timerReads = 0;
+        int timerAnswers = 0;
         QList<std::pair<Kind, QByteArray>> writes;
         // #1600: an adjustment read gets the same answer beside this revision.
         QByteArray timerRevision = QByteArray(66, '0');
-        TransportResult adjusted(TransportResult answer) const {
+        QByteArray timerDebt = "0"; // #2069: only the newest read has it
+        TransportResult adjusted(TransportResult answer, bool debt) const {
             if (auto *reply = std::get_if<HttpReply>(&answer); reply && reply->status == 200)
-                reply->body =
-                    "{\"timer\":" + reply->body + ",\"revision\":\"" + timerRevision + "\"}";
+                reply->body = "{\"timer\":" + reply->body + ",\"revision\":\"" + timerRevision +
+                              (debt ? "\",\"time_debt_ms\":\"" + timerDebt : QByteArray()) + "\"}";
             return answer;
         }
         void request(Kind kind, const QByteArray &, const QByteArray &body,
                      TimerTransport::Completion completion) override {
-            const bool read = kind == Kind::Read || kind == Kind::AdjustmentRead;
+            const bool read =
+                kind != Kind::Start && kind != Kind::ManualPause && kind != Kind::Correction;
             timerReads += read;
-            if (kind == Kind::AdjustmentRead)
-                completion = [this, plain = std::move(completion)](TransportResult answer) {
-                    plain(adjusted(std::move(answer)));
+            if (read)
+                completion = [this, kind, plain = std::move(completion)](TransportResult answer) {
+                    ++timerAnswers;
+                    plain(kind == Kind::Read
+                              ? std::move(answer)
+                              : adjusted(std::move(answer), kind != Kind::AdjustmentRead));
                 };
             if (!read) {
                 writes.append({kind, body});
@@ -753,6 +759,9 @@ class OrbitScenario final : public MilestoneScenario {
         if (peer.timerRead)
             std::exchange(peer.timerRead, {})(peer.timerReply);
     }
+    // #2069: the debt in every later read that has one, and how many timer reads were answered.
+    Q_INVOKABLE void timerDebt(const QString &ms) { shell->server.timerDebt = ms.toLatin1(); }
+    Q_INVOKABLE int timerAnswers() const { return shell->server.timerAnswers; }
     // #1666: the maximum in every later setupReply 0 and 1 as JSON; empty leaves the member out.
     Q_INVOKABLE void limit(const QString &json) {
         shell->maximum =
@@ -1148,6 +1157,15 @@ class OrbitScenario final : public MilestoneScenario {
         return peer.decisionAnswer(status == 200 ? test::reply(200, echo.toUtf8())
                                                  : test::unavailable());
     }
+    // #2114: what every read of the credited support sent, and the answer to the one that waits or
+    // to the cancelled one. Status 0 is a transport failure.
+    Q_INVOKABLE QString creditReads() const { return shell->server.creditReads.join(' '); }
+    Q_INVOKABLE bool creditAnswer(int status, const QString &body, bool late = false) {
+        return shell->server.creditAnswer(status
+                                              ? TransportResult(test::reply(status, body.toUtf8()))
+                                              : TransportResult(TransportFailure{}),
+                                          late);
+    }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
     Q_INVOKABLE QString fixLocale(bool fixed) {
@@ -1405,6 +1423,7 @@ class OrbitScenario final : public MilestoneScenario {
         auto &peer = shell->server;
         peer.loginReplies = {test::loginAgain(char('0' + digit))};
         peer.restore.bearer = peer.signOutBearer = test::bearerAgain(char('0' + digit));
+        peer.reviewBearer = peer.signOutBearer;
     }
     // Takes the window down, as the end of the program does, and names every one of these filled
     // inputs that kept its text.

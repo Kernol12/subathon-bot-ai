@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/credential_key_fixture.hpp"
 #include "assembly_fixture.hpp"
+#include "expected_capabilities.hpp"
 #include <QLocalSocket>
 #include <algorithm>
 #include <sys/inotify.h>
@@ -48,6 +49,40 @@ bool consolesOnly(AssemblyRig &r) {
     }
     return noProviderWork(r);
 }
+// IE O1, I1 and C7 after the owner's first sign-in (#1563): issue-setup-code changes nothing and
+// answers one line. Names the first predicate that failed, the line last, and no captured byte.
+const char *refusal(AssemblyRig &r) {
+    const auto images = [&r] {
+        return std::tuple(r.control(), r.history(), r.image("subathon_permission_head"));
+    };
+    const auto before = images();
+    if (std::get<2>(before).size() != 1 || r.audit("owner_permissions_provisioned") != 1 ||
+        r.count("subathon_identity_enrollment_control WHERE bootstrap=1 AND code_digest IS NULL") !=
+            1)
+        return "FIXTURE: expected one closed enrollment and one provisioned head";
+    QElapsedTimer clock;
+    clock.start();
+    const auto reply = r.issue();
+    const auto ms = clock.elapsed();
+    qInfo("issue-setup-code: exit %d, stdout %zu bytes, %lld ms", reply.status, reply.output.size(),
+          qlonglong(ms));
+    if (ms >= 30000)
+        return "IE C8: the client waited for its read limit";
+    if (reply.status == 0)
+        return "IE C8: expected a nonzero exit";
+    if (!reply.quiet)
+        return "IE C7: expected an empty stderr";
+    if (images() != before)
+        return "IE I1: the refusal changed the store";
+    if (reply.output.empty())
+        return "IE E12: the line is missing, stdout is empty";
+    return reply.output == "owner exists\n" ? "" : "IE E12: another output than the one line";
+}
+// IE C7, after the shutdown: neither server channel got a byte after the startup lines.
+bool unlogged(AssemblyRig &r) {
+    return r.server.process.readAllStandardError().isEmpty() &&
+           r.server.process.readAllStandardOutput().isEmpty();
+}
 const auto offer = R"({"supported_versions":["api.v1"],"required_capabilities":[]})"sv;
 } // namespace
 
@@ -80,6 +115,7 @@ class AssemblyTests final : public QObject {
         QVERIFY(r.count("subathon_clock_checkpoint WHERE pending_revision IS NULL AND "
                         "pending_ordinal IS NULL") == 1);
         QCOMPARE(r.mainTime(true), paused);
+        const auto *refused = refusal(r);
         QVERIFY(r.manual(false, "03"));
         const auto running = r.mainTime(false);
         QVERIFY(running > 0 && running <= paused);
@@ -87,6 +123,8 @@ class AssemblyTests final : public QObject {
         QVERIFY(r.count("subathon_account_sessions WHERE state=1") == 1);
         QVERIFY(r.logout(r.auth()) == unauthorized);
         QVERIFY(r.shutdown());
+        QVERIFY(unlogged(r));
+        QVERIFY2(!*refused, refused);
     }
 
     void F03_logout() {
@@ -134,9 +172,13 @@ class AssemblyTests final : public QObject {
                 1);
         const auto reply = r.issue();
         QVERIFY(r.control() == closed && r.history() == audit);
+        QVERIFY(r.signIn());
+        const auto *refused = refusal(r);
         QVERIFY(r.shutdown());
         QVERIFY2(reply.status != 0 && reply.quiet && reply.output == "owner exists\n",
                  "IE E12: expected only the owner exists refusal");
+        QVERIFY(unlogged(r));
+        QVERIFY2(!*refused, refused);
     }
 
     void F06_unavailable() {
@@ -183,10 +225,7 @@ class AssemblyTests final : public QObject {
             return line.startsWith("providers.unavailable");
         }));
         QVERIFY(consolesReady);
-        QVERIFY(
-            r.wire(post("/api/v1/negotiate", offer)).bytes ==
-            ok_reply(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1","api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1","api.timer-debt.v1"]})"));
+        QVERIFY(r.wire(post("/api/v1/negotiate", offer)).bytes == ok_reply(expected_offer::body()));
         QVERIFY(r.libraryOwner() && r.signIn() && r.startTimer());
         QVERIFY(r.mainTime(false) > 0 && consolesOnly(r));
         QVERIFY(r.shutdown());
