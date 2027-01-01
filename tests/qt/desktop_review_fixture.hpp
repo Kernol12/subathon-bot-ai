@@ -274,7 +274,17 @@ struct ReviewPeer : ReviewTransport {
     bool reviewWriting = false; // the last one was a Resume
     Completion reviewPending, reviewLate, previewPending, previewLate;
     Completion decisionPending, decisionLate;
+    // #2114: the same for the credited support, which has a request of its own.
+    QByteArrayList creditReads;
+    Completion creditPending, creditLate;
 
+    void readCredited(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) {
+        creditReads << QByteArray(body.constData(), body.size());
+        reviewValid &= !creditPending && authorization == reviewBearer;
+        creditPending = std::move(completion);
+    }
+    void cancelCredited() { creditLate = std::exchange(creditPending, {}); }
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
         holdReview(false, authorization, body, std::move(completion));
@@ -314,6 +324,9 @@ struct ReviewPeer : ReviewTransport {
     }
     bool previewAnswer(TransportResult result) { return deliverReview(previewPending, result); }
     bool decisionAnswer(TransportResult result) { return deliverReview(decisionPending, result); }
+    bool creditAnswer(TransportResult result, bool late) {
+        return deliverReview(late ? creditLate : creditPending, result);
+    }
     bool deliverReview(Completion &to, TransportResult &result) {
         const auto pending = std::exchange(to, {});
         if (pending && reviewValid)
