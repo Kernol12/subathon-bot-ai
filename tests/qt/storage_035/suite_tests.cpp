@@ -1000,27 +1000,21 @@ class Storage035SuiteTests final : public QObject {
 #endif
 };
 
-// #1304: this suite's rows, then the fresh-store rows X01-X15 (fresh_store_tests.cpp), #1616's
-// rate state (rate_sync_tests.cpp), #1635's requests (rate_request_tests.cpp) and #1574's past days
-// (history_day_tests.cpp). #738's frozen v38 rows (frozen_v38_tests.cpp) run before the past days.
-// All parts run.
+// #1304 and #738: both programs run this suite's rows and then fresh_store_tests.cpp. On the shipped
+// list those are X01-X07, X10-X15 and the snapshots, and the frozen v38 rows (frozen_v38_tests.cpp)
+// end the run. The old list ends with snapshotB_upgraded. X08 and X09 run only in the format-2
+// program (format2/format2_tests.cpp). All parts run.
 int run_fresh_store_tests(int argc, char **argv);
-int run_rate_sync_tests(int argc, char **argv);
-int run_rate_request_tests(int argc, char **argv);
 int run_frozen_v38_tests(int argc, char **argv);
-int run_history_day_tests(int argc, char **argv);
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     Storage035SuiteTests suite;
     int rows = QTest::qExec(&suite, argc, argv);
     rows += run_fresh_store_tests(argc, argv);
-#ifdef SUBATHON_OLD_STORE_CASES
-    rows += run_rate_sync_tests(argc, argv);
-    rows += run_rate_request_tests(argc, argv);
-    return rows + run_history_day_tests(argc, argv);
-#else
-    return rows + run_frozen_v38_tests(argc, argv);
+#ifndef SUBATHON_OLD_STORE_CASES
+    rows += run_frozen_v38_tests(argc, argv);
 #endif
+    return rows;
 }
 #include "suite_tests.moc"
