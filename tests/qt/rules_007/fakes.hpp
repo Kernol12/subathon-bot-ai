@@ -6,6 +6,14 @@
 #include "../storage_035/successor_support.hpp"
 #include "../support/sqlite_test_support.hpp"
 #include "sqlite_successor_catalog.hpp"
+#ifdef SUBATHON_RULES_007_RELEASES // #738: the five programs on domain/, and no other user
+#include "domain_stores.hpp"
+#else
+// The rows on the old list compare the files of a store alone.
+namespace rules_007 {
+inline int picture(const QString &) { return 0; }
+} // namespace rules_007
+#endif
 
 #include <QSet>
 #include <QSqlDatabase>
@@ -69,7 +77,8 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         step = {step.version, vn.id, vn.sql, vn.expected_schema};
         return result;
     }
-    ChainRefusal advance(SqliteWriter &writer, const MigrationStep &) override {
+    ChainRefusal advance(SqliteWriter &writer, const MigrationStep &step) override {
+        asked.push_back(step);
         auto state = std::make_shared<std::optional<MigrationResult>>();
         const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
             writer, {}, [state](MigrationResult r) { *state = std::move(r); });
@@ -80,12 +89,19 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         const auto &r = **state;
         // Contract r5 §8 row 1: only an applied commit (>= 1 entry) closes the writer, and its
         // owner reopens. A verify-only run (applied 0) leaves it open, so nothing reopens.
-        if (reopen && r.reason == MigrationReason::none && r.report && r.report->applied > 0)
+        applied = r.report ? r.report->applied : -1;
+        if (reopen && r.reason == MigrationReason::none && r.report && r.report->applied > 0) {
             reopen();
+            ++reopened;
+        }
         return r.reason == MigrationReason::none && r.report ? ChainRefusal::none
                                                              : ChainRefusal::conflict;
     }
     std::function<void()> reopen; // The writer owner's authenticated reopen (Scenario).
+    // #738: the step of each call, the entries that the last run applied and the reopens.
+    std::vector<MigrationStep> asked;
+    qsizetype applied = -1;
+    int reopened = 0;
     // Presents `changed` to successor recognition (776.65, as #943 E31/E10): the stopped copy's
     // vN history row is rewritten to the changed step's ID and digest outside the writer, and
     // the successor reason on a writer opened on the copy is returned: the admission's refusal,
@@ -104,6 +120,10 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
             require(query.exec() && query.numRowsAffected() == 1, "Rewrite the vN history row");
         }
         QSqlDatabase::removeDatabase("rules007_changed_vn");
+        const auto check = qScopeGuard([&stopped_copy, before = picture(stopped_copy)] {
+            if (picture(stopped_copy) != before)
+                qFatal("The run changes no file, row, object, header or history of the copy");
+        });
         SqliteWriter writer;
         require(writer.open(stopped_copy, {}) == StorageError::none, "Open the changed copy");
         auto result = std::make_shared<std::optional<MigrationResult>>();
