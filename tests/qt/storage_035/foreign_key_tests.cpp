@@ -122,7 +122,10 @@ void last_step(bool parent) {
     QCoreApplication::processEvents();
     require(*log == (parent ? committed : appended) && deliveries == 1 && commits == parent &&
                 left.has_value() == parent,
-            "Both statements and the append, and the commit only without a broken reference");
+            QString("Both statements and the append, and the commit only without a broken "
+                    "reference: %1 probes, reason %2")
+                .arg(log->size())
+                .arg(int(result.reason)));
     SqliteWriter other; // After a commit the same writer opens again, after a rollback a new one.
     if (parent) {
         s3::expect_current(result, 2, 1);
