@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #738: three programs. Two run the rows of the private v23 rebuild, one of them with the v24
 // controls; both also write stopped v23 stores. With the domain list the file is the program of the
-// guarded advance on those stores (guard_cases.hpp).
+// guarded advance on stores of its own with the same rows (guard_cases.hpp).
 #include "owning_port_fixture.hpp"
 #ifdef SUBATHON_RATES_015_V24
 #include "../storage_035/v38_entry.hpp"
@@ -170,9 +170,10 @@ void require_v24(const DisposableFile &file) {
     expect_rows(read_stopped(file, select_history, 25), v24::history24(),
                 "History gains exactly (24, rate-sync-publications-v1, digest)");
 }
+#endif
 
 // I872T-2, populated-upgrade oracle row 1: the reviewed RATES-013 temporary example
-// (rate_override_removal/oracle.hpp) through the shipped owner at v22. Introduction O makes
+// (rate_override_removal/oracle.hpp) through the shipped owner, at v22 or at version 1 (#738). Introduction O makes
 // S and introduction Q makes T. I872T-7: O2 then names O as its replacement on O's pair
 // (as rate_override_removal/tests.cpp:331-333) and makes R, and the removal of O2 makes U.
 void seed_rates(SqliteWriter &writer) {
@@ -219,7 +220,6 @@ void seed_rates(SqliteWriter &writer) {
                 "The head is U after R, with only Q left");
     });
 }
-#endif
 
 // R4: a caller cannot pass the versions 23 and 24, and a refused manifest delivers nothing.
 void refuse_caller_manifests(SqliteWriter &owner) {
@@ -603,6 +603,10 @@ int main(int argc, char **argv) {
         }
     };
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    if (args.size() == 4 && args[1] == "--export-h1") {
+        export_first(args[2], args[3]); // a failure ends this process abnormally
+        return 0;
+    }
     if (args.size() != 3) {
         qCritical("Usage: server_storage_021_guard --storage-021|--storage-047|--rates-015 "
                   "pinned-v22-1024.sqlite");

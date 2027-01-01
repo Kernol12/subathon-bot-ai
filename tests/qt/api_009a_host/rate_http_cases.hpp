@@ -231,6 +231,32 @@ inline std::string first_line(const std::string &reply) {
     } while (false)
 #define SAME(actual, expected) SAME_IN(std::string("the reply of this line"), actual, expected)
 
+// The stored state gets each of these bytes (hex, rate_sync's RFS1) in the place of the `right`
+// ones. The store still accepts it, but no reply of the schema fits, so this request gets 503
+// without details. With the right bytes its reply is this one again.
+inline void refused(Rates &x, const char *right, std::initializer_list<const char *> wrong,
+                    const auto &ask, const std::string &reply) {
+    const auto put = [&x](const QByteArray &to) {
+        x.r.exec("UPDATE subathon_rate_sync_state SET document=X'" + to.toHex() + "'");
+    };
+    const auto kept = x.r.value("SELECT document FROM subathon_rate_sync_state").toByteArray();
+    const auto from = QByteArray::fromHex(right);
+    const auto at = kept.lastIndexOf(from);
+    QVERIFY(at > 0);
+    const auto stored = x.stored();
+    std::string others; // One run names every case with another reply.
+    for (const std::string bytes : wrong) {
+        put(QByteArray(kept).replace(at, from.size(), QByteArray::fromHex(bytes.c_str())));
+        const auto read = x.stored(), got = ask();
+        put(kept);
+        QCOMPARE(read, stored);
+        SAME_IN(bytes, ask(), reply);
+        if (got != failure("HTTP/1.1 503 Service Unavailable", "unavailable"))
+            others += bytes + ": " + first_line(got) + ". ";
+    }
+    QCOMPARE(others, "");
+}
+
 inline void r01(AssemblyRig &&r) {
     Rates x(r);
     x.open();
@@ -288,6 +314,11 @@ inline void r02(AssemblyRig &&r) {
     SAME(x.status(), shown());
     QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0");
     QVERIFY(x.delays == (std::vector<qint64>{minute, 0}));
+    // The saved decision: pending without a reason and with one of a fetch, then accepted with a
+    // reason and with a time.
+    refused(
+        x, "0000000000", {"0003000000", "00030f0000", "00000b0000", "00000000010000000000000001"},
+        [&x] { return x.choose("01", "0"); }, receipt("01", "replayed:true"));
 }
 
 inline void r03(AssemblyRig &&r) {
@@ -339,6 +370,16 @@ inline void r04(AssemblyRig &&r) {
     SAME(x.status(), shown(fetched("7", on(10, 2 * minute), "3") + failed));
     QCOMPARE(x.stored(), "3 sent, 7 3/0/0 1,1.0 3,2,2 EUR=1 USD=7/5");
     QVERIFY(hidden(x.replies) && std::ranges::all_of(messages(), hidden));
+    x.at(on(12));
+    SAME(x.refresh("04", "7"), receipt("04", R"(attempt:"4")"));
+    QVERIFY(x.leaves(4) && x.settle(tw::HttpResponse{500, {}, {}}));
+    const auto transient =
+        shown(fetched("9", on(10, 2 * minute), "4") +
+              R"(last_failure:{"attempt":"4","utc_ms":"1796126400000"} fetch_age_ms:"7080000" )"
+              R"(permitted_utc_ms:"1796126460000" result:"transient" waits:["retry"])");
+    SAME(x.status(), transient);
+    // Failed because of `busy`, then for a reason without a name, which must not read as null.
+    refused(x, "0a030f01", {"0a030b01", "0a030301"}, [&x] { return x.status(); }, transient);
 }
 
 // `r` is the rig that can add a second account.
@@ -460,6 +501,15 @@ inline void r08(AssemblyRig &&r) {
     SAME(x.refresh("03", "3"), unauthorized);
     // The save and the way back are two changes. The reservation is neither open nor counted.
     QCOMPARE(x.stored(), "1 sent, 5 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
+    r.exec("DROP TRIGGER ended");
+    r.exec(end + expiry);
+    const auto queued = shown(fetched("5", on(8), "1") + "permitted_utc_ms:" + quoted(on(10)) +
+                              R"( fetch_age_ms:"7200000" press:"denied")");
+    SAME(x.status(), queued);
+    // The refresh waits because of a failed fetch, then for a reason without a name.
+    refused(
+        x, "0001000000000005", {"000f000000000005", "0003000000000005"},
+        [&x] { return x.status(); }, queued);
 }
 
 // A refresh at 10:00 after the first rates, whose own save ends the session.

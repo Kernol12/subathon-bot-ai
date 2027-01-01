@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows S01–S23 and S27 (#1395): what a scene shows for one observation, before any drawing. The
+// Rows S01–S23, S27 and S28 (#1395): what a scene shows for one observation, before any drawing. The
 // expected values are worked out by hand from scene-document-v1 (D), scene-bindings-conditions-
 // timeline-v1 (B) and scene-formatter-locale-v1 (L); captured targets are never an input.
 import { expect, test } from 'vitest';
@@ -460,4 +460,23 @@ test('S27 the fifteen German labels, and no German scene without all it can reac
     for (const catalogs of [{ en, de: changed(de, gone) }, { en }, { en: changed(en, gone), de }, { de }]) expect(look(catalogs)).toBe('unavailable');
     expect(look({ en, de: changed(de, { 'scene.timer.phase.main': { forms: { text: 'Another' } } }) })).toStrictEqual([[shows, ['Bereit']]]);
   }
+});
+
+test('S28 the target slot shows the next goal, and after the last one its own text', () => {
+  const scene = (localeId: string, last = f.slot('remaining')) => {
+    const one = (unavailableText: string) => ({ slots: [f.slot('target', { unavailableText })] });
+    const interval = { slots: [f.slot('deficit'), f.slot('target'), last] };
+    const found = f.closed([f.node('50')], { definitions: [f.layout({ interval, noOrigin: one('wait'), final: one('<b>1.25'), empty: one('none') })] });
+    found.bindings.definitions.find((d: { kind: string }) => d.kind === 'Formatting').localeId = localeId;
+    return found;
+  };
+  // After a reversal the score is below every goal, also below the completed ones.
+  const at = (completed: number, targets = [1000000n, 2125000n, 4000000n]) => f.seen({}, f.track(750000n, targets, completed));
+  for (const [localeId, expected] of [['en', ['0.25', '2.12', '1.38']], ['de', ['0,25', '2,12', '1,38']]] as const)
+    expect(bar(scene(localeId), at(1))).toStrictEqual([['interval', { n: 0n, d: 1125000n }, ...expected]]);
+  expect(bar(scene('de'), at(0))).toStrictEqual([['noOrigin', null, '1,00']]);
+  expect(bar(scene('de'), at(3))).toStrictEqual([['final', null, '<b>1.25']]);
+  expect(bar(scene('de'), at(0, []))).toStrictEqual([['empty', null, 'none']]);
+  // A second target or an unknown slot in place of `remaining` refuses the scene.
+  for (const last of [f.slot('target', { unavailableText: 'other' }), f.slot('score')]) expect(shown(scene('en', last), at(1))).toStrictEqual(refused);
 });

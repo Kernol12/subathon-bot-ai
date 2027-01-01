@@ -34,6 +34,9 @@ class ReviewTransport {
     virtual void recordRefund(const QByteArray &authorization, const QByteArray &body,
                               Completion completion) = 0;
     virtual void cancelCredited() = 0; // any of the four
+    virtual void readRates(const QByteArray &authorization, const QByteArray &body,
+                           Completion completion) = 0; // of a RatesModel, beside the others
+    virtual void cancelRates() = 0;
 };
 std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // the real port
 

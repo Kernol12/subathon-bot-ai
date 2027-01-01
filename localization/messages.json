@@ -3925,6 +3925,326 @@
       }
     },
     {
+      "id": "rates.about",
+      "description": "Exchange rates, what Frankfurter does not say.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Frankfurter gives a date but no publication time. It publishes no quota and may limit requests. There is no backup source."},
+        "de": {"text": "Frankfurter nennt nur den Tag, keine Uhrzeit. Der Dienst veröffentlicht kein Kontingent und kann Anfragen begrenzen. Es gibt keine Ersatzquelle."}
+      }
+    },
+    {
+      "id": "rates.age",
+      "description": "Exchange rates, age of that fetch when the server answered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Age at last check"},
+        "de": {"text": "Alter bei der letzten Prüfung"}
+      }
+    },
+    {
+      "id": "rates.busy",
+      "description": "Exchange rates, wait for another request.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Another request is running."},
+        "de": {"text": "Eine andere Anfrage läuft."}
+      }
+    },
+    {
+      "id": "rates.changed",
+      "description": "Exchange rates, failure because of other settings.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The settings changed."},
+        "de": {"text": "Die Einstellungen haben sich geändert."}
+      }
+    },
+    {
+      "id": "rates.check",
+      "description": "Exchange rates, button that reads the status.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check status"},
+        "de": {"text": "Stand prüfen"}
+      }
+    },
+    {
+      "id": "rates.clear",
+      "description": "Exchange rates, an age below its limit, after that age.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Within limit"},
+        "de": {"text": "Im Zeitrahmen"}
+      }
+    },
+    {
+      "id": "rates.clock",
+      "description": "Exchange rates, wait because the server does not know the time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The time is unknown."},
+        "de": {"text": "Die Uhrzeit ist unbekannt."}
+      }
+    },
+    {
+      "id": "rates.date_limit",
+      "description": "Exchange rates, limit for the age of a rate date.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Warning period from midnight UTC after the rate date"},
+        "de": {"text": "Warnfrist ab Mitternacht UTC nach dem Kurstag"}
+      }
+    },
+    {
+      "id": "rates.delay",
+      "description": "Exchange rates, wait that the source asked for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The source asked us to wait."},
+        "de": {"text": "Die Quelle bittet uns zu warten."}
+      }
+    },
+    {
+      "id": "rates.denied",
+      "description": "Exchange rates, wait because of a missing permission.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Permission is missing."},
+        "de": {"text": "Die Berechtigung fehlt."}
+      }
+    },
+    {
+      "id": "rates.earliest",
+      "description": "Exchange rates, when the next fetch is allowed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Earliest allowed"},
+        "de": {"text": "Frühestens erlaubt"}
+      }
+    },
+    {
+      "id": "rates.ecb",
+      "description": "Exchange rates, name of the source.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Frankfurter/ECB"},
+        "de": {"text": "Frankfurter/EZB"}
+      }
+    },
+    {
+      "id": "rates.empty",
+      "description": "Exchange rates, no source chosen.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No rate source selected."},
+        "de": {"text": "Keine Kursquelle ausgewählt."}
+      }
+    },
+    {
+      "id": "rates.endless",
+      "description": "Exchange rates, wait without an end that can be shown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The end of the wait is too far away to show."},
+        "de": {"text": "Das Ende der Wartezeit liegt zu weit in der Zukunft."}
+      }
+    },
+    {
+      "id": "rates.failed",
+      "description": "Exchange rates, time of the last failure.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Last failed attempt"},
+        "de": {"text": "Letzter fehlgeschlagener Versuch"}
+      }
+    },
+    {
+      "id": "rates.fetch_limit",
+      "description": "Exchange rates, limit for the age of the fetch.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Warn when fetch age reaches"},
+        "de": {"text": "Warnung ab einem Abrufalter von"}
+      }
+    },
+    {
+      "id": "rates.fetched",
+      "description": "Exchange rates, when a rate was fetched.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Fetched on"},
+        "de": {"text": "Abgerufen am"}
+      }
+    },
+    {
+      "id": "rates.fetching",
+      "description": "Exchange rates, a fetch is under way.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Fetching now."},
+        "de": {"text": "Abruf läuft."}
+      }
+    },
+    {
+      "id": "rates.interval",
+      "description": "Exchange rates, time between two fetches.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Fetch interval"},
+        "de": {"text": "Abrufabstand"}
+      }
+    },
+    {
+      "id": "rates.invalid",
+      "description": "Exchange rates, failure because of the reply.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The reply was unusable."},
+        "de": {"text": "Die Antwort war unbrauchbar."}
+      }
+    },
+    {
+      "id": "rates.last",
+      "description": "Exchange rates, time of the last successful fetch.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Last successful fetch"},
+        "de": {"text": "Letzter erfolgreicher Abruf"}
+      }
+    },
+    {
+      "id": "rates.never",
+      "description": "Exchange rates, no successful fetch.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No fetch has succeeded yet."},
+        "de": {"text": "Bisher war kein Abruf erfolgreich."}
+      }
+    },
+    {
+      "id": "rates.old",
+      "description": "Exchange rates, an age at its limit, after that age.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Too old"},
+        "de": {"text": "Zu alt"}
+      }
+    },
+    {
+      "id": "rates.queued",
+      "description": "Exchange rates, why a fetch by hand still waits.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Manual request waiting"},
+        "de": {"text": "Manuelle Anfrage wartet"}
+      }
+    },
+    {
+      "id": "rates.retry",
+      "description": "Exchange rates, wait before another attempt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Waiting to try again."},
+        "de": {"text": "Warten auf den nächsten Versuch."}
+      }
+    },
+    {
+      "id": "rates.slot",
+      "description": "Exchange rates, time of the next planned fetch.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Scheduled fetch"},
+        "de": {"text": "Geplanter Abruf"}
+      }
+    },
+    {
+      "id": "rates.temporary",
+      "description": "Exchange rates, temporary failure.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The fetch failed temporarily."},
+        "de": {"text": "Der Abruf ist vorübergehend nicht möglich."}
+      }
+    },
+    {
+      "id": "rates.title",
+      "description": "Exchange rates, name of the page.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Exchange rates"},
+        "de": {"text": "Wechselkurse"}
+      }
+    },
+    {
+      "id": "rates.uncertain",
+      "description": "Exchange rates, count of the requests without a clear answer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Of those, delivery uncertain"},
+        "de": {"text": "Davon mit ungewisser Zustellung"}
+      }
+    },
+    {
+      "id": "rates.unreadable",
+      "description": "Exchange rates, wait that could not be read.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The wait time is unreadable."},
+        "de": {"text": "Die Wartezeit ist nicht lesbar."}
+      }
+    },
+    {
+      "id": "rates.unresolved",
+      "description": "Exchange rates, wait until the server knows the date.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server cannot determine the date yet."},
+        "de": {"text": "Der Server kann das Datum noch nicht bestimmen."}
+      }
+    },
+    {
+      "id": "rates.usage",
+      "description": "Exchange rates, count of all requests.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This server’s usage"},
+        "de": {"text": "Anfragen dieses Servers"}
+      }
+    },
+    {
       "id": "refund.advanced",
       "description": "On the refunds of a tip: others came after the one that was sent, which is settled.",
       "parameters": {},

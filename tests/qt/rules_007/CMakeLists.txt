@@ -98,7 +98,9 @@ target_link_libraries(server_rules_007_recovery PRIVATE subathon_live_clock_stor
 
 # #738: each of the five programs a second time from its sources on a list of catalog format 2, the
 # releases of domain/ (K23 of sqlite-successor-catalog-v1.md), with the same libraries, definitions,
-# labels, time limit and fixtures. Two programs of format 1 make the v23 stores to compare with.
+# labels, time limit and fixtures. The
+# program of the guard makes their version 1 with the owning ports, and two programs of format 1 make
+# the v23 stores to compare with.
 foreach(part upgrade chain recovery milestones successor_fixture)
     set(target server_rules_007_${part})
     string(REPLACE _ - name rules-007-${part})
@@ -115,9 +117,10 @@ foreach(part upgrade chain recovery milestones successor_fixture)
     target_compile_definitions(${target}_domain PRIVATE ${COMPILE_DEFINITIONS}
         SUBATHON_SUCCESSOR_DOMAIN_LIST SUBATHON_RULES_007_RELEASES
         SUBATHON_RULES_V23_PROGRAM="$<TARGET_FILE:server_rules_007_successor_fixture>"
+        SUBATHON_GUARD_PROGRAM="$<TARGET_FILE:server_storage_021_guard>"
         SUBATHON_GUARD_PLAIN_PROGRAM="$<TARGET_FILE:server_storage_021_stage1_controls>")
     add_dependencies(${target}_domain server_rules_007_successor_fixture
-        server_storage_021_stage1_controls)
+        server_storage_021_guard server_storage_021_stage1_controls)
     if(FIXTURES_REQUIRED)
         set_tests_properties(${name}-domain.suite PROPERTIES
             FIXTURES_REQUIRED "${FIXTURES_REQUIRED}" ENVIRONMENT "${ENVIRONMENT}")

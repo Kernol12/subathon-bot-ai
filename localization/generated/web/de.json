@@ -2759,6 +2759,230 @@
         "text": "Ja"
       }
     },
+    "rates.about": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frankfurter nennt nur den Tag, keine Uhrzeit. Der Dienst veröffentlicht kein Kontingent und kann Anfragen begrenzen. Es gibt keine Ersatzquelle."
+      }
+    },
+    "rates.age": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Alter bei der letzten Prüfung"
+      }
+    },
+    "rates.busy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine andere Anfrage läuft."
+      }
+    },
+    "rates.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Einstellungen haben sich geändert."
+      }
+    },
+    "rates.check": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stand prüfen"
+      }
+    },
+    "rates.clear": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Im Zeitrahmen"
+      }
+    },
+    "rates.clock": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Uhrzeit ist unbekannt."
+      }
+    },
+    "rates.date_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warnfrist ab Mitternacht UTC nach dem Kurstag"
+      }
+    },
+    "rates.delay": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Quelle bittet uns zu warten."
+      }
+    },
+    "rates.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Berechtigung fehlt."
+      }
+    },
+    "rates.earliest": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frühestens erlaubt"
+      }
+    },
+    "rates.ecb": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frankfurter/EZB"
+      }
+    },
+    "rates.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine Kursquelle ausgewählt."
+      }
+    },
+    "rates.endless": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Ende der Wartezeit liegt zu weit in der Zukunft."
+      }
+    },
+    "rates.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Letzter fehlgeschlagener Versuch"
+      }
+    },
+    "rates.fetch_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warnung ab einem Abrufalter von"
+      }
+    },
+    "rates.fetched": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abgerufen am"
+      }
+    },
+    "rates.fetching": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abruf läuft."
+      }
+    },
+    "rates.interval": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abrufabstand"
+      }
+    },
+    "rates.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Antwort war unbrauchbar."
+      }
+    },
+    "rates.last": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Letzter erfolgreicher Abruf"
+      }
+    },
+    "rates.never": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bisher war kein Abruf erfolgreich."
+      }
+    },
+    "rates.old": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zu alt"
+      }
+    },
+    "rates.queued": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manuelle Anfrage wartet"
+      }
+    },
+    "rates.retry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warten auf den nächsten Versuch."
+      }
+    },
+    "rates.slot": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geplanter Abruf"
+      }
+    },
+    "rates.temporary": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Abruf ist vorübergehend nicht möglich."
+      }
+    },
+    "rates.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wechselkurse"
+      }
+    },
+    "rates.uncertain": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Davon mit ungewisser Zustellung"
+      }
+    },
+    "rates.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Wartezeit ist nicht lesbar."
+      }
+    },
+    "rates.unresolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann das Datum noch nicht bestimmen."
+      }
+    },
+    "rates.usage": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anfragen dieses Servers"
+      }
+    },
     "refund.advanced": {
       "parameters": {},
       "plural": null,

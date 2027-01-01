@@ -826,8 +826,9 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
         subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides Qt6::Sql Qt6::Test)
     subathon_target_options(server_storage_021_stage1_controls)
 
-    # #738: the guarded advance on the domain list, from the stopped v23 stores that the programs of
-    # format 1 write. Each of the three stage options registers its own rows of this program.
+    # #738: the guarded advance on the domain list. The stopped v23 stores that the programs of
+    # format 1 write are only compared with its own. Each of the three stage options registers its own
+    # rows of this program, and --export-h1 writes a version 1 for other programs.
     add_executable(server_storage_021_guard
         storage_021/control_tests.cpp storage_021/fake_ops02_update_hold.cpp
         storage_021/v23_inspection_fixture.cpp)
@@ -978,7 +979,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     subathon_link_domain_catalog(server_storage_035_rates_domain)
     # The fixture rows on the populated list of catalog format 2 (#738), and on the list of two
     # entries after v23 the program of the last three rows on the witnesses of format 1, which also
-    # makes the v23 store of the first. Each defines the macro for its own list (943.2, K18) and
+    # makes the v23 store that the first one is compared with. Each defines the macro for its own list (943.2, K18) and
     # compiles the real leaf itself, ahead of the archives, so the production leaf member is never
     # linked (B3, the 943.5 real-leaf link check): no stub, whole-archive or allow-multiple.
     foreach(list IN ITEMS "" _v25)
@@ -993,6 +994,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
             LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
         target_compile_definitions(server_storage_035_fixture${list} PRIVATE
             SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+            SUBATHON_GUARD_PROGRAM="$<TARGET_FILE:server_storage_021_guard>"
             SUBATHON_FIXTURE_V25_PROGRAM="$<TARGET_FILE:server_storage_035_fixture_v25>")
         # The writer-lifecycle rows build their populated v23 store from the donor.
         set_tests_properties(storage-035-fixture${suffix}.suite PROPERTIES
@@ -1002,7 +1004,8 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     target_sources(server_storage_035_fixture PRIVATE storage_035/fixture_list_tests.cpp)
     target_include_directories(server_storage_035_fixture PRIVATE storage_035/populated
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
-    add_dependencies(server_storage_035_fixture server_storage_035_fixture_v25)
+    add_dependencies(server_storage_035_fixture server_storage_035_fixture_v25
+        server_storage_021_guard)
     target_compile_definitions(server_storage_035_fixture_v25 PRIVATE SUBATHON_FIXTURE_V25_LIST)
     target_include_directories(server_storage_035_fixture_v25 PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
@@ -1019,6 +1022,20 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     target_compile_definitions(server_storage_035_mismatch PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     target_include_directories(server_storage_035_mismatch PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/mismatch)
+
+    # #738: the same with a last step that refers to a clock row which the store may not have.
+    subathon_add_qt_suite(server_storage_035_foreign_key
+        NAME storage-035-foreign-key
+        SOURCES storage_035/foreign_key_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_foreign_key PRIVATE
+        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_foreign_key PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/foreign_key)
 
     # #738: catalog format 2. The first executable compiles the leaf with its own list of three
     # steps, the second links the shipped list. Their stores are raw SQL, so no donor is needed.

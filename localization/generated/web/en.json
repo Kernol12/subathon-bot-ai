@@ -2759,6 +2759,230 @@
         "text": "Yes"
       }
     },
+    "rates.about": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frankfurter gives a date but no publication time. It publishes no quota and may limit requests. There is no backup source."
+      }
+    },
+    "rates.age": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Age at last check"
+      }
+    },
+    "rates.busy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Another request is running."
+      }
+    },
+    "rates.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The settings changed."
+      }
+    },
+    "rates.check": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check status"
+      }
+    },
+    "rates.clear": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Within limit"
+      }
+    },
+    "rates.clock": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The time is unknown."
+      }
+    },
+    "rates.date_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warning period from midnight UTC after the rate date"
+      }
+    },
+    "rates.delay": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The source asked us to wait."
+      }
+    },
+    "rates.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Permission is missing."
+      }
+    },
+    "rates.earliest": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Earliest allowed"
+      }
+    },
+    "rates.ecb": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frankfurter/ECB"
+      }
+    },
+    "rates.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No rate source selected."
+      }
+    },
+    "rates.endless": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The end of the wait is too far away to show."
+      }
+    },
+    "rates.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Last failed attempt"
+      }
+    },
+    "rates.fetch_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warn when fetch age reaches"
+      }
+    },
+    "rates.fetched": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fetched on"
+      }
+    },
+    "rates.fetching": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fetching now."
+      }
+    },
+    "rates.interval": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fetch interval"
+      }
+    },
+    "rates.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The reply was unusable."
+      }
+    },
+    "rates.last": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Last successful fetch"
+      }
+    },
+    "rates.never": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No fetch has succeeded yet."
+      }
+    },
+    "rates.old": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Too old"
+      }
+    },
+    "rates.queued": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manual request waiting"
+      }
+    },
+    "rates.retry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Waiting to try again."
+      }
+    },
+    "rates.slot": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Scheduled fetch"
+      }
+    },
+    "rates.temporary": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The fetch failed temporarily."
+      }
+    },
+    "rates.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Exchange rates"
+      }
+    },
+    "rates.uncertain": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Of those, delivery uncertain"
+      }
+    },
+    "rates.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The wait time is unreadable."
+      }
+    },
+    "rates.unresolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot determine the date yet."
+      }
+    },
+    "rates.usage": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This server’s usage"
+      }
+    },
     "refund.advanced": {
       "parameters": {},
       "plural": null,

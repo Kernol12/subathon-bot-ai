@@ -60,11 +60,15 @@ struct VnSeeded {
     std::array<DisposableFile, store_count> files;
     VnSeeded() {
 #ifdef SUBATHON_RULES_007_RELEASES
-        // #738: version 1 with every row of the same v23 store, which the program of format 1
-        // writes with W1, capture A, plan P and the three holds.
+        // #738: version 1 with W1, capture A, plan P and the three holds, from the program of the
+        // guard. The old v23 store with the same rows is only compared with it.
         pinned_donor = qEnvironmentVariable("STORAGE_021_DONOR");
         const DisposableFile seeded;
-        write_first(seeded, donor(Kind::owning));
+        require(!QFileInfo::exists(seeded.path()) &&
+                    QProcess::execute(SUBATHON_GUARD_PROGRAM,
+                                      {"--export-h1", "owning", seeded.path()}) == 0,
+                "The producer of version 1 exits normally");
+        expect_first(seeded, Kind::owning);
         const auto verify = exact_rows(1);
 #else
         Fixture f(qEnvironmentVariable("STORAGE_021_DONOR"));
