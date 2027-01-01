@@ -1307,7 +1307,7 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 766 rows in twelve Qt suites.
+        # 769 rows in twelve Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 API-009a-4 suites, found $count"; exit 1; }
@@ -2515,6 +2515,10 @@ jobs:
           sudo systemctl status --no-pager subathon-edge.service subathon-server.service || true
           sudo journalctl -b --no-pager -o short-precise -u subathon-edge.service -u subathon-server.service || true
           stat -c '%n %u:%g %a %F' / /opt /opt/subathon /etc /run || true
+      - name: Check the offline backup image (#1498)
+        # Uses the release installed above. The image stays on this runner.
+        timeout-minutes: 5
+        run: python3 -B tests/deployment_001/check_docker_image.py
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
@@ -3294,7 +3298,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1330-host$' "$@"
           }
           count="$(run_review -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 20 || { echo "Expected 20 contribution review tests, found $count"; exit 1; }
+          test "$count" = 25 || { echo "Expected 25 contribution review tests, found $count"; exit 1; }
           run_review --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed

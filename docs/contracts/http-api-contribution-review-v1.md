@@ -1,4 +1,4 @@
-# HTTP API — contribution review v1, revision 7
+# HTTP API — contribution review v1, revision 8
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
@@ -11,6 +11,7 @@ changes for Twitch. Revision 4 (#1847) adds interrupted first automatic credits 
 the list and to Resume. Revision 5 (#1576) adds the Accept of a tip at the recorded rate in force.
 Revision 6 ([#1967](https://github.com/Kernol12/subathon-bot-ai/issues/1967)) adds a rate by hand.
 Revision 7 (#1986) adds the list of stopped credits. It also states §5 more exactly (#1992).
+Revision 8 adds a preview of several decisions in one read (#1677).
 
 ## 1. Routes and access
 
@@ -26,9 +27,10 @@ The owner can also list support whose automatic credit stopped with no credit ma
 | POST `/api/v1/review/preview` | [ReviewPreviewRequest](../../schemas/http/api-v1/examples/review-preview-request.json) | [ReviewPreview](../../schemas/http/api-v1/examples/review-preview.json) |
 | POST `/api/v1/review/decision` | [ReviewDecisionRequest](../../schemas/http/api-v1/examples/review-decision-request.json) | [ReviewDecision](../../schemas/http/api-v1/examples/review-decision-applied.json) |
 | POST `/api/v1/review/resume` | [ReviewResumeRequest](../../schemas/http/api-v1/examples/review-resume-request.json) | [ReviewResumed](../../schemas/http/api-v1/examples/review-resumed.json) |
+| POST `/api/v1/review/previews` | `ReviewPreviewsRequest` | `ReviewPreviews` |
 
-Import [HTTP API v1](http-api-v1.md) §§1–6 and the protected POST envelope. Append
-`api.contribution-review.v1` last in registry order and advertise it only with the verified edge.
+Import [HTTP API v1](http-api-v1.md) §§1–6 and the protected POST envelope. Register
+`api.contribution-review.v1` in the order of [HTTP API v1](http-api-v1.md) and advertise it only with the verified edge.
 Use DesktopAccountSession or BrowserAccountSession. The limits of the shipped listener are those of
 [setup status](http-api-setup-status-v1.md). There is no fresh authentication and no query.
 
@@ -162,6 +164,20 @@ A remaining blocker gives `held`. Otherwise missing pause consent or an extra ch
 The list and the preview are reads by POST. They have no `operation_id`, no 409 and only 503
 `unavailable`.
 
+## 3a. Preview several
+
+Require `api.review-previews.v1` for this route. Offer it only alongside `api.contribution-review.v1` in ordinary service with the verified edge. The protected read by POST uses §§1–3 and 6. Only the current enrolled owner may preview or receive the result. There is no query, fresh authentication, operation ID or 409.
+
+Send only `items`, an array of one to five `ReviewPreviewRequest` objects. Each names its own intent and choices. Accept and Reject may be mixed. Require distinct contribution IDs and distinct receipt IDs. Check the whole body first. Within scan limits, an empty list, more than five rows or a repeated ID gives 400 `invalid_primitive`. The whole request including headers must fit in 4,096 bytes.
+
+Simulate at one clock reading in ascending unsigned receipt ID order, as in [contribution review](contribution-review-writer-v1.md). A `ready` Accept changes the projected timer, debt, score and completed milestones for the following rows. A `ready` Reject shows the credit it would suppress when known. It changes nothing for later rows. No other row advances the projection. Nothing is stored.
+
+A 200 body contains only `items`, one result per request item in ascending receipt ID order. Use `ReviewPreview` from §3. A pair that does not exist or is already decided, an interrupted automatic credit, damage or an uncertain read fails the whole request as in §6. The client then reads the list again.
+
+A missing required rate choice leaves an Accept `held` with `valuation`. Use exactly the conversion and choice rules of §3. Return no rows on failure. If the complete body exceeds 65,536 bytes or the writer cannot finish the read, return 503 `unavailable`. The client can request fewer rows and must show the new preview.
+
+Each `ready` revision is for its own §4 decision in the state projected for that row. While the timer runs at its maximum, passing time changes the amounts, and a later decision can give 409 `conflict`. Show the ordered results and affected milestones before confirmation. Use the same pair, intent, choices and revision for each confirmed ready decision, in order, with a separate operation ID and reason. A changed selection or choice needs a new preview. On an unexpected result stop, reconcile that decision under §6 and preview the remaining selection again. There is no group commit or group retry.
+
 ## 4. Decision
 
 The client sends the pair, `intent`, a new `operation_id`, the `expected_revision` of its preview
@@ -174,7 +190,7 @@ A contribution that cannot be decided now answers 200 with `status` `held`, `fin
 `needs_resume` or `unsupported` and `blockers` as in §3, without `operation_id` and `actual`.
 No decision and no credit is stored, and the `operation_id` stays free. `needs_resume` means that an
 Accept was cut off and its unit is still open, §5. If this request itself left the unit open, the
-four routes answer 503 `unavailable` until a restart, as without a rule host (§6), and Resume works
+five routes answer 503 `unavailable` until a restart, as without a rule host (§6), and Resume works
 after it.
 
 The exact repeat of a decided request returns the first result, also after a restart or later

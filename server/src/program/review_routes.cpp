@@ -57,6 +57,12 @@ View unhex(View text, std::span<unsigned char> room) {
     return {reinterpret_cast<const char *>(room.data()), size};
 }
 
+// Behind the string that starts at `at` in scanned JSON.
+std::size_t behind(View text, std::size_t at) {
+    for (++at; text[at] != '"'; ++at)
+        at += text[at] == '\\';
+    return at + 1;
+}
 // The names in a scanned array: at least one, each once and in this order.
 bool choices(std::span<const std::byte> list, credit::Settle &out) {
     const View text{reinterpret_cast<const char *>(list.data()), list.size()};
@@ -69,15 +75,13 @@ bool choices(std::span<const std::byte> list, credit::Settle &out) {
         skip();
         if (text[at] != '"')
             return false;
-        auto end = at + 1;
-        while (text[end] != '"')
-            end += text[end] == '\\' ? 2 : 1;
+        const auto end = behind(text, at);
         char room[longest];
         const auto decoded = std::span(room).first(name.size());
-        if (!decode_string(list.subspan(at, end + 1 - at), std::as_writable_bytes(decoded)) ||
+        if (!decode_string(list.subspan(at, end - at), std::as_writable_bytes(decoded)) ||
             View(room, name.size()) != name)
             return false;
-        at = end + 1;
+        at = end;
         return true;
     };
     out.paused = take("paused");
@@ -87,8 +91,9 @@ bool choices(std::span<const std::byte> list, credit::Settle &out) {
     return at + 1 == text.size() && out != credit::Settle{};
 }
 
-// Allocates only for `out`.
-std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Request *out) {
+// Allocates only for `out`. `pair` gets the IDs of a request that has them.
+std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Request *out,
+                              credit::Selector *pair = nullptr) {
     const auto rules = members(route);
     MemberSlot slots[most];
     RootShape root;
@@ -138,6 +143,8 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
     if (!first || !receipt || !*receipt)
         return wrong;
     const credit::Selector subject{{*first}, {*receipt}};
+    if (pair)
+        *pair = subject;
     unsigned char room[longest / 2];
     if (route == Route::resume) {
         const auto id = unhex(value[3], room);
@@ -216,16 +223,58 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
                                settle};
     return {};
 }
+// #1677: each item as the client wrote it is one request of `preview`.
+std::optional<BodyCause> several(std::span<const std::byte> body, Request *out) {
+    static constexpr MemberRule items[]{{"items", 1024, longest}};
+    MemberSlot slot[1];
+    RootShape root;
+    if (auto cause = scan_body(body, items, slot, root))
+        return cause;
+    if (!root.object || root.members != 1 || slot[0].kind != ValueKind::array)
+        return wrong;
+    const View text{reinterpret_cast<const char *>(body.data()) + slot[0].token_at,
+                    slot[0].token_size};
+    credit::Selector pairs[5];
+    std::size_t count = 0, at = 1;
+    PreviewsRequest all;
+    while ((at = text.find_first_not_of(" \t\r\n,", at)) + 1 != text.size()) {
+        if (text[at] != '{' || count == std::size(pairs))
+            return wrong;
+        const auto from = at;
+        int open = 0;
+        do {
+            const char c = text[at];
+            open += (c == '{') - (c == '}');
+            at = c == '"' ? behind(text, at) : at + 1;
+        } while (open);
+        Request one;
+        auto &pair = pairs[count];
+        if (auto cause = read(Route::preview, body.subspan(slot[0].token_at + from, at - from),
+                              out ? &one : nullptr, &pair))
+            return cause;
+        for (const auto &other : std::span(pairs).first(count++))
+            if (other.cid.value == pair.cid.value || other.receipt.value == pair.receipt.value)
+                return wrong;
+        if (out)
+            all.items.push_back(std::get<PreviewRequest>(std::move(one)));
+    }
+    if (!count)
+        return wrong;
+    std::ranges::sort(all.items, {}, [](const auto &one) { return one.subject.receipt.value; });
+    if (out)
+        *out = std::move(all);
+    return {};
+}
 template <Route route> std::optional<BodyCause> check(std::span<const std::byte> body) noexcept {
-    return read(route, body, nullptr);
+    return route == Route::previews ? several(body, nullptr) : read(route, body, nullptr);
 }
 } // namespace
 
 std::optional<BodyCause> decode(Route route, std::span<const std::byte> body, Request &out) {
-    return read(route, body, &out);
+    return route == Route::previews ? several(body, &out) : read(route, body, &out);
 }
-const std::array<protected_post::PostRoute, 8> &routes() {
-    static const std::array<protected_post::PostRoute, 8> all{
+const std::array<protected_post::PostRoute, 9> &routes() {
+    static const std::array<protected_post::PostRoute, 9> all{
         {{"/api/v1/review/list", false, check<Route::list>},
          {"/api/v1/review/preview", false, check<Route::preview>},
          {"/api/v1/review/decision", false, check<Route::decision>},
@@ -233,7 +282,8 @@ const std::array<protected_post::PostRoute, 8> &routes() {
          {"/api/v1/support/credited", false, check<Route::credited>},
          {"/api/v1/support/refund/preview", false, check<Route::refund_preview>},
          {"/api/v1/support/refund", false, check<Route::refund>},
-         {"/api/v1/support/refund/history", false, check<Route::history>}}};
+         {"/api/v1/support/refund/history", false, check<Route::history>},
+         {"/api/v1/review/previews", false, check<Route::previews>}}};
     return all;
 }
 } // namespace subathon::server::program::review

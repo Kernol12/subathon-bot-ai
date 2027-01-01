@@ -18,6 +18,7 @@
 #include <subathon/server/reviewed_credit.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 #include <variant>
+#include <vector>
 
 namespace subathon::server::program {
 class RulePorts;
@@ -26,7 +27,8 @@ namespace subathon::server::program::review {
 namespace credit = reviewed_credit;
 inline constexpr std::string_view capability = "api.contribution-review.v1",
                                   credited_capability = "api.credited-support.v1",
-                                  refund_capability = "api.support-refund.v1";
+                                  refund_capability = "api.support-refund.v1",
+                                  previews_capability = "api.review-previews.v1";
 // Of review_service.hpp.
 enum class Failure;
 struct Page;
@@ -42,6 +44,10 @@ struct PreviewRequest {
     credit::Selector subject;
     credit::Intent intent;
     credit::Settle settle{}; // Only with an Accept, as in a decision.
+};
+// #1677: one to five of them by rising receipt, and no ID twice.
+struct PreviewsRequest {
+    std::vector<PreviewRequest> items;
 };
 struct DecisionRequest {
     credit::Selector subject;
@@ -75,11 +81,21 @@ struct RefundHistoryRequest {
 };
 using Request =
     std::variant<ListRequest, PreviewRequest, DecisionRequest, ResumeRequest, CreditedRequest,
-                 RefundPreviewRequest, RefundRecordRequest, RefundHistoryRequest>;
+                 RefundPreviewRequest, RefundRecordRequest, RefundHistoryRequest, PreviewsRequest>;
 
-// The eight POSTs in this order, each with the check of its closed body for the IO owner.
-enum class Route { list, preview, decision, resume, credited, refund_preview, refund, history };
-const std::array<protected_post::PostRoute, 8> &routes();
+// The nine POSTs in this order, each with the check of its closed body for the IO owner.
+enum class Route {
+    list,
+    preview,
+    decision,
+    resume,
+    credited,
+    refund_preview,
+    refund,
+    history,
+    previews
+};
+const std::array<protected_post::PostRoute, 9> &routes();
 // The same check, which also gives the request. `out` is a new Request.
 std::optional<auth_body::BodyCause> decode(Route, std::span<const std::byte> body, Request &out);
 

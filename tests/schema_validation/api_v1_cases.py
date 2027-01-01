@@ -250,6 +250,9 @@ _CROSSING = {"milestone_ref": "6d31", "target_micro_points": "1000000"}
 _AWARD = {**_TOTALS, "track_ref": "676f616c73", "crossings": [_CROSSING]}
 _REVIEW_READY = {**_CHOICE, "status": "ready", "blockers": [], "award": _AWARD, "expected_revision": "0" * 64}
 _HELD = {**_REVIEW_READY, "status": "held", "blockers": ["settlement"], "award": None, "expected_revision": None}
+# #1677: six distinct items, one more than fits, and a row that cannot be decided now.
+_MANY = [{"contribution_id": str(n), "receipt_id": str(n + 1), "intent": "reject" if n % 2 else "accept"} for n in range(6)]
+_UNFIT = {**_HELD, "status": "needs_resume", "blockers": None}
 _DECIDE = {**_CHOICE, "operation_id": "01", "expected_revision": "0" * 64, "reason": "checked"}
 _PAUSED_CHOICE, _LABEL_CHOICE, _RATE_CHOICE = "paused", "accept_labelled_completion", "use_recorded_rate"
 _SETTLES = [("pause", [_PAUSED_CHOICE], True), ("completion", [_LABEL_CHOICE], True),
@@ -648,6 +651,18 @@ API_V1_CASES = (
     ("review.preview_request", "ReviewPreviewRequest", _CHOICE, True),
     ("review.preview_request_missing", "ReviewPreviewRequest", _PAIR, False),
     ("review.preview_request_extra", "ReviewPreviewRequest", {**_CHOICE, "operation_id": "01"}, False),
+    *((f"review.previews_request_{name}", "ReviewPreviewsRequest", value, valid) for name, value, valid in (
+        ("one", {"items": [_CHOICE]}, True), ("five", {"items": _MANY[:5]}, True),
+        ("none", {"items": []}, False), ("six", {"items": _MANY}, False), ("missing", {}, False),
+        ("extra", {"items": [_CHOICE], "operation_id": "01"}, False), ("item_missing", {"items": [_CHOICE, _PAIR]}, False),
+        ("item_extra", {"items": [{**_CHOICE, "operation_id": "01"}]}, False))),
+    *((f"review.previews_{name}", "ReviewPreviews", value, valid) for name, value, valid in (
+        ("one", {"items": [_REVIEW_READY]}, True),
+        ("five", {"items": [_REVIEW_READY, _HELD, _UNFIT, {**_UNFIT, "status": "unsupported"},
+                            {**_REVIEW_READY, "intent": "reject"}]}, True),
+        ("none", {"items": []}, False), ("six", {"items": [_REVIEW_READY] * 6}, False), ("missing", {}, False),
+        ("extra", {"items": [_REVIEW_READY], "next_after_receipt_id": None}, False),
+        ("item_missing", {"items": [_CHOICE]}, False), ("error", {"items": [_REVIEW_READY, {"error": "unavailable"}]}, False))),
     *((f"review.{name}_{case}", component, {**request, "settle": settle}, valid)
       for name, component, request in (("preview_settle", "ReviewPreviewRequest", _CHOICE),
                                        ("decision_settle", "ReviewDecisionRequest", _DECIDE))
