@@ -28,8 +28,7 @@ rate_sync::Completion rate_completion(RateExchange, rate_sync::Clock receipt);
 // Content-Encoding value differs from identity ignoring case, leave decoded_body empty and never
 // log the encoded bytes.
 //
-// Only the server itself asks here. Choosing, asking by hand and viewing are denied until a route
-// names its signed-in owner (#402 part 5a).
+// Owner requests use the current signed-in owner. Automatic work keeps its own authority.
 class RateRunner final : public QObject {
   public:
     using Drain = std::function<void(std::function<void()>)>;
@@ -41,6 +40,16 @@ class RateRunner final : public QObject {
     ~RateRunner() override;
     // Once, when the server is ready. Without a stored choice nothing is ever sent.
     void ready();
+    // One request of a signed-in owner (#1927), answered before the call returns. `allowed` reads
+    // the current right each time. Unavailable before ready and after a stop or an uncertain save.
+    struct Owner {
+        std::string account;
+        std::function<bool()> allowed;
+    };
+    std::variant<rate_sync::View, rate_sync::Cause> view(const Owner &);
+    // The first choice has the defaults. A later one keeps the settings in force.
+    rate_sync::Reply choose(const Owner &, const std::string &key, std::uint64_t expected);
+    rate_sync::Reply refresh(const Owner &, const std::string &key, std::uint64_t expected);
     // The first sign of a stop: no further request and no further repeat. It may repeat.
     void stop();
     // `next`, but only after an open exchange has ended and its answer had one try to be saved.

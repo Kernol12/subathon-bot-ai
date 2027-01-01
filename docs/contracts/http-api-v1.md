@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 42
+# HTTP API — v1, revision 43
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
@@ -21,6 +21,7 @@ Revision 39 adds the committed read and signed correction of the remaining time 
 Revision 40 adds the owner’s read of credited support (#2029).
 Revision 41 adds a timer read with the outstanding time debt (#2069).
 Revision 42 adds reported refunds of credited tips (#2029).
+Revision 43 adds the owner’s exchange-rate source, status and manual refresh (#1927).
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -266,6 +267,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.credited-support.v1` | [Credited support](http-api-credited-support-v1.md) | Only in ordinary service with the verified edge |
 | `api.timer-debt.v1` | [Timer with outstanding time debt](http-api-timer-lifecycle-v1.md) §2.1 | Only in ordinary service with the verified edge and both timer lifecycle and adjustment enabled |
 | `api.support-refund.v1` | [Reported refunds](http-api-support-refund-v1.md) | Only in ordinary service with the verified edge |
+| `api.rates.v1` | [Exchange rates](http-api-rates-v1.md) | Only in ordinary service with the verified edge |
 
 Supported combinations:
 
@@ -348,7 +350,7 @@ and imports §§1–6 unchanged.
 | Setup rules | §6, §16 | [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), [#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730), [#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), [#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305), rule simulator | after-mvp |
 | Setup milestones | §8, §16 | [#1834](https://github.com/Kernol12/subathon-bot-ai/issues/1834), [http-api-setup-milestones-v1](http-api-setup-milestones-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305); changes after the Start stay with [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) | after-mvp |
 | Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | after-mvp |
-| Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | after-mvp |
+| Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md). The owner can [choose the source, read status and refresh by hand](http-api-rates-v1.md) (#1927). | after-mvp |
 | Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer, progress and the progress label (#1793). Published scenes, their files and links: [overlay scenes](http-api-overlay-scenes-v1.md) ([#1849](https://github.com/Kernol12/subathon-bot-ai/issues/1849), [#1517](https://github.com/Kernol12/subathon-bot-ai/issues/1517), [#1521](https://github.com/Kernol12/subathon-bot-ai/issues/1521)); the implementation remains open | mvp |
 | Publishing, restoring and listing the live revisions of one scene | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below, [scene commands](http-api-scenes-v1.md) | after-mvp |
 | Scene drafts and revisions, file and font uploads, theme import and export | §11 | [#1185](https://github.com/Kernol12/subathon-bot-ai/issues/1185) | Scene schemas below, [scene-assets-packages](scene-assets-packages-v1.md), [scene commands](http-api-scenes-v1.md) in part. Further editing, uploads and themes remain open | after-mvp |
