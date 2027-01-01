@@ -2,8 +2,12 @@
 // A frozen scene for one observation: resolves every node, style and definition by its exact
 // identity and projects what each node shows, as plain data without a document. Anything this
 // renderer does not support refuses the whole scene, also in hidden nodes and in branches that
-// are not selected (scene-document-v1 §§2–5, overlay scenes §4). The caller has checked the bytes,
-// their length and the full schemas; here follows only what a schema cannot say.
+// are not selected (scene-document-v1 §§2–5, overlay scenes §4).
+// The caller guarantees: the checked bytes, length, digest and full schemas; every limit of bytes,
+// owned sizes and reference totals, each repeated use counted, and the other aggregate limits; a
+// direct reference index that agrees with the exact transitive closure; authored ratio literals in
+// lowest terms; one coherent admitted observation; checked features, resources, rights and fonts,
+// each loaded face under a family name of its own.
 import { difference, evaluate, format, observe, read, refuse } from './scene-values';
 import type { Expression, Formatting, Observation, Operand, Ratio } from './scene-values';
 

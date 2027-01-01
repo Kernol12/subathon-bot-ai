@@ -24,8 +24,10 @@ test('S01 an empty scene is shown, one unknown family, feature or version refuse
   expect(nodes(shown(f.panel()), tree)).toStrictEqual([['41', []]]);
   expect(shown(f.unsupportedPanel())).toStrictEqual(refused);
   const family = f.panel();
-  family.content.nodes.push({ ...f.node('41', { nodeId: '42' }), family: 'hologram' });
+  family.content.nodes.push({ ...family.content.nodes[0], nodeId: '42', attachment: f.plain });
   family.content.roots.push('42');
+  expect(nodes(shown(family), tree)).toStrictEqual([['41', []], ['42', []]]);
+  family.content.nodes[1].family = 'hologram';
   const model = f.panel();
   model.content.modelVersion = 'subathon.scene-document.v2';
   const bindings = f.panel();
@@ -122,18 +124,23 @@ const trackTexts = (precision: number, ...fields: string[]) =>
     },
   );
 const six = { format: f.ref('Formatting', 'ee') };
-const states = { slots: [f.slot('deficit', six), f.slot('remaining', { ...six, unavailableText: 'none left' })] };
+const { box, presentation } = f.slot('text');
+// The same slots in every state, each below a text of its own.
+const state = (text: string) => ({
+  text: { text, box, presentation },
+  slots: [f.slot('deficit', six), f.slot('remaining', { ...six, unavailableText: 'none left' })],
+});
 const interval = f.closed([f.node('50')], {
   definitions: [
-    f.layout({ interval: states, noOrigin: states, empty: states, final: states }),
+    f.layout({ interval: state('on the way'), noOrigin: state('first ahead'), empty: state('no goals'), final: state('all done') }),
     f.formatting('ee', { kind: 'points', precision: 6 }),
   ],
 });
 
 test('S06 the interval 90 to 210 µpt at score 130 and after the reversal to 72', () => {
   const at = (score: bigint) => f.seen({}, f.track(score, [90n, 210n], 1));
-  expect(bar(interval, at(130n))).toStrictEqual([['interval', { n: 40n, d: 120n }, '0.000000', '0.000080']]);
-  expect(bar(interval, at(72n))).toStrictEqual([['interval', { n: 0n, d: 120n }, '0.000018', '0.000138']]);
+  expect(bar(interval, at(130n))).toStrictEqual([['interval', { n: 40n, d: 120n }, 'on the way', '0.000000', '0.000080']]);
+  expect(bar(interval, at(72n))).toStrictEqual([['interval', { n: 0n, d: 120n }, 'on the way', '0.000018', '0.000138']]);
   const percent = trackTexts(2, 'track.progress');
   expect([texts(percent, at(130n)), texts(percent, at(72n))]).toStrictEqual([['33.33%'], ['0.00%']]);
   expect(texts(trackTexts(6, 'track.previousTarget', 'track.score', 'track.nextTarget'), at(130n))).toStrictEqual(['0.000090', '0.000130', '0.000210']);
@@ -141,11 +148,11 @@ test('S06 the interval 90 to 210 µpt at score 130 and after the reversal to 72'
 
 test('S07 the four layout states, and no interval whose score reaches the next target', () => {
   const at = (score: bigint, targets: bigint[], completed: number) => f.seen({}, f.track(score, targets, completed));
-  expect(bar(interval, at(23n, [], 0))).toStrictEqual([['empty', null, '0.000000', 'none left']]);
-  expect(bar(interval, at(45n, [90n], 0))).toStrictEqual([['noOrigin', null, '0.000000', '0.000045']]);
-  expect(bar(interval, at(200n, [210n], 1))).toStrictEqual([['final', null, '0.000010', 'none left']]);
-  expect(bar(interval, at(210n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 0n, d: 40n }, '0.000000', '0.000040']]);
-  expect(bar(interval, at(230n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 20n, d: 40n }, '0.000000', '0.000020']]);
+  expect(bar(interval, at(23n, [], 0))).toStrictEqual([['empty', null, 'no goals', '0.000000', 'none left']]);
+  expect(bar(interval, at(45n, [90n], 0))).toStrictEqual([['noOrigin', null, 'first ahead', '0.000000', '0.000045']]);
+  expect(bar(interval, at(200n, [210n], 1))).toStrictEqual([['final', null, 'all done', '0.000010', 'none left']]);
+  expect(bar(interval, at(210n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 0n, d: 40n }, 'on the way', '0.000000', '0.000040']]);
+  expect(bar(interval, at(230n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 20n, d: 40n }, 'on the way', '0.000000', '0.000020']]);
   // Earned 40 of 40 and 60 of 40.
   for (const score of [250n, 270n]) expect(shown(interval, at(score, [210n, 250n], 1))).toStrictEqual(refused);
 });

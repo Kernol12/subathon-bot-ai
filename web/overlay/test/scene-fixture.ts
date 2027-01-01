@@ -20,7 +20,8 @@ const record = (id: string): Json => structuredClone(records.cases.find((entry) 
 const all = record('sd15-all-families');
 const library = record('bt07-authored-bindings').definitions;
 
-// The synthetic capability of SD01 (scene-document-v1 §9) and one loaded upright 400 face.
+// The synthetic capability of SD01 (scene-document-v1 §9) and one upright 400 face. Every face has
+// a family of its own, and scene-entry.ts loads the face under the name given here.
 export const resources = {
   features: ['example.rectangle.v1'],
   fonts: [{ resourceId: '626f6479', revisionId: '7231', face: 0, slant: 'upright', weight: 400, family: 'Scene Body' }],

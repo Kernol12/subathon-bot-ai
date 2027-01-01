@@ -56,6 +56,8 @@ test('G01 fit, crop and stretch place and clip the same panel', async ({ page })
   }
   await draw(sized('aspect-fit'), f.seen(), 300, 100);
   expect(await ask('at', '41', 60, 10)).toStrictEqual([65, 20]);
+  // The canvas begins at 25 and clips the panel, which begins at 5.
+  expect([await ask('hits', 24.8, 20), await ask('hits', 25.2, 20)]).toStrictEqual([[], ['41']]);
 });
 
 test('G02 nested transforms, sibling order, lines, reflection and zero scale', async ({ page }) => {
