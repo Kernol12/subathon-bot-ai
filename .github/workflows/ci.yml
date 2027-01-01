@@ -1002,7 +1002,7 @@ jobs:
                       "storage-035-rates-domain.suite": ("4", "4", "4"), "storage-035.suite": ("8", "167", "9"),
                       "storage-035-old-store.suite": ("14",), "storage-035-domain.suite": ("19", "3"),
                       "storage-035-fixture.suite": ("12", "34"), "storage-035-fixture-v25.suite": ("5",),
-                      "storage-035-mismatch.suite": ("3",)}
+                      "storage-035-mismatch.suite": ("3",), "storage-035-foreign-key.suite": ("5",)}
           cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
           for name, passed in expected.items():
               found = [case for case in cases if case.get("name") == name]

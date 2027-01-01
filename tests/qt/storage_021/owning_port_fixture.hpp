@@ -447,14 +447,14 @@ void seed_capture_rows(const SqliteWorkSession &session) {
         }
     }
 }
-void seed_owning_ports(Fixture &f) {
-    require(attempt_w1(f.writer) == decltype(attempt_w1(f.writer)){SqliteBundleInitialDisposition::inserted},
-            "Ordinary W1 installs the v22 application state");
-    committed_work(f.writer, [](const auto &session) {
+// Capture A through its port, the revisions 2 and 3 of plan P and a hold on each revision, through
+// the writer of any store that W1 has initialized: v22 or version 1 of the release (#738).
+void seed_owning_rows(SqliteWriter &writer) {
+    committed_work(writer, [](const auto &session) {
         seed_capture_rows(session);
         require(SqliteReferenceCaptureStore(session).retain_initial(capture) ==
                     ReferenceCaptureRetainDisposition::inserted,
-                "Normal v22 reference capture admitted");
+                "Normal reference capture admitted");
         const SqliteApplicationPlanStore plans(session);
         const auto initial = plans.find_revision("P", 1);
         require(initial.has_value(), "Read the frozen initial plan");
@@ -466,7 +466,7 @@ void seed_owning_ports(Fixture &f) {
                 next.revision = rev;
                 next.parent_revision = rev - 1;
                 require(plans.append("P", rev - 1, next) == SqlitePlanAppendDisposition::appended,
-                        "Normal v22 legacy revision appended");
+                        "Normal legacy revision appended");
             }
             // The older refund guard prevents creating holds via the v22 facade.
             const auto name = QString("X'%1'").arg(QString("hold-%1").arg(rev).toLatin1().toHex());
@@ -495,6 +495,11 @@ void seed_owning_ports(Fixture &f) {
                     .arg(name), key});
         }
     });
+}
+void seed_owning_ports(Fixture &f) {
+    require(attempt_w1(f.writer) == decltype(attempt_w1(f.writer)){SqliteBundleInitialDisposition::inserted},
+            "Ordinary W1 installs the v22 application state");
+    seed_owning_rows(f.writer);
 }
 // EVK1 links frozen RSV1-02, where EUR to USD is exactly 6/5.
 const QByteArray snapshot_key("S\0\xff", 3);

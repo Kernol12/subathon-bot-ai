@@ -5,9 +5,9 @@
 // written outside the writer, so setup needs no successor code. STORAGE-047 (#1170) adds the
 // E19 latch checks and E19's lost-ROLLBACK-acknowledgement row.
 // #738: the list is the populated one of catalog format 2 (populated/list.hpp, N = 3). Its first
-// store has every business row of a real v23 store, clock checkpoint and evidence included. The
-// program server_storage_035_fixture_v25 makes that store and keeps the three rows on the witnesses
-// of format 1, on the list of two entries after v23 (SUBATHON_FIXTURE_V25_LIST). The rows run
+// store has the 128 plans of STORAGE-021 and the clock checkpoint and evidence of W1, from the
+// program of the guard. server_storage_035_fixture_v25 makes the v23 store that it is compared with
+// and keeps the three rows on the witnesses of format 1 (SUBATHON_FIXTURE_V25_LIST). The rows run
 // through the real successor admission and the writer lifecycle. Expected figures come from
 // contract r5 and derive_b.py's per-head schedules (B5), never from a run.
 #include "../storage_047/latch_fixture.hpp"
@@ -189,7 +189,7 @@ void build_populated_v23(const QString &path) {
 
 // Version 1 in the empty `file` by SQL alone: release 1 of domain_advance.hpp under the reserved
 // ID, with the four seeds of a new store or, in their place, with every business row of the stopped
-// v23 `donor`. The comparison has each rowid, storage class and byte, and both tables' columns.
+// `donor`. The comparison has each rowid, storage class and byte, and both tables' columns.
 void write_first(const s3::DisposableFile &file, const s3::DisposableFile *donor = nullptr) {
     const auto before = donor ? donor->seal() : QByteArray{};
     domain::write_first(file.path());
@@ -215,7 +215,7 @@ void write_first(const s3::DisposableFile &file, const s3::DisposableFile *donor
                 raw.run("DELETE FROM main." + table);
                 raw.run("INSERT INTO main." + table + '(' + columns + ") SELECT " + columns +
                         " FROM donor." + table);
-                expected.at(name) = rows; // a table that v23 does not have stays empty
+                expected.at(name) = rows;
             }
             for (const auto &trigger : triggers)
                 raw.run(trigger[1].toString());
@@ -226,7 +226,7 @@ void write_first(const s3::DisposableFile &file, const s3::DisposableFile *donor
                 "Version 1 is sound and every reference holds");
     }
     (void)file.seal();
-    require(domain::contents(file.path()) == expected, "Exactly the seeds or the rows of v23");
+    require(domain::contents(file.path()) == expected, "Exactly the seeds or the donor's rows");
     require(!donor || donor->seal() == before, "The donor keeps its bytes");
 }
 
@@ -344,13 +344,28 @@ class Storage035FixtureLifecycleTests final : public QObject {
 #ifdef SUBATHON_FIXTURE_V25_LIST
             build_populated_v23(first_.path());
 #else
-            // The other program makes and stops the v23 store in a process of its own.
-            const s3::DisposableFile v23;
-            require(QProcess::execute(SUBATHON_FIXTURE_V25_PROGRAM, {"--write-v23", v23.path()}) ==
-                        0,
-                    "The producer of the v23 store exits normally");
-            write_first(first_, &v23);
+            // The program of the guard makes version 1 with a clock. The v23 store that the other
+            // program makes from the STORAGE-021 donor is only compared with it.
+            const s3::DisposableFile h1, v23;
+            require(QProcess::execute(SUBATHON_GUARD_PROGRAM,
+                                      {"--export-h1", "clock", h1.path()}) == 0 &&
+                        QProcess::execute(SUBATHON_FIXTURE_V25_PROGRAM,
+                                          {"--write-v23", v23.path()}) == 0,
+                    "The producers of both stores exit normally");
+            write_first(first_, &h1);
+            const auto seal = v23.seal();
+            const auto now = domain::contents(first_.path()), old = domain::contents(v23.path());
+            require(old.size() == 108, "The v23 store has its 108 tables");
+            for (const auto &[table, own] : old) {
+                const auto columns = "SELECT * FROM pragma_table_info('" + QString(table) + "')";
+                require(now.contains(table) && now.at(table) == own &&
+                            Raw(first_.path()).run(columns) == Raw(v23.path()).run(columns),
+                        QString(table) + " has the columns and every row of the v23 store");
+            }
+            for (const auto &[table, own] : now)
+                require(own.empty() || old.contains(table), QString(table) + " is new and empty");
             const auto rows = dump(first_.path()), donor = dump(v23.path());
+            require(v23.seal() == seal, "The v23 store keeps its bytes");
             require(rows.at("settings") == donor.at("settings") &&
                         rows.at("subathon_clock_checkpoint").size() == 1 &&
                         !rows.at("subathon_clock_evidence").isEmpty(),
