@@ -3925,6 +3925,16 @@
       }
     },
     {
+      "id": "refund.advanced",
+      "description": "On the refunds of a tip: others came after the one that was sent, which is settled.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "More refunds have been recorded. Check them before continuing."},
+        "de": {"text": "Weitere Rückerstattungen wurden erfasst. Prüfen Sie sie, bevor Sie fortfahren."}
+      }
+    },
+    {
       "id": "refund.amount",
       "description": "Label of the field for the amount of a refund to preview, with the currency of the tip.",
       "parameters": {"currency": "text"},
@@ -3942,6 +3952,36 @@
       "translations": {
         "en": {"text": "Requested: remove {main} · restore time debt {restore}"},
         "de": {"text": "Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen"}
+      }
+    },
+    {
+      "id": "refund.choose",
+      "description": "Above the two ways to handle missing time, one of which is needed to record a refund.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Choose what happens if the timer has too little time left."},
+        "de": {"text": "Wählen Sie, was geschieht, wenn der Timer zu wenig Restzeit hat."}
+      }
+    },
+    {
+      "id": "refund.confirm",
+      "description": "Button that records the refund as it was calculated.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Record refund"},
+        "de": {"text": "Rückerstattung erfassen"}
+      }
+    },
+    {
+      "id": "refund.conflict",
+      "description": "On a refund that was not recorded or cannot be: another one or the timer changed the result.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This preview is out of date. Check the recorded refunds and calculate again."},
+        "de": {"text": "Diese Vorschau ist veraltet. Prüfen Sie die erfassten Rückerstattungen und berechnen Sie erneut."}
       }
     },
     {
@@ -4065,6 +4105,16 @@
       }
     },
     {
+      "id": "refund.pending",
+      "description": "On a tip whose refund was sent without a clear answer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The refund may already be recorded. Check the recorded refunds. Retrying can record it now."},
+        "de": {"text": "Die Rückerstattung ist möglicherweise schon erfasst. Prüfen Sie die erfassten Rückerstattungen. Ein erneuter Versuch kann sie jetzt erfassen."}
+      }
+    },
+    {
       "id": "refund.points",
       "description": "On a refund of a tip: how many points it took back.",
       "parameters": {"units": "text"},
@@ -4132,6 +4182,26 @@
       "translations": {
         "en": {"text": "If recorded now · {amount}"},
         "de": {"text": "Wenn jetzt erfasst · {amount}"}
+      }
+    },
+    {
+      "id": "refund.reason",
+      "description": "Label of the text that the owner enters to record a refund.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reason (needed to record)"},
+        "de": {"text": "Begründung (nötig zum Erfassen)"}
+      }
+    },
+    {
+      "id": "refund.record_notice",
+      "description": "Above a refund that can be recorded: it sends no money, and its effect can still change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Record only a refund that you have already paid out elsewhere. This sends no money. Time and debt can still change until you record it."},
+        "de": {"text": "Erfassen Sie nur eine Rückerstattung, die Sie bereits anderswo ausgezahlt haben. Dabei wird kein Geld gesendet. Zeit und Zeitschuld können sich bis zum Erfassen noch ändern."}
       }
     },
     {
