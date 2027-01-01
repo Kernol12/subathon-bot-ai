@@ -25,9 +25,8 @@
 //   `unavailable`, no write (IE T1 names no rebinding transition).
 // ACCESS-001c (#1409, Part 2 under 1401.3 and 1409.1): P8-P14 for issue_setup (M4) and
 // initial_owner (M1), the purposes they serve (IS S2). Facts and transitions use the encodings of
-// identity_enrollment.hpp (IE N5). Permission reads and writes use SqlitePermissionGraphUnit under
-// reference_permission_graph_trust(), the trust of the production readers (reference_intake.cpp,
-// rule_action_authority.cpp). Outcomes: `stale` when the expected image or the presented code is
+// identity_enrollment.hpp (IE N5). The default producer uses reference_permission_graph_trust() for
+// permission reads and writes. Outcomes: `stale` when the expected image or the presented code is
 // not current; `collision` when an owner, a set or a selector already exists; `unavailable` when
 // unbound, below v27, or for an input the producer does not name. A refusal writes nothing. Input
 // checks run before the v27 gate and any SQL.
@@ -36,6 +35,9 @@
 //   answers `missing` and T2 is absent or open. Any other load() failure is returned as the same
 //   typed failure, never "no owner". Answer: {installation, the T2 revision ("" while T2 is
 //   absent), encode(ControlFacts)}. T2 is one record per installation; the selection adds nothing.
+//   For issue_setup, P8 loads under the combined catalog and only on a catalog revision mismatch
+//   loads once more under the reference catalog in the same transaction. The default producer loads
+//   once. Every other failure keeps its type.
 // - P9 `compare_exchange_enrollment_control` (GE P9; IE O4, T2): the detail must decode to an O4
 //   change (else `unavailable`), and `expected` must equal the current P8 image of the transition's
 //   installation exactly (else `stale`). An owner exists: `collision`. `issue` writes T2 open with
@@ -86,8 +88,10 @@ class SqlIdentityProducers final : public auth::DirectoryPort,
                                    public auth::WriterSessionSeam {
   public:
     SqlIdentityProducers();
-    // #1465: after upgrade, compose P8 with combined_permission_graph_trust().
-    // This profile cannot bootstrap. M1 continues to use the default constructor.
+    // For issue_setup only. P8 loads under the combined catalog. Only when the stored catalog has
+    // another revision does it load once more under the reference catalog, which the store keeps
+    // until the owner's first sign-in. Every other failure keeps its type. This profile cannot
+    // bootstrap.
     explicit SqlIdentityProducers(const PermissionGraphTrust &deployed);
     ~SqlIdentityProducers() override;
     SqlIdentityProducers(const SqlIdentityProducers &) = delete;

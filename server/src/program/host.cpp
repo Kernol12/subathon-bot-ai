@@ -1333,7 +1333,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         guarded.dispatchers[auth::GuardedPurpose::initial_owner] = i.owner_setup;
         guarded.dispatchers[auth::GuardedPurpose::issue_setup] = i.issuer;
         guarded.producers[auth::GuardedPurpose::initial_owner] = i.producers;
-        guarded.producers[auth::GuardedPurpose::issue_setup] = i.producers;
+        guarded.producers[auth::GuardedPurpose::issue_setup] =
+            std::make_shared<identity::SqlIdentityProducers>(combined_permission_graph_trust());
         guarded.candidate_keys = identity::random_candidate_keys();
     }
     if (d.edge) {

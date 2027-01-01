@@ -47,6 +47,8 @@ inline const QByteArray slot_document = QByteArray::fromHex(
 // The fresh-store entry on the empty writer file; the store reaches the head of the program's list.
 #ifdef SUBATHON_SUCCESSOR_OLD_LIST
 inline constexpr qint32 head = 38; // The temporary old list (#738).
+#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+inline constexpr qint32 head = 3; // Release 1 and the two steps of the domain list (#738).
 #else
 inline constexpr qint32 head = 1; // Release 1 of catalog format 2 (#738).
 #endif

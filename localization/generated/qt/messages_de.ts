@@ -122,6 +122,36 @@
       <extracomment>Heading of the card with the server address.</extracomment>
       <translation>Mit dem Server verbinden</translation>
     </message>
+    <message id="credit.balance">
+      <source>Refunds recorded: {number} · Refunded {paid} · Left {left}</source>
+      <extracomment>Refunds of a credited tip: how many, then what was paid back and what is left, both with their currency.</extracomment>
+      <translation>Erfasste Rückerstattungen: {number} · Erstattet {paid} · Übrig {left}</translation>
+    </message>
+    <message id="credit.empty">
+      <source>Nothing has been credited yet.</source>
+      <extracomment>No support has been credited.</extracomment>
+      <translation>Noch nichts gutgeschrieben.</translation>
+    </message>
+    <message id="credit.reversed">
+      <source>Another reversal prevents a balance from being shown.</source>
+      <extracomment>Instead of the refunds of a credited tip: something else took the credit back.</extracomment>
+      <translation>Wegen einer anderen Rückbuchung ist kein Restbetrag verfügbar.</translation>
+    </message>
+    <message id="credit.title">
+      <source>Credited support</source>
+      <extracomment>Title and menu entry of the page of support that was credited.</extracomment>
+      <translation>Gutgeschrieben</translation>
+    </message>
+    <message id="credit.unavailable">
+      <source>The credited support is not available right now.</source>
+      <extracomment>The page of credited support could not be read.</extracomment>
+      <translation>Die Gutschriften sind gerade nicht verfügbar.</translation>
+    </message>
+    <message id="credit.untimed">
+      <source>This credit had no time component.</source>
+      <extracomment>Instead of the time of a credit that could not change the timer.</extracomment>
+      <translation>Zu dieser Gutschrift gehörte keine Zeit.</translation>
+    </message>
     <message id="elements.cancelled">
       <source>The check was cancelled.</source>
       <extracomment>StreamElements token card, the check: cancelled.</extracomment>
@@ -3785,7 +3815,7 @@
     </message>
     <message id="timer.correction.debt_first">
       <source>New time repays a time debt first.</source>
-      <extracomment>Below the two answers to the question before time is removed.</extracomment>
+      <extracomment>Below the two answers to the question before time is removed, and after the time debt that is left until the event is over.</extracomment>
       <translation>Neue Zeit tilgt zuerst die Zeitschuld.</translation>
     </message>
     <message id="timer.correction.duration">
@@ -3832,6 +3862,16 @@
       <source>No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change.</source>
       <extracomment>No clear answer to a change of the time arrived. A button that sends the same change again stands below.</extracomment>
       <translation>Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung.</translation>
+    </message>
+    <message id="timer.debt.amount">
+      <source>Outstanding time debt: {duration}.</source>
+      <extracomment>Below the dial: the time debt that is left, formatted already.</extracomment>
+      <translation>Offene Zeitschuld: {duration}.</translation>
+    </message>
+    <message id="timer.debt.unknown">
+      <source>Time debt is unknown on this server.</source>
+      <extracomment>Below the dial after the Start when an older server does not say the time debt.</extracomment>
+      <translation>Die Zeitschuld ist auf diesem Server unbekannt.</translation>
     </message>
     <message id="timer.error.denied">
       <source>You do not have permission to view the timer.</source>

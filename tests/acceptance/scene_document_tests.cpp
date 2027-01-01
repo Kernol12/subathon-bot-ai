@@ -1472,9 +1472,11 @@ SceneDraftResult run(SceneDrafts &drafts, const EditSceneDraft &request) {
 // Returns the primitive writes the call made.
 template <class Request>
 std::size_t expect_call(const SceneDraftStore &before, const Request &request,
-                        const SceneDraftResult &result, const SceneDraftStore &after) {
+                        const SceneDraftResult &result, const SceneDraftStore &after,
+                        const SceneDraftBase &live = KnownNoLive{}) {
     FakeSceneDraftRepository repo;
     repo.committed = before;
+    repo.live = live;
     SceneDrafts drafts(repo);
     EXPECT_EQ(run(drafts, request), result);
     EXPECT_EQ(repo.committed, after);
@@ -1503,11 +1505,11 @@ TEST(SceneDocumentT2, D01_CreateOnKnownNoLive) {
                 accepted(draft_record("S", "D", "r1")), d01());
 }
 
-// D02: a known-live base p1 is recorded as given, not verified (doc:254-255; 433.11 N-10).
+// D02: a create on p1 while p1 is live records that base (doc:254-255; 433.11 N-10; #445).
 TEST(SceneDocumentT2, D02_CreateRecordsLiveBase) {
     expect_call({}, create("S", "D", PublicationId{"p1"}, at("S", "r1")),
                 accepted(draft_record("S", "D", "r1", PublicationId{"p1"})),
-                d01(PublicationId{"p1"}));
+                d01(PublicationId{"p1"}), PublicationId{"p1"});
 }
 
 // D03 (compile time): the base is known-no-live or a PublicationId; no "unknown"

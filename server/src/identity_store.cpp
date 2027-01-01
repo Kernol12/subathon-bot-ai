@@ -68,7 +68,8 @@ struct SqlIdentityProducers::Impl {
     std::optional<SqliteWorkSession> session;
     std::shared_ptr<CurrentSessionClock> clock;
     std::string operation; // P14: the bound execution's one operation reference, once drawn
-    const PermissionGraphTrust trust = reference_permission_graph_trust();
+    const PermissionGraphTrust reference = reference_permission_graph_trust();
+    const PermissionGraphTrust trust = reference;
     // The bound session carries the v27 tables at heads 27 through 38. Return nullptr
     // while unbound or below v27. CatalogWriterAccess throws on a
     // stale ticket (propagated, GE G11).
@@ -89,11 +90,17 @@ struct SqlIdentityProducers::Impl {
                    ? &*session
                    : nullptr;
     }
-    // P8's image (IE O1, O3): load() and T2, both in the bound transaction.
+    // P8's image (IE O1, O3): load() and T2, both in the bound transaction. Only a stored catalog
+    // of another revision is `unavailable` here; issue_setup's producer then tries the reference.
     auth::PortRead<auth::EnrollmentControl> control(const SqliteWorkSession &s,
                                                     std::string_view installation) const {
-        const auto head = SqlitePermissionGraphUnit(s, installation, trust).load();
+        auto head = SqlitePermissionGraphUnit(s, installation, trust).load();
         const auto *f = std::get_if<PermissionGraphFailure>(&head);
+        if (f && *f == PermissionGraphFailure::unavailable &&
+            trust.catalog.revision == detail::combined_revision) {
+            head = SqlitePermissionGraphUnit(s, installation, reference).load();
+            f = std::get_if<PermissionGraphFailure>(&head);
+        }
         if (f && *f != PermissionGraphFailure::missing)
             return failure(*f);
         const auto rows = s.execute({"SELECT revision_ref,bootstrap,code_digest,code_issued_utc_ms,"

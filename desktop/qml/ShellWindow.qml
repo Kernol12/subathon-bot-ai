@@ -22,6 +22,7 @@ Window {
     property var elementsSetup: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
+    property var credits: desktop?.credits ?? null
 
     readonly property bool dark: appearance !== null && appearance.dark
     readonly property color textColor: tones.ink
@@ -31,10 +32,12 @@ Window {
     onRestoringChanged: picked = ""
     // The pages of the menu: what the server offers, and always Connections and Server.
     readonly property var pages: restoring ? ["restore"] : [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
-                                  "connections", review?.offered ? "review" : "", overlayLinks?.offered ? "links" : "",
+                                  "connections", review?.offered ? "review" : "", credits?.offered ? "credits" : "", overlayLinks?.offered ? "links" : "",
                                   timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
-    // The page picked in this session; until then, or when it is gone, the first one is open.
+    // The page picked in this session; until then the first one is open. When the picked one is gone, the page
+    // that opens in its place counts as picked, so that no page opens by itself when it is offered again.
     property string picked: ""
+    onPagesChanged: if (picked && !pages.includes(picked)) picked = pages[0]
     readonly property string page: !access.signedIn ? "" : pages.includes(picked) ? picked : pages[0]
     readonly property string statusLabel: access.statusLabel
     // What a Start without a healthy Twitch link means, for the pages Timer and Connections. Empty unless
@@ -93,6 +96,7 @@ Window {
             timePage.enter()
         page === "milestones" ? milestoneSetup?.enter() : milestoneSetup?.leave()
         page === "review" ? review.enter() : review?.leave()
+        page === "credits" ? credits.enter() : credits?.leave()
         page === "rules" ? rulesSetup.enter() : rulesSetup?.leave()
     }
 
@@ -138,7 +142,7 @@ Window {
         timePage.arrange(restorePage)
         for (const part of [access, setup, setupCard, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
-                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, panels])
+                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, creditsPage, panels])
             part.forceLayout()
     }
 
@@ -755,6 +759,15 @@ Window {
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.review
+                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onTurned: scroll.contentItem.contentY = 0
+            }
+            CreditsView {
+                id: creditsPage
+                visible: window.page === "credits"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.credits
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
                 onTurned: scroll.contentItem.contentY = 0
             }

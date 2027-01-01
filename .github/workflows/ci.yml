@@ -617,7 +617,7 @@ jobs:
           cmake --build --preset desktop-client-release --parallel 4 -- -k 0
           "Build: $($clock.Elapsed)"
           if ((Get-Item build/desktop/desktop/subathon_desktop.exe).Length -eq 0) { throw 'The desktop program is empty' }
-      - name: Run the 23 desktop entries one after another
+      - name: Run the 24 desktop entries one after another
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           ctest --preset desktop-client-release -L '^desktop$' --show-only=json-v1 > build/desktop/discovered.json
@@ -1025,8 +1025,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #1387: the suite exactly once, rows A1-A8 plus both Qt hooks.
-          expected = {"access-001a.suite": "10"}
+          # #1387, #738: each suite exactly once, rows A1-A8 on their list plus both Qt hooks.
+          expected = {"access-001a.suite": "4", "access-001a-release.suite": "5", "access-001a-domain.suite": "5"}
           cases = ET.parse("build/sqlite-reference-capture-debug/access-001a-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1052,8 +1052,10 @@ jobs:
           import xml.etree.ElementTree as ET
 
           # #882: each suite exactly once, every reviewed invocation plus both Qt hooks. #963 adds
-          # the step suite's rows M1 and M2 (four invocations).
-          expected = {"api-882-step.suite": "39", "api-882-repeat.suite": "24", "api-882-overflow.suite": "34",
+          # the step rows M1 and M2. #738 runs the step rows on four lists.
+          expected = {"api-882-step.suite": "7", "api-882-step-release.suite": "11",
+                      "api-882-step-domain.suite": "18", "api-882-step-plain.suite": "5",
+                      "api-882-repeat.suite": "24", "api-882-overflow.suite": "34",
                       "api-882-repeat-old-store.suite": "3", "api-882-overflow-old-store.suite": "3",
                       "api-882-order.suite": "28", "api-882-sweep.suite": "55"}
           cases = ET.parse("build/sqlite-reference-capture-debug/api-882-results.xml").getroot().findall("testcase")
@@ -1233,7 +1235,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          expected = {"overlay-grants-484-grants.suite": "25", "overlay-grants-484-upgrade.suite": "11"}
+          expected = {"overlay-grants-484-grants.suite": "25", "overlay-grants-484-upgrade.suite": "3",
+                      "overlay-grants-484-upgrade-domain.suite": "4"}
           cases = ET.parse("build/sqlite-reference-capture-debug/overlay-grants-484-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1270,8 +1273,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          expected = {"scene-drafts-1262-drafts.suite": "27", "scene-drafts-1262-bytes.suite": "42",
-                      "scene-drafts-1262-upgrade.suite": "29"}
+          expected = {"scene-drafts-1262-drafts.suite": "33", "scene-drafts-1262-bytes.suite": "42",
+                      "scene-drafts-1262-upgrade.suite": "3", "scene-drafts-1262-upgrade-domain.suite": "11"}
           cases = ET.parse("build/sqlite-reference-capture-debug/scene-drafts-1262-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1356,17 +1359,19 @@ jobs:
           import xml.etree.ElementTree as ET
 
           cases = ET.parse("build/sqlite-reference-capture-debug/api-009a-4a-results.xml").getroot().findall("testcase")
-          if [case.get("name") for case in cases] != ["api-009a-4a.suite"]:
-              raise SystemExit("Expected the complete API-009a-4a suite exactly once")
-          case = cases[0]
-          if case.find("failure") is not None or case.find("skipped") is not None:
-              raise SystemExit("API-009a-4a failed or skipped")
-          output = case.findtext("system-out", "")
-          totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("28", "0", "0", "0")]:
-              raise SystemExit("Expected 26 handover cases and both Qt hooks")
-          if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
-              raise SystemExit("Unexpected Qt warning in API-009a-4a")
+          expected = {"api-009a-4a.suite": "20", "api-009a-4a-domain.suite": "4"}
+          if sorted(case.get("name") for case in cases) != sorted(expected):
+              raise SystemExit("Expected both complete API-009a-4a suites exactly once")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every handover case and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run and verify the API-013-DEC body decoder acceptance
         run: |
@@ -1642,7 +1647,26 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^api-034$' --output-on-failure --no-tests=error
       - name: Run connector intake owner acceptance
         if: github.event_name != 'pull_request'
-        run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^api-006$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/api-006-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #2087: among all suites, the two policy suites exactly once each, every row plus both Qt hooks.
+          expected = {"api-006-policy.suite": "26", "api-006-policy-old-store.suite": "143"}
+          cases = [case for case in ET.parse("build/sqlite-reference-capture-debug/api-006-results.xml").getroot().findall("testcase")
+                   if case.get("name") in expected]
+          if sorted(case.get("name") for case in cases) != sorted(expected):
+              raise SystemExit("Expected both API-006 policy suites exactly once")
+          for case in cases:
+              name = case.get("name")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", case.findtext("system-out", ""), re.MULTILINE)
+              if case.find("failure") is not None or case.find("skipped") is not None or totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+          PYTHON
       - name: Run API-004 negotiation and overlay page acceptance (#284, #451)
         # Rows N01-N23, S01-S03 and #451's S06 (the built pages are the tracked
         # web/overlay/output files) in two complete Qt runners, pure library only.
@@ -2887,7 +2911,7 @@ jobs:
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
-        # 45 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
+        # 46 rows, one process each: the SQL identity producers P6-P14 on a real store of release 1 and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
         # the subathon_sqlite_successor_advance target.
         run: |
@@ -2898,7 +2922,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/access_001b -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 46 || { echo "Expected exactly 46 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013

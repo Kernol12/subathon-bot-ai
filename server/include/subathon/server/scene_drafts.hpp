@@ -14,9 +14,9 @@ namespace subathon::server {
 
 // The live state a draft was based on: a known PublicationId or an explicit known
 // absence (doc:254-256). There is no "unknown" alternative: an unknown current
-// publication is not known-no-live. The server-side caller supplies the value. S1
-// records it as given and does not verify it against a live head; #445 verifies it
-// at create (doc:279-282; advisor 433.11, N-10).
+// publication is not known-no-live. The server-side caller supplies the value. A fresh
+// create compares it with the live publication (live_base); edits and replays keep the
+// base fixed at creation (doc:279-282; advisor 433.11, N-10; #445).
 struct KnownNoLive {
     bool operator==(const KnownNoLive &) const = default;
 };
@@ -59,6 +59,9 @@ class SceneDraftTransaction {
     // Revisions are scoped by scene: equal revision bytes in another scene are unrelated.
     [[nodiscard]] virtual std::optional<SceneRevisionRecord>
     find_revision(const SceneId &scene, const SceneRevisionId &revision) = 0;
+    // The live publication of the scene, or its proved absence. An unknown or damaged one
+    // throws SceneDraftStorageError (#445).
+    [[nodiscard]] virtual SceneDraftBase live_base(const SceneId &scene) = 0;
     virtual void insert_revision(const SceneRevisionRecord &revision) = 0;
     // Inserts a new draft or replaces the head of an existing one.
     virtual void put_draft(const SceneDraftRecord &draft) = 0;
@@ -105,7 +108,7 @@ enum class SceneDraftFault : std::uint8_t {
     scene_mismatch,     // content.scene differs from the request scene (doc:30)
     draft_exists,       // create names a DraftId already used in the scene
     draft_not_found,    // edit names no draft of the scene
-    stale_head,         // expected head is not the current head (doc:268-271)
+    stale_head,         // edit: not the draft's head, create: base not live (doc:268-271)
     revision_id_reused, // revision bytes already used in the scene (doc:38, doc:258)
 };
 
@@ -137,7 +140,8 @@ using SceneDraftResult = std::variant<SceneDraftAccepted, SceneContentRefusal, S
 //      create it has no parent and the draft's base equals the request base; for an
 //      edit its parent is expected_head (N-3);
 //   3. draft_exists (create) or draft_not_found (edit);
-//   4. stale_head (edit): expected_head is not the current head;
+//   4. stale_head: expected_head is not the current head (edit), or the request base is
+//      not the live publication of the scene (create);
 //   5. revision_id_reused: content.revision is already used in the scene.
 //
 // Stated limit (advisor 433.11, N-1 = D): cross-revision NodeId reuse is not detected.

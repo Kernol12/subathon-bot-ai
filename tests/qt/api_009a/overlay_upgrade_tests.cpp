@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "../session_016/v26_entry.hpp"
-#include "../storage_035/v38_entry.hpp"
-#include "../storage_035/w1_heads.hpp"
+#include "../storage_035/format2/domain_advance.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "overlay_grants.hpp"
 #include "rate_credentials.hpp"
@@ -12,8 +10,7 @@ namespace {
 using namespace storage_035_fixture;
 namespace ov = subathon::server::overlay;
 namespace sql = account_sessions_fixture;
-namespace v29 = twitch_963_v29;
-namespace v30 = rule_intake_v30;
+namespace domain = storage_035_domain;
 struct Database {
     s3::DisposableFile file;
     SqliteWriter writer;
@@ -106,66 +103,34 @@ struct Database {
 class Upgrade final : public QObject {
     Q_OBJECT
   private slots:
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void M03_data() {
         QTest::addColumn<int>("start");
-        QTest::newRow("custody") << 30;
-        QTest::newRow("overlay") << 31;
-        QTest::newRow("scene") << 32;
-        QTest::newRow("past-days") << 33;
-        QTest::newRow("rate-state") << 34;
-        QTest::newRow("setup-sections") << 35;
-        QTest::newRow("restore-review") << 36;
-        QTest::newRow("timer-adjustments") << 37;
+        QTest::newRow("custody") << 1;
+        QTest::newRow("restore-review") << 2;
     }
     void M03() {
         QFETCH(int, start);
         row([start] {
             Database old, copy;
-            auto &f = old.file;
-            build_empty_v22(f);
-            rebuild_v23(f);
-            rates_015::build_v24(f);
-            acct_012_v26::build_v25(f);
-            access_001a_v27::build_v26(f);
-            api_882_v28::build_v27(f);
-            v29::build_v28(f);
-            session_016_v26::apply_step(f, std::array{v29::statement}, 29, v29::id, v29::digest);
-            session_016_v26::apply_step(f, v30::statements, 30, v30::id, v30::digest);
-            if (start >= 31)
-                session_016_v26::apply_step(f, overlay_v31::statements, 31, overlay_v31::id,
-                                            overlay_v31::digest);
-            if (start >= 32)
-                history_v33::build_v32(f, 31);
-            if (start >= 33)
-                rate_state_v34::build_v33(f, 32);
-            if (start >= 34)
-                setup_sections_v35::build_v34(f, 33);
-            if (start >= 35)
-                restore_review_v36::build_v35(f, 34);
-            if (start >= 36)
-                timer_adjustments_v37::build_v36(f, 35);
-            if (start == 37)
-                scene_publications_v38::build_v37(f, 36);
+            const auto &f = old.file;
+            domain::build(f, start);
             old.open(start);
             old.populate();
             refuse(f.path(),
                    {StorageError::invalid_options, MigrationReason::feature_not_implemented},
                    [&](auto done) { return sd::enqueue_fresh_store(old.writer, {}, done); });
             s3::shutdown_writer(old.writer);
+            const auto stopped = f.seal();
+            const auto donor = domain::contents(f.path());
             f.copy_to(copy.file);
             copy.open(start);
-            s3::expect_current(advance(copy.writer), 38, 38 - start);
-            require(copy.writer.enqueue_work({}, {}) == StorageError::not_open, "Advance closes");
-            s3::expect_rows(s3::read_stopped(copy.file, s3::select_history, 39),
-                            scene_publications_v38::history38(), "All 38 history rows");
-            sql::Observer a(f.path()), b(copy.file.path());
-            for (const auto &table : a.rows("SELECT name FROM sqlite_schema WHERE type='table'")) {
-                const auto query = "SELECT * FROM \"" + table.front().toString() + "\"";
-                if (table.front().toString() != "subathon_migration_history") {
-                    require(a.rows(query) == b.rows(query), "Every predecessor row preserved");
-                }
-            }
-            copy.open(38);
+            require(domain::contents(copy.file.path()) == donor,
+                    "The opened copy has every row of the stopped donor");
+            domain::advance(copy.writer, copy.file.path(), start);
+            require(f.seal() == stopped, "The stopped donor is unchanged");
+            sql::Observer b(copy.file.path());
+            copy.open(3);
             (void)s3::owner_pragmas(copy.writer, {{"PRAGMA foreign_keys", {}}});
             for (auto table : scene_v32::tables)
                 require(b.rows("SELECT * FROM " + rates_015::qtext(table)).empty(),
@@ -181,6 +146,7 @@ class Upgrade final : public QObject {
             copy.retainedReaders();
         });
     }
+#else
     void M06() {
         row([] {
             Database db;
@@ -188,8 +154,8 @@ class Upgrade final : public QObject {
             s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
                                    return sd::enqueue_fresh_store(db.writer, {}, done);
                                }),
-                               38, 38);
-            db.open(38);
+                               1, 1);
+            db.open(1);
             db.populate();
             db.issue();
             const auto before = db.grants();
@@ -211,6 +177,7 @@ class Upgrade final : public QObject {
             }
         });
     }
+#endif
 };
 } // namespace
 QTEST_GUILESS_MAIN(Upgrade)
