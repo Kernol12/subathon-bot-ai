@@ -120,19 +120,37 @@ def facts(path):
     return path.read_bytes(), info.st_uid, info.st_gid, info.st_mode, info.st_size, info.st_mtime_ns
 
 
+def contain(step, user, *arguments):
+    """Runs the image in a fresh container without a network, rights or a writable file system except /tmp."""
+    return run(step, "docker", "run", "--pull=never", "--rm", f"--name={CONTAINER}", "--network=none", "--read-only",
+               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ulimit=core=0:0",
+               "--ulimit=memlock=262144:262144", "--log-driver=none", f"--user={user}",
+               "--tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m", *arguments, code=None)
+
+
+def check_libraries(image, user):
+    """The loader of the image finds every library of the program and the plugins. The log gets only missing names."""
+    start, missing, failed = time.monotonic(), set(), []
+    for file in ("bin/subathon-server", "plugins/sqldrivers/libqsqlite.so", "plugins/tls/libqopensslbackend.so"):
+        # As ldd asks. With --list the loader stops at the first missing library.
+        done = contain("libraries", user, "--env=LD_TRACE_LOADED_OBJECTS=1", "--entrypoint=/lib64/ld-linux-x86-64.so.2",
+                       image, f"/opt/subathon/{file}")
+        for name in re.findall(rb"(?m)^(.*) not found", done.stdout):
+            match = re.fullmatch(rb"\s*([\w.+-]+) =>", name)
+            missing.add(match[1].decode() if match else "unreadable name")
+        if done.returncode != 0 or not re.search(rb"(?m)^\s*libc\.so\.6 => /", done.stdout):
+            failed.append(f"{file} exit {done.returncode}")
+    require(not missing, f"libraries: the loader does not find {', '.join(sorted(missing))}")
+    require(not failed, f"libraries: no complete answer for {', '.join(failed)}")
+    print(f"libraries: ok, {time.monotonic() - start:.1f} s", flush=True)
+
+
 def check(image, case, archive, key, user, code, out="", err=""):
     """One offline run in a fresh container with exactly this result and both files unchanged."""
     before, start = (facts(archive), facts(key)), time.monotonic()
-    done = run(case, "docker", "run", "--pull=never", "--rm", f"--name={CONTAINER}", "--network=none", "--read-only",
-               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ulimit=core=0:0",
-               "--ulimit=memlock=262144:262144", "--log-driver=none", f"--user={user}",
-               "--tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m",
-               f"--mount=type=bind,src={archive},dst=/archive,readonly",
-               f"--mount=type=bind,src={key},dst=/recovery,readonly",
-               image, "/archive", "--recovery-key", "/recovery", code=None)
-    # The one text of a container that may reach the log (1498.2).
-    library = re.search(rb"error while loading shared libraries: ([\w.+-]+): cannot open", done.stderr)
-    require(not library, f"{case}: the loader does not find {library and library[1].decode()}")
+    done = contain(case, user, f"--mount=type=bind,src={archive},dst=/archive,readonly",
+                   f"--mount=type=bind,src={key},dst=/recovery,readonly",
+                   image, "/archive", "--recovery-key", "/recovery")
     same = done.stdout == out.encode(), done.stderr == err.encode()
     require(done.returncode == code and all(same), f"{case}: exit {done.returncode}, expected output {same}")
     require((facts(archive), facts(key)) == before, f"{case}: an input changed")
@@ -167,8 +185,9 @@ def main():
             image = build(work, tag)
             check_inventory(work, image)
             print(f"inventory: ok, {len(EXPECTED)} files, {time.monotonic() - start:.1f} s", flush=True)
-            complete, incomplete, readable, own, other = make_backups(work)
             user, stranger = f"{os.getuid()}:{os.getgid()}", f"{os.getuid() + 1}:{os.getgid() + 1}"
+            check_libraries(image, user)
+            complete, incomplete, readable, own, other = make_backups(work)
             opens = "Your recovery key opens this backup file. "
             check(image, "complete", complete, own, user, 0, out=opens + "This backup can be read again.\n")
             check(image, "incomplete", incomplete, own, user, 2, out=opens + "The database inside was not checked.\n"
