@@ -96,6 +96,12 @@ class RulePorts final {
     [[nodiscard]] reviewed_credit::Preview preview_review(const reviewed_credit::Request &,
                                                           const SessionLookupRequest &,
                                                           reviewed_credit::Reviewer *);
+    // #1677: the same for each request in this order, in the caller's read. Each starts from the
+    // state that the ready Accepts before it would leave. Nothing is stored. Throws if one of them
+    // would be denied or unavailable, and the reviewer then knows why.
+    [[nodiscard]] std::vector<reviewed_credit::Preview>
+    preview_reviews(const SqliteWorkSession &, std::span<const reviewed_credit::Request>,
+                    const SessionLookupRequest &, reviewed_credit::Reviewer *);
     // One final Reject (#1610) or Accept (#1619), or the stored answer of its key. Between turns,
     // like the preview. Only the review service (#1681) passes `credited`. It gets whether a credit
     // was committed, however the call ended. A free key whose pair another key has decided is then
@@ -227,11 +233,13 @@ class RulePorts final {
                              bool rivals = false);
     struct State;
     struct Deciding;
+    struct Projected;
     // The one evaluation of preview, decision and both checks of an attempt on a borrowed session.
     // Empty for a malformed request. With a Deciding it answers a used key before any selection.
+    // With a Projected it starts from that state and leaves there what a ready Accept changes.
     using Evaluation = std::function<reviewed_credit::Preview(const SqliteWorkSession &)>;
     Evaluation evaluation(const reviewed_credit::Request &, const SessionLookupRequest &,
-                          reviewed_credit::Reviewer *, Deciding * = nullptr);
+                          reviewed_credit::Reviewer *, Deciding * = nullptr, Projected * = nullptr);
     // The Resume of one unit, or without `asked` the lookup of the open one. `find` reads it.
     reviewed_credit::ResumeReply
     recover(const ApplicationPrincipalBinding &, reviewed_credit::Selector,
