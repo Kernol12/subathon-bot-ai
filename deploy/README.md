@@ -231,9 +231,19 @@ makes a new folder and changes nothing else. Everything after the backup is miss
    ```
 6. Remove the copy of the recovery file at once, also after a failure.
 7. Only after exit status 0 select the printed folder below yours: its `store.sqlite`, its unchanged
-   `server.json`, the printed installation ID and your checked deployment record. Use its
+   `server.json`, your checked deployment record, and the exact installation ID from that record or
+   the old start command. The printed ID is only for comparison, because a `?` in it can stand for an
+   invisible character. If the exact ID is lost, use the printed one only if it has no `?`. Use its
    `credential.key` if it has one. Otherwise leave out `--credential-key`, except on a
    [native site](native/README.md#restore-a-backup), which keeps its own key and the option.
+   **If the exact ID is lost and the printed one has a `?`,** install `sqlite3` and Python 3 and run
+   this inside the new folder while the server is stopped. It changes nothing and creates no file.
+   Then `$HEX` is the ID for the deployment record. In the start command write `"$ID"` with the
+   quotes, in the same shell. Only line breaks at the very end of an ID are lost.
+   ```sh
+   HEX=$(sqlite3 -readonly 'file:store.sqlite?immutable=1' 'SELECT lower(hex(installation_ref)) FROM subathon_account_installation')
+   ID=$(python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$HEX")
+   ```
 8. If `backup-public.key` is missing beside that `server.json`, also on another computer, [set the
    verified public text](#public-backup-key-on-the-server) there as the account of the service. Use
    new request IDs for backups.

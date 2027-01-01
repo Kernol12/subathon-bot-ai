@@ -194,7 +194,8 @@ Never recreate a store that is only missing. **A new computer or a new, empty di
 site. Before step 2 [provision it](#provision-the-site-while-stopped) as in its steps 3 and 4, with
 the empty `state/store.sqlite` but without a new credential key, and do not start the service. In
 step 3 provision exactly the key of the new folder, or a new one if it has none. In step 4 also
-enter the installation ID that the restore printed, and write the [deployment
+enter the exact installation ID, as [step 7](../README.md#restore-a-backup) says. A unit file does not know `$ID`. If you need
+it, run step 7 as root, then `printf '%s\n' "$ID" >> /etc/systemd/system/subathon-server.service.d/installation.conf`, and move that new line into `ExecStart` in an editor. Write the [deployment
 record](#deployment-record) only now, with the same ID. The empty store stays unused.
 
 ## Certificate renewal
