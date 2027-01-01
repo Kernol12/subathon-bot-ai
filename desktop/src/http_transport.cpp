@@ -268,40 +268,41 @@ class ReviewHttp final : public ReviewTransport {
 
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
-        post("/api/v1/review/list", authorization, body, std::move(completion));
+        post(pending_, "/api/v1/review/list", authorization, body, std::move(completion));
     }
     void resumeReview(const QByteArray &authorization, const QByteArray &body,
                       Completion completion) override {
-        post("/api/v1/review/resume", authorization, body, std::move(completion));
+        post(pending_, "/api/v1/review/resume", authorization, body, std::move(completion));
     }
     void previewReview(const QByteArray &authorization, const QByteArray &body,
                        Completion completion) override {
-        post("/api/v1/review/preview", authorization, body, std::move(completion));
+        post(pending_, "/api/v1/review/preview", authorization, body, std::move(completion));
     }
     void decideReview(const QByteArray &authorization, const QByteArray &body,
                       Completion completion) override {
-        post("/api/v1/review/decision", authorization, body, std::move(completion));
+        post(pending_, "/api/v1/review/decision", authorization, body, std::move(completion));
     }
     void cancelReview() override { cancelProtected(pending_); }
     void readCredited(const QByteArray &authorization, const QByteArray &body,
                       Completion completion) override {
-        if (credited_ || authorization.isEmpty())
-            return completion(TransportFailure{});
-        auto *reply =
-            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
-                         "/api/v1/support/credited", {{"Authorization", authorization}}, body);
-        finishProtected(credited_, reply, std::move(completion));
+        post(credited_, "/api/v1/support/credited", authorization, body, std::move(completion));
+    }
+    void readHistory(const QByteArray &authorization, const QByteArray &body,
+                     Completion completion) override {
+        post(credited_, "/api/v1/support/refund/history", authorization, body,
+             std::move(completion));
     }
     void cancelCredited() override { cancelProtected(credited_); }
 
   private:
-    void post(const char *path, const QByteArray &authorization, const QByteArray &body,
-              Completion completion) {
-        if (pending_ || authorization.isEmpty())
+    // One request at a time in this place.
+    void post(QPointer<QNetworkReply> &pending, const char *path, const QByteArray &authorization,
+              const QByteArray &body, Completion completion) {
+        if (pending || authorization.isEmpty())
             return completion(TransportFailure{});
         auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
                                    path, {{"Authorization", authorization}}, body);
-        finishProtected(pending_, reply, std::move(completion));
+        finishProtected(pending, reply, std::move(completion));
     }
 
     QUrl origin_;
