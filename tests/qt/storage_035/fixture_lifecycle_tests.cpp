@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // STORAGE-035 (#943) tests PR B2, contract r5: the writer-lifecycle rows of §10 on the fixture
 // list in server_storage_035_fixture: E10-E13, E14/E16 (fixture parts), E15, E17,
-// E18, E19, E21-E25, E28, E29, E31, E35, E39 and E40's reopen branch. Stores at v24-v26 are
+// E18, E19, E21-E25, E28, E29, E31, E35, E39 and E40's reopen branch. The later stores are
 // written outside the writer, so setup needs no successor code. STORAGE-047 (#1170) adds the
 // E19 latch checks and E19's lost-ROLLBACK-acknowledgement row.
 // #738: the list is the populated one of catalog format 2 (populated/list.hpp, N = 3). Its first

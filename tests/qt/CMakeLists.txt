@@ -1027,7 +1027,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
 endif()
 
 # #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer
-# allowance suite. Rows A17/A23a and A24/A26 compile into the two storage_035 executables
+# allowance suite. Rows A17/A23a and A24/A26 compile into the storage_035 executables
 # (1252.14), so they need SUBATHON_BUILD_STORAGE_035_STAGE1 too.
 if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
     if(NOT TARGET subathon_sqlite_writer)

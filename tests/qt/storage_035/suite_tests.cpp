@@ -18,7 +18,6 @@
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
 #include "../rates_015/v24_entry.hpp"
-#include "../rules_007/successor/rule_chain_vn_ddl.hpp"
 #include "../rules_007/v25_entry.hpp"
 #include "../storage_035/v38_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
@@ -33,8 +32,6 @@
 #include "sqlite_migration_inspection.hpp"
 
 #include <QSet>
-#include <QSqlDatabase>
-#include <QSqlQuery>
 #include <thread>
 #ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
 // #1252 rows A17 and A23a, placed here by advisor 1252.14 (production list).
