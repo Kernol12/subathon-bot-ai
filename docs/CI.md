@@ -263,8 +263,9 @@ update; preparation adds no fallback rewrite or process retry.
 
 One checked network-settings write sets APT's native `Acquire::Retries "1"`, 15-second
 HTTP/HTTPS timeouts and strict update errors. A checked `apt-get update` has a 300-second
-process deadline. Write/update failures stop the job. Other configured repositories remain
-enabled and their update failures also fail preparation. No additional process retry
+process deadline. Write/update failures stop the job. The update reads only the checked
+`ubuntu.sources`; other repositories of the runner are not asked and cannot fail the
+preparation. No additional process retry
 or update-output capture is added. Existing job timeouts bound
 the whole run. Mocked tooling tests establish control flow; authenticated acquisition
 and the selected-host jobs still require actual current-head CI.

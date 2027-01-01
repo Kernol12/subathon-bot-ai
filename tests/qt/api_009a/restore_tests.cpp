@@ -11,6 +11,7 @@
 #include "../support/credential_key_fixture.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
+#include "live_rules_fixture.hpp"
 #include "old_stores.hpp"
 #include "program/backup_inside.hpp"
 #include "program/backup_read.hpp"
@@ -1262,6 +1263,21 @@ const Parts &owned(bool started) {
     static const std::array made{real_backup(false, with_owner), real_backup(true, with_owner)};
     return made[started];
 }
+// The same started backup with one save of the rules while the event ran (#1944).
+Parts with_live_rules(const live_rules::Live &x) {
+    return real_backup(true, [&](Rig &r) {
+        with_owner(r);
+        live_rules::store(r.db, x);
+    });
+}
+MigrationReason inside(const Parts &made) {
+    Rig r;
+    const auto image = r.dir.filePath("image");
+    Rig::write(image, made[3]);
+    return check_inside({image, made[3].size(), made[1], credential_detail::byte_view(made[2]),
+                         [] { return true; }})
+        .reason;
+}
 // Every entry below `path` with its mode, and the bytes of a file or the target of a link.
 QMap<QString, QByteArray> tree(const QString &path) {
     QMap<QString, QByteArray> all;
@@ -1564,6 +1580,47 @@ class RestoreOperationTests final : public QObject {
                                                 {2, s.hex, now, 1, 0, 1, 2, 0}} &&
                         copy.rows(identity) == SqlRows{{"epoch-b", "revision-b"}},
                     "Both rows, both open markers and another epoch");
+        });
+    }
+    // #1944 part 1: a backup of an event whose rules were saved while it ran, with the saved row
+    // and its three values in place of the program's own save. L22 lacks one of them.
+    void L21_live_rules_restored() {
+        row([] {
+            const auto start = Rig().bytes;
+            const auto x = live_rules::live(start);
+            const auto made = with_live_rules(x);
+            const auto stored = live_rules::stored_image(made[3]);
+            require(stored.rows.size() == 1 && stored.configurations.value(x.ref) == x.rcf1 &&
+                        stored.configurations.value(x.file_key) == x.file &&
+                        stored.configurations.value(live_rules::version_of(start) + "/file") ==
+                            start &&
+                        stored.contexts == decltype(stored.contexts){{x.context, {x.text, x.link}}},
+                    "PREREQUISITE: the image holds the Start and the live save");
+            require(inside(made) == Why::none, "The image is sound");
+            Restoration s(made);
+            s.run(End::published, Left::nothing, "12");
+            s.holds(s.restored(), 3, {});
+            refused(s.r, s.db(s.restored()), restore_waiting);
+            require(live_rules::records(s.db(s.restored())) == stored, "Every byte stays");
+            sql::Observer copy(s.db(s.restored()));
+            require(copy.rows(identity) == SqlRows{{"epoch-a", "revision-a"}} &&
+                        copy.rows(waits) == SqlRows{{1, s.hex, now, 1, 0, 1, 1, 0}},
+                    "A new epoch and one restore that waits");
+        });
+    }
+    void L22_live_rules_incomplete() {
+        row([] {
+            auto x = live_rules::live(Rig().bytes);
+            x.file_key.clear();
+            const auto made = with_live_rules(x);
+            const auto stored = live_rules::stored_image(made[3]);
+            require(stored.rows.size() == 1 && stored.configurations.contains(x.ref) &&
+                        !stored.configurations.contains(x.ref + "/file") &&
+                        stored.contexts.size() == 1,
+                    "PREREQUISITE: only the file of the live save is missing");
+            require(inside(made) != Why::none, "The image is refused");
+            Restoration s(made);
+            s.run(End::contents, Left::nothing, "5");
         });
     }
     // Refused before the mark, and nothing is left.
