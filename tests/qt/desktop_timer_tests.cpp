@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1178 fixture-only examples and oracles: tests/fixtures/desktop/timer/README.md.
 #include "desktop_restore_fixture.hpp"
+#include "desktop_sign_out_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/timer_command_preview_model.hpp"
 #include "subathon/desktop/timer_status_model.hpp"
@@ -374,6 +375,54 @@ struct CorrectionRig : TimerRig {
                        kind > TimerTransport::Kind::ManualPause
                    ? id
                    : QString();
+    }
+};
+
+// #2069. A read of api.timer-debt.v1: a correction read with the outstanding balance.
+HttpReply owing(const QByteArray &debt, const HttpReply &timer = test::active(),
+                const QByteArray &revision = kRevision) {
+    auto answer = adjusted(timer, revision);
+    answer.body.insert(answer.body.size() - 1, ",\"time_debt_ms\":\"" + debt + '"');
+    return answer;
+}
+
+// Signed in, with English numbers. The sign-out is a base, as the login uses it at its own end.
+struct DebtRig : test::SignOutPeer, CorrectionRig {
+    decltype(useLocale(QLocale::English)) locale = useLocale(QLocale::English);
+    QStringList lines; // what was shown about the debt after each answer
+    explicit DebtRig(const QStringList &offers = {"api.timer-adjustment.v1", "api.timer-debt.v1"})
+        : CorrectionRig(offers) {
+        login.bindSignOut(*this);
+        signIn();
+    }
+    // The state in the shape of the last read. Only the new one holds the debt.
+    HttpReply state(const QByteArray &debt, const HttpReply &sample = test::active(),
+                    const QByteArray &revision = kRevision) const {
+        const auto kind = wire.calls.last().kind;
+        return kind == TimerTransport::Kind::Read             ? sample
+               : kind == TimerTransport::Kind::AdjustmentRead ? adjusted(sample, revision)
+                                                              : owing(debt, sample, revision);
+    }
+    // Answers the read that is out or that of the next poll.
+    bool tell(const QByteArray &debt, const HttpReply &sample = test::active(),
+              const QByteArray &revision = kRevision) {
+        if (!wire.pending)
+            wake.advance(1s);
+        const bool done = wire.pending && read(state(debt, sample, revision));
+        lines << owed();
+        return done;
+    }
+    void rejoin(const QStringList &offers) {
+        server.replies = {test::negotiatedWith(offers)};
+        connection.transportLost();
+    }
+    // The amount or that it is unknown, and whether the event is over.
+    QString owed() const {
+        const auto debt = timer.property("debt").toMap();
+        QStringList all{debt["duration"].toString()};
+        for (const auto *flag : {"unknown", "finished"})
+            all << (debt[flag].toBool() ? flag : "");
+        return all.join(' ').simplified();
     }
 };
 
@@ -1695,6 +1744,207 @@ class DesktopTimerTests : public QObject {
         QVERIFY(f.wire.answer(corrected("-150 -100 0 50 0 0")));
         QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -");
         QVERIFY(f.added() == "0:00:00.050" && !f.can("canRetryCorrection"));
+    }
+
+    // #2069, D1-D11: the time debt that is left, from the reads alone.
+    void D1_onlyADebtIsShown() {
+        DebtRig f;
+        QVERIFY(f.tell("0", test::ready()) && f.tell("0") && f.tell("1"));
+        QCOMPARE(f.lines, (QStringList{"", "", "0:00:00.001"}));
+    }
+
+    // A credit of 17 repays only. The timer, its time and the revision stay as they were.
+    void D2_theSameTimerWithLessDebt() {
+        DebtRig f;
+        QVERIFY(f.tell("50") && f.tell("33") && f.free());
+        QCOMPARE(f.timer.view().displayedMain, 3599000ms);
+        QCOMPARE(f.lines.last(), "0:00:00.033");
+        QCOMPARE(f.lines.first(), "0:00:00.050");
+    }
+
+    // 100 - 150 leaves 50, and 7 + 50 is 57. Only the read says so.
+    void D3_theReceiptIsNoBalance() {
+        const auto paused = [](const char *mainMs) {
+            return test::active({{"main_ms", mainMs}, {"pause_reasons", QJsonArray{"manual"}}});
+        };
+        DebtRig f;
+        QVERIFY(f.tell("7", paused("100"), kHeld) && f.ask("removeTime", "0:00:00.150"));
+        QVERIFY(f.confirm("CarryTimeDebt"));
+        QVERIFY(!f.sent("-150", kHeld, {}, "carry_time_debt").isEmpty());
+        QVERIFY(f.wire.answer(corrected("-150 -100 0 50 0 0")) && f.wire.pending);
+        QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -");
+        QCOMPARE(f.added(), "0:00:00.050");
+        const auto waiting = f.owed();
+        QVERIFY(f.tell("57", paused("0"), kHeldNewer) && f.wire.calls.size() == 3);
+        QCOMPARE(QStringList{waiting} + f.lines.mid(1),
+                 (QStringList{"0:00:00.007", "0:00:00.057"}));
+    }
+
+    // 33 + 7 is 40. The refund takes back a repayment of 10 and carries 5, which makes 55.
+    void D4_othersChangeItAndItSurvivesARestart() {
+        DebtRig f, again;
+        QVERIFY(f.tell("33") && f.tell("40") && f.tell("55"));
+        QVERIFY(again.tell("55") && again.tell("0") && again.free());
+        QCOMPARE(f.lines.mid(1) + again.lines,
+                 (QStringList{"0:00:00.040", "0:00:00.055", "0:00:00.055", ""}));
+    }
+
+    void D5_aLostServerKeepsTheLineForThreeSeconds() {
+        QStringList shown;
+        for (const QStringList &offers :
+             {QStringList{"api.timer-adjustment.v1", "api.timer-debt.v1"},
+              {"api.timer-adjustment.v1"}}) {
+            DebtRig f(offers);
+            QVERIFY(f.tell("50") && f.free());
+            f.server.replies.clear();
+            f.connection.transportLost();
+            f.wake.advance(3000ms);
+            QCOMPARE(f.timer.countdownText(), "0:59:57");
+            QVERIFY(f.noCommands() && !f.can("canCorrect") && f.timer.readErrorId().isEmpty());
+            shown << f.owed();
+            f.wake.advance(1ms);
+            QCOMPARE(f.timer.readErrorId(), "timer.error.unavailable");
+            QVERIFY(f.timer.countdownText().isEmpty() && f.wire.calls.size() == 1);
+            shown << f.owed();
+        }
+        QCOMPARE(shown, (QStringList{"0:00:00.050", "", "unknown", ""}));
+    }
+
+    void D6_aNewSignInKeepsTheLineUntilTheNextRead() {
+        QStringList shown;
+        for (const int status : {200, 401}) {
+            DebtRig f;
+            QVERIFY(f.tell("50") && enterAgain(f) && f.wire.calls.size() == 1);
+            QCOMPARE(f.timer.countdownText(), "1:00:00");
+            f.lines << f.owed();
+            QVERIFY(f.tell("33") && f.tell("50"));
+            // Once more while a read is out. Its answer belongs to the sign-in before.
+            f.wake.advance(1s);
+            QVERIFY(enterAgain(f, '2') && f.wire.late);
+            f.wire.late(status == 200 ? f.state("77") : test::reply(status, {}));
+            QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+            f.lines << f.owed();
+            QVERIFY(f.tell("33") && f.wire.calls.size() == 5);
+            f.login.signOut();
+            QVERIFY(f.answerSignOut(test::reply(200, "{}")));
+            QCOMPARE(f.login.state(), LoginModel::State::SignedOut);
+            QVERIFY(f.timer.countdownText().isEmpty());
+            shown << f.lines.mid(1) << f.owed();
+        }
+        const QStringList each{"0:00:00.050", "0:00:00.033", "0:00:00.050",
+                               "0:00:00.050", "0:00:00.033", ""};
+        QCOMPARE(shown, each + each);
+    }
+
+    void D7_theNextServerKnowsNoDebt() {
+        using Kind = TimerTransport::Kind;
+        DebtRig f;
+        QVERIFY(f.tell("50") && f.add("0:00:00.007") && f.wire.answer(test::unavailable()));
+        QVERIFY(f.tell("50") && f.can("canRetryCorrection"));
+        f.lines.clear();
+        QStringList offers{"api.login.v1", "api.timer-lifecycle.v1", "api.timer-adjustment.v1"};
+        for (const auto kind : {Kind::AdjustmentRead, Kind::Read}) {
+            const bool corrects = kind == Kind::AdjustmentRead;
+            f.rejoin(offers);
+            f.wake.advance(1s);
+            f.lines << f.owed();
+            QCOMPARE(f.wire.calls.last().kind, kind);
+            QVERIFY(f.tell("50") && f.timer.canPause());
+            QVERIFY(f.can("correctionOffered") == corrects && !f.can("canCorrect"));
+            QCOMPARE(f.can("canRetryCorrection"), corrects);
+            offers.removeLast();
+        }
+        f.rejoin({"api.login.v1"});
+        QVERIFY(!f.timer.visible() && f.timer.countdownText().isEmpty());
+        f.lines << f.owed();
+        QCOMPARE(f.lines, (QStringList{"0:00:00.050", "unknown", "unknown", "unknown", ""}));
+    }
+
+    void D8_aFailedReadTakesItAway() {
+        const std::pair<HttpReply, QString> failures[]{
+            {test::reply(403, {}), "timer.error.denied"},
+            {test::unavailable(), "timer.error.unavailable"},
+            {test::reply(401, {}), ""}};
+        QStringList before, restored;
+        for (const auto &[failure, error] : failures) {
+            DebtRig f;
+            QVERIFY(f.tell("50"));
+            f.wake.advance(1s);
+            QVERIFY(f.read(failure) && f.timer.countdownText().isEmpty() && f.owed().isEmpty());
+            QCOMPARE(f.timer.readErrorId(), error);
+            QCOMPARE(f.login.state() == LoginModel::State::SignedOut, error.isEmpty());
+            QCOMPARE(f.wire.calls.size(), 2);
+            if (error.isEmpty())
+                f.signIn();
+            QVERIFY(f.tell("1") && f.wire.calls.size() == 3);
+            QCOMPARE(f.wire.calls[2].kind, f.wire.calls[0].kind);
+            before << f.lines[0];
+            restored << f.lines[1];
+        }
+        QCOMPARE(restored, QStringList(3, "0:00:00.001"));
+        QCOMPARE(before, QStringList(3, "0:00:00.050"));
+    }
+
+    void D9_onlyTheExactShapeCounts() {
+        const auto with = [](const char *from, const char *to) {
+            auto answer = owing("1");
+            answer.body.replace(from, to);
+            return answer;
+        };
+        const HttpReply damaged[]{adjusted(),
+                                  with(R"("1"})", "null}"),
+                                  with(R"("1"})", "1}"),
+                                  owing("01"),
+                                  owing("-1"),
+                                  owing("9223372036854775808"),
+                                  with(R"("1"})", R"("1","time_debt_ms":"1"})"),
+                                  with(R"("1"})", R"("1","extra":null})"),
+                                  owing("1", test::active(), kRevision.chopped(2)),
+                                  with(R"("lifecycle")", R"("extra":null,"lifecycle")"),
+                                  owing("1", test::ready())};
+        for (const auto &answer : damaged) {
+            DebtRig f;
+            QVERIFY(f.tell("1") && f.free());
+            f.wake.advance(1s);
+            QVERIFY(f.read(answer));
+            QCOMPARE(f.timer.readErrorId(), "timer.error.protocol");
+            QVERIFY(f.owed().isEmpty() && f.timer.countdownText().isEmpty() && f.noCommands());
+            QVERIFY(!f.can("canCorrect") && f.add("0:01") && f.wire.calls.size() == 2);
+            f.wake.advance(1s);
+            QVERIFY(f.wire.calls.size() == 3 && f.wire.calls[2].kind == f.wire.calls[0].kind);
+        }
+        for (const QStringList &offers : {QStringList{}, {"api.timer-adjustment.v1"}}) {
+            DebtRig f(offers);
+            auto answer = f.state({});
+            answer.body.insert(answer.body.size() - 1, R"(,"time_debt_ms":"0")");
+            QVERIFY(f.read(answer) && f.timer.readErrorId() == "timer.error.protocol");
+        }
+    }
+
+    void D10_anOlderServerSaysThatItIsUnknown() {
+        using Kind = TimerTransport::Kind;
+        for (const bool corrects : {false, true}) {
+            DebtRig f(QStringList{"api.timer-debt.v10"} +
+                      QStringList(corrects, "api.timer-adjustment.v1"));
+            QVERIFY(f.tell("50", test::ready()) && f.tell("50") && f.timer.canPause());
+            QCOMPARE(f.can("canCorrect"), corrects);
+            QVERIFY(f.tell("50", test::finished()));
+            QCOMPARE(f.lines, (QStringList{"", "unknown", "unknown finished"}));
+            for (const auto &call : f.wire.calls)
+                QCOMPARE(call.kind, corrects ? Kind::AdjustmentRead : Kind::Read);
+        }
+    }
+
+    // 2562047788015 h, 12 min and 55.807 s are 9223372036854775807 ms.
+    void D11_theLargestDebtIsExact() {
+        DebtRig f;
+        const auto german = useLocale(QLocale::German);
+        QVERIFY(f.tell("9223372036854775807"));
+        QVERIFY(f.tell("1000", test::active({{"phase", "grace"}, {"main_ms", "0"}})));
+        QCOMPARE(f.timer.statusId(), "timer.status.grace");
+        QVERIFY(f.tell("1", test::active({{"main_ms", "0"}, {"awaiting_confirmation", true}})));
+        QCOMPARE(f.timer.statusId(), "timer.status.awaiting_confirmation");
+        QCOMPARE(f.lines, (QStringList{"2562047788015:12:55,807", "0:00:01", "0:00:00,001"}));
     }
 
   private:

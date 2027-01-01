@@ -7556,7 +7556,7 @@
     },
     {
       "id": "timer.correction.debt_first",
-      "description": "Below the two answers to the question before time is removed.",
+      "description": "Below the two answers to the question before time is removed, and after the time debt that is left until the event is over.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -7652,6 +7652,26 @@
       "translations": {
         "en": {"text": "No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change."},
         "de": {"text": "Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung."}
+      }
+    },
+    {
+      "id": "timer.debt.amount",
+      "description": "Below the dial: the time debt that is left, formatted already.",
+      "parameters": {"duration": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Outstanding time debt: {duration}."},
+        "de": {"text": "Offene Zeitschuld: {duration}."}
+      }
+    },
+    {
+      "id": "timer.debt.unknown",
+      "description": "Below the dial after the Start when an older server does not say the time debt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time debt is unknown on this server."},
+        "de": {"text": "Die Zeitschuld ist auf diesem Server unbekannt."}
       }
     },
     {

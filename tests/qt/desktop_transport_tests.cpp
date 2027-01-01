@@ -1719,6 +1719,46 @@ class DesktopTransportTests : public QObject {
         }
     }
 
+    // #2069, W: with all offers each read brings the debt, and the correction stays as it is. One
+    // minute repays 50 ms first, so that 3600000 + 59950 ms are left.
+    void W_debtRequests() {
+        const auto state = [](const char *mainMs, const QByteArray &debt) {
+            return reply(200, "{\"timer\":" + active({{"main_ms", mainMs}}).body +
+                                  ",\"revision\":\"" + QByteArray(66, '0') +
+                                  "\",\"time_debt_ms\":\"" + debt + "\"}");
+        };
+        auto accepted = compactExample("timer-result-accepted-credit.json");
+        accepted.replace(R"("8")", R"("60000")").replace(R"("5")", R"("50")");
+        accepted.replace(R"(adjustment_ms":"0")", R"(adjustment_ms":"59950")");
+        accepted.replace(R"("3")", R"("0")");
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedWith({"api.login.v1", "api.timer-lifecycle.v1",
+                                        "api.timer-adjustment.v1", "api.timer-debt.v1"}),
+                        loginSuccess(), state("3600000", "50"), reply(200, accepted),
+                        state("3659950", "0")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QTRY_VERIFY(peer.requests.size() >= 3);
+        const QByteArray get = "GET /api/v1/timer/with-debt HTTP/1.1";
+        QCOMPARE(peer.requests[2].line, get);
+        auto *timer = desktop.timerView();
+        QTRY_VERIFY(timer->canPause() && !timer->property("debt").toMap().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(timer, "addTime", Q_ARG(QString, "0:01"),
+                                          Q_ARG(QString, QString())));
+        QTRY_VERIFY(timer->view().displayedMain > 3600000ms);
+        QCOMPARE(timer->property("correctionState").toString(), "Recorded");
+        QVERIFY(timer->property("debt").toMap().isEmpty() && peer.requests.size() == 5);
+        QVERIFY(protectedEnvelope(
+            peer.requests[3], "POST /api/v1/timer/editorial-commands HTTP/1.1", peer.serverPort()));
+        for (int i : {2, 4}) {
+            const auto &[line, fields, content] = peer.requests[i];
+            QVERIFY(line == get && content.isEmpty() && !fields.contains("content-type"));
+            QVERIFY(fields.values("authorization") == QByteArrayList{timerAuthorization()});
+        }
+    }
+
     void D13_destroyDuringLogin() {
         FakeServer server;
         FakeClock clock;

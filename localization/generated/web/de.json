@@ -5380,6 +5380,22 @@
         "text": "Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung."
       }
     },
+    "timer.debt.amount": {
+      "parameters": {
+        "duration": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Offene Zeitschuld: {duration}."
+      }
+    },
+    "timer.debt.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zeitschuld ist auf diesem Server unbekannt."
+      }
+    },
     "timer.error.denied": {
       "parameters": {},
       "plural": null,

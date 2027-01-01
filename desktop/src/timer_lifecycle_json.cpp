@@ -48,15 +48,22 @@ bool decodeReasons(const QJsonArray &array, Observation &result) {
 
 } // namespace
 
-std::optional<Observation> observation(const HttpReply &reply, bool adjustment) {
+std::optional<Observation> observation(const HttpReply &reply, TimerTransport::Kind kind) {
     if (reply.status != 200 || !json(reply))
         return std::nullopt;
     auto object = http_json::strictObject(reply.body);
     Observation result;
-    if (object && adjustment) {
+    if (object && kind != TimerTransport::Kind::Read) {
+        QStringList members{"timer", "revision"};
+        if (kind == TimerTransport::Kind::DebtRead) {
+            members << "time_debt_ms";
+            result.debtMs = signed64(object->value("time_debt_ms"));
+            if (!result.debtMs || *result.debtMs < 0)
+                return std::nullopt;
+        }
         static const QRegularExpression form(QRegularExpression::anchoredPattern("[0-9a-f]{66}"));
         result.revision = object->value("revision").toString();
-        if (!http_json::hasExactMembers(*object, {"timer", "revision"}) ||
+        if (!http_json::hasExactMembers(*object, members) ||
             !form.match(result.revision).hasMatch())
             return std::nullopt;
         object = object->value("timer").toObject();
@@ -79,7 +86,7 @@ std::optional<Observation> observation(const HttpReply &reply, bool adjustment) 
     const auto utc = object->value("observed_utc_ms");
     if (lifecycle == u"ready") {
         if (!phase.isNull() || !main.isNull() || !grace.isNull() || !utc.isNull() ||
-            waiting.toBool() || !result.reasons.isEmpty())
+            waiting.toBool() || !result.reasons.isEmpty() || result.debtMs.value_or(0))
             return std::nullopt;
         sample.lifecycle = TimerLifecycle::Ready;
         return result;

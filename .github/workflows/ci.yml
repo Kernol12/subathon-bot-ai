@@ -617,7 +617,7 @@ jobs:
           cmake --build --preset desktop-client-release --parallel 4 -- -k 0
           "Build: $($clock.Elapsed)"
           if ((Get-Item build/desktop/desktop/subathon_desktop.exe).Length -eq 0) { throw 'The desktop program is empty' }
-      - name: Run the 23 desktop entries one after another
+      - name: Run the 24 desktop entries one after another
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           ctest --preset desktop-client-release -L '^desktop$' --show-only=json-v1 > build/desktop/discovered.json

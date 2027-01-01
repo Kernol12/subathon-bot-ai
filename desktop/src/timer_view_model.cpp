@@ -20,7 +20,8 @@ constexpr auto kFresh = 3000ms;
 constexpr auto kFrame = 50ms;
 
 bool isRead(TimerTransport::Kind kind) {
-    return kind == TimerTransport::Kind::Read || kind == TimerTransport::Kind::AdjustmentRead;
+    return kind == TimerTransport::Kind::Read || kind == TimerTransport::Kind::AdjustmentRead ||
+           kind == TimerTransport::Kind::DebtRead;
 }
 QString newOperation() { return QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex()); }
 } // namespace
@@ -125,7 +126,9 @@ bool TimerViewModel::current() const {
 void TimerViewModel::update() {
     const auto now = now_();
     if (connected_ && !pending_ && now >= nextPoll_)
-        return dispatch(correctionOffered() ? Kind::AdjustmentRead : Kind::Read);
+        return dispatch(connection_.hasCapability("api.timer-debt.v1") ? Kind::DebtRead
+                        : correctionOffered()                          ? Kind::AdjustmentRead
+                                                                       : Kind::Read);
 
     std::optional<TimerDuration> delay;
     if (connected_ && !pending_)
@@ -196,7 +199,7 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
         nextPoll_ = now_();
     } else if (reply) {
         if (reply->status != 401) // that one is for an earlier session
-            acceptRead(*reply, kind == Kind::AdjustmentRead);
+            acceptRead(*reply, kind);
         if (now_() >= nextPoll_)
             nextPoll_ = now_() + kPoll;
     }
@@ -205,9 +208,11 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
     update();
 }
 
-void TimerViewModel::acceptRead(const HttpReply &reply, bool adjustment) {
-    const auto observation = timer_json::observation(reply, adjustment);
+void TimerViewModel::acceptRead(const HttpReply &reply, Kind kind) {
+    const auto observation = timer_json::observation(reply, kind);
+    // Both can change while the timer and its time stay the same.
     revision_ = observation ? observation->revision : QString();
+    debtMs_ = observation ? observation->debtMs : std::nullopt;
     if (!observation) {
         lastGood_.reset();
         readError_ = timer_json::readError(reply);
@@ -283,6 +288,16 @@ QString TimerViewModel::countdownText() const {
         .arg(seconds % 60, 2, 10, QChar('0'));
 }
 
+// As fresh as the time above it. An older server never means that there is no debt.
+QVariantMap TimerViewModel::debt() const {
+    const auto sample = view().sample;
+    if (!sample || sample->lifecycle == TimerLifecycle::Ready || debtMs_ == 0)
+        return {};
+    return {{"duration", debtMs_ ? guided::duration(*debtMs_, QLocale()) : QString()},
+            {"unknown", !debtMs_},
+            {"finished", sample->lifecycle == TimerLifecycle::Finished}};
+}
+
 int TimerViewModel::sweepOf(const QString &maximumMs) const {
     const auto main = view().displayedMain;
     const qint64 maximum = maximumMs.toLongLong(); // 0 if it is not a number
@@ -351,12 +366,14 @@ bool TimerViewModel::correctionOffered() const {
 // Active includes every pause, Grace and the wait for a confirmation.
 bool TimerViewModel::canCorrect() const {
     return (!correction_ || correctionState_ == CorrectionState::Question) && current() &&
-           !revision_.isEmpty() && projector_.view().sample->lifecycle == TimerLifecycle::Active;
+           correctionOffered() && !revision_.isEmpty() &&
+           projector_.view().sample->lifecycle == TimerLifecycle::Active;
 }
 
 // Any good read will do, also of another revision or after the finish.
 bool TimerViewModel::canRetryCorrection() const {
-    return correctionState_ == CorrectionState::Unconfirmed && current() && !revision_.isEmpty();
+    return correctionState_ == CorrectionState::Unconfirmed && current() && correctionOffered() &&
+           !revision_.isEmpty();
 }
 
 void TimerViewModel::forgetCorrection() {
