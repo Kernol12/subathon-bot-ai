@@ -499,8 +499,8 @@ class RateSyncTests final : public QObject {
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private:
 #endif
-    // C2. Only the bound installation is served, never on a store of version 21, and only there is
-    // a missing row an answer.
+    // C2. Only the bound installation of a store that has the relation is served, and only there is
+    // a missing row an answer. The row v33 is a real store of version 21 (#738).
     void bindings_data() {
         rate_stores::rows({"bound", "v33", "no-installation", "other", "empty", "long"}, 1);
     }
