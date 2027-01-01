@@ -23,7 +23,8 @@ RetainedDocument context_of(const LiveRules &live) {
 // that file or have another generation limit.
 std::unique_ptr<const LiveRules> build(const ServerFileConfiguration &start, std::int64_t revision,
                                        const QByteArray &rules) {
-    if (rules.isEmpty()) // It would mean the rules of the Start.
+    // Empty would mean the rules of the Start. The size limit of §5 holds before any parsing.
+    if (rules.isEmpty() || rules.size() > 262144)
         return {};
     auto applied = apply_saved_sections(start, {}, rules, {});
     auto *file = std::get_if<ServerFileConfiguration>(&applied);
