@@ -1170,6 +1170,8 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE QStringList refundReads() const { return shell->server.refundReads; }
     // Part 3A: the same for every preview of a refund.
     Q_INVOKABLE QStringList refundPreviews() const { return shell->server.refundPreviews; }
+    // Part 3B: the same for every recording.
+    Q_INVOKABLE QStringList refundRecords() const { return shell->server.refundRecords; }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
     Q_INVOKABLE QString fixLocale(bool fixed) {
