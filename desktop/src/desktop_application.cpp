@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/desktop_application.hpp"
+#include "subathon/desktop/credited_model.hpp"
 #include "subathon/desktop/http_transport.hpp"
 #include "subathon/desktop/restore_model.hpp"
 #include "subathon/desktop/review_model.hpp"
@@ -116,6 +117,7 @@ struct DesktopApplication::Models {
     MilestoneSetupModel targets{targetsWake, monotonicNow};
     std::unique_ptr<ReviewTransport> reviewHttp;
     ReviewModel review{[this] { return zone(); }};
+    CreditedModel credits{[this] { return zone(); }};
     std::unique_ptr<RestoreTransport> restoreHttp; // outlives restore
     RestoreModel restore{[this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
@@ -200,6 +202,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->targets.detach();
         models_->targetsHttp.reset();
         models_->review.detach();
+        models_->credits.detach();
         models_->reviewHttp.reset();
         models_->restore.detach();
         models_->restoreHttp.reset();
@@ -281,8 +284,10 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->elements.bind(*connection(), *login(), *elements);
     if (progress)
         models_->milestones.bind(*connection(), *login(), *progress);
-    if (review)
+    if (review) {
         models_->review.bind(*connection(), *login(), *review);
+        models_->credits.bind(*connection(), *login(), *review);
+    }
     if (restore)
         models_->restore.bind(*connection(), *login(), *restore);
     if (time)
@@ -305,6 +310,7 @@ RulesSetupModel *DesktopApplication::rulesSetup() const { return &models_->rules
 MilestoneSetupModel *DesktopApplication::milestoneSetup() const { return &models_->targets; }
 ReviewModel *DesktopApplication::review() const { return &models_->review; }
 RestoreModel *DesktopApplication::restore() const { return &models_->restore; }
+QObject *DesktopApplication::credits() const { return &models_->credits; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }

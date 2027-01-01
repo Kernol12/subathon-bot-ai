@@ -618,6 +618,35 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #2114 W: the credited support is read by POST too, and not before its page is entered.
+    void CreditedW_read() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const QStringList both{"api.login.v1", "api.credited-support.v1"};
+        peer.answers = {negotiatedWith(both), loginSuccess(), reply(200, heldPage({}).toUtf8())};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QCOMPARE(desktop.connection()->capabilities(), both);
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        checkPost(peer.requests[0], "/api/v1/negotiate");
+        checkPost(peer.requests[1], "/api/v1/login");
+        auto *credits = desktop.property("credits").value<QObject *>();
+        QVERIFY(credits && QMetaObject::invokeMethod(credits, "enter"));
+        const auto empty = [&] { return credits->property("statusId") == "credit.empty"; };
+        QVERIFY(QTest::qWaitFor(empty, 2000));
+        QVERIFY(credits->property("rows").toList().isEmpty());
+        QCOMPARE(peer.requests.size(), 3);
+        const auto &r = peer.requests.at(2);
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/support/credited HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        QCOMPARE(r.body, R"({"after_receipt_id":null})");
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
     // #416 X: a Resume between two reads.
     void ReviewX_resume() {
         Peer peer;

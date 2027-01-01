@@ -171,6 +171,52 @@
         "text": "Connect to your server"
       }
     },
+    "credit.balance": {
+      "parameters": {
+        "left": "text",
+        "number": "text",
+        "paid": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Refunds recorded: {number} · Refunded {paid} · Left {left}"
+      }
+    },
+    "credit.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nothing has been credited yet."
+      }
+    },
+    "credit.reversed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Another reversal prevents a balance from being shown."
+      }
+    },
+    "credit.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Credited support"
+      }
+    },
+    "credit.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The credited support is not available right now."
+      }
+    },
+    "credit.untimed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This credit had no time component."
+      }
+    },
     "elements.cancelled": {
       "parameters": {},
       "plural": null,

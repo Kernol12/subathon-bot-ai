@@ -261,7 +261,10 @@ class ReviewHttp final : public ReviewTransport {
     explicit ReviewHttp(const QUrl &origin) : origin_(origin) {
         configureNetwork(origin_, network_);
     }
-    ~ReviewHttp() override { cancelReview(); }
+    ~ReviewHttp() override {
+        cancelReview();
+        cancelCredited();
+    }
 
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
@@ -280,6 +283,16 @@ class ReviewHttp final : public ReviewTransport {
         post("/api/v1/review/decision", authorization, body, std::move(completion));
     }
     void cancelReview() override { cancelProtected(pending_); }
+    void readCredited(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) override {
+        if (credited_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/support/credited", {{"Authorization", authorization}}, body);
+        finishProtected(credited_, reply, std::move(completion));
+    }
+    void cancelCredited() override { cancelProtected(credited_); }
 
   private:
     void post(const char *path, const QByteArray &authorization, const QByteArray &body,
@@ -292,7 +305,7 @@ class ReviewHttp final : public ReviewTransport {
     }
 
     QUrl origin_;
-    QPointer<QNetworkReply> pending_;
+    QPointer<QNetworkReply> pending_, credited_;
     QNetworkAccessManager network_;
 };
 

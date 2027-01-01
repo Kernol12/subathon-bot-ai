@@ -5,6 +5,7 @@
 #include "local_moment.hpp"
 #include "milestone_progress_json.hpp"
 #include "subathon/desktop/language_model.hpp"
+#include "support_lines.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -16,7 +17,6 @@
 #include <limits>
 
 namespace subathon::desktop {
-namespace {
 
 // A canonical decimal string of an unsigned 64-bit number.
 std::optional<quint64> number(const QJsonValue &value) {
@@ -29,10 +29,11 @@ bool matches(const QString &text, const char *form) {
     return QRegularExpression(QRegularExpression::anchoredPattern(form)).match(text).hasMatch();
 }
 
-QVariant line(const QString &caption, const QString &word, const QString &text = {}) {
+QVariant line(const QString &caption, const QString &word, const QString &text) {
     return QVariantMap{{"caption", caption}, {"word", word}, {"text", text}};
 }
 
+namespace {
 // A name of a stranger as one harmless line, its start if it is long, or empty if nobody could
 // see it. Controls and signs that turn the direction of the text are spaces.
 QString plain(QString name) {
@@ -90,9 +91,9 @@ bool addReasons(const QJsonObject &tip, bool automatic, QVariantList &lines, boo
     }
     return tip["reasons"].isArray() && reasons.isEmpty() == automatic;
 }
+} // namespace
 
-// The lines of one contribution, or none if it is not as the contract says.
-QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strange) {
+QVariantList linesOfSupport(const QJsonObject &row, const QTimeZone &zone) {
     struct Kind {
         const char *word, *counted; // the latter is null if there is no count
     };
@@ -102,35 +103,23 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
         {"gift_bundle", {"rules.gift_bundle", "rules.gift_count"}},
         {"new_subscription", {"rules.new_subscription", nullptr}},
         {"reported_resub", {"rules.resub", nullptr}}};
-    QStringList members{"contribution_id", "receipt_id",     "kind",         "amount",
-                        "arrival_utc_ms",  "supporter_name", "needs_resume", "resume_unit"};
-    const bool isTip = row["kind"].toString() == u"tip", automatic = row.contains("automatic");
-    if (isTip)
-        members << "tip";
-    if (automatic)
-        members << "automatic";
     const auto kind = kinds.value(row["kind"].toString());
     const auto name = row["supporter_name"], amount = row["amount"];
     const auto arrival = row["arrival_utc_ms"].toString();
-    if (!http_json::hasExactMembers(row, members) || !kind.word || !number(row["contribution_id"]))
+    if (!kind.word || !number(row["contribution_id"]))
         return {};
     if (QString::number(arrival.toLongLong()) != arrival || !(name.isString() || name.isNull()))
         return {};
     if (kind.counted ? !number(amount) : !amount.isNull())
         return {};
-    if (!isAttempt(row["needs_resume"], row["resume_unit"]) ||
-        (automatic && !(row["automatic"].toBool() && row["needs_resume"].toBool())))
-        return {};
 
     QVariantList lines;
-    const auto tip = row["tip"].toObject();
-    if (isTip) {
+    if (row["kind"].toString() == u"tip") {
         static const char positive[] =
             "(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?";
-        const auto money = tip["amount"].toString(), currency = tip["currency"].toString();
-        if (!http_json::hasExactMembers(tip,
-                                        {"amount", "currency", "settlement_reason", "reasons"}) ||
-            money.size() > 512 || !matches(money, positive) || !matches(currency, "[A-Z]{3}"))
+        const auto money = row["tip"]["amount"].toString(),
+                   currency = row["tip"]["currency"].toString();
+        if (money.size() > 512 || !matches(money, positive) || !matches(currency, "[A-Z]{3}"))
             return {};
         lines << line({}, kind.word) << line("rules.tip_amount", {}, money + ' ' + currency);
     } else {
@@ -143,6 +132,27 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
     lines << line("rules.name", shown.isEmpty() ? "provider.unknown" : "", shown)
           << (moment.isEmpty() ? line("rules.arrival_utc_ms_number", {}, arrival)
                                : line("rules.arrival_utc_ms", {}, moment));
+    return lines;
+}
+
+namespace {
+// The lines of one held contribution, or none if it is not as the contract says.
+QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strange) {
+    QStringList members{"contribution_id", "receipt_id",     "kind",         "amount",
+                        "arrival_utc_ms",  "supporter_name", "needs_resume", "resume_unit"};
+    const bool isTip = row["kind"].toString() == u"tip", automatic = row.contains("automatic");
+    if (isTip)
+        members << "tip";
+    if (automatic)
+        members << "automatic";
+    const auto tip = row["tip"].toObject();
+    auto lines = linesOfSupport(row, zone);
+    if (lines.isEmpty() || !http_json::hasExactMembers(row, members) ||
+        (isTip && !http_json::hasExactMembers(
+                      tip, {"amount", "currency", "settlement_reason", "reasons"})) ||
+        !isAttempt(row["needs_resume"], row["resume_unit"]) ||
+        (automatic && !(row["automatic"].toBool() && row["needs_resume"].toBool())))
+        return {};
     if (isTip && !addReasons(tip, automatic, lines, strange))
         return {};
     if (!isTip && !automatic)
@@ -211,6 +221,7 @@ QString newOperation() { return QString::fromLatin1(QUuid::createUuid().toRfc412
 bool isReference(const QJsonValue &value) {
     return matches(value.toString(), "(?:[0-9a-f]{2}){1,256}");
 }
+} // namespace
 
 // The four amounts of an estimate or of a credit, or none if one is not as the contract says.
 QVariantList linesOfTotals(const QJsonObject &totals) {
@@ -228,6 +239,7 @@ QVariantList linesOfTotals(const QJsonObject &totals) {
                  (*score > 0 ? "+" : "") + milestone_json::signedPoints(*score, locale))};
 }
 
+namespace {
 // What an acceptance would credit now, or none if that is not as the contract says.
 QVariantList linesOfAward(const QJsonObject &award) {
     const auto totals = linesOfTotals(award);
@@ -255,6 +267,7 @@ QVariantList linesOfAward(const QJsonObject &award) {
         lines << line("review.crossings", {}, reached.join('\n'));
     return lines;
 }
+} // namespace
 
 bool isFraction(const QJsonObject &fraction, int digits) {
     const auto valid = [&](const char *part) {
@@ -306,6 +319,7 @@ QString decimalOf(const QJsonObject &fraction) {
            (rest.isEmpty() ? QString() : QString(QChar(0x2026)));
 }
 
+namespace {
 // Where a recorded rate comes from, each source with its own day, or none if that is not as the
 // contract says. A pin or a temporary rate has no provider and no day.
 QVariantList linesOfSources(const QJsonArray &sources) {
