@@ -8245,6 +8245,11 @@ class IntakeTests final : public QObject {
                 for (const int at : {0, 1})
                     r.tells(at, tenthBack(1, 5000, "0.420", "returned"));
             }
+            // The receipt and its attempt get one wrong time. The stored clock has the right one.
+            for (const auto *table : {"receipts", "receipt_attempts"})
+                alters(t.p, table, "server_timestamp_utc_ms=6000 WHERE receipt_id=" + blob(2));
+            for (const int at : {0, 1})
+                r.tells(at, rv::Failure::unavailable);
         });
     }
     // More refunds than the list may read, at the production writer limits.
