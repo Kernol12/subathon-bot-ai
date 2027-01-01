@@ -989,7 +989,26 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         if: github.event_name != 'pull_request'
-        run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/storage-035.xml"
+          python3 - "$RUNNER_TEMP/storage-035.xml" <<'PYTHON'
+          import re, sys, xml.etree.ElementTree as ET
+          # #738: the rate state, the requests and the past days in this order, on each list once with both Qt hooks.
+          expected = {"storage-035-rates.suite": ("215", "319", "70"), "storage-035-rates-plain.suite": ("3", "3", "3"),
+                      "storage-035-rates-domain.suite": ("4", "4", "4")}
+          cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
+          for name, passed in expected.items():
+              found = [case for case in cases if case.get("name") == name]
+              if len(found) != 1 or any(found[0].find(tag) is not None for tag in ("failure", "skipped")):
+                  raise SystemExit(f"Expected exactly one passed {name} result")
+              output = found[0].findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(count, "0", "0", "0") for count in passed]:
+                  raise SystemExit(f"{name} must pass {passed} with both Qt hooks of each class, got {totals}")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run and verify the catalog format 2 acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-035-format$' \
@@ -1531,11 +1550,13 @@ jobs:
           python3 - "$RUNNER_TEMP/rates-009-plan-store.xml" <<'PYTHON'
           import re, sys, xml.etree.ElementTree as ET
           cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
-          suite, = [c for c in cases if c.get("name") == "rates-009-plan-store.suite"]
-          output = suite.findtext("system-out", "")
-          totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("51", "0", "0", "0")] or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE) or any(c.find("skipped") is not None for c in cases):
-              raise SystemExit("Expected 49 exact plan cases and both Qt hooks without warnings or skips")
+          # #738: 22 cases on the plain list and 27 on the domain list, each suite once with both Qt hooks.
+          for name, passed in (("rates-009-plan-store.suite", "24"), ("rates-009-plan-store-domain.suite", "29")):
+              suite, = [c for c in cases if c.get("name") == name]
+              output = suite.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(passed, "0", "0", "0")] or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE) or any(c.find("skipped") is not None for c in cases):
+                  raise SystemExit(f"Expected {passed} passes of {name} without warnings or skips")
           PYTHON
       - name: Run and verify the rate sync codec acceptance
         run: |
@@ -1546,10 +1567,11 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # The codec suite, the RULES-007 control and the boundary control: each exactly once,
-          # with its reviewed totals (slots plus both Qt hooks) and no Qt warning.
-          expected = {"rates-016.suite": "44", "rates-016-rules007.suite": "5",
-                      "rates-016-boundary.suite": "10"}
+          # The codec suite on the shipped and on the plain list (#738), the RULES-007 control and
+          # the boundary control: each exactly once, with its reviewed totals (slots plus both Qt
+          # hooks) and no Qt warning.
+          expected = {"rates-016.suite": "41", "rates-016-plain.suite": "6",
+                      "rates-016-rules007.suite": "5", "rates-016-boundary.suite": "10"}
           cases = ET.parse("build/sqlite-reference-capture-debug/rates-016-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           for name in expected:

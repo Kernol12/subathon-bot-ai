@@ -8,6 +8,9 @@
 #include "../support/application_port_fake.hpp"
 #include "../support/sqlite_typed_work_fixture.hpp"
 #include "sqlite_selected_record_read.hpp"
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#include "../storage_035/format2/domain_advance.hpp"
+#endif
 #include <QProcess>
 #include <subathon/core/exact_valuation.hpp>
 #include <subathon/core/refund_entitlement.hpp>
@@ -94,6 +97,32 @@ void seed(const QString &path, const ReceiptMoney &amount = money) {
             raw.observation(sql::id_blob(7), 1, sql::attempt(input, ReceiptDisposition::created)),
         "Seed matching receipt and arrival references");
 }
+
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+// The rows of the STORAGE-021 donor (seed_plans in storage_021/bounds_tests.cpp) in their old
+// shape: receipt 1 with a configuration and a context of its own and 128 plans without a valuation.
+// No case names them, and every refusal has to keep them.
+void seed_donor_rows(const QString &path) {
+    sql::ReceiptFixture raw(path);
+    require(raw.open() && raw.exec("PRAGMA foreign_keys=ON"), "Open with foreign keys");
+    for (const auto *row :
+         {"INSERT INTO subathon_retained_configurations VALUES(X'4b',X'01')",
+          "INSERT INTO subathon_retained_contexts VALUES(X'43',X'01',X'4b')",
+          "INSERT INTO subathon_receipts(receipt_id,provider,source_account,identifier_namespace,"
+          "opaque_id,event_type,schema_version,server_timestamp_utc_ms,connection_ref,"
+          "configuration_ref,modifier_context_ref) "
+          "VALUES(X'0000000000000001',X'50',X'41',X'4e',X'49',X'45',1,0,X'53',X'4b',X'43')",
+          "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<128) INSERT INTO "
+          "subathon_plan_headers(plan_ref,event_ref,root_event_ref,receipt_id,head_revision) "
+          "SELECT CAST(printf('plan-%03d',i) AS BLOB),X'45',X'45',X'0000000000000001',"
+          "X'0000000000000001' FROM n ORDER BY i",
+          "INSERT INTO subathon_plan_revisions(plan_ref,revision,payment_evidence,monetary,"
+          "missing_rate,review,evidence_policy,policy_ref,application,reversal,settlement,"
+          "valuation_state) SELECT plan_ref,head_revision,0,0,0,0,0,X'50',0,0,0,0 "
+          "FROM subathon_plan_headers ORDER BY plan_ref"})
+        require(raw.exec(row), QString("Insert the donor row ") + row);
+}
+#endif
 
 void write_plan(SqliteWriter &writer, const Revision &r, const std::string &ref = "P",
                 std::source_location at = std::source_location::current()) {
@@ -546,18 +575,48 @@ class ExactPlanStore final : public QObject {
     }
 
   private slots:
+    // #738: one program for each list. On the domain list P1-P8 and P10-P19 run on one store that
+    // took two receipts and 128 plans from release 1 to version 3, on the plain list all others.
     void initTestCase() {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
         head::row([&] {
-            Fixture f(RATES_009_DONOR);
-            commit_and_stop_v23(f);
+            namespace domain = storage_035_domain;
+            DisposableFile file;
+            domain::build(file, 1);
+            seed_donor_rows(file.path());
+            seed(file.path());
             SqliteWriter w;
-            f.open(w);
-            const auto n = head::production().entries.back().version;
-            expect_current(head::advance(w), n, n - 23);
-            shutdown_writer(w);
-            seed(f.file.path());
-            f.file.copy_to(master);
+            open_writer(w, file.path());
+            { // As the writer has opened it, before the steps.
+                sql::ReceiptFixture raw(file.path());
+                require(raw.open(), "Observe version 1");
+                // Each receipt with its configuration, its context and the number of its plans.
+                expect_rows(
+                    raw.rows("SELECT concat_ws(' ',hex(receipt_id),quote(c.reference),"
+                             "quote(c.document),quote(m.reference),quote(m.document),"
+                             "quote(m.configuration_ref),(SELECT count(*) FROM "
+                             "subathon_plan_headers h WHERE h.receipt_id=r.receipt_id)) "
+                             "FROM subathon_receipts r JOIN subathon_retained_configurations c "
+                             "ON c.reference=r.configuration_ref JOIN subathon_retained_contexts m "
+                             "ON m.reference=r.modifier_context_ref ORDER BY receipt_id"),
+                    {{"0000000000000001 X'4B' X'01' X'43' X'01' X'4B' 128"},
+                     {"0000000000000007 X'67' X'78' X'6D' X'78' NULL 0"}},
+                    "Two receipts, each with its own configuration and context");
+                require(raw.count("subathon_receipts") == 2 &&
+                            raw.count("subathon_retained_configurations") == 2 &&
+                            raw.count("subathon_retained_contexts") == 2,
+                        "No other receipt, configuration or context");
+                require(raw.count("subathon_receipt_attempts") == 1 &&
+                            raw.count("subathon_plan_revisions") == 128 &&
+                            raw.scalar("SELECT count(*) FROM subathon_plan_revisions WHERE "
+                                       "valuation_state=0 AND parent_revision IS NULL")
+                                    .toInt() == 128,
+                        "One arrival and 128 revisions without a valuation");
+            }
+            domain::advance(w, file.path(), 1); // Every row keeps its bytes.
+            file.copy_to(master);
         });
+#else
         head::row([&] {
             for (bool owning : {false, true}) {
                 Fixture f(RATES_009_DONOR);
@@ -572,7 +631,11 @@ class ExactPlanStore final : public QObject {
                 f.file.copy_to(owning ? ports : w1);
             }
         });
+#endif
     }
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#endif
     void P1_inverse() {
         scenario([](auto &w, auto &raw, auto &db) {
             const History h{revision(1, quote()), revision(2, quote())};
@@ -747,6 +810,11 @@ class ExactPlanStore final : public QObject {
             }
         });
     }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#else
+  private slots:
+#endif
     void P9_oldSchemas() {
         for (bool plan4 : {true, false})
             head::row([&] {
@@ -789,6 +857,11 @@ class ExactPlanStore final : public QObject {
                 }
             });
     }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
     void P10_corruptClosure() {
         // The baseline refuses even the undamaged row. Check the healthy
         // control separately so every corruption is exercised on its own.
@@ -1065,6 +1138,11 @@ class ExactPlanStore final : public QObject {
         });
     }
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#else
+  private slots:
+#endif
     void F_formatZeroCells_data() {
         QTest::addColumn<QString>("cell");
         QTest::addColumn<QByteArray>("value");
