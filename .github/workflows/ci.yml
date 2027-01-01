@@ -983,7 +983,10 @@ jobs:
           PYTHON
       - name: Run STORAGE-021 fixture acceptance
         if: github.event_name != 'pull_request'
-        run: ctest --preset sqlite-reference-capture-debug -L '^storage-021(-hosted)?$' --output-on-failure --no-tests=error
+        # The step of the rate sync publication controls below checks the rows of these results too.
+        run: >-
+          ctest --preset sqlite-reference-capture-debug -L '^storage-021(-hosted)?$' --output-on-failure --no-tests=error
+          --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/storage-021.xml"
       - name: Run catalog reader routing acceptance
         if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
@@ -1093,8 +1096,31 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run STORAGE-047 path-lease latch acceptance
-        # The latch and v23 rows; the Host rows run in the API host job.
-        run: ctest --preset sqlite-reference-capture-debug -L '^storage-047$' --output-on-failure --no-tests=error
+        # The latch, v23 and guard rows; the Host rows run in the API host job.
+        run: |
+          cat > "$RUNNER_TEMP/named_rows.py" <<'PYTHON'
+          # usage: named_rows.py <results.xml> <entry>=<expected>... : exactly these entries passed, each with
+          # its named rows once ("<count>:<digest of the sorted names>"), its Qt totals or neither ("").
+          import hashlib, re, sys, xml.etree.ElementTree as ET
+          cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
+          expected = dict(argument.split("=", 1) for argument in sys.argv[2:])
+          if sorted(case.get("name") for case in cases) != sorted(expected):
+              raise SystemExit(f"Ran {sorted(case.get('name') for case in cases)}, expected {sorted(expected)}")
+          for case in cases:
+              name, output = case.get("name"), case.findtext("system-out", "")
+              rows = sorted(re.findall(r"^(.+): PASS$", output, re.MULTILINE))
+              digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              found = f"{len(rows)}:{digest}" if rows else ",".join("/".join(total) for total in totals)
+              if (found != expected[name] or len(set(rows)) != len(rows) or case.find("failure") is not None
+                      or case.find("skipped") is not None or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE)):
+                  raise SystemExit(f"{name} gave {found}, expected {expected[name]}. Its rows: {rows}")
+          PYTHON
+          ctest --preset sqlite-reference-capture-debug -L '^storage-047$' --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/storage-047.xml"
+          python3 "$RUNNER_TEMP/named_rows.py" "$RUNNER_TEMP/storage-047.xml" storage-021.donor-setup= \
+            storage-021.donor-cleanup= storage-047-latch.suite=70/0/0/0 storage-047.v23-latch=16:f6c2c6121e792f94 \
+            storage-047.v23-branch=2:a894b510a8f143b5 storage-047.guard=18:c20491eca25e8d57
       - name: Run and verify the keyed recovery writer allowance acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^keyed-recovery-writer$' \
@@ -1543,7 +1569,14 @@ jobs:
           --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
         if: github.event_name != 'pull_request'
-        run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rates-015.xml"
+          python3 "$RUNNER_TEMP/named_rows.py" "$RUNNER_TEMP/rates-015.xml" storage-021.donor-setup= \
+            storage-021.donor-cleanup= rates-015.controls=31:9b03c816292be6b2 rates-015.guard=13:4d549b7117894d99
+          python3 "$RUNNER_TEMP/named_rows.py" "$RUNNER_TEMP/storage-021.xml" storage-021.donor-setup= \
+            storage-021.donor-cleanup= storage-021.bounds= storage-021.typed-copy= storage-021.spill-evidence= \
+            storage-021.controls=27:9922ad878dbc27cf storage-021.negative=8:ad74cc5ec60942c0 storage-021.guard=28:1e998d868eb141fb
       - name: Run and verify RATES-009 exact plan storage
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^rates-009-plan-store$' --no-tests=error --output-on-failure --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rates-009-plan-store.xml"
