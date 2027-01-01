@@ -212,6 +212,8 @@ QString spelledRate(QString typed, const QString &sign) {
     return right ? typed.replace(',', '.') : QString();
 }
 
+} // namespace
+
 // The code of a failure, or none if it is not as the contract says.
 QString failureOf(const HttpReply &reply) {
     const bool json =
@@ -221,6 +223,7 @@ QString failureOf(const HttpReply &reply) {
 
 QString newOperation() { return QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex()); }
 
+namespace {
 bool isReference(const QJsonValue &value) {
     return matches(value.toString(), "(?:[0-9a-f]{2}){1,256}");
 }

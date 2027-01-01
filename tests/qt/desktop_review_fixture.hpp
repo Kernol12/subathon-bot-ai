@@ -303,7 +303,7 @@ struct ReviewPeer : ReviewTransport {
     // Part 3B: and its recording.
     QStringList refundRecords;
     void recordRefund(const QByteArray &authorization, const QByteArray &body,
-                      Completion completion) {
+                      Completion completion) override {
         refundRecords << QString::fromUtf8(body);
         reviewValid &= !creditPending && authorization == reviewBearer;
         creditPending = std::move(completion);

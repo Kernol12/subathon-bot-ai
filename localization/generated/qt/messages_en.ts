@@ -1962,6 +1962,11 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Yes</translation>
     </message>
+    <message id="refund.advanced">
+      <source>More refunds have been recorded. Check them before continuing.</source>
+      <extracomment>On the refunds of a tip: others came after the one that was sent, which is settled.</extracomment>
+      <translation>More refunds have been recorded. Check them before continuing.</translation>
+    </message>
     <message id="refund.amount">
       <source>Amount ({currency})</source>
       <extracomment>Label of the field for the amount of a refund to preview, with the currency of the tip.</extracomment>
@@ -1971,6 +1976,21 @@
       <source>Requested: remove {main} · restore time debt {restore}</source>
       <extracomment>On a refund of a tip: the time it was to take away and the time debt it was to bring back, both as durations.</extracomment>
       <translation>Requested: remove {main} · restore time debt {restore}</translation>
+    </message>
+    <message id="refund.choose">
+      <source>Choose what happens if the timer has too little time left.</source>
+      <extracomment>Above the two ways to handle missing time, one of which is needed to record a refund.</extracomment>
+      <translation>Choose what happens if the timer has too little time left.</translation>
+    </message>
+    <message id="refund.confirm">
+      <source>Record refund</source>
+      <extracomment>Button that records the refund as it was calculated.</extracomment>
+      <translation>Record refund</translation>
+    </message>
+    <message id="refund.conflict">
+      <source>This preview is out of date. Check the recorded refunds and calculate again.</source>
+      <extracomment>On a refund that was not recorded or cannot be: another one or the timer changed the result.</extracomment>
+      <translation>This preview is out of date. Check the recorded refunds and calculate again.</translation>
     </message>
     <message id="refund.count">
       <source>Count removed {units}</source>
@@ -2032,6 +2052,11 @@
       <extracomment>On a refund of a tip: who recorded it, before the reason of that person.</extracomment>
       <translation>Another owner recorded this refund. Reason</translation>
     </message>
+    <message id="refund.pending">
+      <source>The refund may already be recorded. Check the recorded refunds. Retrying can record it now.</source>
+      <extracomment>On a tip whose refund was sent without a clear answer.</extracomment>
+      <translation>The refund may already be recorded. Check the recorded refunds. Retrying can record it now.</translation>
+    </message>
     <message id="refund.points">
       <source>Points removed {units}</source>
       <extracomment>On a refund of a tip: how many points it took back.</extracomment>
@@ -2066,6 +2091,16 @@
       <source>If recorded now · {amount}</source>
       <extracomment>Heading of the preview of a refund: its amount with the currency.</extracomment>
       <translation>If recorded now · {amount}</translation>
+    </message>
+    <message id="refund.reason">
+      <source>Reason (needed to record)</source>
+      <extracomment>Label of the text that the owner enters to record a refund.</extracomment>
+      <translation>Reason (needed to record)</translation>
+    </message>
+    <message id="refund.record_notice">
+      <source>Record only a refund that you have already paid out elsewhere. This sends no money. Time and debt can still change until you record it.</source>
+      <extracomment>Above a refund that can be recorded: it sends no money, and its effect can still change.</extracomment>
+      <translation>Record only a refund that you have already paid out elsewhere. This sends no money. Time and debt can still change until you record it.</translation>
     </message>
     <message id="refund.resolved">
       <source>Later time change</source>
