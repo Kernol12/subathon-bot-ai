@@ -984,46 +984,6 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     target_include_directories(server_storage_035_fixture_v25 PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
 
-    # #738, only until the originals go: every original row beside its replacement.
-    subathon_add_qt_suite(server_storage_035_suite_original NAME storage-035-original
-        SOURCES storage_035/suite_original.cpp storage_035/fresh_store_original.cpp
-            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
-        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
-            subathon_sqlite_v23_rebuild_support subathon_sqlite_rate_overrides Qt6::Sql
-            subathon_sqlite_snapshot subathon_server_file_configuration
-        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
-    target_include_directories(server_storage_035_suite_original PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
-    target_compile_definitions(server_storage_035_suite_original PRIVATE SUBATHON_OLD_STORE_CASES
-        $<TARGET_PROPERTY:server_storage_035_suite,COMPILE_DEFINITIONS>)
-    subathon_add_qt_suite(server_storage_035_fixture_original NAME storage-035-fixture-original
-        SOURCES storage_035/fixture_original_main.cpp storage_035/fixture_list_original.cpp
-            storage_035/fixture_lifecycle_original.cpp
-            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
-            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
-        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
-            subathon_sqlite_v23_rebuild_support Qt6::Sql
-        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
-    target_compile_definitions(server_storage_035_fixture_original PRIVATE
-        SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-        $<$<BOOL:${SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE}>:SUBATHON_KEYED_RECOVERY_WRITER_BASELINE>)
-    target_include_directories(server_storage_035_fixture_original PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
-    subathon_add_qt_suite(server_storage_035_mismatch_original NAME storage-035-mismatch-original
-        SOURCES storage_035/mismatch_original.cpp
-            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
-            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
-        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
-            subathon_sqlite_v23_rebuild_support Qt6::Sql
-        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
-    target_compile_definitions(server_storage_035_mismatch_original PRIVATE
-        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
-    target_include_directories(server_storage_035_mismatch_original PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/original_mismatch)
-    set_tests_properties(storage-035-original.suite storage-035-fixture-original.suite PROPERTIES
-        FIXTURES_REQUIRED storage_021_donor
-        ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
-
     # K21: a separate leaf with a sealed projection that disagrees with its DDL.
     subathon_add_qt_suite(server_storage_035_mismatch
         NAME storage-035-mismatch

@@ -4,7 +4,6 @@
 # sqlite-successor-catalog-v1.md). Test sources see the definition and expect head 38 there.
 foreach(target IN ITEMS
         server_rates_015_controls server_storage_035_suite_old_store
-        server_storage_035_suite_original
         server_access_001a_storage server_api_882_step)
     if(TARGET ${target})
         target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp")
