@@ -932,6 +932,7 @@ class SetupTimeTests final : public QObject {
         const auto old = offer(""), required = offer('"' + capability + '"'),
                    credited = offer(R"("api.credited-support.v1")"),
                    debt = offer(R"("api.timer-debt.v1")"),
+                   refund = offer(R"("api.support-refund.v1")"),
                    full = offer(R"("api.timer-editorial.v1")");
         const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                                      "X-Subathon-Upgrade: compatible-client-or-server\r\n");
@@ -944,12 +945,13 @@ class SetupTimeTests final : public QObject {
             REPLY(r.wire(required).bytes, refused);
             REPLY(r.wire(credited).bytes, refused);
             REPLY(r.wire(debt).bytes, refused);
+            REPLY(r.wire(refund).bytes, refused);
             REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
         r.open();
-        for (const auto &text : {old, required, credited, debt})
+        for (const auto &text : {old, required, credited, debt, refund})
             r.same(capability, r.exchange(text), ok_reply(expected_offer::body()));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
@@ -1431,6 +1433,9 @@ class SetupTimeTests final : public QObject {
         REPLY(r.wire(offer(R"("api.timer-debt.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        REPLY(r.wire(offer(R"("api.support-refund.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         const correction::Ask one{"1", std::string(66, '0')};
         const auto excluded = [&](std::string_view lines) {
             for (const auto path :
@@ -1438,9 +1443,11 @@ class SetupTimeTests final : public QObject {
                   "/api/v1/overlay-links"sv, "/api/v1/overlay/timer"sv, "/overlay/timer"sv,
                   "/overlay/progress"sv, "/api-host/ws"sv, "/api/v1/events"sv, "/"sv})
                 REPLY(r.wire(request("GET", path, lines)).bytes, unmatched);
-            for (const auto path : {"/api/v1/owner-setup"sv, savePath, "/api/v1/timer/start"sv,
-                                    "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv,
-                                    "/api/v1/support/credited"sv})
+            for (const auto path :
+                 {"/api/v1/owner-setup"sv, savePath, "/api/v1/timer/start"sv,
+                  "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv,
+                  "/api/v1/support/credited"sv, "/api/v1/support/refund"sv,
+                  "/api/v1/support/refund/preview"sv, "/api/v1/support/refund/history"sv})
                 REPLY(r.wire(TimeRig::post_json(path, "{}", lines)).bytes, unmatched);
             REPLY(r.wire(correction::Client::asking(lines)).bytes, unmatched);
             REPLY(r.wire(debt_read(lines)).bytes, unmatched);
