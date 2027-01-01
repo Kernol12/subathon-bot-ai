@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 42 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 43 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -2413,6 +2413,119 @@
         }
       }
     },
+    "/api/v1/rates/status": {
+      "post": {
+        "operationId": "readRateStatus",
+        "summary": "Read exchange rate status",
+        "description": "Owner only, capability api.rates.v1, no fresh authentication. See docs/contracts/http-api-rates-v1.md.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateStatusRequest"}}}},
+        "responses": {
+          "200": {
+            "description": "Read exchange rate status.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateStatus"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/rates/choose": {
+      "post": {
+        "operationId": "chooseRateSource",
+        "summary": "Choose the exchange rate source",
+        "description": "Owner only, capability api.rates.v1, no fresh authentication. See docs/contracts/http-api-rates-v1.md.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateChoice"}}}},
+        "responses": {
+          "200": {
+            "description": "Choose the exchange rate source.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateReceipt"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/rates/refresh": {
+      "post": {
+        "operationId": "refreshRates",
+        "summary": "Refresh exchange rates",
+        "description": "Owner only, capability api.rates.v1, no fresh authentication. See docs/contracts/http-api-rates-v1.md.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateRefresh"}}}},
+        "responses": {
+          "200": {
+            "description": "Refresh exchange rates.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RateReceipt"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
     "/api/v1/setup/trial": {
       "post": {
         "operationId": "runSetupTrial",
@@ -3795,6 +3908,13 @@
       },
       "RefundRecorded": {"type": "object", "additionalProperties": false, "required": ["operation_id", "entry"], "properties": {"operation_id": {"$ref": "#/components/schemas/ReviewOperation"}, "entry": {"$ref": "#/components/schemas/RefundEntry", "properties": {"source": {"const": "owner_report"}, "actor": {"const": "you"}}}}},
       "RefundHistory": {"type": "object", "additionalProperties": false, "required": ["entry", "resolution"], "properties": {"entry": {"anyOf": [{"$ref": "#/components/schemas/RefundEntry"}, {"type": "null"}]}, "resolution": {"anyOf": [{"$ref": "#/components/schemas/CreditedProjection", "properties": {"disposition": {"enum": ["applied", "finished"]}}}, {"type": "null"}]}}, "if": {"properties": {"entry": {"type": "object", "properties": {"disposition": {"const": "held"}}}}}, "then": {"properties": {}}, "else": {"properties": {"resolution": {"type": "null"}}}},
+      "RateStatusRequest": {"type": "object", "additionalProperties": false},
+      "RateChoice": {"type": "object", "additionalProperties": false, "required": ["operation_id", "expected_revision", "source"], "properties": {"operation_id": {"$ref": "#/components/schemas/TimerReference"}, "expected_revision": {"$ref": "#/components/schemas/MilestoneDistance"}, "source": {"const": "frankfurter_ecb"}}},
+      "RateRefresh": {"type": "object", "additionalProperties": false, "required": ["operation_id", "expected_revision"], "properties": {"operation_id": {"$ref": "#/components/schemas/TimerReference"}, "expected_revision": {"$ref": "#/components/schemas/MilestoneDistance"}}},
+      "RateReceipt": {"type": "object", "additionalProperties": false, "required": ["operation_id", "outcome", "cause", "attempt", "eligible_utc_ms", "replayed"], "properties": {"operation_id": {"$ref": "#/components/schemas/TimerReference"}, "outcome": {"enum": ["accepted", "unchanged", "joined", "held", "pending"]}, "cause": {"enum": [null, "busy", "retry", "provider_wait", "clock_unknown", "denied"]}, "attempt": {"anyOf": [{"$ref": "#/components/schemas/MilestoneDistance", "not": {"const": "0"}}, {"type": "null"}]}, "eligible_utc_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}, "replayed": {"type": "boolean"}}, "allOf": [{"if": {"properties": {"outcome": {"enum": ["held", "pending"]}}}, "then": {"properties": {"cause": {"type": "string"}}}, "else": {"properties": {"cause": {"type": "null"}, "eligible_utc_ms": {"type": "null"}}}}, {"if": {"properties": {"outcome": {"const": "joined"}}}, "then": {"properties": {"attempt": {"$ref": "#/components/schemas/MilestoneDistance", "not": {"const": "0"}}}}}]},
+      "RateBasis": {"type": "object", "additionalProperties": false, "required": ["rate_date", "date_warning", "fetched_utc_ms"], "properties": {"rate_date": {"anyOf": [{"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?![\\s\\S])"}, {"type": "null"}]}, "date_warning": {"enum": ["unknown", "clear", "due"]}, "fetched_utc_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}}},
+      "RateState": {"type": "object", "additionalProperties": false, "required": ["source", "interval_ms", "fetch_threshold_ms", "publication_threshold_ms", "newest", "press", "next_slot_utc_ms", "permitted_utc_ms", "history", "success_utc_ms", "fetch_age_ms", "fetch_warning", "result", "last_failure", "basis", "requests", "uncertain", "waits"], "properties": {"source": {"const": "frankfurter_ecb"}, "interval_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds", "not": {"const": "0"}}, "fetch_threshold_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"}, "publication_threshold_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"}, "newest": {"anyOf": [{"$ref": "#/components/schemas/MilestoneDistance", "not": {"const": "0"}}, {"type": "null"}]}, "press": {"enum": [null, "busy", "provider_wait", "retry", "clock_unknown", "denied"]}, "next_slot_utc_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}, "permitted_utc_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}, "history": {"enum": ["unknown", "never_succeeded", "succeeded"]}, "success_utc_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}, "fetch_age_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"}, {"type": "null"}]}, "fetch_warning": {"enum": ["unknown", "no_fetch", "clear", "due"]}, "result": {"enum": [null, "provider_wait", "transient", "invalid_reply", "stale_binding"]}, "last_failure": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["attempt", "utc_ms"], "properties": {"attempt": {"$ref": "#/components/schemas/MilestoneDistance", "not": {"const": "0"}}, "utc_ms": {"anyOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}}}, {"type": "null"}]}, "basis": {"type": "array", "items": {"$ref": "#/components/schemas/RateBasis"}, "maxItems": 16}, "requests": {"$ref": "#/components/schemas/MilestoneDistance"}, "uncertain": {"$ref": "#/components/schemas/MilestoneDistance"}, "waits": {"type": "array", "maxItems": 5, "uniqueItems": true, "items": {"enum": ["retry", "provider_wait", "unreadable_wait", "endless_wait", "unresolved_date"]}}}},
+      "RateStatus": {"type": "object", "additionalProperties": false, "required": ["available", "revision", "state"], "properties": {"available": {"const": ["frankfurter_ecb"]}, "revision": {"$ref": "#/components/schemas/MilestoneDistance"}, "state": {"anyOf": [{"$ref": "#/components/schemas/RateState"}, {"type": "null"}]}}, "if": {"properties": {"revision": {"const": "0"}}}, "then": {"properties": {"state": {"type": "null"}}}, "else": {"properties": {"state": {"$ref": "#/components/schemas/RateState"}}}},
       "OverlayLinkName": {"type": "string", "enum": ["timer", "progress"]},
       "OverlayLinkCommand": {
         "type": "object", "additionalProperties": false, "required": ["overlay", "operation_id", "expected_revision"],

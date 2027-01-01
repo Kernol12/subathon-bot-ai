@@ -5,12 +5,14 @@
 // http-api-restore-v1: B01–B04 are the review and Continue of a restored copy (#1877).
 // http-api-timer-commands-v1: D01–D09 read and correct the remaining time (#1588).
 // http-api-timer-lifecycle-v1 §2.1: TD01–TD06 read it with the outstanding time debt (#2069).
+// http-api-rates-v1: R01–R10 choose the rate source, read its status and refresh by hand (#1927).
 // Expected bytes come from the contract, never from the program.
 #include "../api_009a/start_seed.hpp"
 #include "adjustment_http_cases.hpp"
 #include "expected_capabilities.hpp"
 #include "program/restore.hpp"
 #include "program/timer_ports.hpp"
+#include "rate_http_cases.hpp"
 
 #include <csignal>
 #include <iostream>
@@ -932,7 +934,7 @@ class SetupTimeTests final : public QObject {
         const auto old = offer(""), required = offer('"' + capability + '"'),
                    credited = offer(R"("api.credited-support.v1")"),
                    debt = offer(R"("api.timer-debt.v1")"),
-                   refund = offer(R"("api.support-refund.v1")"),
+                   refund = offer(R"("api.support-refund.v1")"), rates = offer(R"("api.rates.v1")"),
                    full = offer(R"("api.timer-editorial.v1")");
         const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                                      "X-Subathon-Upgrade: compatible-client-or-server\r\n");
@@ -946,12 +948,13 @@ class SetupTimeTests final : public QObject {
             REPLY(r.wire(credited).bytes, refused);
             REPLY(r.wire(debt).bytes, refused);
             REPLY(r.wire(refund).bytes, refused);
+            REPLY(r.wire(rates).bytes, refused);
             REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
         r.open();
-        for (const auto &text : {old, required, credited, debt, refund})
+        for (const auto &text : {old, required, credited, debt, refund, rates})
             r.same(capability, r.exchange(text), ok_reply(expected_offer::body()));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
@@ -1436,6 +1439,9 @@ class SetupTimeTests final : public QObject {
         REPLY(r.wire(offer(R"("api.support-refund.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        REPLY(r.wire(offer(R"("api.rates.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         const correction::Ask one{"1", std::string(66, '0')};
         const auto excluded = [&](std::string_view lines) {
             for (const auto path :
@@ -1447,7 +1453,8 @@ class SetupTimeTests final : public QObject {
                  {"/api/v1/owner-setup"sv, savePath, "/api/v1/timer/start"sv,
                   "/api/v1/backups/now"sv, "/api/v1/overlay-links/issue"sv,
                   "/api/v1/support/credited"sv, "/api/v1/support/refund"sv,
-                  "/api/v1/support/refund/preview"sv, "/api/v1/support/refund/history"sv})
+                  "/api/v1/support/refund/preview"sv, "/api/v1/support/refund/history"sv,
+                  rates::status_path, rates::choose_path, rates::refresh_path})
                 REPLY(r.wire(TimeRig::post_json(path, "{}", lines)).bytes, unmatched);
             REPLY(r.wire(correction::Client::asking(lines)).bytes, unmatched);
             REPLY(r.wire(debt_read(lines)).bytes, unmatched);
@@ -1937,6 +1944,17 @@ class SetupTimeTests final : public QObject {
         REPLY(c.quiet(debt_read(bearer(token))), forbidden);
         REPLY(c.quiet(debt_read(r.auth())), unavailable);
     }
+    // #1927, http-api-rates-v1. The rate service, its store and the loopback are real.
+    void R01() { rates::r01(TimeRig()); }
+    void R02() { rates::r02(TimeRig()); }
+    void R03() { rates::r03(TimeRig()); }
+    void R04() { rates::r04(TimeRig()); }
+    void R05() { rates::r05(TimeRig()); }
+    void R06() { rates::r06(TimeRig()); }
+    void R07() { rates::r07(TimeRig()); }
+    void R08() { rates::r08(TimeRig()); }
+    void R09() { rates::r09(TimeRig()); }
+    void R10() { rates::r10(TimeRig()); }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)
 #include "setup_time_tests.moc"
