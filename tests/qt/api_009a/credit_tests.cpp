@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adjustment_cases.hpp"
 #include "credit_fixture.hpp"
+#include "live_arrival_cases.hpp"
 #include "reviewed_attempt_cases.hpp"
 #include "reviewed_credit_cases.hpp"
 #include "reviewed_decision_cases.hpp"
@@ -321,6 +322,56 @@ class CreditTests final : public QObject {
             QCOMPARE(live.drive(), IntakeState::held);
             QVERIFY(stoppedEach(c, live.settled(), 1, 4));
             creditedAfterPause(c, live, 1, "U5", 4);
+        });
+    }
+    // #1944, sqlite-setup-sections-v1.md §5: what the program hands to a new child or release at
+    // its admission. No rule of a file makes a child today, so the row asks that source itself.
+    // That a child keeps what it got has c1026kChildContextIsMca1 and
+    // c1026oRolledBackCaptureIsNotReused of rules-007.
+    void L31_new_children() {
+        row([] {
+            Credit c;
+            const rs::RootCapture frozen{c.file.rules, {"A"}};
+            auto source = live_arrival::children(*c.r.program, frozen);
+            const auto admitted = [&] {
+                std::optional<rs::RootCapture> found;
+                c.work([&](auto &s) { found.emplace(source.in_force(s).value()); });
+                return found.value();
+            };
+            // The one rule that adds this time, by A and under the version of `x`.
+            const auto adds = [](const rs::RootCapture &root, const live_rules::Live &x,
+                                 const char *time) {
+                const auto &data = root.configuration.data();
+                if (data.configuration_ref != x.ref.toStdString() || data.rules.size() != 1 ||
+                    root.authors != std::vector<std::string>{"A"})
+                    return false;
+                const auto &action =
+                    std::get<core::RuleDeltaAction>(data.rules[0].actions.at(0).payload);
+                return std::get<core::RuleFixedDelta>(action.delta).original_decimal == time;
+            };
+            const auto start = live_arrival::at_start(c);
+            const auto first = admitted();
+            QVERIFY(adds(first, start, "5000"));
+            const auto x = live_arrival::saves(c, live_arrival::more_time(c));
+            const auto second = admitted();
+            QVERIFY(adds(second, x, "7000"));
+            const auto none = live_arrival::saves(c, live_rules::live(c.r.bytes, 2));
+            const auto third = admitted();
+            QVERIFY(third.configuration.data().configuration_ref == none.ref.toStdString() &&
+                    third.configuration.data().rules.empty() && third.authors.empty());
+            QVERIFY(adds(first, start, "5000") && adds(second, x, "7000"));
+        });
+    }
+    // #1944: a credit that a pause stopped keeps the rules of its receipt.
+    void L32_old_credit_after_a_pause() {
+        row([] {
+            Credit c(providerFile(true, false));
+            LiveIntake live(c, pausedBeforeCredit(c, 1));
+            QCOMPARE(live.drive(), IntakeState::held);
+            QVERIFY(stoppedEach(c, live.settled(), 1, 2));
+            live_arrival::saves(c, live_arrival::more_time(c));
+            creditedAfterPause(c, live, 1, "U3", 2);
+            QVERIFY(credited(c));
         });
     }
     void P5_overflow_stays_stopped() {

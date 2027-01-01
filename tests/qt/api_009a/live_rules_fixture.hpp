@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1944 part 1: one saved change of the rules of a running event as it has to be stored
+// #1944: one saved change of the rules of a running event as it has to be stored
 // (sqlite-setup-sections-v1.md §5). Every byte is laid out here from that contract, from file F and
 // from the RCF1 of API-036 rule 7, never from a result of the program. start_tests.cpp and
-// restore_tests.cpp seed it into a stopped store and compare what a save has stored.
+// restore_tests.cpp seed it into a stopped store and compare what a save has stored. For the new
+// arrivals see live_arrival_cases.hpp.
 #pragma once
 #include "fixture.hpp"
 #include "start_seed.hpp"
@@ -31,10 +32,13 @@ inline QByteArray u32(quint32 value) {
 inline QByteArray empty_rcf1(const QByteArray &ref, quint32 depth = 32, quint32 events = 256) {
     return "RCF1" + u32(quint32(ref.size())) + ref + u32(depth) + u32(events) + u32(0);
 }
-// `rules` is the last key of F and of every edit of it.
+// The value of `rules`, wherever this key stands. No text in these files has a brace.
 inline QByteArray rules_of(const QByteArray &file) {
-    const auto begin = file.indexOf("\"rules\": ") + 9;
-    return file.sliced(begin, file.lastIndexOf('}') - 1 - begin);
+    const auto begin = file.indexOf("\"rules\": {") + 9;
+    auto end = begin;
+    for (int depth = 0; end == begin || depth; ++end)
+        depth += (file.at(end) == '{') - (file.at(end) == '}');
+    return file.sliced(begin, end - begin);
 }
 // The version R or L of a file.
 inline QByteArray version_of(const QByteArray &file) {
@@ -48,7 +52,7 @@ struct Live {
     QByteArray file_key = ref + "/file", context = "empty-" + hex(ref), text = "empty.v1",
                link = ref;
 };
-// `start` is the file of the Start, and `rules` have no rule.
+// `start` is the file of the Start. The RCF1 is that of `rules` without any rule.
 inline Live live(const QByteArray &start, qint64 revision = 1, const QByteArray &rules = no_rules) {
     const auto file = edit(start, rules_of(start), rules);
     const auto ref = version_of(file);

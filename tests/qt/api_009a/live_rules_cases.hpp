@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1944: rows L01 to L20 and L23 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs on
-// the real program. Nothing in the program calls the save yet, so the rows queue it themselves and
-// complete it as a route will. What is stored and in force is compared with live_rules_fixture.hpp.
+// #1944: rows L01 to L20, L23 and L35 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs
+// on the real program. Nothing in the program calls the save yet, so the rows queue it themselves
+// and complete it as a route will. What is stored and in force is compared with
+// live_rules_fixture.hpp.
 #pragma once
 #include "../support/restart_store_copy.hpp"
 #include "live_rules_fixture.hpp"
@@ -592,12 +593,13 @@ inline void L18() {
 // L19 and L20 run their own slot once more as a child, which ends itself at one place of the save.
 constexpr auto child_folder = "LIVE_RULES_CHILD";
 enum Exit { refused_first = 90, never_ended = 92, before_commit = 119, after_commit = 120 };
-[[noreturn]] inline void child(Exit place) {
+// `bytes` is the file of the Start, and `ask` the save.
+[[noreturn]] inline void child(Exit place, const QByteArray &bytes = f(), Ask ask = {live(f())}) {
     StartRig r;
+    r.bytes = bytes;
     r.db = qEnvironmentVariable(child_folder) + "/store";
     r.file = qEnvironmentVariable(child_folder) + "/server.json";
     ready(r);
-    Ask ask{live(f())};
     ask.staged = [place](const QString &result) {
         if (result != "staged" || place == before_commit)
             _exit(result == "staged" ? before_commit : refused_first);
@@ -607,6 +609,21 @@ enum Exit { refused_first = 90, never_ended = 92, before_commit = 119, after_com
     (void)QTest::qWaitFor([&] { return !save->end.isEmpty(); }, 10000);
     _exit(never_ended);
 }
+// Runs the current slot once more, as the child on the store in this folder.
+inline int exit_of_child(const QString &folder) {
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    for (const auto *name : {child_folder, "TMPDIR"}) // Its own folder goes with this one.
+        environment.insert(name, folder);
+    for (const auto *name : {"INTAKE_PART", "CREDIT_PART"}) // They would add their other rows.
+        environment.remove(name);
+    process.setProcessEnvironment(environment);
+    process.start(QCoreApplication::applicationFilePath(), {QTest::currentTestFunction()});
+    require(process.waitForFinished(60000) && process.exitStatus() == QProcess::NormalExit,
+            "The child ends by itself");
+    require(process.exitCode() != refused_first, "The save was refused before any write");
+    return process.exitCode();
+}
 inline void ended_process(Exit place) {
     if (qEnvironmentVariableIsSet(child_folder))
         return row([place] { child(place); });
@@ -615,17 +632,7 @@ inline void ended_process(Exit place) {
         seeded(r);
         auto wanted = records(r.db);
         const auto x = live(f());
-        QProcess process;
-        auto environment = QProcessEnvironment::systemEnvironment();
-        for (const auto *name : {child_folder, "TMPDIR"}) // Its own folder goes with this one.
-            environment.insert(name, r.dir.path());
-        process.setProcessEnvironment(environment);
-        process.start(QCoreApplication::applicationFilePath(), {QTest::currentTestFunction()});
-        QVERIFY(process.waitForFinished(60000));
-        QCOMPARE(process.exitStatus(), QProcess::NormalExit);
-        const int code = process.exitCode();
-        QVERIFY2(code != refused_first, "The save was refused before any write");
-        QCOMPARE(code, int(place));
+        QCOMPARE(exit_of_child(r.dir.path()), int(place));
         if (place == after_commit)
             wanted.add(x);
         QVERIFY(records(r.db) == wanted);
@@ -671,6 +678,23 @@ inline void L23() {
         store(r.db, x);
         make_ready(r.db);
         refused(r, "Ready with a live save");
+    });
+}
+// A recovery review waits at the opening: the saved rules are in force, and nothing connects.
+inline void L35() {
+    row([] {
+        StartRig r;
+        seeded(r);
+        const auto x = live(f());
+        store(r.db, x);
+        seed::pending_pair(
+            r.db, {core::TimerLifecycle::Active, core::CountdownPhase::Main, 3600000, 120000},
+            f_config(), 0);
+        ready(r);
+        QVERIFY(view_of(*r.program) == expected(x));
+        QCOMPARE(r.program->unavailable(), Off::review_pending);
+        QCOMPARE(r.connects, 0);
+        keeps(r, {one_rule(f(), 2, "setup/2/0"), expected(x).ref, 1}, "unavailable committed");
     });
 }
 } // namespace live_rules
