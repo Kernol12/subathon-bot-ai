@@ -312,12 +312,13 @@ struct ReviewPeer : ReviewTransport {
     // #2108: and the exchange rates, with a request of their own beside it.
     QStringList rateReads;
     Completion ratePending, rateLate;
-    void readRates(const QByteArray &authorization, const QByteArray &body, Completion completion) {
+    void readRates(const QByteArray &authorization, const QByteArray &body,
+                   Completion completion) override {
         rateReads << QString::fromUtf8(body);
         reviewValid &= !ratePending && authorization == reviewBearer;
         ratePending = std::move(completion);
     }
-    void cancelRates() { rateLate = std::exchange(ratePending, {}); }
+    void cancelRates() override { rateLate = std::exchange(ratePending, {}); }
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
         holdReview(false, authorization, body, std::move(completion));

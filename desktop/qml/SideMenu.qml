@@ -25,7 +25,7 @@ Rectangle {
 
     readonly property var titles: ({restore: qsTrId("restore.title"), timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
                                     connections: qsTrId("page.connections"), review: qsTrId("review.title"), credits: qsTrId("credit.title"), links: qsTrId("page.links"),
-                                    timeSettings: qsTrId("page.time"), rules: qsTrId("guided.rules"), server: qsTrId("page.server")})
+                                    timeSettings: qsTrId("page.time"), rules: qsTrId("guided.rules"), rates: qsTrId("rates.title"), server: qsTrId("page.server")})
     readonly property string title: titles[page] ?? ""
 
     function focusEntry(page) {
@@ -80,7 +80,7 @@ Rectangle {
                 c.rect(3, 4.5, 18, 12.5)
                 path([8.5, 21], [15.5, 21])
                 path([9.5, 8], [14.5, 10.8], [9.5, 13.5])
-            } else if (shape === "timeSettings") {
+            } else if (shape === "timeSettings" || shape === "rates") {
                 path([4, 7.5], [12.5, 7.5])
                 ring(15.5, 7.5, 2.8)
                 path([20, 16.5], [11.5, 16.5])
@@ -107,7 +107,7 @@ Rectangle {
         Accessible.name: qsTrId("page.menu")
         Repeater {
             id: entries
-            model: ["restore", "timer", "milestones", "connections", "review", "credits", "links", "timeSettings", "rules", "server"]
+            model: ["restore", "timer", "milestones", "connections", "review", "credits", "links", "timeSettings", "rules", "rates", "server"]
             T.AbstractButton {
                 id: entry
                 required property string modelData
@@ -125,8 +125,8 @@ Rectangle {
                     }
                 }
                 width: menu.room
-                // All nine leave room for the longest texts below them in the smallest window.
-                height: menu.offered.length > 8 ? 24 : menu.offered.length > 7 ? 26 : menu.offered.length > 6 ? 30 : 34
+                // All ten leave room for the longest texts below them in the smallest window.
+                height: menu.offered.length > 9 ? 21 : menu.offered.length > 8 ? 24 : menu.offered.length > 7 ? 26 : menu.offered.length > 6 ? 30 : 34
                 text: menu.titles[modelData]
                 Accessible.role: Accessible.PageTab
                 Accessible.name: text

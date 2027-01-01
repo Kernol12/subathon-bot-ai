@@ -108,6 +108,9 @@ clear answer no other support can be accepted, rejected, resumed or ended.
 A tip without a value can take the recorded rate or one typed by hand in either direction, with the decimal
 sign of the program's language. The estimate then shows the rate, the value and the sources of a recorded rate.
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
+Exchange rates shows what the server says about its rate source: the last fetch and its age, waits, failures,
+the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
+back, so the age is that of the last check. A source cannot be chosen and rates cannot be fetched there yet.
 The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
