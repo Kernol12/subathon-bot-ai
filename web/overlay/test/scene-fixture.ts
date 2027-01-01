@@ -4,19 +4,12 @@
 // Both suites reach the renderer only through this file.
 import frozen from '../../../schemas/http/api-v1/examples/scene-frozen.json' with { type: 'json' };
 import records from '../../../tests/schema_validation/fixtures/scene/v1/cases.json' with { type: 'json' };
+import type { Observation } from '../src/scene-values';
 import type { TimerState } from '../src/wire';
 
-// The renderer does not exist yet: it gives no view and leaves the document as it is.
-type Ratio = { n: bigint; d: bigint };
-type NodeView = { id: string; shows: boolean | null; opacity: Ratio; texts: { text: string | null }[]; children: NodeView[]; bar: { state: string | null; fraction: Ratio | null } | null };
-type Projection = { kind: 'unavailable' } | { kind: 'shown'; nodes: NodeView[] };
-type Selected<T> = { known: T } | { unavailable: 'absent' | 'unknown' | 'undisclosed' | 'null' };
-type TrackState = { scoreMicro: bigint; targetsMicro: readonly bigint[]; completedCount: number; progress: 'known' | 'unknown' };
-type Observation = { timer: Selected<TimerState>; track: Selected<TrackState> };
-const projectScene = (_scene: Scene, _seen: Observation, _resources: object): Projection => ({ kind: 'unavailable' });
-const drawScene = (_root: Element, _scene: Scene, _seen: Observation, _resources: object, _viewport: object): Projection => ({ kind: 'unavailable' });
-export { drawScene, projectScene };
-export type { NodeView, Observation, Projection };
+export { drawScene } from '../src/pages/scene';
+export { projectScene, type NodeView, type Projection } from '../src/scene-model';
+export type { Observation };
 
 // Authored JSON as it arrives: the rows also write records that no type allows.
 type Json = any;
