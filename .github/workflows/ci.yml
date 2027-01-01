@@ -1221,7 +1221,7 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 754 rows in twelve Qt suites.
+        # 759 rows in twelve Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 API-009a-4 suites, found $count"; exit 1; }
@@ -3120,7 +3120,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1678-host$' "$@"
           }
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 51 || { echo "Expected 51 time settings, backup and restore tests, found $count"; exit 1; }
+          test "$count" = 57 || { echo "Expected 57 time settings, backup and restore tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
       - name: Run owner setup rules and milestones (#1729, #1761, #1834)
         run: |

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1588 part D: the read and the signed correction of the remaining time
-// (docs/contracts/http-api-timer-commands-v1.md). host.cpp runs the works: a complete command goes
-// to TimerPorts::adjust, and everything else is one of the two read-only answers here.
+// (docs/contracts/http-api-timer-commands-v1.md), and the same read with the outstanding time debt
+// (#2069, docs/contracts/http-api-timer-lifecycle-v1.md §2.1). host.cpp runs the works: a complete
+// command goes to TimerPorts::adjust, and everything else is one of the two read-only answers here.
 #include "auth_json_scan.hpp"
 #include "timer_adjustment_record.hpp"
 #include "timer_ports.hpp"
@@ -13,6 +14,8 @@
 namespace subathon::server::program::adjustment_http {
 inline constexpr std::string_view capability = "api.timer-adjustment.v1";
 inline constexpr std::string_view state_target = "/api/v1/timer/adjustment";
+inline constexpr std::string_view debt_capability = "api.timer-debt.v1";
+inline constexpr std::string_view debt_target = "/api/v1/timer/with-debt";
 inline constexpr std::string_view command_target = "/api/v1/timer/editorial-commands";
 
 // Before the credentials: only the syntax and the limits. Whether the shape is right is told to
@@ -40,8 +43,10 @@ struct Answer {
 Answer refuse(const SqliteWorkSession &session, const SessionLookupRequest &lookup,
               AccountSessionReadScope scope, CurrentSessionClock &clock, const std::string &timer,
               std::optional<std::int64_t> amount, bool clock_available);
-// The timer and its revision in one committed cut, for a session with timer.state.read.
+// The timer and its revision in one committed cut, for a session with timer.state.read. The body of
+// debt_target has the outstanding time debt of that cut too.
+enum class Selection { adjustment, with_debt };
 Answer read(const SqliteWorkSession &session, const SessionLookupRequest &lookup,
             AccountSessionReadScope scope, CurrentSessionClock &clock,
-            const ServerFileConfiguration &file);
+            const ServerFileConfiguration &file, Selection selection);
 } // namespace subathon::server::program::adjustment_http

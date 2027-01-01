@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "review_service.hpp"
 
+#include "clock_head_move_p.hpp"
 #include "contribution_review_wire.hpp"
 #include "json_text.hpp"
 #include "review_bounds.hpp"
@@ -923,6 +924,165 @@ RefundReport report(const FinancialRefundRecord &r, Policy policy) {
             r.timer,
             r.application.after.time_debt_ms};
 }
+
+// ---- One recorded refund again (#2029, part F1) ----
+
+// The owner's report in this refund. After any sign of one everything has to be as Recording writes
+// it. Without a sign the origin is unknown, whatever account the refund names.
+std::optional<RefundHistory::Report> reported(const Owner &owner, const FinancialRefundRecord &r) {
+    const auto &c = r.command;
+    const auto &audit = c.audit;
+    const auto &frame = audit.envelope.document;
+    const auto &paid = c.correlation.value();
+    const auto &own = r.refund_receipt;
+    const auto sign = [](const std::string &text) {
+        return text.starts_with("support-refund.") || text.ends_with("owner-report");
+    };
+    if (!frame.startsWith(QByteArray("\0\0\0\4SRQ1", 8)) &&
+        std::ranges::none_of(std::array{c.operation.operation_scope, c.operation.operation_ref,
+                                        c.financial_plan.plan_ref, paid.refund.identifier_namespace,
+                                        paid.refund.opaque_id, paid.evidence_ref,
+                                        audit.envelope.format_ref, audit.decision_ref.value_or(""),
+                                        own.identity.identifier_namespace, own.identity.opaque_id,
+                                        own.original_facts.event_type,
+                                        own.original_arrival.connection_ref},
+                             sign))
+        return {};
+    // Only the frame has the operation ID, the revision and the policy. Everything else in it is
+    // compared by writing the whole request again.
+    review_detail::Decode in(frame);
+    std::string text;
+    QByteArray id, revision;
+    std::int64_t policy{};
+    for (int i = 0; i < 3; ++i) // the tag and the money
+        in.text(text);
+    in.blob(id);
+    in.text(text); // the reason
+    in.blob(revision);
+    for (int i = 0; i < 4; ++i) // the pair, the position and the policy
+        in.i64(policy);
+    in.end();
+    Refund asked{{},
+                 {paid.contribution, paid.payment.support_receipt},
+                 own.original_facts.money.value(),
+                 c.expected_payment_position,
+                 {},
+                 Policy(policy),
+                 id.toStdString(),
+                 audit.reason.value()};
+    require(revision.size() == std::ssize(asked.expected_revision));
+    std::ranges::copy(revision, asked.expected_revision.begin());
+    const auto &installation = owner.who.installation_ref;
+    const auto named = [&](std::string_view use) {
+        return identity(use, installation, asked.operation_id);
+    };
+    const core::ReceiptFacts facts{"support.refund.owner-report", 1, {}, {}, {}, asked.money,
+                                   paid.payment.payment,          {}};
+    auto arrival = r.support_receipt.original_arrival;
+    arrival.server_timestamp_utc_ms = own.original_arrival.server_timestamp_utc_ms;
+    arrival.connection_ref = "owner-report";
+    // The state after the refund keeps the clock that gave the receipt its time.
+    const auto state = detail::clock_head::decode_sas1(r.application.after.envelope.document);
+    require(state && state->clock.observed_utc_ms == arrival.server_timestamp_utc_ms &&
+            operation(asked.operation_id) && reasoned(asked.reason) &&
+            (asked.policy == Policy::StopAtZero || asked.policy == Policy::CarryTimeDebt) &&
+            request(asked) == frame && audit.envelope.format_ref == "support-refund.request.v1" &&
+            audit.decision_ref == identity("decision", installation, frame.toStdString()) &&
+            c.principal.kind == ApplicationPrincipalKind::account &&
+            c.principal.installation_ref == installation &&
+            audit.actor_ref == c.principal.principal_ref &&
+            c.operation.operation_scope == "support-refund.v1" &&
+            c.operation.operation_ref == named("operation") &&
+            c.financial_plan.plan_ref == named("plan") && c.financial_plan.revision == 1 &&
+            paid.refund ==
+                core::ReceiptLinkReference{"support-refund.report.v1", named("refund")} &&
+            paid.evidence_ref == named("evidence") &&
+            own.identity == core::ReceiptIdentity{paid.payment.origin, "support-refund.delivery.v1",
+                                                  named("delivery")} &&
+            own.original_facts == facts && own.original_arrival == arrival &&
+            own.attempts.size() == 1 &&
+            own.attempts[0] ==
+                core::ReceiptAttempt{arrival, facts, core::ReceiptDisposition::created} &&
+            std::ranges::all_of(r.application.effects, [&](const auto &effect) {
+                return !effect.deficit_policy || effect.deficit_policy == asked.policy;
+            }));
+    using enum RefundHistory::Report::Actor;
+    return RefundHistory::Report{owner.is(c.principal) ? you : another_owner, asked.reason,
+                                 *asked.policy};
+}
+// The operation of the first such row. A longer reference than any valid one is cut and refused.
+std::optional<ApplicationOperationKey> operation_of(const SqliteWorkSession &s, const QString &row,
+                                                    const QList<QVariant> &values) {
+    const auto rows = s.execute(
+        {"SELECT substr(operation_scope,1,4097),substr(operation_ref,1,4097) FROM main." + row,
+         values});
+    if (rows.empty())
+        return {};
+    return {{financial_sql::reference(rows[0][0]), financial_sql::reference(rows[0][1])}};
+}
+// Does not walk the history. The lookup of the selected entry still reads the earlier progress of
+// this tip.
+RefundHistory history(const SqliteWorkSession &s, const Owner &owner, credit::Selector subject,
+                      std::int64_t position) {
+    using financial_sql::operation_values;
+    const auto support = read_receipt(s, subject.receipt).value();
+    const SqliteApplicationBundleStore bundles(s);
+    const auto kind = ApplicationSubjectKind::contribution;
+    auto claim = bundles.lookup_original_claim({kind, subject.receipt, subject.cid}).value();
+    require(claim.kind == SqliteOriginalClaimKind::subject);
+    Known x{{support.identity.origin, support.original_facts.payment_reference.value(),
+             subject.receipt},
+            std::move(claim.existing)};
+    const auto &[original, plan] = std::tie(x.pass->intent.operation, x.pass->intent.plan);
+    x.inputs = bundles.read_inputs(plan, kind).inputs;
+    require(credited(s, owner.who.installation_ref, subject, {}, &x).tip.has_value());
+    RefundHistory out{subject};
+    if (!recorded(s, x.payment)) { // and no reversal of this pass says anything else
+        const auto &state = x.inputs->current_contribution->contribution.state;
+        require(!position && state.conditions.reversal == core::ContributionReversal::none);
+        for (const auto *table : {"app_reversal_heads", "app_reversals", "financial_bases"})
+            require(s.execute({QString("SELECT 1 FROM main.subathon_%1 WHERE original_scope=? AND "
+                                       "original_operation=? LIMIT 1")
+                                   .arg(table),
+                               operation_values(original)})
+                        .empty());
+        return out;
+    }
+    const SqliteFinancialRefundStore store(s);
+    const auto payment = financial_sql::payment_key(x.payment);
+    const auto operation = operation_of(
+        s,
+        QString("subathon_financial_refunds WHERE payment=? ") +
+            (position ? "AND position=?" : "ORDER BY position DESC LIMIT 1"),
+        position ? QList<QVariant>{payment, qint64(position)} : QList<QVariant>{payment});
+    const auto r = store.lookup(operation.value()).value();
+    const auto &paid = r.command.correlation.value();
+    const auto &own = r.refund_receipt;
+    require((!position || r.payment_position == position) && r.command.receipt == own.id &&
+            paid.payment == x.payment && paid.contribution == subject.cid &&
+            operation_values(paid.original) == operation_values(original) &&
+            paid.original_plan.plan_ref == plan.plan_ref &&
+            paid.original_plan.revision == plan.revision);
+    out.entry = RefundHistory::Entry{own.id,
+                                     r.payment_position,
+                                     own.original_arrival.server_timestamp_utc_ms,
+                                     own.original_facts.money.value(),
+                                     requested(r.entitlement),
+                                     r.timer,
+                                     r.application.after.time_debt_ms,
+                                     reported(owner, r)};
+    if (!r.hold)
+        return out;
+    const auto &hold = r.hold->locator.hold_ref;
+    if (const auto closing = operation_of(s, "subathon_financial_resolutions WHERE hold_ref=?",
+                                          {financial_sql::blob(hold)})) {
+        const auto closure = store.lookup_resolution(*closing).value();
+        require(closure.held.locator.hold_ref == hold && closure.closed.locator.hold_ref == hold &&
+                operation_values(closure.held.refund_operation) == operation_values(*operation));
+        out.resolution = {closure.timer, closure.after.time_debt_ms};
+    }
+    return out;
+}
 } // namespace
 
 std::string body(const Page &page) {
@@ -1088,6 +1248,19 @@ Result<RefundReport> Service::refund(const Refund &asked) {
     if (!reply)
         return conflict ? Failure::conflict : owner.refused;
     return report(std::get<FinancialRefundRecord>(reply->record), *asked.policy);
+}
+
+Result<RefundHistory> Service::refund_history(const SessionLookupRequest &session,
+                                              credit::Selector subject, std::int64_t position) {
+    if (!subject.receipt.value || position < 0)
+        return Failure::invalid;
+    if (!host(ports_))
+        return Failure::unavailable;
+    Owner owner(ports_, session);
+    RefundHistory out{};
+    if (!owner.read([&](const auto &s) { out = history(s, owner, subject, position); }))
+        return owner.refused;
+    return out;
 }
 
 Result<credit::Preview> Service::preview(const SessionLookupRequest &session,

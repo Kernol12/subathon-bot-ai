@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 40,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 41,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
-http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
+http-api-timer-lifecycle-v1 revision 3 to 4 (#2069), http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
 http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2 to 3,
 http-api-setup-time-v1 revision 3,
@@ -147,6 +147,7 @@ _PAUSED = {"lifecycle": "active", "phase": "main", "main_ms": "3598000",
            "grace_ms": "120000", "awaiting_confirmation": False,
            "pause_reasons": ["manual"], "observed_utc_ms": "3000"}
 _ADJUSTABLE = {"timer": _PAUSED, "revision": "01" + "0a" * 32}
+_OWED = {**_ADJUSTABLE, "time_debt_ms": "33"}
 # Owner setup: a lower-case setup code of 26 alphabet symbols (identity-enrollment F01),
 # and 8 distinct 26-symbol recovery codes (identity-enrollment V3, V4).
 _SETUP = {"setup_code": "0123456789abcdefghjkmnpqrs", "username": "streamer",
@@ -1385,6 +1386,25 @@ API_V1_CASES = (
     ("adjustable.long", "TimerAdjustmentState", {**_ADJUSTABLE, "revision": "0a" * 34}, False),
     ("adjustable.newline", "TimerAdjustmentState",
      {**_ADJUSTABLE, "revision": "0a" * 33 + "\n"}, False),
+    # The same with the outstanding debt (http-api-timer-lifecycle-v1 section 2.1).
+    ("owed.ready", "TimerDebtState", {**_OWED, "timer": _READY, "time_debt_ms": "0"}, True),
+    ("owed.paused", "TimerDebtState", _OWED, True),
+    ("owed.finished", "TimerDebtState",
+     {**_OWED, "time_debt_ms": _MAXIMUM,
+      "timer": {**_PAUSED, "lifecycle": "finished", "main_ms": "0", "grace_ms": "0",
+                "pause_reasons": []}}, True),
+    ("owed.ready_with_debt", "TimerDebtState", {**_OWED, "timer": _READY, "time_debt_ms": "1"}, False),
+    *((f"owed.missing_{name}", "TimerDebtState",
+       {key: value for key, value in _OWED.items() if key != name}, False) for name in _OWED),
+    ("owed.extra_member", "TimerDebtState", {**_OWED, "debt_ms": "0"}, False),
+    ("owed.invalid_timer", "TimerDebtState",
+     {**_OWED, "timer": {**_PAUSED, "main_ms": None}}, False),
+    ("owed.invalid_revision", "TimerDebtState", {**_OWED, "revision": "0a" * 32}, False),
+    *((f"owed.debt_{name}", "TimerDebtState", {**_OWED, "time_debt_ms": value}, False)
+      for name, value in (("null", None), ("number", 33), ("negative", "-1"), ("zero_first", "01"),
+                          ("newline", "33\n"), ("too_large", "9223372036854775808"))),
+    ("adjustable.with_debt", "TimerAdjustmentState", _OWED, False),
+    ("lifecycle.with_debt", "TimerLifecycleState", {**_PAUSED, "time_debt_ms": "33"}, False),
     ("start.one_byte", "TimerStartRequest", {"operation_id": "01"}, True),
     ("start.maximum_bytes", "TimerStartRequest", {"operation_id": "ab" * 256}, True),
     ("start.too_many_bytes", "TimerStartRequest", {"operation_id": "ab" * 257}, False),

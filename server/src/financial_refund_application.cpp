@@ -152,6 +152,8 @@ milestone_crossings(const SqliteWorkSession &session, const Observation &observa
         }
         return targets;
     } catch (const SqliteBundleStorageFailure &error) {
+        // This value is provisional. If the bundle read already rolled back, a commit fails with
+        // session_closed and no reply leaves the work.
         if (error.reason() != SqliteBundleStorageReason::invalid_stored_data)
             throw;
     } catch (const core::MilestoneProgressionFailure &error) {

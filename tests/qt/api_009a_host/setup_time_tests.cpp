@@ -4,6 +4,7 @@
 // settings in its §4 (#1959). N01–N06 are the manual backup in its §5 (#1960).
 // http-api-restore-v1: B01–B04 are the review and Continue of a restored copy (#1877).
 // http-api-timer-commands-v1: D01–D09 read and correct the remaining time (#1588).
+// http-api-timer-lifecycle-v1 §2.1: TD01–TD06 read it with the outstanding time debt (#2069).
 // Expected bytes come from the contract, never from the program.
 #include "../api_009a/start_seed.hpp"
 #include "adjustment_http_cases.hpp"
@@ -311,7 +312,8 @@ const std::string ordinary_offer = ok_reply(
     R"("api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1",)"
     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
     R"("api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1",)"
-    R"("api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1"]})");
+    R"("api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1",)"
+    R"("api.timer-debt.v1"]})");
 std::string offer(const std::string &required = {}) {
     return post("/api/v1/negotiate",
                 R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required + "]}",
@@ -478,6 +480,15 @@ struct Ignored {
         return now.sa_handler;
     }
 };
+// The read with the outstanding time debt (#2069) and its reply.
+std::string debt_read(std::string_view lines) {
+    return request("GET", "/api/v1/timer/with-debt", lines);
+}
+std::string owed(const Client &c, std::string_view state, const Facts &facts,
+                 const std::string &debt) {
+    return ok_reply(R"({"timer":)" + std::string(state) + R"(,"revision":")" + c.revision(facts) +
+                    R"(","time_debt_ms":")" + debt + "\"}");
+}
 } // namespace
 
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
@@ -658,7 +669,8 @@ class SetupTimeTests final : public QObject {
                      R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                      R"("api.setup-milestones.v1","api.backup-status.v1",)"
                      R"("api.backup-settings.v1","api.backup-now.v1",)"
-                     R"("api.timer-adjustment.v1","api.credited-support.v1"]})"));
+                     R"("api.timer-adjustment.v1","api.credited-support.v1",)"
+                     R"("api.timer-debt.v1"]})"));
     }
     void V10() {
         TimeRig r;
@@ -937,6 +949,7 @@ class SetupTimeTests final : public QObject {
         };
         const auto old = offer(""), required = offer('"' + capability + '"'),
                    credited = offer(R"("api.credited-support.v1")"),
+                   debt = offer(R"("api.timer-debt.v1")"),
                    full = offer(R"("api.timer-editorial.v1")");
         const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                                      "X-Subathon-Upgrade: compatible-client-or-server\r\n");
@@ -948,12 +961,13 @@ class SetupTimeTests final : public QObject {
                   ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
             REPLY(r.wire(required).bytes, refused);
             REPLY(r.wire(credited).bytes, refused);
+            REPLY(r.wire(debt).bytes, refused);
             REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
         r.open();
-        for (const auto &text : {old, required, credited})
+        for (const auto &text : {old, required, credited, debt})
             r.same(
                 capability, r.exchange(text),
                 ok_reply(
@@ -965,7 +979,7 @@ class SetupTimeTests final : public QObject {
                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
                     R"("api.setup-milestones.v1","api.backup-status.v1",)"
                     R"("api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1",)"
-                    R"("api.credited-support.v1"]})"));
+                    R"("api.credited-support.v1","api.timer-debt.v1"]})"));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
     }
@@ -1443,6 +1457,9 @@ class SetupTimeTests final : public QObject {
         REPLY(r.wire(offer(R"("api.credited-support.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        REPLY(r.wire(offer(R"("api.timer-debt.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         const correction::Ask one{"1", std::string(66, '0')};
         const auto excluded = [&](std::string_view lines) {
             for (const auto path :
@@ -1455,6 +1472,7 @@ class SetupTimeTests final : public QObject {
                                     "/api/v1/support/credited"sv})
                 REPLY(r.wire(TimeRig::post_json(path, "{}", lines)).bytes, unmatched);
             REPLY(r.wire(correction::Client::asking(lines)).bytes, unmatched);
+            REPLY(r.wire(debt_read(lines)).bytes, unmatched);
             REPLY(r.wire(correction::Client::sending(one.body(), lines)).bytes, unmatched);
         };
         excluded("");
@@ -1831,6 +1849,116 @@ class SetupTimeTests final : public QObject {
         QCOMPARE(next.count("subathon_timer_adjustments"), 1);
     }
     void D09() { offers("api.timer-adjustment.v1"); }
+    // #2069, http-api-timer-lifecycle-v1 §2.1. Main 100 loses 150 with Carry, so 50 are owed.
+    void owes(TimeRig &r, Facts &facts) {
+        r.custom(edit(readFile(API_009A_SAMPLE), "3600000", "100"));
+        QVERIFY(r.startTimer());
+        Client c{r};
+        REPLY(c.accept({"-150", c.revision(facts), "0a01", "carry_time_debt"}, facts, {}, 1),
+              result("accepted", {"-150", "-100", "0", "50", "0", "0"}));
+    }
+    void TD01() {
+        TimeRig r;
+        r.open();
+        Client c{r};
+        const Facts ready{0}, facts{};
+        REPLY(c.read(), c.shown(l01, ready));
+        REPLY(c.quiet(debt_read(r.auth())), owed(c, l01, ready, "0"));
+        QVERIFY(r.startTimer());
+        r.now = {5000, 6000};
+        QVERIFY(r.wake);
+        std::exchange(r.wake, {})();
+        QVERIFY(QTest::qWaitFor([&] { return bool(r.wake); }, 10000));
+        r.now = {5010, 6010}; // the read does not look at the clock
+        const auto state = timer("3595000", "6000");
+        REPLY(c.read(), c.shown(state, facts));
+        REPLY(c.quiet(debt_read(r.auth())), owed(c, state, facts, "0"));
+    }
+    void TD02() {
+        TimeRig r;
+        Facts facts;
+        owes(r, facts);
+        Client c{r};
+        c.grant({});
+        const auto state = timer("0", "1000", "120000", "grace");
+        REPLY(c.read(), c.shown(state, facts));
+        QCOMPARE(facts.root, 2);
+        REPLY(c.repeat({"1", c.revision(facts), "0a02"}), forbidden);
+        REPLY(c.quiet(debt_read(r.auth())), owed(c, state, facts, "50"));
+    }
+    void TD03() {
+        TimeRig r;
+        Facts facts;
+        owes(r, facts);
+        Client c{r};
+        const auto state = timer("0", "1000", "120000", "grace");
+        REPLY(c.accept({"17", c.revision(facts), "0a02"}, facts, {}, 1),
+              result("accepted", {"17", "0", "17", "0", "0", "0"}));
+        QCOMPARE(facts.root, 3);
+        REPLY(c.quiet(debt_read(r.auth())), owed(c, state, facts, "33"));
+        REPLY(c.accept({"33", c.revision(facts), "0a03"}, facts, {}, 1),
+              result("accepted", {"33", "0", "33", "0", "0", "0"}));
+        QCOMPARE(facts.root, 4);
+        REPLY(c.quiet(debt_read(r.auth())), owed(c, state, facts, "0"));
+    }
+    void TD04() {
+        RestoredRig next;
+        Facts facts{1, 0, 1};
+        {
+            TimeRig r;
+            r.launch_scripted(r.deployment(true));
+            QVERIFY(r.ready() && r.libraryOwner() && r.signIn() && r.startTimer() &&
+                    r.manual(true, "02"));
+            Client c{r};
+            REPLY(
+                c.accept({"-3600050", c.revision(facts), "0a01", "carry_time_debt"}, facts, {}, 1),
+                result("accepted", {"-3600050", "-3600000", "0", "50", "0", "0"}));
+            QCOMPARE(facts.root, 3); // after the Start and the pause
+            QVERIFY(r.stop());
+            next.adopt(r);
+        }
+        next.use(readFile(API_009A_SAMPLE));
+        QVERIFY(next.bootFile() && next.signIn());
+        Client c{next};
+        const auto records = next.image("subathon_timer_adjustments");
+        QCOMPARE(records.size(), 1);
+        // The shipped server goes on writing its clock, so only its time comes from the reply.
+        const auto reply = next.wire(debt_read(next.auth())).bytes;
+        const auto utc = json(reply)["timer"].toObject()["observed_utc_ms"].toString();
+        const auto state =
+            edit(bytes_of(timer("0", utc.toStdString(), "120000", "grace")), "[]", R"(["manual"])");
+        REPLY(reply, owed(c, state.toStdString(), facts, "50"));
+        QCOMPARE(QString::number(utc.toLongLong()), utc);
+        QCOMPARE(next.image("subathon_timer_adjustments"), records);
+    }
+    void TD05() {
+        TimeRig r;
+        auto file = edit(readFile(API_009A_SAMPLE), "3600000", "1");
+        file = edit(file, R"("end_mode": "grace")", R"("end_mode": "immediate")");
+        r.custom(edit(file, R"("grace_duration_ms": 120000)", R"("grace_duration_ms": 0)"));
+        QVERIFY(r.startTimer());
+        Client c{r};
+        const auto *const least = "-9223372036854775808";
+        const Ask ask{least, c.revision({}), "0a01", "carry_time_debt"};
+        REPLY(r.wire(Client::sending(ask.body(), r.auth())).bytes,
+              result("accepted", {least, "-1", "0", largest, "0", "0"}));
+        const Facts facts{2, 0, 0, 2};
+        const auto state =
+            edit(bytes_of(timer("0", "1000", "0")), "active", "finished").toStdString();
+        REPLY(c.read(), c.shown(state, facts));
+        REPLY(c.quiet(debt_read(r.auth())), owed(c, state, facts, largest));
+    }
+    void TD06() {
+        TimeRig r;
+        pending_store(r.db);
+        r.open();
+        const std::string token(64, 'b');
+        r.other(token);
+        Client c{r};
+        REPLY(c.quiet(debt_read("")), unauthorized);
+        REPLY(c.quiet(debt_read(bearer(token))), forbidden);
+        REPLY(c.quiet(debt_read(r.auth())), unavailable);
+    }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)
 #include "setup_time_tests.moc"

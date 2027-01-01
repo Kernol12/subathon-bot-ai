@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 40
+# HTTP API — v1, revision 41
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
@@ -19,6 +19,7 @@ Revision 37 (#1877) adds restricted review and Continue after a restore.
 Revision 38: The owner can also list support whose automatic credit stopped with no credit made (#1986).
 Revision 39 adds the committed read and signed correction of the remaining time (#1588).
 Revision 40 adds the owner’s read of credited support (#2029).
+Revision 41 adds a timer read with the outstanding time debt (#2069).
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -262,6 +263,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.restore-review.v1` | Review after restore, [http-api-restore-v1](http-api-restore-v1.md) | Only in the restricted profile with the verified edge |
 | `api.timer-adjustment.v1` | Read and correct the remaining time, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | Advertised only with the verified edge in ordinary service when both routes and stored replay are enabled |
 | `api.credited-support.v1` | [Credited support](http-api-credited-support-v1.md) | Only in ordinary service with the verified edge |
+| `api.timer-debt.v1` | [Timer with outstanding time debt](http-api-timer-lifecycle-v1.md) §2.1 | Only in ordinary service with the verified edge and both timer lifecycle and adjustment enabled |
 
 Supported combinations:
 

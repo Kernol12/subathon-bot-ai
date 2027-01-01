@@ -336,7 +336,8 @@ if(SUBATHON_BUILD_API_1678_HOST_TESTS)
     subathon_target_options(${target})
     foreach(row V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12 V13 V14 V15 V16 V17 V18 V19 V20
             W01 W02 W03 W04 E01 E02 E03 E04 E05 E06 E07 E08 N01 N02 N03 N04 N05 N06
-            B01 B02 B03 B04 D01 D02 D03 D04 D05 D06 D07 D08 D09)
+            B01 B02 B03 B04 D01 D02 D03 D04 D05 D06 D07 D08 D09
+            TD01 TD02 TD03 TD04 TD05 TD06)
         add_test(NAME api-1678-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1678-host.${row} PROPERTIES
             LABELS "api-1678-host;acceptance;qt;server;loopback" TIMEOUT 240

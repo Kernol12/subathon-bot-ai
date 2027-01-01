@@ -209,7 +209,7 @@ Answer refuse(const SqliteWorkSession &session, const SessionLookupRequest &look
 
 Answer read(const SqliteWorkSession &session, const SessionLookupRequest &lookup,
             AccountSessionReadScope scope, CurrentSessionClock &clock,
-            const ServerFileConfiguration &file) {
+            const ServerFileConfiguration &file, Selection selection) {
     const auto &timer = file.timer.timer_ref;
     const auto access =
         check_timer_permission(session, lookup, scope, clock, TimerPermission::state_read, timer);
@@ -226,9 +226,13 @@ Answer read(const SqliteWorkSession &session, const SessionLookupRequest &lookup
                                   file.timer.maximum_main_ms};
     const auto latest = adjustment::latest(session, bound);
     timer_lifecycle::StateRead state = timer_lifecycle::NoCut{};
+    std::int64_t debt = 0; // nothing is owed before the Start
     if (cut) {
         const auto sas1 = detail::clock_head::decode_sas1(cut->head.envelope.document);
         if (!sas1)
+            return {reply(AdjustFailure::unavailable)};
+        debt = cut->head.time_debt_ms;
+        if (selection == Selection::with_debt && (debt < 0 || debt != sas1->debt))
             return {reply(AdjustFailure::unavailable)};
         state = timer_lifecycle::StateCut{cut->head.timer, cut->heartbeat, config.config,
                                           cut->pause.reasons, sas1->clock.observed_utc_ms};
@@ -241,7 +245,10 @@ Answer read(const SqliteWorkSession &session, const SessionLookupRequest &lookup
                              cut ? adjustment::pause_mask(cut->pause.reasons) : std::uint8_t{0},
                              latest ? latest->root : qint64{0});
     return {ok(R"({"timer":)" + shown.body + R"(,"revision":")" +
-               QByteArray::fromStdString(revision).toHex().toStdString() + "\"}"),
+               QByteArray::fromStdString(revision).toHex().toStdString() + '"' +
+               (selection == Selection::with_debt ? R"(,"time_debt_ms":)" + quoted(debt)
+                                                  : std::string()) +
+               '}'),
             cut.has_value()};
 }
 } // namespace subathon::server::program::adjustment_http
