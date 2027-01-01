@@ -60,7 +60,7 @@ class FakeSceneDraftRepository final : public SceneDraftRepository {
             const auto found = work_.revisions.find({scene, revision});
             return found == work_.revisions.end() ? std::nullopt : std::optional{found->second};
         }
-        SceneDraftBase live_base(const SceneId &) { return owner_.live; }
+        SceneDraftBase live_base(const SceneId &) override { return owner_.live; }
         void insert_revision(const SceneRevisionRecord &revision) override {
             ++owner_.writes;
             fail_at(FailAt::insert_revision);

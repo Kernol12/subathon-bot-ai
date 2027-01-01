@@ -164,6 +164,13 @@ class Transaction final : public SceneDraftTransaction {
             return it->second;
         });
     }
+    SceneDraftBase live_base(const SceneId &scene) override {
+        return guarded(session_, [&]() -> SceneDraftBase {
+            if (auto live = live_head(session_, installation_, scene))
+                return std::move(live->first);
+            return KnownNoLive{};
+        });
+    }
     void insert_revision(const SceneRevisionRecord &revision) override {
         guarded(session_, [&] {
             require(!pending_);
@@ -251,6 +258,41 @@ StorageError enqueue(SqliteWriter &writer, const QByteArray &installation, Reque
         });
 }
 } // namespace
+
+std::optional<SceneLiveHead> live_head(const SqliteWorkSession &session,
+                                       const QByteArray &installation, const SceneId &scene) {
+    const auto id = [](const QString &column) {
+        return "typeof(" + column + ")='blob' AND length(" + column + ") BETWEEN 1 AND 256";
+    };
+    // The greatest ordinal is chosen first and checked then, so damage never reads as absence.
+    const QString row = "FROM main.subathon_scene_publications p WHERE installation_ref=? AND "
+                        "scene_id=? ORDER BY ordinal DESC LIMIT 1";
+    const QString earlier = "SELECT e.publication_id FROM main.subathon_scene_publications e WHERE "
+                            "e.installation_ref=p.installation_ref AND e.scene_id=p.scene_id AND "
+                            "e.ordinal<p.ordinal ";
+    const QString valid =
+        "ordinal>0 AND " + id("publication_id") + " AND " + id("revision_id") +
+        " AND (expected_id IS NULL OR " + id("expected_id") + ") AND expected_id IS (" + earlier +
+        "ORDER BY e.ordinal DESC LIMIT 1) AND EXISTS(SELECT 1 FROM main.subathon_scene_revisions r "
+        "WHERE r.installation_ref=p.installation_ref AND r.scene_id=p.scene_id AND "
+        "r.revision_id=p.revision_id AND (route=2 OR r.draft_id=p.draft_id)) AND "
+        "CASE route WHEN 1 THEN source_id IS NULL AND " +
+        id("draft_id") + " WHEN 2 THEN draft_id IS NULL AND " + id("source_id") + " AND EXISTS(" +
+        earlier + "AND e.publication_id=p.source_id AND e.revision_id=p.revision_id) ELSE 0 END";
+    const QVariantList key{installation, blob(scene)};
+    const auto meta =
+        session.execute({"SELECT CASE WHEN " + valid +
+                             " THEN length(publication_id)+length(revision_id) ELSE -1 END " + row,
+                         key});
+    if (meta.empty())
+        return {};
+    const auto bytes = meta.front().front().toLongLong();
+    require(bytes > 0);
+    session.preflight_result(1, 2 * 8 + bytes);
+    const auto live = session.execute({"SELECT publication_id,revision_id " + row, key}).front();
+    return SceneLiveHead{PublicationId{live.at(0).toByteArray().toStdString()},
+                         SceneRevisionId{live.at(1).toByteArray().toStdString()}};
+}
 
 SqliteSceneDraftRepository::SqliteSceneDraftRepository(SqliteWorkContext context,
                                                        QByteArray installation)

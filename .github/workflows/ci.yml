@@ -1273,7 +1273,7 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          expected = {"scene-drafts-1262-drafts.suite": "27", "scene-drafts-1262-bytes.suite": "42",
+          expected = {"scene-drafts-1262-drafts.suite": "33", "scene-drafts-1262-bytes.suite": "42",
                       "scene-drafts-1262-upgrade.suite": "3", "scene-drafts-1262-upgrade-domain.suite": "11"}
           cases = ET.parse("build/sqlite-reference-capture-debug/scene-drafts-1262-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
