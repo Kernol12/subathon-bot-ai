@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #738: the stores of server_storage_021_guard, the versions 1 to 3 of the domain list (K23 of
-// sqlite-successor-catalog-v1.md). control_tests.cpp, linked to a list of format 1, makes the
-// stopped v23 donors in a process of its own: the 128 donor plans alone (bare), with W1, capture A
-// and plan P (owning), and with the rate edits too (rates). Version 1 takes every row of its donor
-// by SQL alone, version 2 adds the literal step, and the real guarded advance makes version 3.
+// sqlite-successor-catalog-v1.md). Version 1 comes from the frozen release and its own owners: the
+// 128 donor plans alone (bare), with W1 (clock), with capture A, plan P and its holds (owning), and
+// with the rate edits too (rates). Version 2 adds the literal step, and the real guarded advance
+// makes version 3. The stopped v23 stores that control_tests.cpp, linked to a list of format 1,
+// writes in a process of its own are only compared with them.
 #include "../storage_035/format2/domain_advance.hpp"
 
 #include <QProcess>
@@ -14,7 +15,7 @@ namespace {
 namespace domain = storage_035_domain;
 namespace s35 = storage_035_fixture;
 using domain::Observer;
-enum class Kind { bare, owning, rates };
+enum class Kind { bare, clock, owning, rates };
 QString pinned_donor; // the v22 donor of STORAGE-021, from the command line
 
 // A whole store: first its files, then every row, schema object, header and history, read through
@@ -62,42 +63,6 @@ const DisposableFile &donor(Kind kind) {
     return file;
 }
 
-// Version 1 in the empty `file` with every row of the stopped `from`: rowids, storage classes and
-// bytes, the same columns in the same order, and the triggers of the release as they were.
-void write_first(const DisposableFile &file, const DisposableFile &from) {
-    const auto seal = from.seal();
-    const auto rows = domain::contents(from.path());
-    domain::write_first(file.path());
-    {
-        Observer db(file.path());
-        (void)db.rows("ATTACH '" + from.path().replace("'", "''") + "' AS donor");
-        (void)db.rows("BEGIN");
-        const auto triggers = db.rows("SELECT name,sql FROM sqlite_schema WHERE type='trigger'");
-        for (const auto &trigger : triggers)
-            (void)db.rows("DROP TRIGGER main." + trigger[0].toString());
-        for (const auto &[name, unused] : rows) {
-            const QString table = name, info = "SELECT * FROM pragma_table_info('%1','%2')";
-            const auto own = db.rows(info.arg(table, "main"));
-            require(!own.isEmpty() && own == db.rows(info.arg(table, "donor")),
-                    table + " keeps its columns");
-            QString columns = "rowid";
-            for (const auto &column : own)
-                columns += ',' + column[1].toString();
-            (void)db.rows("DELETE FROM main." + table);
-            (void)db.rows("INSERT INTO main." + table + '(' + columns + ") SELECT " + columns +
-                          " FROM donor." + table);
-        }
-        for (const auto &trigger : triggers)
-            (void)db.rows(trigger[1].toString());
-        (void)db.rows("COMMIT");
-        account_sessions_fixture::healthy(db);
-    }
-    for (const auto &[table, now] : domain::contents(file.path()))
-        require(rows.contains(table) ? now == rows.at(table) : now.empty(),
-                QString(table) + " has exactly the rows of the donor, or is new and empty");
-    require(from.seal() == seal, "The donor keeps its bytes");
-}
-
 void expect_contents(const QString &path, Kind kind, bool exact = false);
 
 // The linked list against numbers of their own. The identities, prefixes and sizes come from a
@@ -127,17 +92,148 @@ void expect_list() {
                           {221, 8'804, 432, 477'529});
 }
 
+// The 128 donor plans with their receipt, configuration and context, as bounds_tests.cpp spells
+// them for the v22 donor.
+constexpr const char *donor_plans[]{
+    "INSERT INTO subathon_retained_configurations VALUES(X'4b',X'01')",
+    "INSERT INTO subathon_retained_contexts VALUES(X'43',X'01',X'4b')",
+    "INSERT INTO subathon_receipts(receipt_id,provider,source_account,identifier_namespace,"
+    "opaque_id,event_type,schema_version,server_timestamp_utc_ms,connection_ref,configuration_ref,"
+    "modifier_context_ref) VALUES(X'0000000000000001',X'50',X'41',X'4e',X'49',X'45',1,0,X'53',"
+    "X'4b',X'43')",
+    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<128) INSERT INTO "
+    "subathon_plan_headers(plan_ref,event_ref,root_event_ref,receipt_id,head_revision) SELECT "
+    "CAST(printf('plan-%03d',i) AS BLOB),X'45',X'45',X'0000000000000001',X'0000000000000001' FROM "
+    "n ORDER BY i",
+    "INSERT INTO subathon_plan_revisions(plan_ref,revision,payment_evidence,monetary,missing_rate,"
+    "review,evidence_policy,policy_ref,application,reversal,settlement,valuation_state) SELECT "
+    "plan_ref,head_revision,0,0,0,0,0,X'50',0,0,0,0 FROM subathon_plan_headers ORDER BY plan_ref"};
+
+// The real W1 on an empty version 1 of its own, because it refuses a store with rows. Its five rows
+// then go beside the plans, W after K. The quote in the path shows that ATTACH binds it.
+void add_w1(const QString &path) {
+    const QTemporaryDir directory(QDir::tempPath() + "/w1's-XXXXXX");
+    const auto source = directory.filePath("store.sqlite"), name = QUuid::createUuid().toString();
+    domain::write_first(source);
+    auto empty = domain::contents(source), expected = domain::contents(path);
+    SqliteWriter writer;
+    open(writer, source);
+    require(attempt_w1(writer) ==
+                decltype(attempt_w1(writer)){SqliteBundleInitialDisposition::inserted},
+            "W1 initializes an empty version 1");
+    shutdown_writer(writer);
+    auto rows = domain::contents(source);
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+        db.setDatabaseName(path);
+        require(db.open(), "Open the stopped store with the plans");
+        QSqlQuery q(db);
+        require(q.prepare("ATTACH ? AS w1"), "Prepare the store of W1");
+        q.addBindValue(source);
+        require(q.exec(), "Attach the store of W1");
+        // The checkpoint before the head, as the trigger of the head demands.
+        for (const QByteArray table :
+             {"subathon_retained_configurations", "subathon_app_states", "subathon_clock_evidence",
+              "subathon_clock_checkpoint", "subathon_app_head"}) {
+            require(q.exec("INSERT INTO main." + table + " SELECT * FROM w1." + table),
+                    QString(table));
+            auto &row = rows.at(table).at(0);
+            if (table == "subathon_retained_configurations")
+                row[0].bytes = "2";
+            expected[table].push_back(row);
+            require(rows.at(table).size() == 1 && empty.at(table).empty(), "One row of W1");
+            rows.at(table).clear();
+        }
+    }
+    QSqlDatabase::removeDatabase(name);
+    require(rows == empty && domain::contents(path) == expected,
+            "W1 writes these five rows alone, and they stand unchanged beside the plans");
+}
+
+// Version 1 as a stopped store, without any older store: the plans by SQL on release 1, then W1,
+// then the owners of the release through the real writer. Each kind adds to the one before.
+const DisposableFile &first(Kind kind) {
+    static std::map<Kind, DisposableFile> made;
+    if (const auto found = made.find(kind); found != made.end())
+        return found->second;
+    const auto &file = made[kind];
+    if (kind == Kind::bare) {
+        expect_list();
+        domain::write_first(file.path());
+        Observer db(file.path());
+        for (const auto *sql : donor_plans)
+            (void)db.rows(sql);
+    } else {
+        first(Kind(int(kind) - 1)).copy_to(file);
+        if (kind == Kind::clock) {
+            add_w1(file.path());
+        } else {
+            SqliteWriter writer;
+            open(writer, file.path());
+#ifdef SUBATHON_RATES_015_V24
+            kind == Kind::rates ? seed_rates(writer) : seed_owning_rows(writer);
+#else
+            seed_owning_rows(writer);
+#endif
+            shutdown_writer(writer);
+        }
+    }
+    {
+        Observer db(file.path());
+        account_sessions_fixture::healthy(db);
+    }
+    domain::require_version(file.path(), 1);
+    return file;
+}
+// --export-h1, for the programs that start from these rows.
+[[maybe_unused]] void export_first(const QString &kind, const QString &path) {
+    require(!QFileInfo::exists(path) && (kind == "clock" || kind == "owning"),
+            "A known kind of store and an unused path");
+    const auto &file = first(kind == "clock" ? Kind::clock : Kind::owning);
+    const auto seal = file.seal();
+    SqliteWriter writer;
+    open(writer, file.path());
+    expect_contents(file.path(), kind == "clock" ? Kind::clock : Kind::owning);
+    shutdown_writer(writer);
+    require(file.seal() == seal && QFile::copy(file.path(), path) && main_digest(path) == seal,
+            "Write the stopped store");
+}
+
+// The stopped version 1 of `kind`, opened by the real writer and before any step: unchanged by the
+// open, the literals below, and column by column and row by row the old stopped v23 store.
+void expect_first(const DisposableFile &file, Kind kind) {
+    const auto before = image(file.path());
+    const auto &old = donor(kind);
+    const auto seal = old.seal();
+    const auto rows = domain::contents(old.path());
+    SqliteWriter writer;
+    open(writer, file.path());
+    require(image(file.path()) == before, "The open changes nothing");
+    expect_contents(file.path(), kind);
+    Observer now(file.path()), then(old.path());
+    for (const auto &[table, unused] : rows)
+        require(before.tables.contains(table), QString(table) + " is in the release");
+    for (const auto &[table, own] : before.tables) {
+        const auto columns = "SELECT * FROM pragma_table_info('" + QString(table) + "')";
+        require(rows.contains(table)
+                    ? own == rows.at(table) && now.rows(columns) == then.rows(columns)
+                    : own.empty(),
+                QString(table) + " has exactly the rows of the v23 store, or is new and empty");
+    }
+    shutdown_writer(writer);
+    require(image(file.path()) == before && old.seal() == seal, "Both stores keep their bytes");
+}
+
 const DisposableFile &master(Kind kind, int version) {
     static std::map<std::pair<Kind, int>, DisposableFile> made;
     if (const auto found = made.find({kind, version}); found != made.end())
         return found->second;
-    const auto &first = version == 1 ? donor(kind) : master(kind, 1);
+    const auto &from = version == 1 ? first(kind) : master(kind, 1);
     const auto &file = made[{kind, version}];
+    from.copy_to(file);
     if (version == 1) {
-        expect_list();
-        write_first(file, first);
+        expect_first(file, kind);
     } else {
-        first.copy_to(file);
         auto expected = domain::contents(file.path());
         if (version == 2) {
             domain::add_second(file);
@@ -172,7 +268,12 @@ void expect_contents(const QString &path, Kind kind, bool exact) {
         "contribution_allocator 1, plan_headers 128, plan_revisions 128, rate_head 1, "
         "rate_revisions 1, receipt_allocator 1, receipts 1, retained_configurations 1, "
         "retained_contexts 1";
-    if (kind != Kind::bare)
+    if (kind == Kind::clock) // W1 alone
+        expected = "app_head 1, app_states 1, clock_checkpoint 1, clock_evidence 1, "
+                   "contribution_allocator 1, plan_headers 128, plan_revisions 128, rate_head 1, "
+                   "rate_revisions 1, receipt_allocator 1, receipts 1, retained_configurations 2, "
+                   "retained_contexts 1";
+    else if (kind != Kind::bare)
         expected =
             "app_head 1, app_states 1, clock_checkpoint 1, clock_evidence 1, "
             "contribution_allocator 1, contribution_observations 1, contributions 1, "
@@ -187,7 +288,25 @@ void expect_contents(const QString &path, Kind kind, bool exact) {
                                                           "rate_occurrences 3, rate_revisions 5");
     expected += exact ? ", valuation_snapshots 1" : "";
     require(counts.join(", ") == expected, "The rows of every table: " + counts.join(", "));
-    const bool bare = kind == Kind::bare;
+    const bool bare = kind == Kind::bare || kind == Kind::clock; // No receipt but that of the plans
+    if (kind != Kind::bare) {
+        expect("SELECT concat_ws(' ',h.token,format_ref,document,configuration_ref,lifecycle,phase,"
+               "main_remaining_ms,grace_remaining_ms,awaiting_confirmation,time_debt_ms,"
+               "balance_count) FROM subathon_app_head h JOIN subathon_app_states USING(token)",
+               "A E active W 1 0 10000 0 0 0 0");
+        expect("SELECT concat_ws(' ',base_token,configuration_ref,format_version,generation,"
+               "revision,root_ordinal,main_ms,grace_ms,cadence_ms,ledger_revision,hex(document)) "
+               "FROM subathon_clock_checkpoint",
+               "A W 1 1 1 0 10000 0 1000 0 "
+               "0000000001490000000154000000014C0000000150000000014F000000014300000001560100000000"
+               "000000000100000000000000000100000000000000000000");
+        expect("SELECT concat_ws(' ',revision,ordinal,kind,installation_ref,timer_ref,lineage_ref,"
+               "base_token,configuration_ref,ledger_revision,operation_scope,operation_ref,"
+               "hex(document)) FROM subathon_clock_evidence",
+               "1 0 0 I T L A W 0 S J "
+               "0000000035010000000153000000014A00000001410000000141000000000000000000000000000000"
+               "0000000000000000010000000000000001");
+    }
     const QString money = exact ? " 10 EUR" : "";
     expect("SELECT concat_ws(' ',ltrim(hex(receipt_id),'0'),hex(configuration_ref),"
            "hex(modifier_context_ref),(SELECT count(*) FROM subathon_plan_headers h WHERE "
@@ -199,7 +318,9 @@ void expect_contents(const QString &path, Kind kind, bool exact) {
            bare ? QString() : "7 1" + money);
     expect("SELECT concat_ws(' ',hex(reference),length(document),hex(substr(document,1,4))) FROM "
            "subathon_retained_configurations ORDER BY reference",
-           bare ? "4B 1 01" : "43 116 53524331, 4B 1 01, 57 13 636F6E66");
+           kind == Kind::bare    ? "4B 1 01"
+           : kind == Kind::clock ? "4B 1 01, 57 13 636F6E66"
+                                 : "43 116 53524331, 4B 1 01, 57 13 636F6E66");
     expect("SELECT concat_ws(' ',hex(reference),length(document),hex(substr(document,1,4)),"
            "hex(configuration_ref)) FROM subathon_retained_contexts ORDER BY reference",
            bare ? "43 1 01 4B" : "43 1 01 4B, 58 157 53524131 43, 59 138 53525831 43");
