@@ -258,8 +258,8 @@ void exact_reopen(int version) {
 }
 
 // What a fence excludes from the admission of an advance until its completion returns, and what
-// excludes an advance. `idle_only` is the row on idle owner work.
-void exclusion(int from, bool idle_only) {
+// excludes an advance.
+void exclusion(int from) {
     Store s(from);
     auto &w = s.writer;
     int batches = 0, bodies = 0, works = 0, advances = 0;
@@ -277,8 +277,6 @@ void exclusion(int from, bool idle_only) {
         const auto refused = w.run_idle_owner_work(body);
         require(refused.transaction == Outcome::not_started && refused.error == idle,
                 QString("Idle work is refused with %1").arg(int(refused.error)));
-        if (idle_only)
-            return;
         require(w.enqueue(select_one, batch) == StorageError::busy &&
                     w.enqueue_work(body, work) == StorageError::busy &&
                     !ContributionReviewWriterAccess::acquire(w),
@@ -307,27 +305,24 @@ void exclusion(int from, bool idle_only) {
     QCoreApplication::processEvents();
     require(!inside && batches + bodies + works + advances == 0, "Nothing refused ever runs");
     s.unchanged();
-    if (!idle_only) {
-        require(w.enqueue(select_one, batch) == StorageError::none, "Queue a batch");
-        advance_busy(); // (a)
-        require(QTest::qWaitFor([&] { return batches > 0; }), "The batch drains");
-        const auto running = [&](auto context) {
-            keep(advance_busy); // (c)
-            return body(context);
-        };
-        require(w.enqueue_work(running, work) == StorageError::none, "Queue work");
-        advance_busy(); // (b)
-        require(QTest::qWaitFor([&] { return works > 0; }), "The work drains");
-        require(ContributionReviewWriterAccess::acquire(w), "Review starts after the release");
-        advance_busy(); // (d)
-        ContributionReviewWriterAccess::release(w);
-        QCoreApplication::processEvents();
-        require(!inside && batches == 1 && bodies == 1 && works == 1 && advances == 0,
-                "The blocked work ran once each, and no refused advance");
-    }
+    require(w.enqueue(select_one, batch) == StorageError::none, "Queue a batch");
+    advance_busy(); // (a)
+    require(QTest::qWaitFor([&] { return batches > 0; }), "The batch drains");
+    const auto running = [&](auto context) {
+        keep(advance_busy); // (c)
+        return body(context);
+    };
+    require(w.enqueue_work(running, work) == StorageError::none, "Queue work");
+    advance_busy(); // (b)
+    require(QTest::qWaitFor([&] { return works > 0; }), "The work drains");
+    require(ContributionReviewWriterAccess::acquire(w), "Review starts after the release");
+    advance_busy(); // (d)
+    ContributionReviewWriterAccess::release(w);
+    QCoreApplication::processEvents();
+    require(!inside && batches == 1 && bodies == 1 && works == 1 && advances == 0,
+            "The blocked work ran once each, and no refused advance");
     const auto done = w.run_idle_owner_work(body);
-    require(done.transaction == Outcome::committed && done.error == WorkError::none &&
-                bodies == (idle_only ? 1 : 2),
+    require(done.transaction == Outcome::committed && done.error == WorkError::none && bodies == 2,
             "Idle work runs and commits once after the release");
     s.stop();
 }
@@ -409,15 +404,13 @@ void storage_021_cases(auto run) {
                                                             ordinary_v23(s, specimen);
                                                         },
                                                         3));
-    run("mutual exclusion", from_each([](int v) { exclusion(v, false); }));
-    run("idle owner work exclusion", from_each([](int v) { exclusion(v, true); }));
+    run("mutual exclusion", from_each(exclusion));
     run("before history 2", [] { cancelled(1, {At::before_history, 2, 1}); });
     run("after history 2", [] { cancelled(1, {At::before_statement, 3, 1}); });
     run("busy contender", from_each([](int v) { known(v, 'b'); }));
     run("STORAGE-047 row 30 (n)", from_each([](int v) { known(v, 'n'); }));
     run("STORAGE-047 row 30 (c)", from_each([](int v) { known(v, 'c'); }));
     run("STORAGE-047 row 38", from_each([](int v) { known(v, 'r'); }));
-    run("STORAGE-047 sweep: busy BEGIN", from_each([](int v) { known(v, 'b'); }));
 }
 
 // The rows 18 to 21 and 36 of storage_047/v23_latch_tests.cpp. The guard stops its writer, so the
