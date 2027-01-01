@@ -318,7 +318,55 @@ struct ReviewPeer : ReviewTransport {
         reviewValid &= !ratePending && authorization == reviewBearer;
         ratePending = std::move(completion);
     }
+    // Part B: and its two commands, which take the place of a read.
+    QByteArrayList rateCommands; // each as its route and its body
+    void chooseRates(const QByteArray &authorization, const QByteArray &body,
+                     Completion completion) {
+        holdRates("choose ", authorization, body, std::move(completion));
+    }
+    void refreshRates(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) {
+        holdRates("refresh ", authorization, body, std::move(completion));
+    }
+    void holdRates(const QByteArray &route, const QByteArray &authorization, const QByteArray &body,
+                   Completion completion) {
+        rateCommands << route + body;
+        reviewValid &= !ratePending && authorization == reviewBearer;
+        ratePending = std::move(completion);
+    }
     void cancelRates() override { rateLate = std::exchange(ratePending, {}); }
+    static QJsonObject rateBody(const QByteArray &command) {
+        return QJsonDocument::fromJson(command.mid(command.indexOf(' '))).object();
+    }
+    // Each command as "choose 0" with its revision, or "again" if it is the one before it byte for
+    // byte. Otherwise it has a new ID and exactly its members, or it is "invalid".
+    QStringList ratesAsked() const {
+        QStringList asked, ids;
+        QByteArray last;
+        for (const auto &command : rateCommands) {
+            const auto route = command.left(command.indexOf(' '));
+            const auto body = rateBody(command);
+            const auto id = body["operation_id"].toString(),
+                       revision = body["expected_revision"].toString();
+            QJsonObject wanted{{"operation_id", id}, {"expected_revision", revision}};
+            if (route == "choose")
+                wanted["source"] = "frankfurter_ecb";
+            const bool right = body == wanted && command.count(':') == wanted.size() &&
+                               id.size() == 32 && isOperation(id) && !ids.contains(id);
+            asked << (command == last ? QString("again")
+                      : right         ? QString::fromLatin1(route) + ' ' + revision
+                                      : QString("invalid"));
+            ids << id;
+            last = command;
+        }
+        return asked;
+    }
+    // Answers the last command, or the cancelled one, with its ID and these other members.
+    bool rateReceipt(const QString &others, bool late) {
+        const auto id = rateBody(rateCommands.value(rateCommands.size() - 1))["operation_id"];
+        const auto body = R"({"operation_id":")" + id.toString() + R"(",)" + others.mid(1);
+        return rateAnswer(reply(200, body.toUtf8()), late);
+    }
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
         holdReview(false, authorization, body, std::move(completion));
