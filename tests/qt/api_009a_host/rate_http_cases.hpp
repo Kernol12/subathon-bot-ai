@@ -393,7 +393,8 @@ inline void r06(AssemblyRig &&r) {
              said.sliced(std::max<qsizetype>(0, said.indexOf("FAIL!"))).constData());
     Rates x(r);
     x.now = {on(9), rs::Tick{"N", 0}};
-    QVERIFY(r.signIn());
+    // Behind the work of the sign-in, because a busy writer puts off the start of the runner.
+    QVERIFY(r.signIn() && r.through_writer("SELECT 1"));
     x.runner->ready();
     SAME(x.choose("01", "0"), receipt("01", "replayed:true"));
     QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0");
