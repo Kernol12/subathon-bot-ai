@@ -226,6 +226,16 @@ bool connects(const QString &path) {
     return ok;
 }
 
+// When the text was seen. Its last byte decides, so a split read counts too. This is the time of
+// the read, not the time at which the child wrote.
+const char *seen(const QByteArray &log, qsizetype stop, const QByteArray &text) {
+    const auto first = log.indexOf(text), last = log.lastIndexOf(text), limit = stop - text.size();
+    return first < 0       ? "never"
+           : first > limit ? "after the stop"
+           : last > limit  ? "before and after the stop"
+                           : "before the stop";
+}
+
 // A fresh child never has a grant or receives Start. Connect locally without sending a command.
 void shipped(bool tw, bool se, bool key = true) {
     Stack r;
@@ -243,17 +253,18 @@ void shipped(bool tw, bool se, bool key = true) {
     root["providers"] = providers;
     settings.bytes = QJsonDocument(root).toJson();
     auto parsed = settings.settings();
-    QVERIFY(bool(parsed.twitch_installation_callback_url) == tw &&
-            bool(parsed.streamelements_channel_id) == se);
+    QVERIFY2(bool(parsed.twitch_installation_callback_url) == tw, "wrong Twitch callback setting");
+    QVERIFY2(bool(parsed.streamelements_channel_id) == se, "wrong StreamElements channel setting");
     api009a3::Rig::write(settings.file, settings.bytes);
     auto args = r.arguments();
     args[1] = settings.file;
     QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
-    QVERIFY(keys.isValid());
+    QVERIFY2(keys.isValid(), "no private key directory");
     if (key) {
         auto path = QFile::encodeName(keys.filePath("synthetic"));
         credential_test_support::KeyFixture::write(path);
-        QVERIFY(std::holds_alternative<CredentialKey>(credential_test_support::provision_path(path)));
+        auto provisioned = credential_test_support::provision_path(path);
+        QVERIFY2(std::holds_alternative<CredentialKey>(provisioned), "synthetic key refused");
         args << "--credential-key" << QFile::decodeName(path);
     }
     const auto twitchPath = QDir(r.run).filePath("twitch.sock");
@@ -262,7 +273,7 @@ void shipped(bool tw, bool se, bool key = true) {
     QProcess child;
     child.setProcessChannelMode(QProcess::MergedChannels);
     child.start(API_009A_HOST_SERVER, args);
-    QVERIFY(child.waitForStarted(10000));
+    QVERIFY2(child.waitForStarted(10000), "server did not start");
     QByteArray log;
     bool complete = QTest::qWaitFor([&] {
         log += child.readAll();
@@ -274,26 +285,48 @@ void shipped(bool tw, bool se, bool key = true) {
                (key && (!tw || ownerSocket(twitchPath)) && (!se || ownerSocket(astroPath)) &&
                 (tw || se || log.contains("Twitch setup unavailable")));
     }, 60000);
-    const bool ready = child.state() == QProcess::Running && ownerSocket(identity) &&
-                       log.contains("listening 127.0.0.1:");
+    const bool running = child.state() == QProcess::Running, identityOpen = ownerSocket(identity),
+               listening = log.contains("listening 127.0.0.1:");
+    const char *missing = !key                             ? "wait: no provider warning"
+                          : tw && !ownerSocket(twitchPath) ? "wait: no Twitch socket"
+                          : se && !ownerSocket(astroPath)  ? "wait: no StreamElements socket"
+                                                           : "wait: no Twitch setup line";
     const bool twitchOpen = connects(twitchPath), astroOpen = connects(astroPath);
-    const bool absent = !QFileInfo::exists(twitchPath) && !QFileInfo::exists(astroPath);
-    child.terminate();
-    QVERIFY(child.waitForFinished(30000));
+    const bool twitchGone = !QFileInfo::exists(twitchPath),
+               astroGone = !QFileInfo::exists(astroPath);
+    child.waitForReadyRead(0); // takes what is already in the pipe, without a wait
     log += child.readAll();
-    QVERIFY(complete && ready && child.exitStatus() == QProcess::NormalExit && !child.exitCode());
-    QVERIFY(!r.count("subathon_provider_credentials") && !r.count("subathon_intake_sources") &&
-            !r.count("subathon_clock_checkpoint") && !r.count("subathon_twitch_management_audit"));
-    const bool limits = log.contains("providers.unavailable (resource limits unqualified)");
-    if (limits)
-        QVERIFY(absent);
-    if (!key || (!tw && !se)) {
-        QVERIFY(absent && !limits && log.split('\n').contains("providers.unavailable") == !key);
+    const auto stop = log.size();
+    child.terminate();
+    const bool finished = child.waitForFinished(30000);
+    log += child.readAll();
+    const QByteArray warning = "providers.unavailable";
+    const auto limited = warning + " (resource limits unqualified)";
+    qInfo("provider warning: %s, resource limits: %s", seen(log, stop, warning),
+          seen(log, stop, limited));
+    QVERIFY2(running, "server not running before the stop");
+    QVERIFY2(listening, "no listening line before the stop");
+    QVERIFY2(identityOpen, "no identity socket before the stop");
+    QVERIFY2(complete, missing);
+    QVERIFY2(finished, "server did not end after the stop");
+    QVERIFY2(child.exitStatus() == QProcess::NormalExit, "server crashed");
+    QVERIFY2(!child.exitCode(), "exit code not zero");
+    for (auto table : {"subathon_provider_credentials", "subathon_intake_sources",
+                       "subathon_clock_checkpoint", "subathon_twitch_management_audit"})
+        QVERIFY2(!r.count(table), table);
+    const bool limits = log.contains(limited), none = !key || (!tw && !se);
+    if (limits || none) {
+        QVERIFY2(twitchGone, "a Twitch socket path exists");
+        QVERIFY2(astroGone, "a StreamElements socket path exists");
+    }
+    QVERIFY2(!limits, "resource limits unqualified, both provider sockets absent");
+    if (none) {
+        QVERIFY2(log.split('\n').contains(warning) == !key, "bare provider warning and key differ");
         return;
     }
-    QVERIFY2(!limits && !log.contains("providers.unavailable") && twitchOpen == tw && astroOpen == se,
-             limits && absent ? "resource limits unqualified, both provider sockets absent"
-                              : "configured provider socket did not accept a local connection");
+    QVERIFY2(!log.contains(warning), "provider warning of a healthy configuration");
+    QVERIFY2(twitchOpen == tw, "Twitch socket: connection and setting differ");
+    QVERIFY2(astroOpen == se, "StreamElements socket: connection and setting differ");
 }
 
 void guarded(qsizetype StorageLimits::*shortBy, bool chain = true, bool rejectedKey = false) {
@@ -319,6 +352,70 @@ void guarded(qsizetype StorageLimits::*shortBy, bool chain = true, bool rejected
     // Match the independent scripted adapter control against the actual production handoff.
     QCOMPARE(pg::production_chain_limits(*r.clock.writer).has_value(), shortBy == nullptr);
 }
+
+// #2099: `events` lists reports, stop and drain in their order. It outlives the stack, whose
+// teardown still delivers.
+auto reportTo(QString &events) {
+    return [&events](const pg::ConsoleReport &report) {
+        events += report.state != pg::IntakeState::refused     ? " not refused"
+                  : report.reason == pg::IntakeReason::key     ? " refused/key"
+                  : report.reason == pg::IntakeReason::storage ? " refused/storage"
+                                                               : " refused/other";
+    };
+}
+bool drains(ConsoleStack &r, QString &events) {
+    events += " stop";
+    r.consoles->stop([&events] { events += " drain"; });
+    return QTest::qWaitFor([&] { return events.contains("drain"); }, 30000);
+}
+bool noEffects(ConsoleStack &r) {
+    const auto status = r.consoles->status();
+    return r.through_writer("SELECT 1") == 1 && !status.loads && !status.replacements && !r.calls &&
+           r.effects.empty() && !r.sink &&
+           !QFileInfo::exists(QDir(r.run).filePath("streamelements.sock"));
+}
+
+// Start both services, then stop. A directory at the Twitch path makes that start fail. Unless
+// `reportFirst`, the stop comes in the same Qt turn, before a queued result can arrive.
+void stoppedStart(bool blocked, bool reportFirst, const QString &expected) {
+    QString events = "early stop:";
+    ConsoleStack r;
+    r.boot(true);
+    const auto twitch = QDir(r.run).filePath("twitch.sock");
+    QVERIFY2(noEffects(r) && !QFileInfo::exists(twitch), "early stop: paths not free");
+    QVERIFY2(!blocked || QDir().mkdir(twitch), "early stop: no directory at the Twitch path");
+    r.consoles->listen(r.args, reportTo(events));
+    QCOMPARE(events, "early stop:");
+    QVERIFY2(ownerSocket(QDir(r.run).filePath("streamelements.sock")), "early stop: no listener");
+    if (reportFirst) {
+        (void)QTest::qWaitFor([&] { return events.contains("refused"); }, 10000);
+        QCOMPARE(events, "early stop: refused/storage");
+        QVERIFY2(noEffects(r), "early stop: listener open or effects while running");
+    }
+    QVERIFY2(drains(r, events), "early stop: no drain");
+    QVERIFY2(r.consoles->status().state == pg::IntakeState::stopped, "early stop: not stopped");
+    QVERIFY2(noEffects(r), "early stop: admission or effects");
+    QVERIFY2(QFileInfo(twitch).isDir() == blocked, "early stop: directory changed");
+    QCOMPARE(events, "early stop: " + expected);
+}
+
+// The stop ended the consoles before the program asks them to listen.
+void listenAfterStop() {
+    QString events = "late listen:";
+    ConsoleStack r;
+    r.boot(true);
+    const bool drained = drains(r, events);
+    const auto before = r.clock.image();
+    r.consoles->listen(r.args, reportTo(events));
+    const bool idle = noEffects(r) && r.clock.image() == before &&
+                      !QFileInfo::exists(QDir(r.run).filePath("twitch.sock"));
+    const auto state = r.consoles->status().state;
+    events += state == pg::IntakeState::stopped ? ", stopped" : ", not stopped";
+    r.consoles.reset(); // first, because the teardown waits for a drain that `refused` never has
+    QVERIFY2(drained, "late listen: no drain");
+    QVERIFY2(idle, "late listen: admission or effects");
+    QCOMPARE(events, "late listen: stop drain, stopped");
+}
 #endif
 } // namespace
 
@@ -326,13 +423,27 @@ class ConsoleTests final : public QObject {
     Q_OBJECT
   private slots:
 #ifdef WRITER_PROFILE_889_HOST
-    void C1_twitch() { shipped(true, false); }
-    void C1_astro() { shipped(false, true); }
-    void C1_both() { shipped(true, true); }
+    void C1_twitch() {
+        shipped(true, false);
+        if (!QTest::currentTestFailed())
+            stoppedStart(true, false, "stop refused/storage drain");
+    }
+    void C1_astro() {
+        shipped(false, true);
+        if (!QTest::currentTestFailed())
+            listenAfterStop();
+    }
+    void C1_both() {
+        shipped(true, true);
+        if (!QTest::currentTestFailed())
+            stoppedStart(false, false, "stop drain");
+    }
     void C2_settings() {
         shipped(false, false);
         if (!QTest::currentTestFailed())
             shipped(true, true);
+        if (!QTest::currentTestFailed())
+            stoppedStart(true, true, "refused/storage stop drain");
     }
     void C2_key() {
         shipped(true, true, false);
