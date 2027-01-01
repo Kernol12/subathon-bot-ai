@@ -44,7 +44,8 @@ RUNNER_LINE = ('CI_APT_V1 {"event":"runner","image_os":"ubuntu24",'
                '"os_version":"24.04","redacted_fields":[],"unknown_fields":[],"v":1}\n')
 UNSUPPORTED = "Ubuntu APT setup failed: unsupported Ubuntu APT source layout\n"
 UNAVAILABLE = "Ubuntu APT setup failed: CI APT diagnostic unavailable\n"
-UPDATE = ["sudo", "apt-get", "update"]
+UPDATE = ["sudo", "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources",
+          "-o", "Dir::Etc::sourceparts=-", "update"]
 DIAGNOSTICS = [
     ["cat", "/etc/resolv.conf"], ["resolvectl", "status"],
     ["cat", "/etc/apt/apt-mirrors.txt"],

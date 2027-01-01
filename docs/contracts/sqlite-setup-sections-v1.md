@@ -1,4 +1,4 @@
-# SQLite setup sections v1
+# SQLite setup sections v1, revision 2
 
 ## 1. Scope
 
@@ -10,8 +10,8 @@ first Start and uses it without a restart. The owner saves one rule change befor
 [Setup rules](http-api-setup-rules-v1.md) (#1761) and one milestone through
 [Setup milestones](http-api-setup-milestones-v1.md) (#1834). [StreamElements setup](http-api-streamelements-setup-v1.md)
 §6 (#1817) saves the confirmed channel. [Backup settings](http-api-backups-v1.md) §4 (#1959) save the automatic
-backups at any time. The code knows only the four file sections `timer`, `rules`, `milestones` and `streamelements`,
-each a value of the server file, and the fifth section `backups` (§3). The server file stays read-only.
+backups at any time. The four file sections are `timer`, `rules`, `milestones` and `streamelements`.
+The server also knows `backups` (§3) and `live_rules` (§5). The server file stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -30,9 +30,9 @@ CREATE TABLE subathon_setup_sections(
  FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref))
 ```
 
-A row is one save of one section: who saved it, when, and the complete section as text. Revisions count from 1 per
-installation and section, so the five sections count independently. Product code only adds rows. No row means
-that the section was never saved, revision 0.
+A row is one save of one section: who saved it, when, and the complete section as text. The original
+five sections each count independently from 1, or 0 without a row. Section 5 continues the rules counter. Product code
+only adds rows.
 The step keeps every earlier object, row and history byte and seeds nothing. It adds this table and one implicit
 index with NULL SQL, 392 objects in all.
 
@@ -115,3 +115,14 @@ A save of a file section reads in the same way inside its own unit. It appends t
 as the next revision, only while no timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
 later work runs. The save of a StreamElements channel appends its row together with the token and its audit row, and none
 if the newest row already has this channel. An unknown commit puts nothing in force; the next start reads what is stored.
+
+## 5. Rules of a running event (#1944)
+Start keeps its exact effective file, reference R, R/file, timer configuration, clock binding and provider identities. Let N be the newest revision of `rules`, which is locked after Start. Before the first live save, the current rules are Start's at N. Every successful edit, including a removal, appends one `live_rules` row and advances the current revision by one through 9223372036854775807. No revision wraps. The row uses §2 with the installation, new revision V, complete compact UTF-8 `rules` object of HTTP setup rules §6.2, saving account and observed UTC milliseconds. The row is the audit. Replace just that value in Start's file. The object and resulting file each fit 262144 bytes. All FILE checks apply, including depth 16, targets and exclusions. The encoded RCF1 fits 32768 bytes. Both generation limits stay fixed.
+
+Let L be the resulting file's version under FILE. In the same transaction retain the unlinked configuration documents L (RCF1 naming L) and L/file (exact resulting bytes), and arrival context `empty-` followed by lowercase hex SHA-256 of L, with document `empty.v1` linked to L. An existing record must agree exactly.
+
+Startup, backup verification, restore and save read the newest live row as §4 says for the other sections. Without one, no live edit has been recorded. Otherwise require a started event, the verified Start bytes, V greater than N, a sound resulting file and all three retained values. Refuse the store or image on failure. No older row and no file replaces a damaged newest row.
+
+The writer checks the current reference and revision and a fresh timer projection. Only active Main or Grace, including pauses, permits saving. Before Start, after finishing, during recovery review or without a usable clock, nothing is saved. A stale base or same-base repeat conflicts, even with the same command ID. Before Start and on finishing return conflict. A pending review, no clock or time, exhausted revision, failed verification or unavailable writer means unavailable. A command ID reserves nothing.
+
+A known commit publishes one immutable current rules value before the next writer turn. Rollback publishes nothing. An unknown commit stops the writer and requires restart, which reads either complete version. A delivery that a provider does not repeat after a failure may be lost before it is recorded. Backups carry the rows and retained records in the database. Restore keeps the Start file. Older servers reject the unknown section. This part has no production caller of the save.

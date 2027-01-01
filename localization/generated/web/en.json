@@ -2759,6 +2759,22 @@
         "text": "Yes"
       }
     },
+    "refund.advanced": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "More refunds have been recorded. Check them before continuing."
+      }
+    },
+    "refund.amount": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Amount ({currency})"
+      }
+    },
     "refund.asked": {
       "parameters": {
         "main": "text",
@@ -2769,6 +2785,27 @@
         "text": "Requested: remove {main} · restore time debt {restore}"
       }
     },
+    "refund.choose": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Choose what happens if the timer has too little time left."
+      }
+    },
+    "refund.confirm": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Record refund"
+      }
+    },
+    "refund.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This preview is out of date. Check the recorded refunds and calculate again."
+      }
+    },
     "refund.count": {
       "parameters": {
         "units": "text"
@@ -2776,6 +2813,13 @@
       "plural": null,
       "forms": {
         "text": "Count removed {units}"
+      }
+    },
+    "refund.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The currency does not match this tip."
       }
     },
     "refund.effects": {
@@ -2802,11 +2846,39 @@
         "text": "Refund {number} · {amount} · {when}"
       }
     },
+    "refund.excess": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The amount exceeds what is left."
+      }
+    },
+    "refund.exhausted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nothing is left to record."
+      }
+    },
+    "refund.full": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview full remainder"
+      }
+    },
     "refund.held": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Time change pending."
+      }
+    },
+    "refund.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter an amount above zero, for example 4.20, without spaces or thousands separators."
       }
     },
     "refund.none": {
@@ -2816,11 +2888,25 @@
         "text": "No refunds recorded."
       }
     },
+    "refund.notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview only. No refund is recorded and no money is sent. Time and debt can still change."
+      }
+    },
     "refund.other": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Another owner recorded this refund. Reason"
+      }
+    },
+    "refund.pending": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The refund may already be recorded. Check the recorded refunds. Retrying can record it now."
       }
     },
     "refund.points": {
@@ -2839,11 +2925,59 @@
         "text": "Choice at recording"
       }
     },
+    "refund.preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview refund"
+      }
+    },
+    "refund.preview_count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Count to remove {units}"
+      }
+    },
+    "refund.preview_points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Points to remove {units}"
+      }
+    },
     "refund.previous": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Earlier refund"
+      }
+    },
+    "refund.quote": {
+      "parameters": {
+        "amount": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "If recorded now · {amount}"
+      }
+    },
+    "refund.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reason (needed to record)"
+      }
+    },
+    "refund.record_notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Record only a refund that you have already paid out elsewhere. This sends no money. Time and debt can still change until you record it."
       }
     },
     "refund.resolved": {
@@ -2858,6 +2992,13 @@
       "plural": null,
       "forms": {
         "text": "Origin unknown."
+      }
+    },
+    "refund.would_apply": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Would apply"
       }
     },
     "refund.you": {

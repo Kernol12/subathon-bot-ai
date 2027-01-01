@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 
+UBUNTU_SOURCES = "/etc/apt/sources.list.d/ubuntu.sources"
 MIRROR_URI = "mirror+file:/etc/apt/apt-mirrors.txt"
 # Admission is independent of the diagnostic-only URI labels below.
 _SECURITY_URIS = frozenset({
@@ -210,7 +211,7 @@ def prepare_apt() -> None:
     if release.get("ID") != "ubuntu" or release.get("VERSION_ID") != "24.04":
         raise RuntimeError("requires Ubuntu 24.04")
     try:
-        source = Path("/etc/apt/sources.list.d/ubuntu.sources").read_text(encoding="utf-8")
+        source = Path(UBUNTU_SOURCES).read_text(encoding="utf-8")
     except UnicodeError:
         raise RuntimeError("source text decoding failed") from None
     _runner_record(release)
@@ -227,7 +228,9 @@ def prepare_apt() -> None:
     subprocess.run(["sudo", "tee", "/etc/apt/apt.conf.d/99-subathon-network"],
                    input=NETWORK_CONFIG, check=True, text=True,
                    stdout=subprocess.DEVNULL, timeout=10)
-    subprocess.run(["sudo", "apt-get", "update"], check=True, timeout=300)
+    # Read only the file checked above, so another source of the runner cannot stop the job.
+    subprocess.run(["sudo", "apt-get", "-o", f"Dir::Etc::sourcelist={UBUNTU_SOURCES}",
+                    "-o", "Dir::Etc::sourceparts=-", "update"], check=True, timeout=300)
 
 
 def main() -> int:

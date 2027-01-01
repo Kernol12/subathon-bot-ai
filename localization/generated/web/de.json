@@ -2759,6 +2759,22 @@
         "text": "Ja"
       }
     },
+    "refund.advanced": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Weitere Rückerstattungen wurden erfasst. Prüfen Sie sie, bevor Sie fortfahren."
+      }
+    },
+    "refund.amount": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Betrag ({currency})"
+      }
+    },
     "refund.asked": {
       "parameters": {
         "main": "text",
@@ -2769,6 +2785,27 @@
         "text": "Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen"
       }
     },
+    "refund.choose": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wählen Sie, was geschieht, wenn der Timer zu wenig Restzeit hat."
+      }
+    },
+    "refund.confirm": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rückerstattung erfassen"
+      }
+    },
+    "refund.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Vorschau ist veraltet. Prüfen Sie die erfassten Rückerstattungen und berechnen Sie erneut."
+      }
+    },
     "refund.count": {
       "parameters": {
         "units": "text"
@@ -2776,6 +2813,13 @@
       "plural": null,
       "forms": {
         "text": "Abgezogene Anzahl {units}"
+      }
+    },
+    "refund.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Währung passt nicht zu diesem Tip."
       }
     },
     "refund.effects": {
@@ -2802,11 +2846,39 @@
         "text": "Rückerstattung {number} · {amount} · {when}"
       }
     },
+    "refund.excess": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Betrag übersteigt den Restbetrag."
+      }
+    },
+    "refund.exhausted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist kein Restbetrag mehr zu erfassen."
+      }
+    },
+    "refund.full": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gesamten Restbetrag prüfen"
+      }
+    },
     "refund.held": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Zeitänderung ausstehend."
+      }
+    },
+    "refund.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen."
       }
     },
     "refund.none": {
@@ -2816,11 +2888,25 @@
         "text": "Keine Rückerstattungen erfasst."
       }
     },
+    "refund.notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur Vorschau. Es wird keine Rückerstattung erfasst und kein Geld gesendet. Zeit und Zeitschuld können sich noch ändern."
+      }
+    },
     "refund.other": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Ein anderer Inhaber hat diese Rückerstattung erfasst. Begründung"
+      }
+    },
+    "refund.pending": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Rückerstattung ist möglicherweise schon erfasst. Prüfen Sie die erfassten Rückerstattungen. Ein erneuter Versuch kann sie jetzt erfassen."
       }
     },
     "refund.points": {
@@ -2839,11 +2925,59 @@
         "text": "Auswahl bei der Erfassung"
       }
     },
+    "refund.preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rückerstattung prüfen"
+      }
+    },
+    "refund.preview_count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Abzuziehende Anzahl {units}"
+      }
+    },
+    "refund.preview_points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Abzuziehende Punkte {units}"
+      }
+    },
     "refund.previous": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Frühere Rückerstattung"
+      }
+    },
+    "refund.quote": {
+      "parameters": {
+        "amount": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Wenn jetzt erfasst · {amount}"
+      }
+    },
+    "refund.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Begründung (nötig zum Erfassen)"
+      }
+    },
+    "refund.record_notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erfassen Sie nur eine Rückerstattung, die Sie bereits anderswo ausgezahlt haben. Dabei wird kein Geld gesendet. Zeit und Zeitschuld können sich bis zum Erfassen noch ändern."
       }
     },
     "refund.resolved": {
@@ -2858,6 +2992,13 @@
       "plural": null,
       "forms": {
         "text": "Herkunft unbekannt."
+      }
+    },
+    "refund.would_apply": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Würde angewendet"
       }
     },
     "refund.you": {

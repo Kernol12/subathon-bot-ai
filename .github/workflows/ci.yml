@@ -1266,8 +1266,8 @@ jobs:
             --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/api-009a.xml"
           python3 - "$RUNNER_TEMP/api-009a.xml" <<'PYTHON'
           import re, sys, xml.etree.ElementTree as ET
-          # #2101: 371, 141 and 7 cases, the classes of each suite in their order with both Qt hooks. The rows on a failed backup warn.
-          expected = {"api-009a.suite": ("71", "74", "77", "84", "75"), "api-009a-restore.suite": ("52", "93"),
+          # #2101: 371, 143 and 7 cases, the classes of each suite in their order with both Qt hooks. The rows on a failed backup warn.
+          expected = {"api-009a.suite": ("71", "74", "77", "84", "75"), "api-009a-restore.suite": ("52", "95"),
                       "api-009a-restore-domain.suite": ("9",)}
           cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
           names = sorted(case.get("name") for case in cases)
@@ -1280,7 +1280,7 @@ jobs:
                   raise SystemExit(f"{name} must pass {expected[name]} with both Qt hooks of each class, got {totals}")
           PYTHON
       - name: Run API-009a-3 first Start, timer port and provider gate acceptance (#1468)
-        # One suite of 94 cases and two hooks (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
+        # One suite of 112 cases and two hooks (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-3$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
@@ -1644,9 +1644,28 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run RULES-007 chain-state upgrade, successor fixture and prepare_unit acceptance
-        run: >-
-          ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
-          --output-on-failure --no-tests=error
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$' --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rules-007.xml"
+          python3 - "$RUNNER_TEMP/rules-007.xml" <<'PYTHON'
+          import hashlib, re, sys, xml.etree.ElementTree as ET
+          # #738: every suite on the old list and on the releases of format 2, each with the same named rows once:
+          # their number with both Qt hooks, and the digest of the sorted names.
+          expected = {"upgrade": ("39", "6c8c31523bc9796c"), "chain": ("59", "2ffe854a4121a071"),
+                      "recovery": ("43", "042f4f6e5be940bf"), "successor-fixture": ("12", "2773fe3f6b05ed94")}
+          expected = {f"rules-007-{part}{end}.suite": rows for part, rows in expected.items() for end in ("", "-domain")}
+          cases = [case for case in ET.parse(sys.argv[1]).getroot().findall("testcase") if case.get("name").startswith("rules-007-")]
+          if sorted(case.get("name") for case in cases) != sorted(expected):
+              raise SystemExit(f"RULES-007 ran {sorted(case.get('name') for case in cases)}, expected {sorted(expected)}")
+          for case in cases:
+              name, output = case.get("name"), case.findtext("system-out", "")
+              rows = sorted(re.findall(r"^PASS\s+: (.+)$", output, re.MULTILINE))
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              found = str(len(set(rows))), hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
+              if (found != expected[name] or totals != [(found[0], "0", "0", "0")] or case.find("failure") is not None
+                      or case.find("skipped") is not None or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE)):
+                  raise SystemExit(f"{name} gave {found} and {totals}, expected {expected[name]}. Its rows: {rows}")
+          PYTHON
       - name: Run the RULES permission-graph rule authority adapter (#1113)
         run: ctest --preset sqlite-reference-capture-debug -L '^rules-authority$' --output-on-failure --no-tests=error
       - name: Run the RULES server-file rule-delta action owner (#1121)

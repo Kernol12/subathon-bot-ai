@@ -28,10 +28,15 @@ using subathon::server::rule_chain_state::testing::Corruption;
 // every rule-chain unit operation can advance the head (route (a), 1026.3 Q2). The rebuild
 // keeps them; each unit stage then appends one clock evidence row. build_v23_base builds one such
 // base with `head` as W1's head; its token must be "A", which s3::seed_root echoes.
+// #738: on the releases of format 2 the base is release 1, with the same W1 and no rebuild.
 inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
                            const ApplicationStateSnapshot &head) {
     namespace s3 = storage_003_fixture;
     {
+#ifdef SUBATHON_RULES_007_RELEASES
+        make_donor(file.path(), head);
+        domain::write_first(file.path());
+#else
         file.create_blank();
         {
             const auto witness =
@@ -42,6 +47,7 @@ inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
             s3::expect_guarded_v22_advance(writer, s3::compiled_successor(), witness);
             s3::shutdown_writer(writer);
         }
+#endif
         {
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
@@ -62,6 +68,7 @@ inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
                     "W1 stages the clock checkpoint and head at v22");
             s3::shutdown_writer(writer);
         }
+#ifndef SUBATHON_RULES_007_RELEASES
         auto inspected = sqlite_detail::inspect_v22_pre_open(file.path(), s3::setup_profile);
         require(std::holds_alternative<sqlite_detail::V22PreOpenWitness>(inspected),
                 "Authentic v22 base");
@@ -76,6 +83,7 @@ inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
                            }),
                            23, 1);
         s3::shutdown_writer(writer);
+#endif
         {
             SqliteWriter check;
             require(check.open(file.path(), s3::setup_profile) == StorageError::none,
@@ -134,6 +142,14 @@ inline const QString &v23_credit_base() {
     static_cast<void>(built);
     static const QString path = file.path();
     return path;
+}
+// A literal of a row that runs on both lists: on the releases of format 2, and on the old list.
+template <class T> constexpr T per_list(T domain, T old) {
+#ifdef SUBATHON_RULES_007_RELEASES
+    return static_cast<void>(old), domain;
+#else
+    return static_cast<void>(domain), old;
+#endif
 }
 namespace faults = subathon::server::testing;
 using Kind = core::RuleTriggerKind;
@@ -265,6 +281,9 @@ class Scenario {
                 return QVariant(1);
             },
             10000));
+#ifdef SUBATHON_RULES_007_RELEASES
+        expect_before_steps(path(), base);
+#endif
     }
     QString path() const { return path_; }
     chain::ChainKey key(const std::string &root) const { return {"I", root}; }
@@ -272,7 +291,22 @@ class Scenario {
     // §3.4 then §6: every example starts at vN.
     ChainRefusal vn() {
         make();
+        successor.asked.clear();
+        successor.reopened = 0;
+#ifdef SUBATHON_RULES_007_RELEASES
+        // The host knows no step of this list, so the real port runs without it. Every row that
+        // the case wrote before the advance stays, and the owner has reopened its writer.
+        const auto before = domain::contents(path());
+        const auto advanced = successor.advance(*writer, {});
+        require(successor.applied == 2 && successor.reopened == 1, "Two steps and one reopen");
+        expect_advanced(path(), before);
+#else
         const auto advanced = host->advance(successor);
+        require(successor.asked.size() == 1 && successor.reopened == 1 &&
+                    migration_content_sha256(successor.asked.front()).toHex() ==
+                        "23025f12ccc2e148a47949a1e8e76710aabf5d4900f721d56450b7d5c8b2bbf6",
+                "The host delegates once, with exactly fixture vN, and the owner reopens once");
+#endif
         return advanced == ChainRefusal::none ? host->start() : advanced;
     }
     ChainRefusal restart(std::optional<ChainStoreLimits> l = {}) {

@@ -1962,15 +1962,45 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="refund.advanced">
+      <source>More refunds have been recorded. Check them before continuing.</source>
+      <extracomment>On the refunds of a tip: others came after the one that was sent, which is settled.</extracomment>
+      <translation>Weitere Rückerstattungen wurden erfasst. Prüfen Sie sie, bevor Sie fortfahren.</translation>
+    </message>
+    <message id="refund.amount">
+      <source>Amount ({currency})</source>
+      <extracomment>Label of the field for the amount of a refund to preview, with the currency of the tip.</extracomment>
+      <translation>Betrag ({currency})</translation>
+    </message>
     <message id="refund.asked">
       <source>Requested: remove {main} · restore time debt {restore}</source>
       <extracomment>On a refund of a tip: the time it was to take away and the time debt it was to bring back, both as durations.</extracomment>
       <translation>Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen</translation>
     </message>
+    <message id="refund.choose">
+      <source>Choose what happens if the timer has too little time left.</source>
+      <extracomment>Above the two ways to handle missing time, one of which is needed to record a refund.</extracomment>
+      <translation>Wählen Sie, was geschieht, wenn der Timer zu wenig Restzeit hat.</translation>
+    </message>
+    <message id="refund.confirm">
+      <source>Record refund</source>
+      <extracomment>Button that records the refund as it was calculated.</extracomment>
+      <translation>Rückerstattung erfassen</translation>
+    </message>
+    <message id="refund.conflict">
+      <source>This preview is out of date. Check the recorded refunds and calculate again.</source>
+      <extracomment>On a refund that was not recorded or cannot be: another one or the timer changed the result.</extracomment>
+      <translation>Diese Vorschau ist veraltet. Prüfen Sie die erfassten Rückerstattungen und berechnen Sie erneut.</translation>
+    </message>
     <message id="refund.count">
       <source>Count removed {units}</source>
       <extracomment>On a refund of a tip: how much of a counted unit it took back.</extracomment>
       <translation>Abgezogene Anzahl {units}</translation>
+    </message>
+    <message id="refund.currency">
+      <source>The currency does not match this tip.</source>
+      <extracomment>Instead of a preview of a refund: the tip has another currency.</extracomment>
+      <translation>Die Währung passt nicht zu diesem Tip.</translation>
     </message>
     <message id="refund.effects">
       <source>Removed {removed} · Debt restored {restored} · New debt {added} · Not removed {left} · Not restored {kept}</source>
@@ -1982,20 +2012,50 @@
       <extracomment>Heading of a refund of a tip: its number among them, its amount with the currency and when it was recorded.</extracomment>
       <translation>Rückerstattung {number} · {amount} · {when}</translation>
     </message>
+    <message id="refund.excess">
+      <source>The amount exceeds what is left.</source>
+      <extracomment>Instead of a preview of a refund: less is left of the tip.</extracomment>
+      <translation>Der Betrag übersteigt den Restbetrag.</translation>
+    </message>
+    <message id="refund.exhausted">
+      <source>Nothing is left to record.</source>
+      <extracomment>Instead of a preview of a refund: all of the tip was refunded.</extracomment>
+      <translation>Es ist kein Restbetrag mehr zu erfassen.</translation>
+    </message>
+    <message id="refund.full">
+      <source>Preview full remainder</source>
+      <extracomment>Button: previews a refund of all that is left of a tip.</extracomment>
+      <translation>Gesamten Restbetrag prüfen</translation>
+    </message>
     <message id="refund.held">
       <source>Time change pending.</source>
       <extracomment>On a refund of a tip: its time change waits for an earlier one.</extracomment>
       <translation>Zeitänderung ausstehend.</translation>
+    </message>
+    <message id="refund.invalid">
+      <source>Enter an amount above zero, for example 4.20, without spaces or thousands separators.</source>
+      <extracomment>Below the field for the amount of a refund: it is not a positive number.</extracomment>
+      <translation>Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen.</translation>
     </message>
     <message id="refund.none">
       <source>No refunds recorded.</source>
       <extracomment>Instead of the refunds of a tip: there are none.</extracomment>
       <translation>Keine Rückerstattungen erfasst.</translation>
     </message>
+    <message id="refund.notice">
+      <source>Preview only. No refund is recorded and no money is sent. Time and debt can still change.</source>
+      <extracomment>Above the preview of a refund: it changes nothing and can become old.</extracomment>
+      <translation>Nur Vorschau. Es wird keine Rückerstattung erfasst und kein Geld gesendet. Zeit und Zeitschuld können sich noch ändern.</translation>
+    </message>
     <message id="refund.other">
       <source>Another owner recorded this refund. Reason</source>
       <extracomment>On a refund of a tip: who recorded it, before the reason of that person.</extracomment>
       <translation>Ein anderer Inhaber hat diese Rückerstattung erfasst. Begründung</translation>
+    </message>
+    <message id="refund.pending">
+      <source>The refund may already be recorded. Check the recorded refunds. Retrying can record it now.</source>
+      <extracomment>On a tip whose refund was sent without a clear answer.</extracomment>
+      <translation>Die Rückerstattung ist möglicherweise schon erfasst. Prüfen Sie die erfassten Rückerstattungen. Ein erneuter Versuch kann sie jetzt erfassen.</translation>
     </message>
     <message id="refund.points">
       <source>Points removed {units}</source>
@@ -2007,10 +2067,40 @@
       <extracomment>On a refund of a tip: before the choice for time that is more than the time left.</extracomment>
       <translation>Auswahl bei der Erfassung</translation>
     </message>
+    <message id="refund.preview">
+      <source>Preview refund</source>
+      <extracomment>Button: opens the preview of a refund of a tip.</extracomment>
+      <translation>Rückerstattung prüfen</translation>
+    </message>
+    <message id="refund.preview_count">
+      <source>Count to remove {units}</source>
+      <extracomment>In the preview of a refund: the whole number that it would take from a count.</extracomment>
+      <translation>Abzuziehende Anzahl {units}</translation>
+    </message>
+    <message id="refund.preview_points">
+      <source>Points to remove {units}</source>
+      <extracomment>In the preview of a refund: the points that it would take.</extracomment>
+      <translation>Abzuziehende Punkte {units}</translation>
+    </message>
     <message id="refund.previous">
       <source>Earlier refund</source>
       <extracomment>Button that shows the refund of a tip before the one that is shown.</extracomment>
       <translation>Frühere Rückerstattung</translation>
+    </message>
+    <message id="refund.quote">
+      <source>If recorded now · {amount}</source>
+      <extracomment>Heading of the preview of a refund: its amount with the currency.</extracomment>
+      <translation>Wenn jetzt erfasst · {amount}</translation>
+    </message>
+    <message id="refund.reason">
+      <source>Reason (needed to record)</source>
+      <extracomment>Label of the text that the owner enters to record a refund.</extracomment>
+      <translation>Begründung (nötig zum Erfassen)</translation>
+    </message>
+    <message id="refund.record_notice">
+      <source>Record only a refund that you have already paid out elsewhere. This sends no money. Time and debt can still change until you record it.</source>
+      <extracomment>Above a refund that can be recorded: it sends no money, and its effect can still change.</extracomment>
+      <translation>Erfassen Sie nur eine Rückerstattung, die Sie bereits anderswo ausgezahlt haben. Dabei wird kein Geld gesendet. Zeit und Zeitschuld können sich bis zum Erfassen noch ändern.</translation>
     </message>
     <message id="refund.resolved">
       <source>Later time change</source>
@@ -2021,6 +2111,11 @@
       <source>Origin unknown.</source>
       <extracomment>On a refund of a tip: nobody is known to have recorded it.</extracomment>
       <translation>Herkunft unbekannt.</translation>
+    </message>
+    <message id="refund.would_apply">
+      <source>Would apply</source>
+      <extracomment>In the preview of a refund: this is what it would do to the timer.</extracomment>
+      <translation>Würde angewendet</translation>
     </message>
     <message id="refund.you">
       <source>You recorded this refund. Reason</source>

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Closed scenes for the rows S01–S20 and G01–G09 (#1395), put together from the shared records
+// Closed scenes for the S and G rows (#1395), put together from the shared records
 // by their IDs: sd01, sd02, sd15, sd18 and bt07 of the schema cases, and the frozen example.
 // Both suites reach the renderer only through this file.
 import frozen from '../../../schemas/http/api-v1/examples/scene-frozen.json' with { type: 'json' };
 import records from '../../../tests/schema_validation/fixtures/scene/v1/cases.json' with { type: 'json' };
+import german from '../../../localization/generated/web/de.json' with { type: 'json' };
 import english from '../../../localization/generated/web/en.json' with { type: 'json' };
 import type { Observation as Reads, Selected } from '../src/scene-values';
 import type { TimerState } from '../src/wire';
@@ -27,7 +28,7 @@ const library = record('bt07-authored-bindings').definitions;
 export const resources = {
   features: ['example.rectangle.v1', 'scene.announcement-binding-r2'],
   fonts: [{ resourceId: '626f6479', revisionId: '7231', face: 0, slant: 'upright', weight: 400, family: 'Scene Body' }],
-  catalogs: { en: english },
+  catalogs: { en: english, de: german },
 };
 
 export const empty = (): Scene => structuredClone({ content: frozen.content, bindings: frozen.bindings });
@@ -104,6 +105,10 @@ export const lines = (...entries: Line[]): Scene =>
     },
   );
 export const label = (field: string, more: Json = {}): Line => ({ operand: { field, ...more }, format: { kind: 'catalog-label' } });
+// The same lines with one locale for all their formatters.
+export const localized = (localeId: string, ...entries: Line[]): Scene => lines(...entries.map((entry) => ({ ...entry, localeId })));
+export const clock = (pattern: string): Line => ({ operand: { field: 'timer.main' }, format: { kind: 'duration', pattern } });
+export const amount = (kind: 'points' | 'percent', field: string, precision: number): Line => ({ operand: { field }, format: { kind, precision } });
 export const target = (field: 'current' | 'deficit', milestoneId: string, precision = 6): Line => ({
   operand: { field: `target.${field}`, milestoneId },
   format: { kind: 'points', precision },

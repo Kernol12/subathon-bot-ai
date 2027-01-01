@@ -77,7 +77,8 @@ bool hasInvalidStringsOrDuplicateMember(const QByteArray &json) {
                     return true;
             }
             if (expectName) {
-                const QByteArray token = json.mid(start, i - start + 1);
+                const QByteArray token =
+                    json.mid(start, i - start + 1).replace("\xEF\xBB\xBF", "\\ufeff");
                 const QString name =
                     QJsonDocument::fromJson("[" + token + "]").array()[0].toString();
                 if (objects.back().contains(name))

@@ -156,6 +156,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
     models_->time.setLanguageModel(*models_->language);
     models_->rules.setLanguageModel(*models_->language);
     models_->review.setLanguageModel(*models_->language);
+    models_->credits.setLanguageModel(*models_->language);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
                                  {"appearance", QVariant::fromValue(appearance)},
                                  {"guidedSetup", QVariant::fromValue(guidedSetup())},
