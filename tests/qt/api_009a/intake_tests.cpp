@@ -2520,6 +2520,14 @@ using Quote =
 using Report = std::tuple<std::uint64_t, std::string, std::string, std::int64_t, std::int64_t,
                           core::ReceiptMoney, Policy, std::optional<RefundTimeAllocation>, Taken,
                           std::optional<RefundTimerOutcome>, std::int64_t>;
+// The credited list instead of a history. It answers no question about one.
+struct Summary {
+    rv::CreditedPage page;
+    bool operator==(const Summary &) const { return false; }
+};
+// An entry as a Report by "you" or "another". One of unknown origin has no name and no reason, and
+// RequireReview, which no report has.
+using History = std::variant<rv::Failure, std::optional<Report>, Summary>;
 template <class T> struct Answered {
     std::optional<rv::Failure> failure{};
     std::optional<T> value{};
@@ -2640,6 +2648,50 @@ struct Reported {
         require(refund(ask).value == want && p.c.r.image() == image,
                 "the first report again, and nothing written");
     }
+    // The history of this tip. A service without it gives its credited list for the same session.
+    template <class S>
+    static History past(S &service, const SessionLookupRequest &who, Pair pair, std::int64_t at) {
+        if constexpr (requires { service.refund_history(who, pair, at); }) {
+            const auto result = service.refund_history(who, pair, at);
+            if (const auto *failure = std::get_if<rv::Failure>(&result))
+                return *failure;
+            const auto &[subject, e, resolution] = std::get<1>(result);
+            require(subject.cid == pair.cid && subject.receipt == pair.receipt && !resolution,
+                    "this pair, and no later resolution");
+            if (!e)
+                return std::optional<Report>{};
+            const auto &by = e->report;
+            const char *actor = !by                                     ? ""
+                                : by->actor == decltype(by->actor)::you ? "you"
+                                                                        : "another";
+            return Report{e->receipt.value,
+                          actor,
+                          by ? by->reason : "",
+                          e->recorded_utc_ms,
+                          e->position,
+                          e->money,
+                          by ? by->policy : Policy::RequireReview,
+                          e->asked.time,
+                          taken(e->asked.units),
+                          e->timer,
+                          e->time_debt_ms};
+        } else {
+            const auto result = service.credited(who);
+            if (const auto *failure = std::get_if<rv::Failure>(&result))
+                return *failure;
+            return Summary{std::get<1>(result)};
+        }
+    }
+    // At one position, zero for the latest. Answer 0 is a failure, 1 a history and 2 the list.
+    void tells(std::int64_t at, const History &want, const Pair &pair = firstTip) {
+        list->checks = 0;
+        const auto image = p.c.r.image();
+        const auto got = past(list->service, who(), pair, at);
+        require(p.c.r.image() == image, "a history only reads");
+        require(got == want, "history at " + std::to_string(at) + ": answer " +
+                                 std::to_string(got.index()) + ", expected " +
+                                 std::to_string(want.index()));
+    }
     // What the store says about this refund, read apart from the answer.
     void kept(const RefundAsk &ask, const Taking &t, std::optional<RefundTimerOutcome> timer,
               const Balances &now) {
@@ -2715,6 +2767,13 @@ struct OneTip {
         p.c.r.now = {elapsed, 1000 + elapsed};
     }
 };
+// The report of a tenth of EUR 4.20 at this position.
+Report tenthBack(int at, std::int64_t utc = 1000, const char *money = "0.42",
+                 const char *reason = "checked") {
+    return Report(at + 1, "you", reason, utc, at, core::ReceiptMoney{money, "EUR"},
+                  Policy::StopAtZero, RefundTimeAllocation{200, 0},
+                  Taken{{1, int(fin::CK::score), 250000}}, projects({200}).timer, 0);
+}
 // 64 milestones, of which a tip with 10 scores reaches the first three.
 Targets farGoals() {
     Targets goals{point, 2 * point, 4 * point};
@@ -8183,6 +8242,124 @@ class IntakeTests final : public QObject {
             for (const char *money : {"1e-256", "0.42", "42e-1"})
                 (void)r.previews({.money = money}, {}, noPreview,
                                  FinancialQuoteRefusal::resource_limit);
+        });
+    }
+    // #2029 part F1: one recorded refund with its details, read again.
+    void refund_H01_first_and_latest() {
+        row([] {
+            OneTip t;
+            auto &r = t.r;
+            r.tells(0, std::optional<Report>{});
+            const auto ask = r.previews({.money = "0.420", .reason = "returned"}, tenths(0, 1),
+                                        determined({200}));
+            t.p.c.r.now = {0, 5000}; // later than the tip
+            r.records(ask);
+            for (const bool restarted : {false, true}) {
+                if (restarted)
+                    r.reopens([&] { t.tip.restart(); });
+                for (const int at : {0, 1})
+                    r.tells(at, tenthBack(1, 5000, "0.420", "returned"));
+            }
+        });
+    }
+    // More refunds than the list may read, at the production writer limits.
+    void refund_H02_nine_reports() {
+        row([] {
+            using enum rv::Failure;
+            Providers p(tipFile());
+            Tip tip(p);
+            tip.reopen(production_profile.writer);
+            QVERIFY(p.final(paid(), 1, Verdict::admitted));
+            earned(p.c);
+            Reported r(p);
+            for (int j = 0; j < 9; ++j) {
+                const auto part = tenths(j, j + 1);
+                const RefundAsk ask{.money = "0.42", .operation = std::to_string(j), .position = j};
+                r.records(r.previews(ask, part, determined({200})), part, projects({200}).timer,
+                          {81800 - 200 * j, 2250000 - 250000 * j});
+            }
+            QVERIFY(p.c.follows(80200, 250000));
+            auto first = untouched();
+            first.money->left.reset();
+            r.list->shows({first});
+            for (int at = 0; at <= 9; ++at)
+                r.tells(at, tenthBack(at ? at : 9));
+            r.tells(10, unavailable);
+            r.tells(1, unavailable, {{1}, {1}});
+            r.list->account = 'B';
+            r.tells(1, denied);
+            r.list->account = 'A';
+            r.list->expires = 2; // after the entry is read
+            r.tells(1, unauthorized);
+            QCOMPARE(r.list->checks, 2);
+            r.list->expires = 0;
+            // The journal of the first refund says 1/11 instead of 1/10, as in M10.
+            const QByteArray zeros(7, 0), tenth = zeros + "\1" + "1" + zeros + "\2" + "1";
+            const auto at = QString(" WHERE position=1");
+            auto journal = p.c.r.inspect("SELECT document FROM subathon_financial_refunds" + at)
+                               .at(0)[0]
+                               .toByteArray();
+            QCOMPARE(journal.count(tenth + "0"), 1);
+            journal.replace(tenth + "0", tenth + "1");
+            alters(p, "financial_refunds",
+                   "document=X'" + QString::fromLatin1(journal.toHex()) + "'" + at);
+            r.tells(1, unavailable);
+        });
+    }
+    // The refund of B02 is no report of the owner, although it names an account.
+    void refund_H03_unknown_origin() {
+        row([] {
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            c.publish(tip_rates::F);
+            c.rates.pin();
+            c.tip->restart();
+            Reported r(c.p);
+            (void)TipRefund(c.p).run(FinancialDisposition::applied);
+            r.tells(1, Report(2, "", "", tip_rates::on(1, 7), 1, core::ReceiptMoney{"5.04", "USD"},
+                              Policy::RequireReview, RefundTimeAllocation{2000, 0},
+                              Taken{{1, int(fin::CK::score), 2500000}}, projects({2000}).timer, 0));
+        });
+    }
+    // The tip of E02 that earned nothing, so its refund takes neither time nor points.
+    void refund_H04_without_time() {
+        row([] {
+            ByHand c({.amount = "5.039999999999999999"});
+            auto less = byHand;
+            less.value = "5039999999999999999/1200000000000000000";
+            c.applies(c.offers(less, "", nothingEarned()), "0 0 0 0");
+            Reported r(c.p);
+            r.earned.clear();
+            const core::ReceiptMoney money{"5039999999999999999e-18", "USD"};
+            const auto total = core::parse_decimal(money.original_decimal).value();
+            const Taking all{0, total, total};
+            const auto policy = Policy::CarryTimeDebt;
+            const auto utc = c.p.c.r.now.utc_ms;
+            r.records(
+                r.previews({.money = money.original_decimal, .currency = "USD", .policy = policy},
+                           all, {FinancialPreviewStatus::determined}),
+                all, {}, {80000, 0});
+            r.tells(0, Report(2, "you", "checked", utc, 1, money, policy, {}, {}, {}, 0));
+        });
+    }
+    // A damaged report is refused and never shown as one of unknown origin.
+    void refund_H05_damaged_report() {
+        row([] {
+            OneTip t;
+            auto &r = t.r;
+            r.records(r.tenth());
+            r.tells(1, tenthBack(1));
+            const QString frame = " WHERE format_ref=CAST('support-refund.request.v1' AS BLOB)";
+            QCOMPARE(t.p.c.r.count("subathon_app_audit" + frame), 1);
+            alters(t.p, "app_audit", "document=substr(document,1,length(document)-1)" + frame);
+            auto rest = untouched(); // the older checks still accept this store
+            rest.money->left = left(1, fin::fraction(21, 50), fin::fraction(189, 50), 2000, 200,
+                                    250000, core::ReceiptMoney{"378e-2", "EUR"});
+            r.list->shows({rest});
+            for (const int at : {1, 0})
+                r.tells(at, rv::Failure::unavailable);
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
