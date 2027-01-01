@@ -903,6 +903,31 @@ class Review1330 final : public QObject {
         SAME(reply, several(reply, {ready(1, first_award), ready(2, next_award)}));
         SAME(r.decide("accept", "01", revisions(reply)[1], pair(2, 3)), conflict);
         QVERIFY(r.everything() == before);
+        // A stored first target that differs from the saved file is damaged history.
+        const auto consent = revisions(reply)[0];
+        const auto first_target = [&r](int micro_points) {
+            r.sql_unit("UPDATE main.subathon_milestone_definition_targets SET "
+                       "target_micro_points=? WHERE ordinal=1",
+                       {micro_points});
+        };
+        const QJsonArray both{choice(1), choice(0)};
+        first_target(1000001);
+        SAME(r.previews(both), unavailable);
+        SAME(r.preview("accept", pair(1, 2)), unavailable);
+        SAME(r.decide("accept", "01", consent, pair(1, 2)), unavailable);
+        QVERIFY(r.everything() == before);
+        reply = r.previews({choice(0)}); // No award, so its history is not read.
+        SAME(reply, several(reply, {without_award(0, "needs_resume")}));
+        first_target(1000000);
+        reply = r.previews(both);
+        SAME(reply, several(reply, {without_award(0, "needs_resume"), ready(1, first_award)}));
+        QCOMPARE(r.revision("accept", pair(1, 2)), consent);
+        SAME(r.decide("accept", "01", consent, pair(1, 2)),
+             ok_reply(about("accept",
+                            ",'operation_id':'01','status':'applied','actual':{"
+                            "'main_added_ms':'2000','debt_repaid_ms':'0','cap_loss_ms':'3000',"
+                            "'micro_points':'2500000'}",
+                            1)));
     }
     // The size of the encoded reply, and the rows that no row over the store has.
     void HR19() {
