@@ -879,7 +879,7 @@ OrbitCase {
         compare(orbit.refundPreviews().length, 0)
     }
 
-    // #1599 part 3B: the recording of a refund. Rows B2-B9 are in the examples table of its pull request.
+    // #1599 part 3B: the recording of a refund. Rows B2-B11 are in the examples table of its pull request.
     readonly property string pending: "The refund may already be recorded. Check the recorded refunds. Retrying can record it now."
     readonly property string conflict: "This preview is out of date. Check the recorded refunds and calculate again."
     readonly property string advanced: "More refunds have been recorded. Check them before continuing."
@@ -1088,13 +1088,13 @@ OrbitCase {
             }
             if (name === "b") {
                 answer(failure("not_authorized"), 403)
-                answer(recorded(old, "2"), 200, true)
+                answer(recorded(old, "2", {policy: "stop_at_zero"}), 200, true)
                 says(denied)
             } else { // whose server can be an older copy of itself
                 const card = paid(name ? none : tenthBack)
                 answer(name ? page([tip()]) : all)
                 if (name)
-                    answer(recorded(old, "2"), 200, true)
+                    answer(recorded(old, "2", {policy: "stop_at_zero"}), 200, true)
                 past(card, name ? history(null) : latest)
                 says("Close", "Preview refund", ...(name ? ["No refunds recorded.", ...card] : [...card, ...first]))
                 press("refundPreview")
@@ -1107,7 +1107,7 @@ OrbitCase {
     }
 
     function test_B8_left_and_refused() {
-        const list = page([tip()]), kept = [...paid(none), pending], denial = failure("not_authorized"), again = () => {
+        const list = page([tip()]), kept = [...paid(none), pending], denial = "", again = () => {
             past(kept, history(null))
             says("Close", "No refunds recorded.", ...kept, ...intent)
             press("refundRetry")
@@ -1269,6 +1269,38 @@ OrbitCase {
                 press("refundClose")
                 answer(list)
             }
+        }
+    }
+
+    // Another owner recorded a refund after the history was read and before the calculation.
+    function test_B10_outdated() {
+        const later = tenth({position: "1", accepted_money: fraction("21/50"), remaining_money: fraction("189/50")})
+        edit()
+        calculate(later)
+        usual()
+        choose("de", false)
+        verify(texts(item("creditsPanel")).includes("Diese Vorschau ist veraltet. Prüfen Sie die erfassten Rückerstattungen und berechnen Sie erneut."), "the warning in the other language")
+        choose("en", false)
+        says("Close", conflict, ...paid())
+        refresh(page([tip(1)]))
+        past(paid(tenthBack), history(refund("1", {actor: "another_owner"})))
+        press("refundPreview")
+        calculate(later)
+        explain("checked")
+        press("refundStop")
+        verify(shown("refundConfirm").enabled)
+        asks(["0.42"], ["0.42"])
+        reads(null, null)
+        pasts(["0", "1", "0"], ["0", "1", "0"])
+    }
+
+    function test_B11_parts() {
+        for (const timer of [legs("201"), legs("200", "1")]) { // more than was asked
+            edit()
+            confirm(tenth())
+            answer(recorded(command(1, "0.42", "stop_at_zero"), "1", {timer}))
+            says("Close", ...paid(none), pending)
+            orbit.close()
         }
     }
 }
