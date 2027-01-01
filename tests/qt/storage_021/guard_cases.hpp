@@ -90,6 +90,10 @@ void expect_w1_refusal(SqliteWriter &writer) {
             "W1 refuses a store that already has rows");
 }
 
+void require_frameless_wal(const QString &path) {
+    const auto wal = wal_bytes(path);
+    require(wal.isEmpty() || wal.size() == 32, "WAL is empty or contains only its header");
+}
 void cancelled(int from, const Probe &at) {
     Store s(from);
     run_guard(s, at, Outcome::rolled_back, Reason::cancelled, {true});
@@ -549,6 +553,7 @@ void guard_same_writer(int from) {
     domain::require_version(s.path(), 3);
 }
 void guard_recognition() {
+    using RecognitionCharge = std::array<qsizetype, 5>;
     constexpr RecognitionCharge caps{12, 1322, 634, 7334, 693'858},
         charges[]{{6, 661, 412, 4912, 470'676},
                   {6, 661, 415, 4943, 471'439},

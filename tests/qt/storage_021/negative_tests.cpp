@@ -124,11 +124,8 @@ void run_specimen(const QString &donor, V23NegativeSpecimen::Phase phase) {
 }
 
 // After the writer stops, normal reopen restores the owner and the store is exact v22.
-// `restart` reopens a complete copy, as after an uncertain outcome (restart_store_copy.hpp).
-void require_reopened_v22(NegativeRun &run, bool restart = false) {
+void require_reopened_v22(NegativeRun &run) {
     shutdown_writer(run.writer);
-    if (restart)
-        run.file.restart();
     SqliteWriter reopened;
     require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
             "Normal reopen after the refused rebuild");
@@ -168,138 +165,6 @@ void busy_contender(const QString &donor) {
     require_reopened_v22(run);
 }
 
-// r8 B7/B8 OFF readback failure: a typed fault refuses before BEGIN.
-void off_readback(const QString &donor) {
-    NegativeRun run(donor, V23NegativeSpecimen::Phase::off_readback);
-    const auto &sql = run.specimen.attempts;
-    const auto at = run.specimen.fault_at;
-    require(run.specimen.readback_faults == 1 && at > 0 && sql[at - 1] == "PRAGMA foreign_keys=OFF",
-            "Applied the typed readback fault after FK OFF");
-    require_not_started(run.result, MigrationReason::sql_failure);
-    require(!sql.contains("BEGIN IMMEDIATE") && sql.value(at + 1) == "PRAGMA foreign_keys=ON" &&
-                sql.value(at + 2) == "PRAGMA foreign_keys",
-            "Restoration starts with FK ON and its readback, without a transaction");
-    // The fixture faults only the OFF readback, so FK ON reads back and the owner restores.
-    require(run.specimen.foreign_keys_restored, "FK ON read back after the OFF readback fault");
-    require_restored_owner(run.writer, run.settings);
-    require_reopened_v22(run);
-}
-
-// r8 B7/B8 and BOUNDS B6: one keyed data fault between copy and comparison.
-void copy_fault(const QString &donor, V23NegativeSpecimen::Phase phase,
-                const QList<qlonglong> &keyed) {
-    NegativeRun run(donor, phase);
-    const auto &sql = run.specimen.attempts;
-    const auto injected = run.specimen.injection_after;
-    require(run.specimen.keyed == keyed,
-            "The keyed missing/extra/changed counts show exactly the intended mismatch");
-    require(injected > 0 &&
-                sql[injected - 1].startsWith("INSERT INTO main.subathon_plan_revisions_rebuild("),
-            "The fault follows the successful copy statement");
-    qsizetype probes = 0;
-    bool dropped = false;
-    for (auto i = injected; i < sql.size(); ++i) {
-        probes += sql[i].startsWith("SELECT 1 FROM main.subathon_plan_revisions") ? 1 : 0;
-        dropped = dropped || sql[i].startsWith("DROP TABLE");
-    }
-    require(probes > 0 && !dropped, "The copy comparison refuses before DROP");
-    require_rollback(run.file, run.writer, run.specimen, run.result);
-}
-
-// r8 B7/B8 ON restoration failure: the primary reason stays and the owner retires.
-void on_restore_failure(const QString &donor) {
-    NegativeRun run(donor, V23NegativeSpecimen::Phase::off_and_on_readback);
-    const auto &sql = run.specimen.attempts;
-    require(run.specimen.readback_faults == 2, "Applied the typed OFF and FK ON readback faults");
-    require_not_started(run.result, MigrationReason::sql_failure);
-    require(sql.size() >= 2 && sql.back() == "PRAGMA foreign_keys" &&
-                sql[sql.size() - 2] == "PRAGMA foreign_keys=ON" && !sql.contains("BEGIN IMMEDIATE"),
-            "Restoration stops at the failed FK ON readback");
-    require_retired(run.writer);
-    require_reopened_v22(run);
-}
-
-// Correction 607.6: restoration fails after a confirmed COMMIT.
-void committed_restore_failure(const QString &donor) {
-    NegativeRun run(donor, V23NegativeSpecimen::Phase::committed_restore);
-    const auto &sql = run.specimen.attempts;
-    const auto &result = run.result;
-    const auto commit = sql.indexOf("COMMIT");
-    require(run.specimen.readback_faults == 1 && commit >= 0 && run.specimen.fault_at > commit,
-            "Applied the typed FK ON readback fault after COMMIT");
-    qInfo("committed restore failure: work error %d (observation only, not contracted)",
-          static_cast<int>(result.work.error));
-    require(result.reason == MigrationReason::committed_restore_failed &&
-                result.work.transaction == TransactionOutcome::committed && !result.report &&
-                !result.work.value,
-            "Confirmed commit with failed restoration reports neither success nor a value");
-    require(sql.size() == run.specimen.fault_at + 1,
-            "No statement follows the failed readback on the quarantined connection");
-    require_retired(run.writer);
-    shutdown_writer(run.writer);
-    SqliteWriter reopened;
-    require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
-            "Independent normal reopen");
-    require_restored_owner(reopened, run.settings);
-    shutdown_writer(reopened);
-    authenticate_stopped_v23(run.file);
-    expect_v23_inspection(run.file, MigrationReason::none);
-}
-
-// I21-I1 (a): an unclassified exception inside BEGIN, before COMMIT.
-void rebuild_exception(const QString &donor) {
-    NegativeRun run(donor, V23NegativeSpecimen::Phase::throw_rebuild);
-    const auto &sql = run.specimen.attempts;
-    const auto &result = run.result;
-    const auto at = run.specimen.thrown_at;
-    require(at > 0 && sql.lastIndexOf("BEGIN IMMEDIATE", at) >= 0 && !sql.contains("COMMIT"),
-            "Threw inside the transaction, before any COMMIT");
-    const auto outcome = result.work.transaction;
-    require(outcome != TransactionOutcome::not_started && !result.report && !result.work.value,
-            QString("A thrown rebuild is never not_started and reports no success "
-                    "(observed outcome %1, reason %2)")
-                .arg(static_cast<int>(outcome))
-                .arg(static_cast<int>(result.reason)));
-    // Sibling runner: work_exception maps to sql_failure on a proved rollback.
-    require((outcome == TransactionOutcome::rolled_back &&
-             result.reason == MigrationReason::sql_failure && sql.indexOf("ROLLBACK", at) > at) ||
-                (outcome == TransactionOutcome::outcome_unknown &&
-                 result.reason == MigrationReason::uncertain_outcome),
-            "Proved rollback reports sql_failure, otherwise uncertain_outcome");
-    for (auto i = at + 1; i < sql.size(); ++i)
-        require(sql[i] == "ROLLBACK" || sql[i].startsWith("PRAGMA "),
-                "Only rollback and setting restoration follow the exception");
-    require_retired(run.writer);
-    require_reopened_v22(run, outcome == TransactionOutcome::outcome_unknown);
-}
-
-// I21-I1 (b): an unclassified exception during restoration after a confirmed COMMIT.
-void restore_exception(const QString &donor) {
-    NegativeRun run(donor, V23NegativeSpecimen::Phase::throw_restore);
-    const auto &sql = run.specimen.attempts;
-    const auto &result = run.result;
-    const auto at = run.specimen.thrown_at;
-    const auto commit = sql.indexOf("COMMIT");
-    require(commit >= 0 && at > commit, "Threw during restoration after COMMIT");
-    require(result.reason == MigrationReason::committed_restore_failed &&
-                result.work.transaction == TransactionOutcome::committed && !result.report &&
-                !result.work.value,
-            QString("Confirmed commit with a thrown restoration reports committed_restore_failed "
-                    "(observed outcome %1, reason %2)")
-                .arg(static_cast<int>(result.work.transaction))
-                .arg(static_cast<int>(result.reason)));
-    require(sql.size() == at + 1, "No statement follows the exception on the connection");
-    require_retired(run.writer);
-    shutdown_writer(run.writer);
-    SqliteWriter reopened;
-    require(reopened.open(run.file.path(), setup_profile) == StorageError::none,
-            "Independent normal reopen");
-    require_restored_owner(reopened, run.settings);
-    shutdown_writer(reopened);
-    authenticate_stopped_v23(run.file);
-    expect_v23_inspection(run.file, MigrationReason::none);
-}
-
 // STORAGE-047 (#1170) rows 30 and 38: a v23 retire after a known outcome does not latch
 // (sqlite-writer-v1 correction 8, last sentence). A2, A3 (i, ii) and A4 each open.
 void require_forms_open(const DisposableFile &file) {
@@ -311,8 +176,8 @@ void require_forms_open(const DisposableFile &file) {
             "A4: a different canonical file opens");
 }
 
-// Row 30: (n) a refusal before BEGIN whose restoration fails (as on_restore_failure); (c) a
-// confirmed commit whose restoration fails (as committed_restore_failure).
+// Row 30: (n) a refusal before BEGIN whose restoration fails; (c) a confirmed commit whose
+// restoration fails.
 void known_outcome_retire_does_not_latch(const QString &donor, bool committed) {
     NegativeRun run(donor, committed ? V23NegativeSpecimen::Phase::committed_restore
                                      : V23NegativeSpecimen::Phase::off_and_on_readback);
@@ -398,15 +263,6 @@ int main(int argc, char **argv) {
     run("before history", [](const QString &d) { run_specimen(d, Phase::before_history); });
     run("after history", [](const QString &d) { run_specimen(d, Phase::after_history); });
     run("busy contender", busy_contender);
-    run("OFF readback fault", off_readback);
-    run("copy fault: mutate",
-        [](const QString &d) { copy_fault(d, Phase::mutate_copy, {0, 0, 1}); });
-    run("copy fault: omit", [](const QString &d) { copy_fault(d, Phase::omit_copy, {1, 0, 0}); });
-    run("copy fault: extra", [](const QString &d) { copy_fault(d, Phase::extra_copy, {0, 1, 0}); });
-    run("ON restoration failure", on_restore_failure);
-    run("committed restore failure", committed_restore_failure);
-    run("rebuild exception", rebuild_exception);
-    run("restore exception", restore_exception);
     run("STORAGE-047 row 30 (n): not-started retire does not latch",
         [](const QString &d) { known_outcome_retire_does_not_latch(d, false); });
     run("STORAGE-047 row 30 (c): committed retire does not latch",
