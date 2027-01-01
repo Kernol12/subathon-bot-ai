@@ -2759,6 +2759,114 @@
         "text": "Yes"
       }
     },
+    "refund.asked": {
+      "parameters": {
+        "main": "text",
+        "restore": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Requested: remove {main} · restore time debt {restore}"
+      }
+    },
+    "refund.count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Count removed {units}"
+      }
+    },
+    "refund.effects": {
+      "parameters": {
+        "added": "text",
+        "kept": "text",
+        "left": "text",
+        "removed": "text",
+        "restored": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Removed {removed} · Debt restored {restored} · New debt {added} · Not removed {left} · Not restored {kept}"
+      }
+    },
+    "refund.entry": {
+      "parameters": {
+        "amount": "text",
+        "number": "text",
+        "when": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Refund {number} · {amount} · {when}"
+      }
+    },
+    "refund.held": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time change pending."
+      }
+    },
+    "refund.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No refunds recorded."
+      }
+    },
+    "refund.other": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Another owner recorded this refund. Reason"
+      }
+    },
+    "refund.points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Points removed {units}"
+      }
+    },
+    "refund.policy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Choice at recording"
+      }
+    },
+    "refund.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Earlier refund"
+      }
+    },
+    "refund.resolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Later time change"
+      }
+    },
+    "refund.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Origin unknown."
+      }
+    },
+    "refund.you": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You recorded this refund. Reason"
+      }
+    },
     "restore.access": {
       "parameters": {},
       "plural": null,
