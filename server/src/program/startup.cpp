@@ -305,7 +305,7 @@ void Program::migrated(MigrationResult result, bool verifying) {
 }
 
 void Program::bind(bool fresh) {
-    bool bound = false, waits = false;
+    bool bound = false, started = false, waits = false;
     const auto folder = restore_folder(database_);
     auto status = Status::store_refused;
     std::optional<ServerFileConfiguration> effective;
@@ -357,6 +357,7 @@ void Program::bind(bool fresh) {
                     startup_.message_id = "configuration.changed_after_start";
                 } else {
                     bound = retains(session, *effective);
+                    started = head->timer.lifecycle != core::TimerLifecycle::Ready;
                 }
             } else if (effective->milestones.targets.size() > 64) {
                 // #1781: a new event cannot start with more. A started one goes on as before.
@@ -365,10 +366,10 @@ void Program::bind(bool fresh) {
                 startup_.file_fault = "resource_limit at milestones.targets, at most 64 milestones";
             }
         }
-        // #1944: a live save needs its Start and everything that it stored.
+        // #1944: a live save needs a started event, its Start and everything that it stored.
         if (status == Status::ready) {
-            auto read =
-                read_live_rules(session, installation_, bound ? &*effective : nullptr, rules);
+            auto read = read_live_rules(session, installation_,
+                                        bound && started ? &*effective : nullptr, rules);
             if (read)
                 live = std::move(*read);
             else
