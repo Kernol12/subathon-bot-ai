@@ -92,6 +92,7 @@ Window {
     // Every page starts at its top.
     onPageChanged: {
         scroll.contentItem.contentY = 0
+        told = null
         if (page === "timeSettings")
             timePage.enter()
         page === "milestones" ? milestoneSetup?.enter() : milestoneSetup?.leave()
@@ -104,7 +105,10 @@ Window {
     property Item stop: null
     // The Tab stop that has just lost the focus to nobody.
     property Item lost: null
+    // The outcome or refusal that the open page has last brought into view.
+    property Item told: null
     // The layout as last drawn: its extent, where the Tab stop stood and whether one could see it.
+    // Also `read`, whether `told` was in view, and `kept`, the same just before another language.
     property var drawn: ({})
     // While a press or a release is being delivered; only then does a pointer move the focus.
     property bool pressing: false
@@ -130,6 +134,14 @@ Window {
         view.contentY = Math.max(0, Math.min(top, Math.max(low, bottom - view.height)))
         const hides = hint ? view.contentY - hint.mapToItem(view.contentItem, 0, 0).y : 0
         view.contentY -= hides > 0 && hides <= 24 ? hides : 0 // both fit, with less room below
+        // A field says itself why it was refused.
+        for (let up = item; up !== view.contentItem; up = up.parent)
+            told = up.problem ? up : told
+    }
+    // Shows what is new on the page.
+    function tell(item) {
+        told = item
+        reveal(item)
     }
 
     // Positions everything now; a Column otherwise waits for the next frame.
@@ -155,12 +167,16 @@ Window {
         const view = scroll.contentItem, now = {extent: view.contentHeight, room: view.height, item: null}
         if (stop && stop.visible && within(stop, view.contentItem))
             Object.assign(now, {item: stop, top: stop.mapToItem(view.contentItem, 0, 0).y, size: stop.height, seen: inSight(stop)})
+        const top = told && within(told, view.contentItem) ? told.mapToItem(view, 0, 0).y : -1
+        now.read = top >= 0 && told.visible && top + Math.min(told.height, view.height - 48) <= view.height // as reveal() shows it
         return now
     }
 
     // Every layout is finished once a frame is about to be drawn. What it moved comes back into
     // the window if it could be seen before: the Tab stop.
     onAfterAnimating: {
+        if (drawn.kept)
+            reveal(told) // first, so that the Tab stop is in view in any case
         const now = survey()
         if (drawn.seen && drawn.item === now.item
                 && ["room", "top", "size"].some(part => drawn[part] !== now[part]))
@@ -175,6 +191,12 @@ Window {
             if (now.extent === window.drawn.extent && now.room === window.drawn.room)
                 window.drawn = now
         }
+    }
+
+    // Without an extent, so that `drawn` holds until the texts are laid out again.
+    Connections {
+        target: window.language
+        function onLanguageChanged() { Object.assign(window.drawn, {extent: -1, kept: window.drawn.read}) }
     }
 
     // Page keys reach the text between the controls.
@@ -413,7 +435,7 @@ Window {
                 login: window.login
                 ownerSetup: window.ownerSetup
                 twitchOffered: false
-                onShow: item => window.reveal(item)
+                onShow: item => window.tell(item)
             }
             OrbitCard {
                 id: setupCard
@@ -526,7 +548,7 @@ Window {
                         login: window.login
                         signedIn: access.signedIn
                         onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
-                        onAnnounced: item => Qt.callLater(window.reveal, item)
+                        onAnnounced: item => Qt.callLater(window.tell, item)
                     }
                 }
                 Column {
@@ -589,7 +611,7 @@ Window {
                 model: window.milestoneSetup
                 live: !!milestones.sample.positionId
                 onAbandoned: if (scroll.focus) Qt.callLater(() => targetsPage.takeFocus() || window.passFocus())
-                onAnnounced: item => Qt.callLater(window.reveal, item)
+                onAnnounced: item => Qt.callLater(window.tell, item)
             }
             // All targets, and at their right what is known of the way to the next one.
             Row {
@@ -735,7 +757,7 @@ Window {
                 model: window.timeSetup
                 // As for a line of the milestones.
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
-                onAnnounced: item => Qt.callLater(window.reveal, item)
+                onAnnounced: item => Qt.callLater(window.tell, item)
             }
             RulesSetupView {
                 id: rulesPage
@@ -744,7 +766,7 @@ Window {
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.rulesSetup
                 onAbandoned: if (scroll.focus) Qt.callLater(() => rulesPage.takeFocus() || window.passFocus())
-                onAnnounced: item => Qt.callLater(window.reveal, item)
+                onAnnounced: item => Qt.callLater(window.tell, item)
             }
             RulesSetupView.Trial {
                 id: trialCard
