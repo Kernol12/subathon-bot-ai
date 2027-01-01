@@ -38,6 +38,8 @@ class FakeSceneDraftRepository final : public SceneDraftRepository {
     // Primitive writes (insert_revision, put_draft) made by any transaction, committed or
     // not; commit() is no write. A refusal or a replay makes none (l.93-94, l.116-117).
     std::size_t writes = 0;
+    // What a create finds live. The row gives it; it is no part of the compared store.
+    SceneDraftBase live = KnownNoLive{};
 
     std::unique_ptr<SceneDraftTransaction> begin() override {
         return std::make_unique<Transaction>(*this);
@@ -58,6 +60,7 @@ class FakeSceneDraftRepository final : public SceneDraftRepository {
             const auto found = work_.revisions.find({scene, revision});
             return found == work_.revisions.end() ? std::nullopt : std::optional{found->second};
         }
+        SceneDraftBase live_base(const SceneId &) override { return owner_.live; }
         void insert_revision(const SceneRevisionRecord &revision) override {
             ++owner_.writes;
             fail_at(FailAt::insert_revision);

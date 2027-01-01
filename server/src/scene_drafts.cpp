@@ -54,6 +54,9 @@ SceneDraftResult SceneDrafts::create(const CreateSceneDraft &request) {
     if (tx->find_draft(request.scene, request.draft)) {
         return refuse(SceneDraftFault::draft_exists);
     }
+    if (tx->live_base(request.scene) != request.base) {
+        return refuse(SceneDraftFault::stale_head);
+    }
     if (tx->find_revision(request.scene, content.revision)) {
         return refuse(SceneDraftFault::revision_id_reused);
     }

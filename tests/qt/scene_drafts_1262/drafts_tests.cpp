@@ -1,15 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/restart_store_copy.hpp"
-#include "fixture.hpp"
+#include "live_fixture.hpp"
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 using namespace scene_sql;
 namespace {
 const QByteArray a("A"), b("B"), c("C"), l("L\0x", 3);
+const SceneDraftRefusal stale{Fault::stale_head};
 void root(Store &db, Tables &expected, bool published = false) {
     const SceneDraftBase base = published ? SceneDraftBase(live) : KnownNoLive{};
+    if (published) {
+        publish(db, 1);
+        append_source(expected);
+    }
     db.call(create(base)).expect(accepted("A", false, base));
     append(expected, a, {}, published ? QVariant(l) : QVariant{});
     require(same(db.rows(), expected), "Exact root and nullable publication bytes");
+    kept(db, expected, published ? SqlRows{publication(1)} : SqlRows{});
+}
+// A new store and its expected draft and revision rows, none yet.
+void fresh(auto body) {
+    scenario([&] {
+        Store db;
+        db.init();
+        Tables rows;
+        body(db, rows);
+    });
 }
 void failCommit(Store &db) {
     // The trigger leaves a deferred orphan. Only the actual COMMIT fails.
@@ -274,6 +289,83 @@ class Drafts : public QObject {
             second.expect(SceneDraftRefusal{Fault::stale_head}, Tx::rolled_back);
             append(rows, b, a);
             require(same(db.rows(), rows), "FIFO winner only");
+        });
+    }
+    // #445: a new draft starts only on the live publication of its scene, or on none (A1-A6).
+    void liveAbsent() {
+        fresh([](Store &db, Tables &rows) {
+            db.call(create(live)).expect(stale, Tx::rolled_back);
+            kept(db, rows, {});
+        });
+    }
+    void livePresent() {
+        fresh([](Store &db, Tables &rows) {
+            publish(db, 1);
+            append_source(rows);
+            db.call(create()).expect(stale, Tx::rolled_back);
+            kept(db, rows, {publication(1)});
+            db.call(create(live)).expect(accepted("A", false, live));
+            append(rows, a, {}, l);
+            kept(db, rows, {publication(1)});
+        });
+    }
+    void liveOrder() {
+        fresh([](Store &db, Tables &rows) {
+            publish(db, 1);
+            publish(db, 2, 'S', true);
+            append_source(rows);
+            const SqlRows published{publication(1), publication(2, 'S', true)};
+            db.call(CreateSceneDraft{{"S"}, {"D"}, live, empty("0")})
+                .expect(stale, Tx::rolled_back);
+            kept(db, rows, published);
+            db.call(CreateSceneDraft{{"S"}, {"0"}, live, empty()})
+                .expect(SceneDraftRefusal{Fault::draft_exists}, Tx::rolled_back);
+            kept(db, rows, published);
+        });
+    }
+    void liveMoved() {
+        fresh([](Store &db, Tables &rows) {
+            root(db, rows, true);
+            publish(db, 2, 'S', true);
+            const SqlRows published{publication(1), publication(2, 'S', true)};
+            db.call(create(live)).expect(accepted("A", true, live), Tx::rolled_back);
+            kept(db, rows, published);
+            db.call(edit()).expect(accepted("B", false, live));
+            append(rows, b, a, l);
+            kept(db, rows, published);
+            db.call(CreateSceneDraft{{"S"}, {"E"}, live, empty("C")})
+                .expect(stale, Tx::rolled_back);
+            kept(db, rows, published);
+        });
+    }
+    void liveDamaged() {
+        fresh([](Store &db, Tables &rows) {
+            publish(db, 1);
+            append_source(rows);
+            auto damaged = publication(2, 'S', true);
+            damaged[4] = QByteArray("X"); // No such revision.
+            raw::corrupt(db.path, {insert("publications", damaged)});
+            const auto r = db.call(create(PublicationId{std::string("L\0y", 3)}));
+            require(std::holds_alternative<SceneDraftStorageError>(r.value) && !r.work.value &&
+                        r.work.transaction == Tx::rolled_back,
+                    "A damaged live publication is a known storage failure");
+            kept(db, rows, {publication(1), damaged});
+        });
+    }
+    void liveOtherScene() {
+        fresh([](Store &db, Tables &rows) {
+            publish(db, 1, 'T');
+            db.call(create()).expect(accepted("A"));
+            append(rows, a);
+            append_source(rows, 'T');
+            kept(db, rows, {publication(1, 'T')});
+            publish(db, 2);
+            db.call(create()).expect(accepted("A", true), Tx::rolled_back);
+            Tables later;
+            append_source(later);
+            append(later, a);
+            append_source(later, 'T');
+            kept(db, later, {publication(1, 'T'), publication(2)});
         });
     }
 };
