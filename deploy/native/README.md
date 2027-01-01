@@ -176,6 +176,27 @@ independent restarts disabled. After stop, systemd clears the two private
 runtime directories, including the console, scratch and rendered Caddy copy.
 Require fresh checks on every start.
 
+## Restore a backup
+
+This has not been rehearsed on a real installation yet. Practise it with a copy first. Follow [the
+steps](../README.md#restore-a-backup) in this way:
+
+1. Run `systemctl stop subathon.target` and wait for both services to become inactive.
+2. As `subathon-server`, with the [exports](#builder-handoff), restore into
+   `/var/lib/subathon/state`. Keep the preflight, the mounts and all original files as they are.
+3. If the new folder has a `credential.key`, exactly its bytes must be in the separate read-only
+   mount at `/etc/subathon/keys/credential.key`. Keep an older key elsewhere. If it has none, the
+   copy has no saved credentials. Keep the site's own key and option, because preflight needs it.
+4. In the full `ExecStart` of `installation.conf` select the `store.sqlite` and `server.json` of the
+   new folder. Run `systemctl daemon-reload` and start only `subathon.target`.
+
+Never recreate a store that is only missing. **A new computer or a new, empty disk** is a fresh
+site. Before step 2 [provision it](#provision-the-site-while-stopped) as in its steps 3 and 4, with
+the empty `state/store.sqlite` but without a new credential key, and do not start the service. In
+step 3 provision exactly the key of the new folder, or a new one if it has none. In step 4 also
+enter the installation ID that the restore printed, and write the [deployment
+record](#deployment-record) only now, with the same ID. The empty store stays unused.
+
 ## Certificate renewal
 
 Track expiry and obtain the new pair externally. The edge uses loaded files

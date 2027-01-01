@@ -106,7 +106,8 @@ mkdir -m 700 backup-key && cd backup-key &&
 ```
 
 On success the command saves `backup-recovery.key` and prints a public text that starts with
-`SBK1-`. You may send that text openly. Never send the file to the server or to anyone else.
+`SBK1-`. You may send that text openly. Never send the file to anyone. Only a
+[restore](#restore-a-backup) needs a copy on the server for a short time.
 
 - **The file has no passphrase.** Whoever has it can open your backups. Only your account can read
   it (mode 0600). Keep that protection on every copy.
@@ -139,7 +140,7 @@ change the configuration file.
 
 - **Compare the whole public text** with the one that `make-backup-key` printed. The check digits
   find copying errors. They cannot show whose key it is.
-- **Never give the server `backup-recovery.key`.** Keep every private file offline.
+- **Never leave `backup-recovery.key` on the server.** Keep every private file offline.
 - **To replace the key,** run the command with the new text. It changes nothing and shows the saved
   text. Repeat it with `--replace` and that saved text at the end. Older backups still need their
   older private key, so keep the older file.
@@ -164,7 +165,7 @@ also holds the configuration file. After Start the database itself holds the con
 about twice the size of the database free. A plain copy of the database is not encrypted and lacks
 the other parts.
 
-- **No command restores a backup yet** (#326). The server already recognises a [restored copy](#restored-copies).
+- **To use a backup,** [restore it](#restore-a-backup) into a new folder.
 - **Copy every backup to another computer.** Nothing deletes a backup that this command makes.
 - **Exit status 2 and `-incomplete` in the name** mean that a part is missing. The command prints
   which one. Saved credentials may not open because they are damaged, the named credential key does
@@ -210,14 +211,49 @@ these records.
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.
 
+### Restore a backup
+
+This has not been rehearsed on a real installation yet. Practise it with a copy first. The command
+makes a new folder and changes nothing else. Everything after the backup is missing in it.
+
+1. Stop the server, its workers and everything that restarts them. Keep the old installation, its
+   keys, `backup-public.key`, backups and records as they are.
+2. Use a Linux computer that you trust and the account of the service, not root. Restore only your
+   own complete backup. Nothing in the file proves who made it.
+3. Choose an existing folder of that account on one protected disk, by its full path. No folder up
+   to `/` may be a link or let the group or others write, and each belongs to root or that account.
+   In a container mount this folder, not the new one in it.
+4. Copy the recovery file to that computer only for the restore, private (0600) and best in memory.
+   Keep the original offline. Both files may have relative paths, as in `check-backup`.
+5. Run the command. Ctrl+C can leave an unfinished folder with readable data and the credential key.
+   ```sh
+   /opt/subathon/bin/subathon-server restore ARCHIVE --recovery-key FILE --into FOLDER
+   ```
+6. Remove the copy of the recovery file at once, also after a failure.
+7. Only after exit status 0 select the printed folder below yours: its `store.sqlite`, its unchanged
+   `server.json`, the printed installation ID and your checked deployment record. Use its
+   `credential.key` if it has one. Otherwise leave out `--credential-key`, except on a
+   [native site](native/README.md#restore-a-backup), which keeps its own key and the option.
+8. If `backup-public.key` is missing beside that `server.json`, also on another computer, [set the
+   verified public text](#public-backup-key-on-the-server) there as the account of the service. Use
+   new request IDs for backups.
+9. Start the server and review the [restored copy](#restored-copies).
+
+**Exit status 1** also covers an incomplete backup. This release refuses a backup of an older
+version without changing it. After a failure or an interruption wait for the end of the command.
+Keep `restore-unfinished-…` and `restored-…` private, check their owner and contents, and remove
+only what you know. Never rename, reuse or select a doubtful copy. Start again from the backup.
+
 ### Restored copies
 
 A complete restored copy waits for the owner. With a checked deployment the server says
 `server.restricted` and accepts only negotiation, sign-in, sign-out, review and Continue. Without it
-the copy stays closed. No command restores a backup yet. Keep your original installation.
+the copy stays closed. Keep your original installation.
 
-Use the owner login from the backup. Check the saved time, pauses and fixed end. Providers were
-offline. Add missed support by hand after continuing. Continue restarts the server and disconnects
+Use the owner login from the backup. Accounts, roles and passwords are those of the backup, a link
+that you replaced since may work again, and everyone signs in again. Check the saved time, pauses
+and fixed end. Providers were offline, and old messages stay held. After continuing add missed
+support and, if you may, correct the time by hand. Continue restarts the server and disconnects
 clients. If the reply is lost, reconnect and check before acting. An operator stop keeps the server
 stopped.
 
@@ -297,7 +333,7 @@ check, and the check cannot rule out every change made at the same moment.
   credentials that did not open when the backup was made, or both. The database inside was then not
   checked.
 - **Not checked** is whether the providers still accept the credentials. No result proves that the
-  backup can be restored, and no command restores one yet (#326).
+  backup can be [restored](#restore-a-backup).
 - **Exit status 1** means that nothing is confirmed. The backup may be damaged, cut off or made for
   another key. After a change of the key, older backups need their older `backup-recovery.key`.
 - **`Check the recovery key file`** means that it is no recovery key, or that it does not belong to
@@ -316,7 +352,7 @@ check, and the check cannot rule out every change made at the same moment.
   own known temporary copy and its empty folder. Keep anything you do not recognise.
 - **`Could not use the encryption library or protected memory`** usually means that your account may
   lock too little memory. 256 KiB are enough (`ulimit -l`).
-- **Keep the recovery key offline** and never give it to the server. The command does not store it.
+- **Keep the recovery key offline.** Only a restore needs a copy on the server. No command stores it.
 - **A good result does not prove who made the backup.** Take it from your own server.
 
 ### Build without the native Host
