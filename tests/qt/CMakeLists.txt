@@ -826,6 +826,24 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
         subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides Qt6::Sql Qt6::Test)
     subathon_target_options(server_storage_021_stage1_controls)
 
+    # #738: the guarded advance on the domain list, from the stopped v23 stores that the programs of
+    # format 1 write. Each of the three stage options registers its own rows of this program.
+    add_executable(server_storage_021_guard
+        storage_021/control_tests.cpp storage_021/fake_ops02_update_hold.cpp
+        storage_021/v23_inspection_fixture.cpp)
+    target_include_directories(server_storage_021_guard PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_storage_021_guard PRIVATE
+        STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json"
+        SUBATHON_GUARD_PLAIN_PROGRAM="$<TARGET_FILE:server_storage_021_stage1_controls>")
+    target_link_libraries(server_storage_021_guard PRIVATE
+        subathon_rule_chain_state subathon_sqlite_contributions subathon_sqlite_successor_advance
+        subathon_sqlite_v23_rebuild subathon_contribution_review subathon_sqlite_rate_overrides
+        subathon_test_fixtures Qt6::Sql Qt6::Test)
+    subathon_link_domain_catalog(server_storage_021_guard)
+    subathon_target_options(server_storage_021_guard)
+    add_dependencies(server_storage_021_guard server_storage_021_stage1_controls)
+
     add_executable(server_storage_021_stage1_negative
         storage_021/negative_tests.cpp storage_021/v23_negative_fixture.cpp
         storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
@@ -863,12 +881,14 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
         "${storage_021_donors}/v22-1024.sqlite")
     add_test(NAME storage-021.negative COMMAND server_storage_021_stage1_negative
         "${storage_021_donors}/v22-1024.sqlite")
+    add_test(NAME storage-021.guard COMMAND server_storage_021_guard --storage-021
+        "${storage_021_donors}/v22-1024.sqlite")
     add_test(NAME storage-021.donor-cleanup COMMAND "${CMAKE_COMMAND}" -E rm -rf
         "${storage_021_donors}")
     set_tests_properties(storage-021.donor-setup PROPERTIES FIXTURES_SETUP storage_021_donor)
     set_tests_properties(storage-021.donor-cleanup PROPERTIES FIXTURES_CLEANUP storage_021_donor)
     set_tests_properties(storage-021.bounds storage-021.controls storage-021.negative
-        PROPERTIES FIXTURES_REQUIRED storage_021_donor LABELS "storage-021" TIMEOUT 180)
+        storage-021.guard PROPERTIES FIXTURES_REQUIRED storage_021_donor LABELS "storage-021" TIMEOUT 180)
 endif()
 
 # STORAGE-036 (#867), run by the required qt CI job: the routed reader suite
@@ -1088,7 +1108,9 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
         "${storage_021_donors}/v22-1024.sqlite")
     add_test(NAME storage-047.v23-branch COMMAND server_storage_047_v23_branch
         "${storage_021_donors}/v22-1024.sqlite")
-    set_tests_properties(storage-047.v23-latch storage-047.v23-branch PROPERTIES
+    add_test(NAME storage-047.guard COMMAND server_storage_021_guard --storage-047
+        "${storage_021_donors}/v22-1024.sqlite")
+    set_tests_properties(storage-047.v23-latch storage-047.v23-branch storage-047.guard PROPERTIES
         FIXTURES_REQUIRED storage_021_donor LABELS "storage-047" TIMEOUT 300)
     # The Host rows: one process per function and data row, because the native profile
     # installs once per process (as api_host_cases.cmake).
@@ -1112,8 +1134,8 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
     endif()
 endif()
 
-# RATES-015 (#872): the STORAGE-021 controls with the v24 controls (1)-(3), R1-R6 and R14
-# (SUBATHON_RATES_015_V24). The S24 reader cells (R7-R13) run in storage-036-readers-domain and the
+# RATES-015 (#872): the STORAGE-021 controls with R4-R6 and R14 at v24 (SUBATHON_RATES_015_V24). The
+# controls (1)-(3) and R1-R3 run in rates-015.guard (#738). The S24 reader cells (R7-R13) run in storage-036-readers-domain and the
 # 872.18 rows in storage-035, which compile the v24 rows unconditionally.
 option(SUBATHON_BUILD_RATES_015_STAGE1 "Build the RATES-015 v24 controls" OFF)
 if(SUBATHON_BUILD_RATES_015_STAGE1)
@@ -1132,9 +1154,15 @@ if(SUBATHON_BUILD_RATES_015_STAGE1)
     subathon_target_options(server_rates_015_controls)
     add_test(NAME rates-015.controls COMMAND server_rates_015_controls
         "${storage_021_donors}/v22-1024.sqlite")
+    target_compile_definitions(server_storage_021_guard PRIVATE SUBATHON_RATES_015_V24
+        SUBATHON_GUARD_RATES_PROGRAM="$<TARGET_FILE:server_rates_015_controls>")
+    target_link_libraries(server_storage_021_guard PRIVATE subathon_sqlite_reference_authority)
+    add_dependencies(server_storage_021_guard server_rates_015_controls)
+    add_test(NAME rates-015.guard COMMAND server_storage_021_guard --rates-015
+        "${storage_021_donors}/v22-1024.sqlite")
     # A plain main() with the donor as its argument, registered like storage-021.controls:
     # not a QtTest runner, so it carries no `qt` label (the qt job's Qt-suite guard).
-    set_tests_properties(rates-015.controls PROPERTIES FIXTURES_REQUIRED storage_021_donor
+    set_tests_properties(rates-015.controls rates-015.guard PROPERTIES FIXTURES_REQUIRED storage_021_donor
         LABELS "rates-015;acceptance;server" TIMEOUT 300)
 endif()
 

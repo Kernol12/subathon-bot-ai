@@ -655,6 +655,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/server_sqlite_work_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_sqlite_writer_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_sqlite_writer_ownership_regression": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/server_storage_021_guard": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_021_spill_evidence": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_021_stage1_bounds": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_021_stage1_controls": "qt-sql",
