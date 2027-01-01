@@ -47,9 +47,14 @@ class RateRunner final : public QObject {
         std::function<bool()> allowed;
     };
     std::variant<rate_sync::View, rate_sync::Cause> view(const Owner &);
+    // `saved`: the store has a step of this change. `cut`: it refused a later one.
+    struct Change {
+        rate_sync::Reply reply;
+        bool saved{}, cut{};
+    };
     // The first choice has the defaults. A later one keeps the settings in force.
-    rate_sync::Reply choose(const Owner &, const std::string &key, std::uint64_t expected);
-    rate_sync::Reply refresh(const Owner &, const std::string &key, std::uint64_t expected);
+    Change choose(const Owner &, const std::string &key, std::uint64_t expected);
+    Change refresh(const Owner &, const std::string &key, std::uint64_t expected);
     // The first sign of a stop: no further request and no further repeat. It may repeat.
     void stop();
     // `next`, but only after an open exchange has ended and its answer had one try to be saved.

@@ -206,18 +206,19 @@ std::optional<api_negotiation::Reply> answer(const Ports &ports, Route route,
         auto reply = status(runner->view(owner));
         return owner.allowed() ? std::move(reply) : refusal(access);
     }
-    const auto reply = route == Route::choose ? runner->choose(owner, asked.key, asked.expected)
-                                              : runner->refresh(owner, asked.key, asked.expected);
-    if (access != Access::permit) // Lost before the save or before the request left.
-        return refusal(access);
+    const auto [reply, saved, cut] = route == Route::choose
+                                         ? runner->choose(owner, asked.key, asked.expected)
+                                         : runner->refresh(owner, asked.key, asked.expected);
+    // What became of the save comes before the right. Once a step is stored, a later one that the
+    // store refuses ends without a reply, also the last check.
     if (reply.cause == Cause::unresolved)
         return public_reply::failure(503, "outcome_unknown");
+    if (cut)
+        return {};
+    if (access != Access::permit) // Lost before the save or before the request left.
+        return refusal(access);
     if (owner.allowed())
         return receipt(asked, reply);
-    // A later step that the store refuses after a possible save ends without a reply.
-    const bool saved =
-        !reply.replayed && (reply.outcome == Outcome::accepted ||
-                            reply.outcome == Outcome::pending || reply.outcome == Outcome::held);
     if (saved && access == Access::unavailable)
         return {};
     return refusal(access);

@@ -715,7 +715,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return milestones_route->execute(std::move(handle), view);
     if (backups_route && backups_route->handles(view))
         return backups_route->execute(std::move(handle), view);
-    if (input && rates && input->command.route >= rates_index) {
+    if (input && rates && input->command.route >= rates_index &&
+        input->command.route < rates_index + rates::routes().size()) {
         const auto reply =
             rates::answer(*rates, rates::Route(input->command.route - rates_index), *input);
         return (void)handle.finish(

@@ -127,7 +127,8 @@ struct RateRunner::Impl {
     bool closed = false, draining = false;
     const Owner *by = nullptr; // Of the present call, which may do only this.
     rs::Action may{};
-    std::function<void()> drained; // Waits for the open exchange.
+    bool saved = false, cut = false; // What the store made of it, see Change.
+    std::function<void()> drained;   // Waits for the open exchange.
 
     Impl(RateRunner &runner, const std::string &of, SqliteWriter &store,
          detail::LiveScheduler &scheduler, RatePorts given)
@@ -148,6 +149,9 @@ struct RateRunner::Impl {
             auto result = writer.run_idle_owner_work(work);
             uncertain |= result.transaction == TransactionOutcome::outcome_unknown ||
                          result.error == WorkError::uncertain_outcome;
+            const bool done = result.transaction == TransactionOutcome::committed;
+            cut |= saved && !done;
+            saved |= done;
             return result;
         };
         p.allowed = [this, own](rs::Action action, const rs::Ref &actor, const QByteArray &asked) {
@@ -273,14 +277,15 @@ struct RateRunner::Impl {
     // One call of the service, with the owner's right for this action alone.
     auto as(const Owner &who, rs::Action action, const auto &call) {
         by = &who, may = action;
+        saved = cut = false;
         auto result = call();
         by = nullptr;
         return result;
     }
     // A change that arms moves the wake at once. Any other one leaves it and its clocks alone.
-    rs::Reply change(const Owner &who, rs::Action action, const auto &call) {
+    Change change(const Owner &who, rs::Action action, const auto &call) {
         if (!open())
-            return {rs::Outcome::rejected, rs::Cause::unavailable, {}, {}, false};
+            return {{rs::Outcome::rejected, rs::Cause::unavailable, {}, {}, false}};
         const auto before = seen;
         fresh = false;
         const auto reply = as(who, action, call);
@@ -297,7 +302,7 @@ struct RateRunner::Impl {
             schedule();
         } else
             seen = before;
-        return reply;
+        return {reply, saved, cut};
     }
 
     // The one try during a stop. Without it the next start closes the request as interrupted.
@@ -348,12 +353,13 @@ std::variant<rs::View, rs::Cause> RateRunner::view(const Owner &who) {
     i.seen = before;
     return read;
 }
-rs::Reply RateRunner::choose(const Owner &who, const std::string &key, std::uint64_t expected) {
+RateRunner::Change RateRunner::choose(const Owner &who, const std::string &key,
+                                      std::uint64_t expected) {
     const auto utc = impl_->ports.clock().utc; // Of the change log. Without it nothing is chosen.
     const auto now = view(who);
     const auto *chosen = std::get_if<rs::View>(&now);
     if (!utc || (!chosen && std::get<rs::Cause>(now) != rs::Cause::not_chosen))
-        return {rs::Outcome::rejected, rs::Cause::unavailable, {}, {}, false};
+        return {{rs::Outcome::rejected, rs::Cause::unavailable, {}, {}, false}};
     const auto settings =
         chosen ? chosen->settings
                : rs::Settings{"Frankfurter/ECB", "EUR", std::chrono::year{2026} / 12 / 23};
@@ -362,7 +368,8 @@ rs::Reply RateRunner::choose(const Owner &who, const std::string &key, std::uint
                                       rs::make_settings_log(*utc));
     });
 }
-rs::Reply RateRunner::refresh(const Owner &who, const std::string &key, std::uint64_t expected) {
+RateRunner::Change RateRunner::refresh(const Owner &who, const std::string &key,
+                                       std::uint64_t expected) {
     return impl_->change(who, rs::Action::manual_sync, [&] {
         return impl_->service->request_newest({who.account, who.account, key, expected});
     });
