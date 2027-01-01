@@ -88,6 +88,10 @@ class DockerImage(unittest.TestCase):
                 self.refuses("linked input", source)
                 self.assertEqual(marker.read_text(), "inert outside")
                 self.assertFalse(os.path.lexists(self.output))
+        with self.subTest("source folder"):
+            (self.root / "linked").symlink_to(self.source("flat"))
+            self.refuses("linked input", f"{self.root}/linked/")
+            self.assertFalse(os.path.lexists(self.output))
 
     def test_p4_missing_input(self):
         source = self.source("flat")
@@ -111,5 +115,7 @@ class DockerImage(unittest.TestCase):
         self.assertIsNotNone(job)
         self.assertFalse(publishes(job[0]))
         for line in ["docker push example", "docker image push example", "docker buildx build --push .",
-                     "- uses: docker/build-push-action@v6", "- uses: actions/upload-artifact@v7"]:
-            self.assertTrue(publishes(line), line)
+                     "- uses: docker/build-push-action@v6", "- uses: actions/upload-artifact@v7",
+                     "docker buildx build --output=type=registry .", "docker buildx build -o type=registry ."]:
+            with self.subTest(line):
+                self.assertTrue(publishes(line), line)
