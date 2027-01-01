@@ -2759,6 +2759,131 @@ Report tenthBack(int at, std::int64_t utc = 1000, const char *money = "0.42",
                   Policy::StopAtZero, RefundTimeAllocation{200, 0},
                   Taken{{1, int(fin::CK::score), 250000}}, projects({200}).timer, 0);
 }
+// #2029 part F2: the three routes of http-api-support-refund-v1.md, as the Host calls them. Every
+// expected body is written by hand, and no reply is printed.
+const std::string refundPath = "/api/v1/support/refund", refundPreview = refundPath + "/preview",
+                  refundHistory = refundPath + "/history";
+QJsonObject with(QJsonObject fields, const QJsonObject &more) {
+    for (auto i = more.begin(); i != more.end(); ++i)
+        fields[i.key()] = i.value();
+    return fields;
+}
+QJsonObject refunding(const char *amount, const char *currency = "EUR",
+                      const Pair &pair = firstTip) {
+    return with(about(pair), {{"amount", amount}, {"currency", currency}});
+}
+// Time and points of the one score, or neither for a tip that earned nothing.
+QJsonObject takesBack(const char *ms, const char *points) {
+    return {{"time", QJsonObject{{"main_ms", ms}, {"restoration_ms", "0"}}},
+            {"units", QJsonArray{QJsonObject{
+                          {"request_ordinal", "1"}, {"kind", "score"}, {"units", points}}}}};
+}
+const QJsonObject takesNothing{{"time", QJsonValue::Null}, {"units", QJsonArray{}}};
+// The report of `ask` as the first refund. `more` has what differs from a confirmation at 1000.
+QJsonObject refundEntry(const QJsonObject &ask, const QJsonObject &asked, const QJsonValue &timer,
+                        const QJsonObject &more = {}) {
+    static const auto first = parsed(R"({"position":"1","refund_receipt_id":"2",
+"recorded_utc_ms":"1000","source":"owner_report","actor":"you","reason":"checked",
+"policy":"stop_at_zero","disposition":"applied","time_debt_ms":"0"})");
+    return with(with(with(ask, first), {{"asked", asked}, {"timer", timer}}), more);
+}
+QJsonObject failed(const char *code) {
+    return {{"code", code}, {"correlation_id", QJsonValue::Null}};
+}
+struct Posted {
+    Reported &r;
+    api_negotiation::Reply sends(const std::string &path, const QJsonObject &body) {
+        const auto &all = rv::routes();
+        const auto route = std::ranges::find(all, path, &protected_post::PostRoute::target);
+        require(route != all.end(), "the route " + path);
+        const auto text = QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString();
+        const auto bytes = std::as_bytes(std::span(text));
+        rv::Request request;
+        require(!route->check(bytes) && !rv::decode(rv::Route(route - all.begin()), bytes, request),
+                "a valid request");
+        auto &list = *r.list;
+        list.checks = 0;
+        return rv::answer(
+            {*r.p.c.r.writer, list, list.reader, [&] { return list.pinned; }, r.who(), request},
+            [&] { return list.host(); });
+    }
+    // Reads no store, because an uncertain end has closed it.
+    QJsonObject answers(const std::string &path, const QJsonObject &body, int status = 200) {
+        const auto reply = sends(path, body);
+        require(reply.status == status &&
+                    reply.headers ==
+                        std::vector<api_negotiation::Header>{{"Cache-Control", "no-store"},
+                                                             {"Content-Type", "application/json"},
+                                                             {"X-Content-Type-Options", "nosniff"}},
+                "status " + std::to_string(reply.status) + ", expected " + std::to_string(status));
+        return parsed(reply.body);
+    }
+    // The whole body of a read, a refusal or a repeat.
+    void reads(const std::string &path, const QJsonObject &body, const QJsonObject &expected,
+               int status = 200) {
+        const auto image = r.p.c.r.image();
+        require(answers(path, body, status) == expected && r.p.c.r.image() == image,
+                "the whole body, and nothing written");
+    }
+    void refuses(const std::string &path, const QJsonObject &body, int status, const char *code) {
+        reads(path, body, failed(code), status);
+    }
+    // The first refund of a tip. `shown` has what differs from a refused one of EUR 4.20, and the
+    // answer confirms it by operation 01.
+    QJsonObject previews(const QJsonObject &ask, const QJsonObject &shown) {
+        static const auto refused = parsed(R"({"position":"0","asked":null,"refusal":null,
+"accepted_money":{"numerator":"0","denominator":"1"},"remaining_money":{"numerator":"21",
+"denominator":"5"},"status":"unavailable","outcome":null,"stop":null,"carry":null})");
+        static const QRegularExpression form("\\A[0-9a-f]{64}\\z");
+        const auto image = r.p.c.r.image();
+        const auto got = answers(refundPreview, ask);
+        const QJsonObject revision{{"expected_revision", got["expected_revision"]}};
+        require(got == with(with(with(ask, refused), shown), revision) && r.p.c.r.image() == image,
+                "the whole preview, and nothing written");
+        require(got["status"] == "unavailable"
+                    ? got["expected_revision"].isNull()
+                    : form.match(got["expected_revision"].toString()).hasMatch(),
+                "a revision only for a possible refund");
+        static const auto first = parsed(R"({"position":"0","operation_id":"01","reason":"checked",
+"policy":"stop_at_zero"})");
+        return with(with(ask, first), revision);
+    }
+    QJsonObject offers(const QJsonObject &ask, const QJsonObject &asked, const char *ms) {
+        return previews(
+            ask, {{"asked", asked}, {"status", "determined"}, {"outcome", projected(taken(ms))}});
+    }
+    void records(const QJsonObject &body, const QJsonObject &entry) {
+        require(answers(refundPath, body) == QJsonObject{{"operation_id", "01"}, {"entry", entry}},
+                "the whole report");
+    }
+    void repeats(const QJsonObject &body, const QJsonObject &entry) {
+        reads(refundPath, body, {{"operation_id", "01"}, {"entry", entry}});
+    }
+    void tells(const char *at, const QJsonValue &entry, const Pair &pair = firstTip) {
+        reads(refundHistory, with(about(pair), {{"position", at}}),
+              {{"entry", entry}, {"resolution", QJsonValue::Null}});
+    }
+};
+// A tip of EUR 4.19 that earned nothing and the confirmation of one cent. Since its preview the
+// stored result of the tip is damaged, which only the recording finds.
+struct Damaged {
+    Providers p{tipFile()};
+    Tip tip{p};
+    Reported r{p};
+    Posted over{r};
+    QJsonObject confirmed;
+    Damaged() {
+        require(p.final(paid("one", "success", "EUR", "4.19"), 1, Verdict::admitted), "a tip");
+        unpaid(p.c, 1);
+        confirmed = over.previews(refunding("0.01"), {{"remaining_money", ratio("419/100")},
+                                                      {"asked", takesNothing},
+                                                      {"status", "determined"}});
+        alters(p, "app_results",
+               "component_count=1 WHERE component_count=0 AND operation_ref=CAST('" +
+                   QString::fromLatin1(unitOperation(1, 1)) + "' AS BLOB)");
+    }
+};
+qint64 refundCount(Providers &p) { return p.c.r.count("subathon_financial_refunds"); }
 // 64 milestones, of which a tip with 10 scores reaches the first three.
 Targets farGoals() {
     Targets goals{point, 2 * point, 4 * point};
@@ -8350,6 +8475,186 @@ class IntakeTests final : public QObject {
             r.list->shows({rest});
             for (const int at : {1, 0})
                 r.tells(at, rv::Failure::unavailable);
+        });
+    }
+    // #2029 part F2: F01 to F07 preview, record and read a reported refund over its routes.
+    void refund_F01_repeats() {
+        row([] {
+            OneTip t;
+            Posted over{t.r};
+            over.tells("0", QJsonValue::Null);
+            const auto asked = takesBack("200", "250000"), ask = refunding("0.42");
+            const QJsonObject spoken{{"reason", "said \"returned\"\non the phone"}};
+            const auto one = with(over.offers(ask, asked, "200"), spoken);
+            t.p.c.r.now = {0, 5000};           // later than the tip
+            (void)over.sends(refundPath, one); // the reply is lost
+            for (const auto &other :
+                 {with(one, {{"operation_id", "02"}}), with(one, {{"amount", "0.420"}})})
+                over.refuses(refundPath, other, 409, "conflict");
+            t.r.reopens([&] { t.tip.restart(); });
+            const auto entry =
+                refundEntry(ask, asked, taken("200"), with(spoken, {{"recorded_utc_ms", "5000"}}));
+            over.repeats(one, entry);
+            over.tells("0", entry);
+            over.tells("1", entry);
+            QCOMPARE(refundCount(t.p), 1);
+            QVERIFY(t.p.c.follows(81800, 2250000));
+        });
+    }
+    void refund_F02_running_timer() {
+        row([] {
+            const auto asked = takesBack("2000", "2500000"), ask = refunding("42e-1");
+            for (const bool stop : {true, false}) {
+                OneTip t;
+                Posted over{t.r};
+                const QJsonObject policy{{"policy", stop ? "stop_at_zero" : "carry_time_debt"}};
+                const auto early = with(over.offers(ask, asked, "2000"), policy);
+                t.at(81000);
+                over.refuses(refundPath, early, 409, "conflict"); // it was enough time then
+                const auto late =
+                    with(over.previews(ask, {{"asked", asked},
+                                             {"status", "choice_required"},
+                                             {"stop", projected(taken("1000", "0", "1000"))},
+                                             {"carry", projected(taken("1000", "1000"), "1000")}}),
+                         policy);
+                t.at(81500);
+                over.records(late,
+                             refundEntry(ask, asked,
+                                         stop ? taken("500", "0", "1500") : taken("500", "1500"),
+                                         with(policy, {{"recorded_utc_ms", "82500"},
+                                                       {"time_debt_ms", stop ? "0" : "1500"}})));
+                QVERIFY(t.p.c.follows(0, 0, stop ? 0 : 1500));
+            }
+        });
+    }
+    // The reports of E01, recorded over the service.
+    void refund_F03_numbered_reports() {
+        row([] {
+            OneTip t;
+            auto &r = t.r;
+            const auto one = r.tenth();
+            t.p.c.r.now = {0, 5000};
+            r.records(one);
+            const RefundAsk two{"378e-2", "EUR", "two", "checked", Policy::CarryTimeDebt, 1};
+            r.records(r.previews(two, tenths(1, 10), determined({1800})), tenths(1, 10),
+                      projects({1800}).timer, {80000, 0});
+            Posted over{r};
+            over.tells("0",
+                       refundEntry(refunding("378e-2"), takesBack("1800", "2250000"), taken("1800"),
+                                   {{"position", "2"},
+                                    {"refund_receipt_id", "3"},
+                                    {"recorded_utc_ms", "5000"},
+                                    {"policy", "carry_time_debt"}}));
+            over.tells("1", refundEntry(refunding("0.42"), takesBack("200", "250000"), taken("200"),
+                                        {{"recorded_utc_ms", "5000"}}));
+            over.refuses(refundHistory, with(about(firstTip), {{"position", "3"}}), 503,
+                         "unavailable");
+        });
+    }
+    void refund_F04_refused_amounts() {
+        row([] {
+            OneTip t;
+            Posted over{t.r};
+            over.previews(refunding("0.42", "USD"), {{"refusal", "wrong_currency"}});
+            over.previews(refunding("4.21"), {{"refusal", "exceeds_remaining"}});
+            t.p.c.work([](auto &s) { // one account more than E13 has room for
+                for (int i = 1; i <= 268; ++i)
+                    (void)s.execute({"INSERT INTO main.subathon_accounts "
+                                     "VALUES(X'49',?,1,X'43',X'4b')",
+                                     {"more-" + QByteArray::number(i)}});
+            });
+            over.previews(refunding("0.01"), {{"refusal", "resource_limit"}});
+            t.r.list->shows({untouched()});
+        });
+    }
+    // The next tip and its whole refund count, although the damage is still there.
+    void refund_F05_damaged_result() {
+        row([] {
+            Damaged t;
+            auto &[p, tip, r, over, confirmed] = t;
+            over.refuses(refundPath, confirmed, 503, "unavailable");
+            QCOMPARE(refundCount(p), 0);
+            QVERIFY(p.c.follows(80000) && p.final(paid("two"), 2, Verdict::admitted) &&
+                    p.c.follows(82000, 2500000));
+            const auto asked = takesBack("2000", "2500000"),
+                       ask = refunding("42e-1", "EUR", secondTip);
+            const auto entry = refundEntry(ask, asked, taken("2000"), {{"refund_receipt_id", "3"}});
+            over.records(over.offers(ask, asked, "2000"), entry);
+            (void)p.drive();
+            QVERIFY(p.c.follows(80000) && refundCount(p) == 1);
+            over.tells("0", entry, secondTip);
+        });
+    }
+    // The next process runs on a copy, as in E08.
+    void refund_F06_unknown_ends() {
+        row([] {
+            using subathon::server::testing::SqliteWriterWorkAccess;
+            const auto ends = [](Posted &over, const QJsonObject &body, Tip &tip, int reports) {
+                for (const char *code : {"outcome_unknown", "unavailable"})
+                    require(over.answers(refundPath, body, 503) == failed(code), code);
+                over.r.reopens([&] { tip.reopen(limits, true); });
+                QCOMPARE(refundCount(tip.p), reports);
+            };
+            {
+                Damaged t;
+                QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                             *t.p.c.r.writer, decision::Fault::lose_next_rollback_ack),
+                         StorageError::none);
+                ends(t.over, t.confirmed, t.tip, 0);
+            }
+            OneTip u;
+            Posted over{u.r};
+            const auto asked = takesBack("200", "250000"), ask = refunding("0.42");
+            const auto one = over.offers(ask, asked, "200");
+            u.tip.loses();
+            ends(over, one, u.tip, 1);
+            over.repeats(one, refundEntry(ask, asked, taken("200")));
+            QCOMPARE(u.p.c.r.count("subathon_receipts"), 2); // the tip and the report
+            QVERIFY(u.p.c.follows(81800, 2250000));
+        });
+    }
+    // The tip of E02 that earned nothing, and the older refund of B02, which is no report.
+    void refund_F07_without_time_or_origin() {
+        row([] {
+            {
+                ByHand c({.amount = "5.039999999999999999"});
+                auto less = byHand;
+                less.value = "5039999999999999999/1200000000000000000";
+                c.applies(c.offers(less, "", nothingEarned()), "0 0 0 0");
+                Reported r(c.p);
+                Posted over{r};
+                const QJsonObject carry{{"policy", "carry_time_debt"}};
+                const auto ask = refunding("5039999999999999999e-18", "USD");
+                const auto all =
+                    with(over.previews(ask, {{"remaining_money",
+                                              ratio("5039999999999999999/1000000000000000000")},
+                                             {"asked", takesNothing},
+                                             {"status", "determined"}}),
+                         carry);
+                const auto entry = refundEntry(
+                    ask, takesNothing, QJsonValue::Null,
+                    with(carry, {{"recorded_utc_ms", QString::number(c.p.c.r.now.utc_ms)},
+                                 {"disposition", QJsonValue::Null}}));
+                over.records(all, entry);
+                over.tells("0", entry);
+            }
+            ByHand c;
+            const auto consent = c.offers(byHand);
+            c.applies(consent);
+            c.counted(consent);
+            c.publish(tip_rates::F);
+            c.rates.pin();
+            c.tip->restart();
+            Reported r(c.p);
+            (void)TipRefund(c.p).run(FinancialDisposition::applied);
+            Posted{r}.tells("1",
+                            refundEntry(refunding("5.04", "USD"), takesBack("2000", "2500000"),
+                                        taken("2000"),
+                                        {{"recorded_utc_ms", QString::number(tip_rates::on(1, 7))},
+                                         {"source", "unknown"},
+                                         {"actor", QJsonValue::Null},
+                                         {"reason", QJsonValue::Null},
+                                         {"policy", QJsonValue::Null}}));
         });
     }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
