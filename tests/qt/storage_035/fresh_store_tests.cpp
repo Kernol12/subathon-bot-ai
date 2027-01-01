@@ -6,8 +6,8 @@
 // from the implementation. X05 and X06 evaluate FS6's formulas over the shipped statements and
 // projection after checking that the step hashes to its independent digest, and pin the 609.16
 // empty-store values: statements 209, rows 414, value bytes 470,699, bound values 45 B, width 8,804
-// (<= 65,536). The program -old-store has X08, X09 and the snapshot after an advance, on the list
-// of format 1 with its head 38.
+// (<= 65,536). The program -old-store has the snapshot after an advance, on the list of format 1
+// with its head 38. X08 and X09 run on the list of three steps (format2/format2_tests.cpp).
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
@@ -442,7 +442,7 @@ struct Publications {
 class Storage035FreshStoreTests final : public QObject {
     Q_OBJECT
 
-    // Empty head-22 and head-23 stores (STORAGE-049's recipe), for X08 and X12.
+    // Empty head-22 and head-23 stores (STORAGE-049's recipe), for the snapshot after an advance.
     s3::DisposableFile empty_v22_, empty_v23_;
 
     // X01 on `s`, whose file is absent or zero-length.
@@ -1295,67 +1295,6 @@ class Storage035FreshStoreTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_OLD_STORE_CASES
-  private slots:
-#else
-  private:
-#endif
-    void x08_populated_heads_refuse() {
-        row([this] {
-            const MigrationAdmission refused{StorageError::invalid_options,
-                                             MigrationReason::feature_not_implemented};
-            Store v22, v23, v24;
-            empty_v22_.copy_to(v22.file);
-            empty_v23_.copy_to(v23.file);
-            empty_v23_.copy_to(v24.file);
-            rates_015::build_v24(v24.file);
-            for (auto *s : {&v22, &v23, &v24}) {
-                s->open();
-                const auto at = head(s->writer);
-                require(at == (s == &v22   ? 22
-                               : s == &v23 ? 23
-                                           : 24),
-                        QString("The store is recognized at head %1").arg(at));
-                refuse(s->path(), refused,
-                       [&](auto done) { return sd::enqueue_fresh_store(s->writer, {}, done); });
-            }
-        });
-    }
-
-    void x09_v21_store_refuses_in_transaction() {
-        row([] {
-            Store s;
-            {
-                auto manifest = s3::compiled_successor();
-                manifest.steps.removeLast();
-                manifest.supported_starting_versions.removeLast();
-                SqliteWriter writer;
-                require(writer.open(s.path(), s3::setup_profile) == StorageError::none,
-                        "Open a new store");
-                s3::expect_current(
-                    s3::migrate(writer, s3::request(MigrationMode::advance, manifest)), 21, 21);
-                s3::shutdown_writer(writer);
-            }
-            s.open();
-            require(head(s.writer) == 0, "A 21-row store is recognized at head 0");
-            const auto before = contents(s.path());
-            const auto log = std::make_shared<QList<MigrationProgress>>();
-            s3::expect_migration_rollback(fresh(s.writer, recording(log)),
-                                          MigrationReason::feature_not_implemented);
-            require(checkpoints(*log) == QList{MigrationCheckpoint::before_begin},
-                    "Probe log {before_begin}");
-            require(contents(s.path()) == before, "The file is unchanged");
-            require_closed_unstopped(s.writer);
-            s.open();
-            require(head(s.writer) == 0, "The reopen gives head 0");
-        });
-    }
-
-#ifdef SUBATHON_OLD_STORE_CASES
-  private:
-#else
-  private slots:
-#endif
     void x10_foreign_file_refuses() {
         row([] {
             Store s;

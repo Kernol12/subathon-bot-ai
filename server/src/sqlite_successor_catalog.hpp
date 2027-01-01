@@ -25,6 +25,7 @@ struct SealedSuccessorLimits {
     MigrationLimits migration;
     SuccessorAllowance allowance;
 };
+struct SuccessorIdentity; // Below.
 struct SuccessorCatalog {
     std::span<const SuccessorEntry> entries;
     SealedSuccessorLimits sealed;
@@ -33,6 +34,9 @@ struct SuccessorCatalog {
     std::optional<SuccessorAllowance> fresh{};
     // #738: 1 continues the sealed v1-v23; 2 starts at version 1. The shipped list has format 2.
     qint32 catalog_format{1};
+    // #738: every version of format 2 that has the relations of release 1, by its exact identity in
+    // static storage. verified_release accepts only these. Empty: this list has no release.
+    std::span<const SuccessorIdentity> releases{};
 };
 // The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
 // digest. Each production entry's task adds its constant below; the leaf builds the entry

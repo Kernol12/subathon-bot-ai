@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 import QtTest
 import Subathon.Desktop
 
@@ -41,11 +42,14 @@ TestCase {
         verify(milestoneScenario.answer(row))
     }
 
+    // The controls of the program derive from the template, not from the type of Controls.
+    function isButton(item) { return item instanceof T.AbstractButton }
+
     // Compare all visible text, including the absence of stale numbers and raw IDs.
     function inspect(item, labels) {
         if (!item.visible)
             return
-        verify(!(item instanceof AbstractButton || item instanceof TextInput))
+        verify(!isButton(item) && !(item instanceof TextInput))
         if (item instanceof Text && item.text.length) {
             labels.push(item.text)
             verify(item.width > 0 && item.height > 0 && !item.truncated, item.text)
@@ -81,6 +85,8 @@ TestCase {
 
     function test_U1_liveReadOnlyPanel() {
         signedInPanel()
+        const entry = findChild(win.contentItem, "menuMilestones")
+        verify(entry.visible && isButton(entry), "a button is found where there is one")
         const pair = ["Score", "Completed", "1/2", "Between targets", "Last target reached",
                       points(1000), "Milestone 1", "Next target", points(2000), "Milestone 2", "Points to go"]
         deliver(2)

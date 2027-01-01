@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaEnum>
 #include <QScopeGuard>
 #include <QTest>
 
@@ -318,6 +319,16 @@ struct CorrectionRig : TimerRig {
         return read(reply);
     }
     bool act(const char *name) { return QMetaObject::invokeMethod(&timer, name); }
+    bool confirm(TimerViewModel::RemovalPolicy choice) {
+        return QMetaObject::invokeMethod(&timer, "confirmRemoval", choice);
+    }
+    // The choice by its name.
+    bool confirm(const char *name) {
+        using Policy = TimerViewModel::RemovalPolicy;
+        bool known = false;
+        const auto value = QMetaEnum::fromType<Policy>().keyToValue(name, &known);
+        return known && confirm(Policy(value));
+    }
     bool ask(const char *name, const QString &duration, const QString &reason = {}) {
         return QMetaObject::invokeMethod(&timer, name, Q_ARG(QString, duration),
                                          Q_ARG(QString, reason));
@@ -334,14 +345,23 @@ struct CorrectionRig : TimerRig {
             all << (amounts.isEmpty() ? QString() : amounts.value(name, "-").toString());
         return all.join(' ').simplified();
     }
+    // The new time debt that is shown.
+    QString added() const {
+        return timer.property("correctionAmounts").toMap().value("added", "-").toString();
+    }
+    // What the last request says of a removal of more than is left.
+    QString policy() const {
+        const auto request = QJsonDocument::fromJson(wire.calls.last().body);
+        return request["payload"]["negative_policy"].toString();
+    }
     // The operation of the correction that is out, if it asks for exactly this.
     QString sent(const QString &ms, const QByteArray &revision = kRevision,
-                 const QByteArray &reason = {}) const {
+                 const QByteArray &reason = {}, const QString &policy = "stop_at_zero") const {
         const auto &[kind, authorized, body] = wire.calls.last();
         const auto id = QJsonDocument::fromJson(body)["operation_id"].toString();
         QJsonObject payload{{"kind", "signed_delta"}, {"requested_ms", ms}};
         if (ms.startsWith('-'))
-            payload["negative_policy"] = "stop_at_zero";
+            payload["negative_policy"] = policy;
         QJsonObject expected{{"operation_id", id},
                              {"expected_revision", QString::fromLatin1(revision)},
                              {"payload", payload}};
@@ -1339,7 +1359,7 @@ class DesktopTimerTests : public QObject {
         QVERIFY(check("Invalid rules.amount_limit", "9999999999999:00"));
         for (const auto &why : {QString(QChar(0xD800)), QString(128, QChar(0xE4)) + "x"})
             QVERIFY(check("Invalid review.reason_invalid", "0:01", why));
-        QVERIFY(f.act("confirmRemoval"));
+        QVERIFY(f.confirm("StopAtZero"));
         QCOMPARE(f.wire.calls.size(), 1);
     }
 
@@ -1367,16 +1387,16 @@ class DesktopTimerTests : public QObject {
         QVERIFY(f.timer.canResume());
         const QString why(128, QChar(0xE4));
         const auto remove = [&] { return f.ask("removeTime", "0:00:00,150", why); };
-        QVERIFY(remove() && f.act("cancelRemoval") && f.act("confirmRemoval"));
+        QVERIFY(remove() && f.act("cancelRemoval") && f.confirm("StopAtZero"));
         QVERIFY(f.shown() == "None" && remove());
         QCOMPARE(f.shown(), "Question -0:00:00.150 - - - -");
         QCOMPARE(f.wire.calls.size(), 1);
         // The question keeps the revision that it was asked with.
         f.wake.advance(1s);
-        QVERIFY(f.read(held("100", kHeldNewer)) && f.act("confirmRemoval"));
+        QVERIFY(f.read(held("100", kHeldNewer)) && f.confirm("StopAtZero"));
         const auto hex = QByteArray("c3a4").repeated(128);
         QVERIFY(!f.sent("-150", kHeld, hex).isEmpty());
-        QVERIFY(f.act("confirmRemoval") && remove() && f.add("0:01"));
+        QVERIFY(f.confirm("StopAtZero") && remove() && f.add("0:01"));
         QCOMPARE(f.wire.calls.size(), 3);
         QVERIFY(f.wire.answer(corrected("-150 -100 0 0 0 -50")));
         QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -0:00:00.050");
@@ -1397,7 +1417,7 @@ class DesktopTimerTests : public QObject {
         QCOMPARE(f.shown(), "Recorded +" + most + " 0:00:00 - " + most + " -");
         QVERIFY(f.read(adjusted()) && f.ask("removeTime", "2562047788015:12:55.809"));
         QVERIFY(f.shown() == "Invalid rules.amount_limit" && f.ask("removeTime", least));
-        QVERIFY(f.act("confirmRemoval") && !f.sent("-9223372036854775808").isEmpty());
+        QVERIFY(f.confirm("StopAtZero") && !f.sent("-9223372036854775808").isEmpty());
         QVERIFY(
             f.wire.answer(corrected("-9223372036854775808 -3600000 0 0 0 -9223372036851175808")));
         QCOMPARE(f.shown(), "Recorded -" + least + " -1:00:00 - - -2562047788014:12:55.808");
@@ -1602,7 +1622,7 @@ class DesktopTimerTests : public QObject {
         const QString n = "-9223372036854775808", least = "2562047788015:12:55.808";
         CorrectionRig f;
         QVERIFY(f.open(held("9223372036854775807")) && f.timer.canResume());
-        QVERIFY(f.ask("removeTime", least) && f.act("confirmRemoval"));
+        QVERIFY(f.ask("removeTime", least) && f.confirm("StopAtZero"));
         const auto id = f.sent(n, kHeld);
         const auto body = f.wire.calls.last().body;
         QVERIFY(!id.isEmpty() && f.wire.answer(corrected(n + ' ' + n + " 0 0 0 0")));
@@ -1611,6 +1631,70 @@ class DesktopTimerTests : public QObject {
         QVERIFY(f.sent(n, kHeld) == id && f.wire.calls.last().body == body);
         QVERIFY(f.wire.answer(corrected(n + " -9223372036854775807 0 0 0 -1")));
         QCOMPARE(f.shown(), "Recorded -" + least + " -2562047788015:12:55.807 - - -0:00:00.001");
+    }
+
+    // #1600 part B, M1-M4: what is left of a removal can become time debt (S B03, S B04).
+    void M1_onlyTheExcessBecomesDebt() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open(held("100")) && f.timer.canResume());
+        QVERIFY(f.ask("removeTime", "0:00:00.150"));
+        QVERIFY(f.confirm(TimerViewModel::RemovalPolicy(2)) && f.wire.calls.size() == 1);
+        QVERIFY(f.shown().startsWith("Question") && f.confirm("CarryTimeDebt"));
+        QCOMPARE(f.wire.calls.size(), 2);
+        QCOMPARE(f.policy(), "carry_time_debt");
+        QVERIFY(!f.sent("-150", kHeld, {}, "carry_time_debt").isEmpty());
+        QVERIFY(f.wire.answer(corrected("-150 -100 0 50 0 0")));
+        QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -");
+        QCOMPARE(f.added(), "0:00:00.050");
+    }
+
+    void M2_aStopMakesNoDebt() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open(held("100")) && f.timer.canResume());
+        QVERIFY(f.ask("removeTime", "0:00:00.150") && f.confirm("StopAtZero"));
+        QVERIFY(!f.sent("-150", kHeld, {}, "stop_at_zero").isEmpty());
+        QVERIFY(f.wire.answer(corrected("-150 -100 0 50 0 0")));
+        QCOMPARE(f.shown(), "Unconfirmed -0:00:00.150 - - - -");
+        QVERIFY(f.added() == "-" && !f.can("canRetryCorrection"));
+        QVERIFY(f.read(held("100")) && f.can("canRetryCorrection") && !f.can("canCorrect"));
+    }
+
+    void M3_theLargestDebt() {
+        const auto english = useLocale(QLocale::English);
+        const QString n = "-9223372036854775808", least = "2562047788015:12:55.808";
+        CorrectionRig f;
+        QVERIFY(f.open(held("1")) && f.timer.canResume());
+        QVERIFY(f.ask("removeTime", least) && f.confirm("CarryTimeDebt"));
+        QVERIFY(f.wire.pending && f.wire.calls.size() == 2 && f.wire.calls.last().authorized);
+        QCOMPARE(f.wire.calls.last().kind, TimerTransport::Kind::Correction);
+        const auto policy = f.policy(), id = f.sent(n, kHeld, {}, "carry_time_debt");
+        QVERIFY(f.wire.answer(corrected(n + " -1 0 9223372036854775807 0 0")));
+        QCOMPARE(f.shown(), "Recorded -" + least + " -0:00:00.001 - - -");
+        QCOMPARE(f.added(), "2562047788015:12:55.807");
+        QCOMPARE(policy, "carry_time_debt");
+        QVERIFY(!id.isEmpty());
+    }
+
+    void M4_aRepeatKeepsTheChoice() {
+        const auto english = useLocale(QLocale::English);
+        CorrectionRig f;
+        QVERIFY(f.open(held("100")) && f.timer.canResume());
+        QVERIFY(f.ask("removeTime", "0:00:00.150", QChar(0xE4)) && f.confirm("CarryTimeDebt"));
+        QVERIFY(f.wire.pending && f.wire.calls.size() == 2);
+        const auto body = f.wire.calls.last().body;
+        const auto id = f.sent("-150", kHeld, "c3a4", "carry_time_debt");
+        QVERIFY(f.wire.answer(TransportFailure{}));
+        QCOMPARE(f.server.calls.last().path, "/api/v1/negotiate");
+        QVERIFY(f.read(held("100", kHeldNewer)) && f.wire.calls.size() == 3);
+        QVERIFY(f.can("canRetryCorrection") && f.act("retryCorrection"));
+        QVERIFY(f.wire.calls.size() == 4 && f.wire.calls.last().body == body);
+        QCOMPARE(f.policy(), "carry_time_debt");
+        QVERIFY(!id.isEmpty() && f.sent("-150", kHeld, "c3a4", "carry_time_debt") == id);
+        QVERIFY(f.wire.answer(corrected("-150 -100 0 50 0 0")));
+        QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -");
+        QVERIFY(f.added() == "0:00:00.050" && !f.can("canRetryCorrection"));
     }
 
   private:

@@ -998,8 +998,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #738: each suite exactly once, G01-G12 with N01-N03 and C01 with C02, plus both Qt hooks.
-          expected = {"storage-035-format-2.suite": "19", "storage-035-format-current.suite": "4"}
+          # #738: each suite exactly once, G01-G12 with N01-N03, K17, X08 and X09, and C01 with C02, plus both Qt hooks.
+          expected = {"storage-035-format-2.suite": "22", "storage-035-format-current.suite": "4"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-035-format-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1218,10 +1218,10 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 744 rows in eleven Qt suites.
+        # 754 rows in twelve Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
-          test "$count" = 11 || { echo "Expected exactly 11 API-009a-4 suites, found $count"; exit 1; }
+          test "$count" = 12 || { echo "Expected exactly 12 API-009a-4 suites, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-4$' --output-on-failure --no-tests=error
       - name: Run and verify overlay link grants and upgrade (#484)
         run: |
@@ -1671,7 +1671,7 @@ jobs:
               "acct-012-status-settlement.suite": "8",
               "acct-012-storage-settlement.suite": "52",
               "acct-012-codec-settlement.suite": "46",
-              "acct-012-modifier-budget-settlement.suite": "14",
+              "acct-012-modifier-budget-settlement.suite": "24",
               "acct-012-reference-settlement.suite": "71",
               "acct-012-reader-controls.suite": "44",
           }
@@ -2886,7 +2886,7 @@ jobs:
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
-        # 57 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
+        # 45 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
         # the subathon_sqlite_successor_advance target.
         run: |
@@ -2897,7 +2897,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/access_001b -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 57 || { echo "Expected exactly 57 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013

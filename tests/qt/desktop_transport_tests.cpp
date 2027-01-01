@@ -1220,11 +1220,11 @@ class DesktopTransportTests : public QObject {
         };
         using enum OverlayLinkAction;
         const auto states = example("overlay-links.json");
-        QCOMPARE(send(Read, {}, reply(200, states)).body, states);
+        QVERIFY2(send(Read, {}, reply(200, states)).body == states, "L01: the body of the states");
         QVERIFY(isRead(peer.requests.value(0), peer.serverPort()));
         const auto command = example("overlay-link-command.json");
         const auto issued = example("overlay-link-issued.json");
-        QCOMPARE(send(Issue, command, reply(200, issued)).body, issued);
+        QVERIFY2(send(Issue, command, reply(200, issued)).body == issued, "L01: the issued body");
         QCOMPARE(send(Revoke, command, reply(503, {})).status, 503);
         const auto location = "Location: " + other.origin().toEncoded() + "/api/v1/overlay-links";
         QCOMPARE(send(Issue, command, reply(302, {}, {}, {location})).status, 302);
@@ -1237,7 +1237,7 @@ class DesktopTransportTests : public QObject {
             const auto line = i == 2 ? "POST /api/v1/overlay-links/revoke HTTP/1.1"
                                      : "POST /api/v1/overlay-links/issue HTTP/1.1";
             QVERIFY(protectedEnvelope(peer.requests[i], line, peer.serverPort()));
-            QCOMPARE(peer.requests[i].body, command);
+            QVERIFY2(peer.requests[i].body == command, "L01: the body of the command");
         }
         QVERIFY2(composed, "No read of the links after a successful login");
         QVERIFY(isRead(server.requests.at(2), server.serverPort()));
@@ -1350,7 +1350,7 @@ class DesktopTransportTests : public QObject {
             return came ? *got : HttpReply{-1, {}, "nothing"};
         };
         for (const bool other : {false, true}) {
-            QCOMPARE(received(other, 403, header).body, "");
+            QVERIFY2(received(other, 403, header).body.isEmpty(), "W04: no body of a refusal");
             for (const auto &got : {received(other, 401, header), received(other, 403, {})})
                 QVERIFY(got.status > 0 && got.headers.isEmpty() && got.body.isEmpty());
         }

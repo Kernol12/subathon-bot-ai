@@ -74,8 +74,10 @@ class TwitchSqliteStore : public QObject {
         auto stopped = std::make_shared<bool>(false);
         QCOMPARE(writer.shutdown([stopped] { *stopped = true; }), srv::StorageError::none);
         QVERIFY(QTest::qWaitFor([stopped] { return *stopped; }, timeout));
+#ifndef SUBATHON_OLD_STORE_CASES // Only the rows on the shipped list use this store.
         head = templates.filePath("head.sqlite");
         (void)twitch_audit::fresh_head(head);
+#endif
     }
 
 #ifdef SUBATHON_OLD_STORE_CASES

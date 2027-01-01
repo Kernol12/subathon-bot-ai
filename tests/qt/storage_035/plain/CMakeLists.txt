@@ -55,8 +55,15 @@ subathon_link_plain_catalog(
     server_storage_027_stage1_readers server_storage_033_stage1 server_storage_041_admission
     server_storage_041_resolution server_storage_047_latch server_storage_836_runtime
     server_storage_836_store sqlite_live_financial_refunds_tests
+    server_sqlite_migration_acceptance server_twitch_001_sqlite_store_old_store
     server_api_006_streamelements_hold_old_store server_api_882_overflow_old_store
-    server_api_882_repeat_old_store)
+    server_api_882_repeat_old_store server_api_006_policy_old_store)
+# Its vector rows read the independent literals of v38_entry.hpp, which needs no library.
+if(TARGET server_sqlite_migration_acceptance)
+    target_include_directories(server_sqlite_migration_acceptance PRIVATE
+        "${PROJECT_SOURCE_DIR}/core/include" "${PROJECT_SOURCE_DIR}/server/src"
+        "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
+endif()
 # These need the native host selection.
 subathon_link_plain_catalog(
     server_access_001_enrollment server_access_008_local_login server_api_010_host_tests

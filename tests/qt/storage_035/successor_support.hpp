@@ -205,8 +205,8 @@ inline bool canonical_less(const sd::V23SchemaObject &a, const sd::V23SchemaObje
     return key(a) < key(b);
 }
 
-// One entry of a variant list. Strings refer to literals; each projection is the
-// v23 sealed projection plus every earlier and this entry's objects (L1).
+// One entry of a variant list. Strings refer to literals; each projection is every earlier and this
+// entry's objects (L1), in format 1 on top of the sealed v23 projection.
 struct EntrySpec {
     int version;
     std::string_view id;
@@ -218,11 +218,16 @@ struct EntrySpec {
 class VariantList final {
   public:
     // `reorder`, when given, edits the last entry's built projection (943.8's swapped pair).
+    // Format 2 (#738) starts from no objects and may carry a fresh seal.
     VariantList(std::vector<EntrySpec> specs, sd::SealedSuccessorLimits sealed,
-                std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {})
+                std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {},
+                qint32 format = 1, std::optional<sd::SuccessorAllowance> fresh = {})
         : specs_(std::move(specs)) {
-        const auto base = sd::sqlite_v23_step_data().projection;
-        std::vector<sd::V23SchemaObject> current(base.begin(), base.end());
+        std::vector<sd::V23SchemaObject> current;
+        if (format == 1) {
+            const auto base = sd::sqlite_v23_step_data().projection;
+            current.assign(base.begin(), base.end());
+        }
         projections_.reserve(specs_.size());
         for (const auto &spec : specs_) { // reserved: each entry's span stays valid
             current.insert(current.end(), spec.added.begin(), spec.added.end());
@@ -233,7 +238,7 @@ class VariantList final {
             entries_.push_back(
                 {spec.version, spec.id, spec.statements, projection, spec.digest, spec.prefix});
         }
-        catalog = {entries_, sealed};
+        catalog = {entries_, sealed, fresh, format};
     }
     VariantList(const VariantList &) = delete;
     VariantList &operator=(const VariantList &) = delete;

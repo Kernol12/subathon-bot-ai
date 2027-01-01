@@ -7431,7 +7431,7 @@
       "plural": null,
       "translations": {
         "en": {"text": "You do not have permission to change the timer."},
-        "de": {"text": "Du darfst den Timer nicht ändern."}
+        "de": {"text": "Sie dürfen den Timer nicht ändern."}
       }
     },
     {
@@ -7495,13 +7495,173 @@
       }
     },
     {
+      "id": "timer.correction.add",
+      "description": "Button that adds the typed duration to the timer by hand.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add time"},
+        "de": {"text": "Zeit hinzufügen"}
+      }
+    },
+    {
+      "id": "timer.correction.ask",
+      "description": "Question before time is removed by hand. Two buttons say what happens to the part that is more than the time left.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove this time? The event can end. What if less is left?"},
+        "de": {"text": "Diese Zeit abziehen? Das Event kann enden. Was, wenn weniger übrig ist?"}
+      }
+    },
+    {
+      "id": "timer.correction.carry",
+      "description": "Answer to the question: remove the time and keep the part that is more than the time left as time debt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove, keep the rest as time debt"},
+        "de": {"text": "Abziehen, Rest als Zeitschuld behalten"}
+      }
+    },
+    {
+      "id": "timer.correction.change",
+      "description": "Above the amount by which the server really changed the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change of the timer"},
+        "de": {"text": "Änderung am Timer"}
+      }
+    },
+    {
+      "id": "timer.correction.conflict",
+      "description": "The server refused a change of the time because its state is newer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not changed. The timer or its settings changed in the meantime. Check the timer and try again."},
+        "de": {"text": "Nicht geändert. Der Timer oder seine Einstellungen haben sich inzwischen geändert. Timer prüfen und erneut versuchen."}
+      }
+    },
+    {
+      "id": "timer.correction.debt_added",
+      "description": "Above the part of a removal that became time debt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time debt added"},
+        "de": {"text": "Neue Zeitschuld"}
+      }
+    },
+    {
+      "id": "timer.correction.debt_first",
+      "description": "Below the two answers to the question before time is removed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "New time repays a time debt first."},
+        "de": {"text": "Neue Zeit tilgt zuerst die Zeitschuld."}
+      }
+    },
+    {
+      "id": "timer.correction.duration",
+      "description": "Input of the time that is added or removed by hand.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Duration"},
+        "de": {"text": "Dauer"}
+      }
+    },
+    {
+      "id": "timer.correction.not_positive",
+      "description": "Below the duration when it is zero.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a duration greater than zero."},
+        "de": {"text": "Eine Dauer größer als null eingeben."}
+      }
+    },
+    {
+      "id": "timer.correction.reason",
+      "description": "Input of the reason for a change of the time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reason (optional)"},
+        "de": {"text": "Begründung (optional)"}
+      }
+    },
+    {
+      "id": "timer.correction.reason_kept",
+      "description": "Below the reason: it is stored for good.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The reason stays with the record."},
+        "de": {"text": "Die Begründung bleibt beim Eintrag gespeichert."}
+      }
+    },
+    {
+      "id": "timer.correction.recorded",
+      "description": "The server has stored the change of the time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Correction recorded."},
+        "de": {"text": "Korrektur gespeichert."}
+      }
+    },
+    {
+      "id": "timer.correction.remove",
+      "description": "Button that asks before the typed duration is removed from the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove time"},
+        "de": {"text": "Zeit abziehen"}
+      }
+    },
+    {
+      "id": "timer.correction.stop",
+      "description": "Answer to the question: remove the time, but not more than is left.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove, stop at zero"},
+        "de": {"text": "Abziehen, bei null stoppen"}
+      }
+    },
+    {
+      "id": "timer.correction.unapplied",
+      "description": "Above the part of a removal that had no effect.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not applied"},
+        "de": {"text": "Nicht angewendet"}
+      }
+    },
+    {
+      "id": "timer.correction.unconfirmed",
+      "description": "No clear answer to a change of the time arrived. A button that sends the same change again stands below.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change."},
+        "de": {"text": "Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung."}
+      }
+    },
+    {
       "id": "timer.error.denied",
       "description": "The account cannot read the timer.",
       "parameters": {},
       "plural": null,
       "translations": {
         "en": {"text": "You do not have permission to view the timer."},
-        "de": {"text": "Du darfst den Timer nicht sehen."}
+        "de": {"text": "Sie dürfen den Timer nicht sehen."}
       }
     },
     {
