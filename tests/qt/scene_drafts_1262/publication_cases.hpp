@@ -176,8 +176,9 @@ struct Env {
         QCoreApplication::processEvents();
         const bool pair = said == "fresh" || said == "replayed";
         require(seen.count == 1 && seen.said == said &&
-                    seen.publication + seen.revision == (pair ? entry.id + entry.revision : ""),
-                what + ", but " + (seen.count ? "the answer is " + seen.said : "nothing is seen"));
+                    seen.publication + seen.revision ==
+                        (pair ? entry.id + entry.revision : std::string()),
+                what + ", but " + (seen.count ? seen.said : std::string("nothing")) + " is seen");
         const bool fresh = said == "fresh", unknown = said == "unknown";
         require(seen.work.transaction == (fresh     ? Tx::committed
                                           : unknown ? Tx::outcome_unknown
@@ -390,11 +391,15 @@ inline void damaged() {
 inline void ordinal() {
     Env e;
     // SQLite gives the trigger -1 for a number that the writer left out.
-    e.db->sql("CREATE TRIGGER guard BEFORE INSERT ON subathon_scene_publications WHEN "
-              "typeof(NEW.ordinal)<>'integer' OR NEW.ordinal<>(SELECT coalesce(max(ordinal),0)+1 "
-              "FROM subathon_scene_publications) BEGIN SELECT RAISE(ABORT,'ordinal guard'); END");
+    const QString guard =
+        "CREATE TRIGGER guard BEFORE INSERT ON subathon_scene_publications WHEN "
+        "typeof(NEW.ordinal)<>'integer' OR NEW.ordinal<>(SELECT coalesce(max(ordinal),0)+1 "
+        "FROM subathon_scene_publications) BEGIN SELECT RAISE(ABORT,'ordinal guard'); END";
+    e.db->sql(guard);
     e.fresh({}, "B08: a guarded fresh P,a at 1");
+    e.db->sql("DROP TRIGGER guard"); // A store with a foreign trigger does not open.
     e.reopen();
+    e.db->sql(guard);
     e.save(content(a, T), D);
     e.clock.now = 1900;
     e.fresh({.id = Q, .operation = id(1), .scene = T}, "B08: T at 2");
@@ -405,7 +410,8 @@ inline void ordinal() {
 
     Env full;
     full.save(content(a, T), D);
-    full.seed(row(std::numeric_limits<qlonglong>::max(), {.id = Q, .scene = T}));
+    full.seed(
+        row(std::numeric_limits<qlonglong>::max(), {.id = Q, .operation = id(1), .scene = T}));
     full.refused({}, "unavailable", "B08: no number is left");
 }
 
@@ -436,12 +442,12 @@ inline void lost() {
         e.refused({}, "unknown", what + "the outcome is unknown");
         require(Store().writer.open(e.rig.db) == StorageError::restart_required,
                 what + "the path is latched");
-        e.rig.db = restart_store::copy(e.rig.db);
-        e.reopen();
+        e.db->path = e.rig.db = restart_store::copy(e.rig.db);
         if (landed)
             e.published.append(row(1, {}));
         else
             e.db->sql("DROP TRIGGER fault");
+        e.reopen();
         kept(*e.db, e.rows, e.published);
         if (landed)
             e.replayed({}, what + "X replays after the restart");
