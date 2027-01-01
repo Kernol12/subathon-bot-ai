@@ -85,8 +85,8 @@ one of an older server, is "Milestone 3" by its place. The list and the card add
 reached, to the minute and in the time zone of this computer. A time that the server does not know is left out.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
-Milestones, Connections, Held support, Overlay links, Time, Rules and Server; all but Connections and Server only if
-the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
+Milestones, Connections, Held support, Overlay links, Time, Rules, Exchange rates and Server; all but Connections
+and Server only if the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded.
 While a restored event waits for its owner (#1878), the server offers `api.restore-review.v1` and "Restored
 event" is the only entry. It shows the saved clock as the server says it, and reads once after a sign-in and once
@@ -108,9 +108,10 @@ clear answer no other support can be accepted, rejected, resumed or ended.
 A tip without a value can take the recorded rate or one typed by hand in either direction, with the decimal
 sign of the program's language. The estimate then shows the rate, the value and the sources of a recorded rate.
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
-Exchange rates shows what the server says about its rate source: the last fetch and its age, waits, failures,
+Exchange rates shows what the server says about its rate source: the last successful fetch, its age, waits, failures,
 the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
-back, so the age is that of the last check. A source cannot be chosen and rates cannot be fetched there yet.
+back. The age is that of the last successful fetch, as it was at this read. A source cannot be chosen and rates
+cannot be fetched there yet.
 The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
