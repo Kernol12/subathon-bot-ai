@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows G01–G09 (#1395): a supplied scene drawn into a live document. The expected positions come
+// Rows G01–G10 (#1395): a supplied scene drawn into a live document. The expected positions come
 // from tests/fixtures/render/v1 (geometry-timing.md, scene-case-map.json) or are worked out by
 // hand. Vite builds scene-entry.ts in memory; no page of output/ is involved and nothing is served.
 import { expect, test, type Page } from '@playwright/test';
@@ -247,5 +247,22 @@ test('G09 an announcement at its place, its fallback in the gap, and nothing of 
   expect(await look()).toStrictEqual([['B'], [7, 9], 1]);
   event.content.nodes[0].binding.contentKind = 'event';
   expect(await draw(event, now)).toBe('unavailable');
+  expect(await ask('children')).toStrictEqual([]);
+});
+
+test('G10 one scene in English, in German and in English again, and nothing of a mixture', async ({ page }) => {
+  const { ask, draw, requests } = await open(page);
+  const scene = (localeId: string) =>
+    f.localized(localeId, f.label('timer.lifecycle'), f.clock('H:MM:SS.mmm'), f.amount('points', 'track.score', 2), f.description('41', '<b>1.25'));
+  const seen = f.seen({ mainMs: 1251n }, f.track(1234500000n, [90n], 1, 'known', ['41']));
+  const [english, german] = [['Active', '0:00:01.251', '1234.50', '<b>1.25'], ['Aktiv', '0:00:01,251', '1234,50', '<b>1.25']];
+  for (const [localeId, expected] of [['en', english], ['de', german], ['en', english]] as const) {
+    await draw(scene(localeId), seen);
+    expect(await ask('words')).toStrictEqual(expected);
+    expect([await ask('count', 'b'), requests]).toStrictEqual([0, []]);
+  }
+  const mixture = scene('en');
+  mixture.bindings.definitions.find((d: { kind: string }) => d.kind === 'Formatting').localeId = 'de';
+  expect(await draw(mixture, seen)).toBe('unavailable');
   expect(await ask('children')).toStrictEqual([]);
 });

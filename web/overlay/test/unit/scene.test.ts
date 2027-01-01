@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows S01–S20 (#1395): what a scene shows for one observation, before any drawing. The
+// Rows S01–S23 and S27 (#1395): what a scene shows for one observation, before any drawing. The
 // expected values are worked out by hand from scene-document-v1 (D), scene-bindings-conditions-
 // timeline-v1 (B) and scene-formatter-locale-v1 (L); captured targets are never an input.
 import { expect, test } from 'vitest';
@@ -259,17 +259,20 @@ test('S14 a hidden label has the same checks: its formatter, its locale and its 
     found.content.nodes[1].visibility = f.hidden;
     return found;
   };
-  // The same complete labels under every key, so that only the locale itself can refuse.
-  const catalogs = Object.fromEntries(['en', 'de', 'en-US', 'de-DE', 'fr', 'DE'].map((localeId) => [localeId, f.resources.catalogs.en]));
-  const look = (found: f.Scene) => nodes(f.projectScene(found, f.seen(ready), { ...f.resources, catalogs }), (node) => [node.shows, node.texts.map((t) => t.text)]);
+  // Complete labels under every key, so that only the locale itself can refuse.
+  const { en, de: german } = f.resources.catalogs;
+  const complete: Record<string, typeof en> = { en, de: german, 'en-US': en, 'de-DE': en, fr: en, DE: en };
+  const look = (found: f.Scene, catalogs = complete) =>
+    nodes(f.projectScene(found, f.seen(ready), { ...f.resources, catalogs }), (node) => [node.shows, node.texts.map((t) => t.text)]);
   expect(look(scene())).toStrictEqual([[true, ['Ready']], [false, [null]]]);
   expect(look(scene({}, {}, 'pause.active'))).toStrictEqual([[true, ['Ready']], [false, ['Countdown not paused']]]);
   const de = { localeId: 'de' };
+  expect(look(scene(de, de))).toStrictEqual([[true, ['Bereit']], [false, [null]]]);
+  expect(look(scene(de, de), { en })).toBe('unavailable');
   for (const refusal of [
     scene({ format: { kind: 'points', precision: 2 } }),
     scene(de),
     scene({ localeId: 'en-US' }),
-    scene(de, de),
     ...['en-US', 'de-DE', 'fr', 'DE'].map((localeId) => scene({ localeId }, { localeId })),
     scene({}, {}, 'pause.streamUnknownNotice'),
   ])
@@ -394,4 +397,67 @@ test('S22 English and German numbers in one scene refuse it', () => {
   const at = (...locales: string[]) => words(f.lines(...locales.map((localeId) => ({ ...score, localeId }))), f.seen({}, f.track(125000n, [], 0)));
   expect(at('en', 'en')).toStrictEqual([['0.12'], ['0.12']]);
   for (const mixed of [at('en', 'de'), at('de', 'en')]) expect(mixed).toBe('unavailable');
+});
+
+test('S23 a number has a full stop in English and a comma in German, all else is the same', () => {
+  const clocks = [f.clock('H:MM:SS'), f.clock('H:MM:SS.mmm')];
+  const points = (precision: number, field = 'track.score') => [f.amount('points', field, precision)];
+  const percent = (precision: number) => f.amount('percent', 'track.progress', precision);
+  const at = (score: bigint, targets: bigint[] = [], completed = 0) => f.seen({}, f.track(score, targets, completed));
+  const [low, high] = [-(2n ** 63n), 2n ** 63n - 1n];
+  const table: [f.Observation, Parameters<typeof f.lines>, string[], string[]][] = [
+    [f.seen({ mainMs: 1251n }), clocks, ['0:00:01', '0:00:01.251'], ['0:00:01', '0:00:01,251']],
+    [f.seen({ mainMs: 3603600001n }), clocks, ['1001:00:00', '1001:00:00.001'], ['1001:00:00', '1001:00:00,001']],
+    [f.seen({ mainMs: high }), clocks, ['2562047788015:12:55', '2562047788015:12:55.807'], ['2562047788015:12:55', '2562047788015:12:55,807']],
+    [at(-135000n), points(2), ['-0.14'], ['-0,14']],
+    [at(-1n), points(2), ['0.00'], ['0,00']],
+    [at(125000n), points(2), ['0.12'], ['0,12']],
+    [at(low), points(6), ['-9223372036854.775808'], ['-9223372036854,775808']],
+    [at(high), points(6), ['9223372036854.775807'], ['9223372036854,775807']],
+    [at(low, [high], 1), points(6, 'track.deficit'), ['18446744073709.551615'], ['18446744073709,551615']],
+    [at(1n, [0n, 8n], 1), [percent(0)], ['12%'], ['12%']],
+    // The goals have the references 00 and 01; authored text is not a number.
+    [at(130n, [90n, 210n], 1), [percent(2), f.description('00', '1.25')], ['33.33%', '1.25'], ['33,33%', '1.25']],
+  ];
+  for (const [seen, entries, english, german] of table)
+    for (const [localeId, expected] of [['en', english], ['de', german]] as const)
+      expect(words(f.localized(localeId, ...entries), seen)).toStrictEqual(expected.map((text) => [text]));
+  // Compared exactly, before the rounding for display.
+  const above = f.localized('de', { ...points(2)[0]!, condition: f.compare('points', 'track.score', 'gt', '120000') });
+  expect([shows(above, at(125000n)), words(above, at(125000n))]).toStrictEqual([[true], [['0,12']]]);
+});
+
+test('S27 the fifteen German labels, and no German scene without all it can reach and their English base', () => {
+  const { en, de } = f.resources.catalogs;
+  const messages: Record<string, { forms: object }> = de.messages;
+  const expected = {
+    'scene.timer.lifecycle.ready': 'Bereit',
+    'scene.timer.lifecycle.active': 'Aktiv',
+    'scene.timer.lifecycle.finished': 'Beendet',
+    'scene.timer.phase.main': 'Hauptzeit',
+    'scene.timer.phase.grace': 'Nachfrist',
+    'scene.timer.awaiting_confirmation.false': 'Wartet nicht auf Bestätigung',
+    'scene.timer.awaiting_confirmation.true': 'Wartet auf Bestätigung',
+    'scene.pause.active.false': 'Countdown nicht pausiert',
+    'scene.pause.active.true': 'Countdown pausiert',
+    'scene.pause.reason.false': 'Nicht wirksam',
+    'scene.pause.reason.true': 'Wirksam',
+    'scene.track.position.empty': 'Keine Ziele',
+    'scene.track.position.before_first': 'Vor dem ersten Ziel',
+    'scene.track.position.between_targets': 'Zwischen zwei Zielen',
+    'scene.track.position.all_completed': 'Alle Ziele erreicht',
+  };
+  for (const [id, text] of Object.entries(expected)) expect([id, messages[id]?.forms]).toStrictEqual([id, { text }]);
+
+  const changed = (catalog: typeof en, change: object) => ({ ...catalog, messages: { ...catalog.messages, ...change } });
+  const gone = { 'scene.timer.lifecycle.active': undefined };
+  for (const shows of [true, false]) {
+    const scene = f.localized('de', f.label('timer.lifecycle'));
+    if (!shows) scene.content.nodes[0].visibility = f.hidden;
+    const look = (catalogs: object) =>
+      nodes(f.projectScene(scene, f.seen(ready), { ...f.resources, catalogs: catalogs as typeof f.resources.catalogs }), (node) => [node.shows, node.texts.map((t) => t.text)]);
+    expect(look({ en, de })).toStrictEqual([[shows, ['Bereit']]]);
+    for (const catalogs of [{ en, de: changed(de, gone) }, { en }, { en: changed(en, gone), de }, { de }]) expect(look(catalogs)).toBe('unavailable');
+    expect(look({ en, de: changed(de, { 'scene.timer.phase.main': { forms: { text: 'Another' } } }) })).toStrictEqual([[shows, ['Bereit']]]);
+  }
 });
