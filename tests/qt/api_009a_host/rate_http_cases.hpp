@@ -496,8 +496,8 @@ inline void r10(AssemblyRig &&r) {
     QVERIFY(ending_with_the_save(x));
     r.exec(QString("CREATE TRIGGER refusing BEFORE UPDATE ON subathon_rate_sync_state WHEN ") +
            ended + " BEGIN SELECT RAISE(ABORT,'x'); END");
-    QCOMPARE(r.ending(AssemblyRig::post_json(refresh_path, body(R"("02")", R"("3")"), r.auth())),
-             closed_at_once);
+    const auto press = AssemblyRig::post_json(refresh_path, body(R"("02")", R"("3")"), r.auth());
+    QCOMPARE(r.ending(press), closed_at_once);
     QCOMPARE(x.stored(), "1 sent, 4 2/1/1 1,1.0 2,1,1 EUR=1 USD=13/10");
     r.exec("DROP TRIGGER refusing");
     QVERIFY(x.fire(1));
