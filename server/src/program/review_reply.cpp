@@ -100,8 +100,14 @@ std::string encode(const RefundTimerActual &timer) {
                    {"unapplied_main_ms", number(timer.unapplied_main)},
                    {"unapplied_restoration_ms", number(timer.unapplied_restoration)}});
 }
+// By the enums. No route asks with an invalid amount or an unsupported choice.
+constexpr const char *dispositions[]{"applied", "held", "finished"},
+    *refusals[]{"exhausted",         "invalid_amount",         "wrong_currency",
+                "exceeds_remaining", "original_time_overflow", "target_out_of_range",
+                "score_overflow",    "resource_limit"},
+    *statuses[]{"unavailable", "unsupported_choice", "choice_required", "debt_overflow",
+                "determined"};
 std::string encode(const std::optional<FinancialTimerProjection> &shown) {
-    static constexpr const char *dispositions[]{"applied", "held", "finished"};
     if (!shown)
         return "null";
     return object({{"disposition", quote(dispositions[std::size_t(shown->timer.disposition)])},
@@ -109,14 +115,6 @@ std::string encode(const std::optional<FinancialTimerProjection> &shown) {
                    {"time_debt_ms", number(shown->time_debt_ms)}});
 }
 std::string encode(const Refunds &refunds) {
-    // By the enums. The list asks for all that is left and makes no choice, so the reasons of an
-    // amount that a person states and `unsupported_choice` do not come up here.
-    static constexpr const char *refusals[]{
-        "exhausted",         "invalid_amount",         "wrong_currency",
-        "exceeds_remaining", "original_time_overflow", "target_out_of_range",
-        "score_overflow",    "resource_limit"},
-        *statuses[]{"unavailable", "unsupported_choice", "choice_required", "debt_overflow",
-                    "determined"};
     const auto &balance = refunds.balance;
     std::string time = "null";
     if (balance.time)
@@ -208,6 +206,84 @@ Reply reply(const StopPage &page) {
     return ok(object(
         {{"stopped", rows}, {"next_after_receipt_id", page.next ? number(*page.next) : "null"}}));
 }
+// ---- A reported refund (http-api-support-refund-v1.md) ----
+const std::string none = "null";
+Fields about(const credit::Selector &subject, const core::ReceiptMoney &money,
+             std::int64_t position) {
+    auto out = about(subject);
+    out.insert(out.end(), {{"amount", quote(money.original_decimal)},
+                           {"currency", quote(money.currency)},
+                           {"position", number(position)}});
+    return out;
+}
+std::string encode(const RefundRequest &asked) {
+    const auto &time = asked.time;
+    return object({{"time", time ? object({{"main_ms", number(time->main)},
+                                           {"restoration_ms", number(time->restoration)}})
+                                 : none},
+                   {"units", array(asked.units, [](const RefundRequest::Units &one) {
+                        const bool score = one.kind == ApplicationComponentKind::score;
+                        return object({{"request_ordinal", number(one.request_ordinal)},
+                                       {"kind", quote(score ? "score" : "whole_count")},
+                                       {"units", number(one.units)}});
+                    })}});
+}
+// Without a report the origin is unknown, and nothing else says who, why or how.
+std::string encode(const credit::Selector &subject, const RefundHistory::Entry &entry) {
+    const auto &[receipt, position, utc, money, asked, timer, debt, by] = entry;
+    const bool you = by && by->actor == RefundHistory::Report::Actor::you;
+    const bool stop = by && by->policy == core::RefundDeficitPolicy::StopAtZero;
+    auto out = about(subject, money, position);
+    out.insert(out.end(), {{"refund_receipt_id", number(receipt.value)},
+                           {"recorded_utc_ms", number(utc)},
+                           {"source", quote(by ? "owner_report" : "unknown")},
+                           {"actor", by ? quote(you ? "you" : "another_owner") : none},
+                           {"reason", by ? server::quote(by->reason) : none},
+                           {"policy", by ? quote(stop ? "stop_at_zero" : "carry_time_debt") : none},
+                           {"asked", encode(asked)},
+                           {"disposition",
+                            timer ? quote(dispositions[std::size_t(timer->disposition)]) : none},
+                           {"timer", timer ? encode(timer->actual) : none},
+                           {"time_debt_ms", number(debt)}});
+    return object(out);
+}
+// Too much to send says nothing about what is stored, as every 503.
+Reply whole(std::string body) {
+    return body.size() > 65536 ? reply(Failure::unavailable) : ok(std::move(body));
+}
+Reply reply(const RefundPreviewRequest &asked, const RefundPreview &view) {
+    const auto &[status, outcome, stop, carry] = view.effects;
+    const auto &basis = view.expected_revision;
+    auto out = about(asked.subject, asked.money, view.position);
+    out.insert(
+        out.end(),
+        {{"accepted_money", encode(view.accepted_money)},
+         {"remaining_money", encode(view.remaining_money)},
+         {"asked", view.refusal ? none : encode(view.asked)},
+         {"refusal", view.refusal ? quote(refusals[std::size_t(*view.refusal)]) : none},
+         {"status", quote(statuses[std::size_t(status)])},
+         {"outcome", encode(outcome)},
+         {"stop", encode(stop)},
+         {"carry", encode(carry)},
+         {"expected_revision",
+          basis ? hex({reinterpret_cast<const char *>(basis->data()), basis->size()}) : none}});
+    return whole(object(out));
+}
+// The service gives a report only to the owner who made it.
+Reply reply(const RefundRecordRequest &asked, const RefundReport &made) {
+    using By = RefundHistory::Report;
+    const RefundHistory::Entry entry{
+        made.receipt,         made.position,
+        made.recorded_utc_ms, made.money,
+        made.asked,           made.timer,
+        made.time_debt_ms,    By{By::Actor::you, made.reason, made.policy}};
+    return whole(object(
+        {{"operation_id", hex(asked.operation_id)}, {"entry", encode(asked.subject, entry)}}));
+}
+Reply reply(const RefundHistory &past) {
+    return whole(object({{"entry", past.entry ? encode(past.subject, *past.entry) : none},
+                         {"resolution", encode(past.resolution)}}));
+}
 template <class T> Reply either(const Result<T> &result, auto encode) {
     const auto *why = std::get_if<Failure>(&result);
     return why ? reply(*why) : encode(std::get<T>(result));
@@ -231,6 +307,16 @@ Reply answer(const Call &call, std::function<RulePorts *()> rules) {
     if (const auto *r = std::get_if<CreditedRequest>(&call.request))
         return either(service.credited(call.session, r->after),
                       [](const CreditedPage &page) { return reply(page); });
+    if (const auto *r = std::get_if<RefundPreviewRequest>(&call.request))
+        return either(service.refund_preview(call.session, r->subject, r->money),
+                      [&](const RefundPreview &view) { return reply(*r, view); });
+    if (const auto *r = std::get_if<RefundRecordRequest>(&call.request))
+        return either(service.refund({call.session, r->subject, r->money, r->position,
+                                      r->expected_revision, r->policy, r->operation_id, r->reason}),
+                      [&](const RefundReport &made) { return reply(*r, made); });
+    if (const auto *r = std::get_if<RefundHistoryRequest>(&call.request))
+        return either(service.refund_history(call.session, r->subject, r->position),
+                      [](const RefundHistory &past) { return reply(past); });
     const auto &r = std::get<DecisionRequest>(call.request);
     auto out = reply(Failure::unavailable);
     service.decide({call.session, r.subject, r.intent, r.operation_id, r.expected_revision,

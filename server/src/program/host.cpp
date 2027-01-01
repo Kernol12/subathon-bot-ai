@@ -182,7 +182,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     review::Port review;
     backup_routes::Ports backups;
     SqliteWriter *writer = nullptr;
-    std::uint32_t review_index = 0; // the first of the five; set with `pin`
+    std::uint32_t review_index = 0; // the first of the eight; set with `pin`
     const std::vector<std::string> *advertised = nullptr;
     sp::Policy *policy = nullptr;
     sp::Pin pin;
@@ -1092,7 +1092,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    backup_routes::now_capability,
                    adjustment_http::capability,
                    review::credited_capability,
-                   adjustment_http::debt_capability};
+                   adjustment_http::debt_capability,
+                   review::refund_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");

@@ -3,6 +3,7 @@
 
 #include "review_bounds.hpp"
 #include <algorithm>
+#include <limits>
 #include <sodium.h>
 
 namespace subathon::server::program::review {
@@ -18,6 +19,8 @@ std::span<const MemberRule> members(Route route) {
         operation{"operation_id", 1024, longest}, unit{"unit", 1024, longest},
         revision{"expected_revision", 1024, longest},
         reason{"reason", 4096, longest}, // Every valid reason fits, however it is escaped.
+        amount{"amount", 1024, longest}, currency{"currency", 1024, longest},
+        position{"position", 1024, longest}, policy{"policy", 1024, longest},
         // The optional members, always last and in this order.
         settle{"settle", 1024, longest}, forward{"manual_rate", 1024, longest},
         inverse{"manual_inverse_rate", 1024, longest};
@@ -25,17 +28,23 @@ std::span<const MemberRule> members(Route route) {
                                        {"stopped_after_receipt_id", 1024, longest}},
         preview[]{cid, receipt, intent, settle, forward, inverse},
         decision[]{cid, receipt, intent, operation, revision, reason, settle, forward, inverse},
-        resume[]{cid, receipt, unit, operation};
-    static constexpr std::span<const MemberRule> all[]{list, preview, decision, resume,
-                                                       std::span(list).first<1>()};
+        resume[]{cid, receipt, unit, operation}, refund_preview[]{cid, receipt, amount, currency},
+        refund[]{cid, receipt, amount, currency, position, operation, revision, reason, policy},
+        history[]{cid, receipt, position};
+    static constexpr std::span<const MemberRule> all[]{
+        list,           preview, decision, resume, std::span(list).first<1>(),
+        refund_preview, refund,  history};
     return all[std::size_t(route)];
 }
 
-std::optional<std::uint64_t> number(View text) {
+// At most `largest`, which is the signed limit for a position.
+constexpr auto position_limit = std::uint64_t(std::numeric_limits<std::int64_t>::max());
+std::optional<std::uint64_t>
+number(View text, std::uint64_t largest = std::numeric_limits<std::uint64_t>::max()) {
     std::uint64_t value{};
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size() ||
-        (text[0] == '0' && text.size() != 1))
+        (text[0] == '0' && text.size() != 1) || value > largest)
         return {};
     return value;
 }
@@ -138,6 +147,41 @@ std::optional<BodyCause> read(Route route, std::span<const std::byte> body, Requ
             *out = ResumeRequest{subject, std::string(value[2]), std::string(id)};
         return {};
     }
+    if (route == Route::history) {
+        const auto at = number(value[2], position_limit);
+        if (!at)
+            return wrong;
+        if (out)
+            *out = RefundHistoryRequest{subject, std::int64_t(*at)};
+        return {};
+    }
+    if (route == Route::refund_preview || route == Route::refund) {
+        const auto letter = [](char c) { return c >= 'A' && c <= 'Z'; };
+        // A rate has the syntax and the bounds of every positive amount.
+        if (!rated(value[2]) || value[3].size() != 3 || !std::ranges::all_of(value[3], letter))
+            return wrong;
+        RefundPreviewRequest asked{subject, {}};
+        if (out)
+            asked.money = {std::string(value[2]), std::string(value[3])};
+        if (route == Route::refund_preview) {
+            if (out)
+                *out = std::move(asked);
+            return {};
+        }
+        const auto at = number(value[4], position_limit);
+        const auto id = unhex(value[5], room);
+        credit::Basis revision;
+        const bool stop = value[8] == "stop_at_zero";
+        if (!at || !operation(id) || unhex(value[6], revision).size() != revision.size() ||
+            !reasoned(value[7]) || (!stop && value[8] != "carry_time_debt"))
+            return wrong;
+        using enum core::RefundDeficitPolicy;
+        if (out)
+            *out = RefundRecordRequest{std::move(asked),      std::int64_t(*at),
+                                       std::string(id),       revision,
+                                       std::string(value[7]), stop ? StopAtZero : CarryTimeDebt};
+        return {};
+    }
     if (value[2] != "accept" && value[2] != "reject")
         return wrong;
     const auto intent = value[2] == "accept" ? credit::Intent::accept : credit::Intent::reject;
@@ -180,13 +224,16 @@ template <Route route> std::optional<BodyCause> check(std::span<const std::byte>
 std::optional<BodyCause> decode(Route route, std::span<const std::byte> body, Request &out) {
     return read(route, body, &out);
 }
-const std::array<protected_post::PostRoute, 5> &routes() {
-    static const std::array<protected_post::PostRoute, 5> all{
+const std::array<protected_post::PostRoute, 8> &routes() {
+    static const std::array<protected_post::PostRoute, 8> all{
         {{"/api/v1/review/list", false, check<Route::list>},
          {"/api/v1/review/preview", false, check<Route::preview>},
          {"/api/v1/review/decision", false, check<Route::decision>},
          {"/api/v1/review/resume", false, check<Route::resume>},
-         {"/api/v1/support/credited", false, check<Route::credited>}}};
+         {"/api/v1/support/credited", false, check<Route::credited>},
+         {"/api/v1/support/refund/preview", false, check<Route::refund_preview>},
+         {"/api/v1/support/refund", false, check<Route::refund>},
+         {"/api/v1/support/refund/history", false, check<Route::history>}}};
     return all;
 }
 } // namespace subathon::server::program::review

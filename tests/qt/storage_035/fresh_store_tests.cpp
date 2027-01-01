@@ -6,13 +6,14 @@
 // from the implementation. X05 and X06 evaluate FS6's formulas over the shipped statements and
 // projection after checking that the step hashes to its independent digest, and pin the 609.16
 // empty-store values: statements 209, rows 414, value bytes 470,699, bound values 45 B, width 8,804
-// (<= 65,536). The program -old-store has the snapshot after an advance, on the list of format 1
-// with its head 38. X08 and X09 run on the list of three steps (format2/format2_tests.cpp).
+// (<= 65,536). The program -domain has the snapshot after an advance, on the domain list from
+// version 2 to 3. X08 and X09 run on the list of three steps (format2/format2_tests.cpp).
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
 #include "../storage_035/v38_entry.hpp"
 #include "contribution_review_writer_access.hpp"
+#include "format2/domain_advance.hpp"
 #include "frozen_v38_compare.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
@@ -45,9 +46,9 @@ namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
 
-#ifdef SUBATHON_OLD_STORE_CASES
-constexpr qint32 head_n = 38;
-SqlRows sealed_history() { return v38::history38(); }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+constexpr qint32 head_n = 3;
+SqlRows sealed_history() { return storage_035_domain::history(head_n); }
 #else
 constexpr qint32 head_n = 1;
 SqlRows sealed_history() { return frozen_v38::release_history(); }
@@ -135,8 +136,7 @@ std::vector<SchemaRow> projection_of(const sd::SuccessorEntry &entry) {
 }
 
 std::vector<SchemaRow> sealed_projection() {
-    require(production().entries.size() == (head_n == 1 ? 1u : 15u),
-            "The production list ends at its last entry, release 1 or v38");
+    require(production().entries.size() == std::size_t(head_n), "The list ends at its last entry");
     return projection_of(production().entries.back());
 }
 
@@ -442,8 +442,7 @@ struct Publications {
 class Storage035FreshStoreTests final : public QObject {
     Q_OBJECT
 
-    // Empty head-22 and head-23 stores (STORAGE-049's recipe), for the snapshot after an advance.
-    s3::DisposableFile empty_v22_, empty_v23_;
+    s3::DisposableFile second_; // Version 2 of the domain list, for the snapshot after an advance.
 
     // X01 on `s`, whose file is absent or zero-length.
     void expect_x01(Store &s) {
@@ -465,25 +464,21 @@ class Storage035FreshStoreTests final : public QObject {
     }
 #endif
 
-#ifdef SUBATHON_OLD_STORE_CASES
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private slots:
 #else
   private:
 #endif
     void initTestCase() {
-        row([this] {
-            build_empty_v22(empty_v22_);
-            empty_v22_.copy_to(empty_v23_);
-            rebuild_v23(empty_v23_);
-        });
+        row([this] { storage_035_domain::build(second_, 2); });
     }
 
 #ifdef SUBATHON_SNAPSHOT_CASES
     void snapshotB_upgraded() {
-        row([this] { snapshots::installed(&empty_v23_); });
+        row([this] { snapshots::installed(&second_); });
     }
 #endif
-#ifdef SUBATHON_OLD_STORE_CASES
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private:
 #else
   private slots:
