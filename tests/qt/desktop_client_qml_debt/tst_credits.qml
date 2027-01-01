@@ -154,7 +154,7 @@ OrbitCase {
                 verify(orbit.signOutReply(200))
                 settle()
                 orbit.account(account)
-                item("username").text = "u".repeat(8)
+                item("username").text = "uab"[account].repeat(8) // never the name before
                 item("password").text = "p".repeat(8)
                 press("signIn")
             }
@@ -172,6 +172,29 @@ OrbitCase {
         }
         refresh("", 401)
         verify(hidden("creditsPanel", "menuCredits") && shown("signIn"))
+    }
+
+    // Q7. A page that the server withdrew does not open again by itself once it is offered again.
+    function test_Q7_withdrawn_data() {
+        return [{tag: "credits", menu: "menuCredits", title: "Credited support", offer: "api.credited-support.v1", reads: () => orbit.creditReads(), answer: body => orbit.creditAnswer(200, body)},
+                {tag: "held", menu: "menuReview", title: "Held support", offer: "api.contribution-review.v1", reads: () => orbit.reviewReads(), answer: body => orbit.reviewAnswer(200, body)}]
+    }
+    function test_Q7_withdrawn(row) {
+        const all = everything.concat(row.offer), read = '{"after_receipt_id":null}', now = () => [shown("pageTitle").text, !hidden(row.menu), row.reads()]
+        enter({capabilities: all})
+        press(row.menu)
+        verify(row.answer(page([])), "a read of the session waits")
+        compare(now(), [row.title, true, read])
+        for (const [served, offered] of [[everything, false], [all, true]]) {
+            orbit.loseServer()
+            settle()
+            orbit.serve(served)
+            orbit.nextAttempt()
+            settle()
+            compare(now(), ["Timer", offered, read], offered ? "offered again" : "withdrawn")
+        }
+        press(row.menu)
+        compare(now(), [row.title, true, read + " " + read])
     }
 
     function test_Q6_whole() {
