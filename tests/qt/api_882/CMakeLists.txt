@@ -18,15 +18,22 @@ foreach(part IN ITEMS repeat overflow) # Each has one row below head 28 (#738).
     subathon_add_old_store_suite(server_api_882_${part} api-882-${part} ${part}_tests.cpp)
 endforeach()
 
-subathon_add_qt_suite(server_api_882_step
-    NAME api-882-step SOURCES step_tests.cpp
-        ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp
-    LIBRARIES subathon_rule_chain_state subathon_sqlite_contributions
-        subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
-        subathon_sqlite_v23_rebuild_support Qt6::Sql
-    LABELS "api-882;acceptance;qt;server" TIMEOUT 300)
-target_include_directories(server_api_882_step PRIVATE
-    "${PROJECT_SOURCE_DIR}/server/src" ../storage_021 ../storage_035)
-# #1470 tests exercise the retained hold and management audit readers after upgrade.
-target_link_libraries(server_api_882_step PRIVATE subathon_contribution_review
-    subathon_twitch_grant_store subathon_sqlite_credential_catalog subathon_sqlite_permission_graph Sodium::Sodium)
+# #738: the step rows on four lists. The heads of format 1 run on the temporary old list
+# (storage_035/old), the fresh stores on the shipped one, the advances on the domain list and the
+# stores below holds and audit on the plain list (storage_035/plain).
+foreach(list IN ITEMS "" _release _domain _plain)
+    string(REPLACE _ - suffix "${list}")
+    subathon_add_qt_suite(server_api_882_step${list}
+        NAME api-882-step${suffix} SOURCES step_tests.cpp
+            ../storage_021/fake_ops02_update_hold.cpp ../storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_rule_chain_state subathon_sqlite_contributions
+            subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+            # #1470 tests exercise the retained hold and management audit readers after upgrade.
+            subathon_contribution_review subathon_twitch_grant_store
+            subathon_sqlite_credential_catalog subathon_sqlite_permission_graph Sodium::Sodium
+        LABELS "api-882;acceptance;qt;server" TIMEOUT 300)
+    target_include_directories(server_api_882_step${list} PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" ../storage_021 ../storage_035)
+endforeach()
+subathon_link_domain_catalog(server_api_882_step_domain)

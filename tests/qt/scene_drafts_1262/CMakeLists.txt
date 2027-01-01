@@ -21,3 +21,5 @@ target_sources(server_scene_drafts_1262_upgrade PRIVATE ../storage_021/fake_ops0
 target_link_libraries(server_scene_drafts_1262_upgrade PRIVATE subathon_sqlite_v23_rebuild
     subathon_sqlite_v23_rebuild_support subathon_clock_start_checkpoint subathon_rule_chain_state
     subathon_sqlite_contributions)
+# #738: every row but freshProgram starts from a version of the domain list.
+subathon_add_domain_suite(server_scene_drafts_1262_upgrade scene-drafts-1262-upgrade)

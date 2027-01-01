@@ -3,22 +3,19 @@
 // under advisor decision 1401.5, option B; Q3 of 1401.3 filled in). Expected values come from
 // guarded-enrollment-recovery-v1.md (GE), identity-enrollment-v1.md (IE),
 // identity-storage-v1.md (IS) and the rulings, never from the code.
-// - Producer rows run the real SQL producers on a fresh v27 store made by the production
+// - Producer rows run the real SQL producers on a fresh store of release 1 made by the production
 //   fresh-store entry, bound to the test's own writer session through auth::WriterSessionSeam,
 //   as a stage body binds them (1401.5).
 // - Host rows run the real API-013/014 host on the head-10 rig store with the real producers as
-//   P6 and as every purpose's P7-P14; there they answer unavailable through the v27 gate. P15 on
+//   P6 and as every purpose's P7-P14; there they answer unavailable, below the v27 objects. P15 on
 //   the host is the rig's simulated producer (GE G2): R12 is "simulated" for admission.
 // Names, keys, refs and the P15 string are compared as whole tokens, with near-miss probes.
-#include "../access_001a/v27_entry.hpp"
 #include "../api_014/fixture.hpp"
-#include "../session_016/v26_entry.hpp"
-#include "../storage_035/v38_entry.hpp"
+#include "../storage_035/format2/domain_advance.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_successor_catalog.hpp"
-#include "w1_heads.hpp"
 
 #include <subathon/server/sqlite_permission_graph.hpp>
 #include <subathon/server/testing/session_clock_host.hpp>
@@ -27,6 +24,8 @@ using namespace api014;
 namespace id = subathon::server::identity;
 namespace sd = subathon::server::detail;
 namespace af = account_sessions_fixture;
+namespace s3 = storage_003_fixture;
+namespace domain = storage_035_domain;
 
 namespace {
 using Answer = auth::DirectoryAnswer;
@@ -63,24 +62,25 @@ auth::BindingFacts binding(std::string_view key, std::string_view account) {
     return {I, std::string(key), std::string(account), "", ""};
 }
 
-// Test support (v27 store): the production fresh-store entry on an empty file (IS M3), reopened
-// through the ordinary writer, with installation I and accounts A and N seeded in the shapes of
-// tests/fixtures/sqlite_account_sessions_vectors.json. For R06 the sealed v26 head instead, built
-// as access_001a builds it (empty v22, v23 rebuild, v24, v25, sealed v26; advisor 1401.7).
+// Test support: a fresh store of release 1 from the production fresh-store entry on an empty file
+// (IS M3), reopened through the ordinary writer, with installation I and accounts A and N seeded in
+// the shapes of tests/fixtures/sqlite_account_sessions_vectors.json. The name V27Store means the
+// identity tables of step v27. Two other stores take the same seed (#738): `below`, version 21 of
+// format 1 from the public runner, without these tables, and `first`, the version 1 that
+// domain_advance.hpp builds for the program on the domain list.
 constexpr StorageLimits profile{64, 4096, 65536, 1048576, 8192, 16777216}; // storage-003 setup
 struct V27Store {
-    enum Head { fresh_v27, sealed_v26 };
+    enum Head { fresh, below, first };
     storage_003_fixture::DisposableFile file;
     QString path = file.path();
     std::unique_ptr<SqliteWriter> writer;
-    explicit V27Store(Head head = fresh_v27) {
-        if (head == sealed_v26) {
-            storage_035_fixture::build_empty_v22(file);
-            storage_035_fixture::rebuild_v23(file);
-            rates_015::build_v24(file);
-            acct_012_v26::build_v25(file);
-            access_001a_v27::build_v26(file);
+    explicit V27Store(Head head = fresh) {
+        if (head == first)
+            domain::build(file, 1);
+        if (head != fresh) {
             open();
+            if (head == below)
+                v21(MigrationMode::advance);
             seed();
             return;
         }
@@ -97,6 +97,21 @@ struct V27Store {
                 "The fresh-store entry commits");
         open(); // FS9: the committed entry closed the writer
         seed();
+    }
+    // The public runner takes the open writer to version 21, or finds exactly that version there,
+    // with its history, the seeded accounts and none of the identity tables.
+    void v21(MigrationMode mode) {
+        const auto manifest = milestone_slot_interruption_repository_manifest();
+        s3::verify_manifest(manifest, 21);
+        const bool made = mode == MigrationMode::inspect;
+        s3::expect_current(s3::migrate(*writer, s3::request(mode, manifest)), 21, made ? 0 : 21);
+        af::Observer o(path);
+        s3::expect_rows(o.rows(s3::select_history), s3::expected_history(21), "The v21 history");
+        require(o.rows("SELECT CAST(account_ref AS TEXT) FROM subathon_accounts ORDER BY 1") ==
+                        (made ? SqlRows{{"A"}, {"N"}} : SqlRows{}) &&
+                    o.rows("SELECT 1 FROM sqlite_schema WHERE name GLOB 'subathon_identity_*'")
+                        .isEmpty(),
+                "The accounts of v21 and no identity table");
     }
     void seed() {
         sql("INSERT INTO main.subathon_account_installation VALUES(1,X'49',X'45',X'4a')", {});
@@ -223,8 +238,9 @@ struct SqlHost {
 } // namespace
 
 // ACCESS-001c (#1409, Part 2; advisor 1401.3, 1409.1): rows R13-R33 and R36p of its case table.
-// Producer rows only, on the v27 store, bound to the test's own writer session (1401.5). Expected
-// facts are IE O1-O5 values in the IE N5 encoding; outcomes and categories are whole tokens.
+// Producer rows only, on the fresh store of release 1, bound to the test's own writer session
+// (1401.5). Expected facts are IE O1-O5 values in the IE N5 encoding; outcomes and categories are
+// whole tokens.
 namespace {
 using Control = auth::PortRead<auth::EnrollmentControl>;
 using Rows = QList<QStringList>;
@@ -456,7 +472,7 @@ class Access001bTests : public QObject {
         });
     }
     // R04 (IE U1, U5, U6; 1401.3 Q3): a selection U1 refuses is invalid_data, never missing,
-    // before the v27 gate and any storage access; P7 refuses the same keys.
+    // before the gate of the identity tables and any storage access; P7 refuses the same keys.
     void R04_refused_selection() {
         scenario([] {
             V27Store s;
@@ -527,33 +543,51 @@ class Access001bTests : public QObject {
             require(failed(*got, RF::missing), "The key under I is missing under J");
         });
     }
-    // R06 (1401.3; 1046.15 Q1 pattern): below v27 the producers answer unavailable and run no
-    // SQL on the absent tables. Host half: the same on the head-10 host, producers bound.
-    void R06_below_v27() {
+    // R06 (1401.3; 1046.15 Q1 pattern): below the identity tables the producers answer unavailable
+    // and run no SQL on them. Each store of v21 keeps its history, accounts and tables.
+    static void below_release(V27Store &old, id::SqlIdentityProducers &p) {
+        std::optional<Answer> read;
+        std::optional<Write> write;
+        bool release = true;
+        old.bound(p, [&](const SqliteWorkSession &session) {
+            release = sd::CatalogWriterAccess::verified_release(session) != nullptr;
+            read = p.resolve(I, "fresh");
+            write = p.compare_exchange_binding(std::nullopt, binding("other", A));
+        });
+        require(!release, "Setup: v21 is no release");
+        require(failed(*read, RF::unavailable), "v21: P6 is unavailable");
+        require(failed(*write, RF::unavailable), "v21: P7 is unavailable");
+        old.v21(MigrationMode::inspect);
+    }
+    // One producer first on the release, then on v21, whose one writer stays open: the shipped
+    // list refuses to reopen that store.
+    void R06_release() {
         scenario([] {
             V27Store s;
             id::SqlIdentityProducers p;
             std::optional<Answer> control_read;
             std::optional<Write> control_write;
-            s.bound(p, [&](auto &) {
+            bool release = false;
+            s.bound(p, [&](const SqliteWorkSession &session) {
+                release = sd::CatalogWriterAccess::verified_release(session) != nullptr;
                 control_read = p.resolve(I, "fresh");
                 control_write = p.compare_exchange_binding(std::nullopt, binding("fresh", N));
             });
-            require(failed(*control_read, RF::missing), "Control: v27 P6 is missing");
-            require(wrote(*control_write, LW::staged), "Control: v27 P7 stages");
-            V27Store old(V27Store::sealed_v26);
-            bool v26 = false, v27 = true;
-            std::optional<Answer> read;
-            std::optional<Write> write;
-            old.bound(p, [&](const SqliteWorkSession &session) {
-                v26 = sd::CatalogWriterAccess::verified_v26(session);
-                v27 = sd::CatalogWriterAccess::verified_v27(session);
-                read = p.resolve(I, "fresh");
-                write = p.compare_exchange_binding(std::nullopt, binding("other", A));
-            });
-            require(v26 && !v27, "Setup: the store is the sealed v26 head");
-            require(failed(*read, RF::unavailable), "v26: P6 is unavailable");
-            require(failed(*write, RF::unavailable), "v26: P7 is unavailable");
+            require(release, "Control: the store is exactly release 1");
+            require(failed(*control_read, RF::missing), "Control: release 1 P6 is missing");
+            require(wrote(*control_write, LW::staged), "Control: release 1 P7 stages");
+            V27Store old(V27Store::below);
+            below_release(old, p);
+        });
+    }
+    // The same on a reopened v21, and on the head-10 host with the producers bound.
+    void R06_below_v27() {
+        scenario([] {
+            V27Store old(V27Store::below);
+            old.stop();
+            old.open();
+            id::SqlIdentityProducers p;
+            below_release(old, p);
 
             SqlHost h;
             h.start("streamer");
@@ -572,87 +606,52 @@ class Access001bTests : public QObject {
             committed(v, "The stage commits: no SQL on the absent T1");
         });
     }
-    // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key takes the frozen custody step (one entry above the
-    // head). At 30 the bound producers answer as at v27 (R01, R03), never unavailable as at v26
-    // (R06): the stored key is found with its exact entry and a near-miss key is missing.
-    void R20_upgraded_v30() {
-        scenario([] {
-            V27Store s(V27Store::sealed_v26);
-            s.stop();
-            api_882_v28::build_v27(s.file);
-            twitch_963_v29::build_v28(s.file);
-            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
-                                        twitch_963_v29::id, twitch_963_v29::digest);
-            s.open();
-            require(storage_035_fixture::head(*s.writer) == 29, "Setup: the store is at v29");
-            s.key("streamer", A, "bind-a", "rev-a");
-            s.stop();
-            session_016_v26::apply_step(s.file, rule_intake_v30::statements, 30,
-                                        rule_intake_v30::id, rule_intake_v30::digest);
-            s.open();
-            require(storage_035_fixture::head(*s.writer) == 30, "The reopened store is at v30");
-            id::SqlIdentityProducers p;
-            std::optional<Answer> found, near_miss;
-            s.bound(p, [&](auto &) {
-                found = p.resolve(I, "streamer");
-                near_miss = p.resolve(I, "streamers");
-            });
-            require(entry(*found, A, "bind-a", "rev-a"), "v30: P6 finds the stored entry");
-            require(failed(*near_miss, RF::missing), "v30: P6 answers missing for a near miss");
-        });
+    // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control on the domain list
+    // (#738). A store of release 1 with one stored key takes the next step, as the frozen statement
+    // or by the real advance to 3. There the bound producers answer as before it (R01, R03), never
+    // unavailable as at v21 (R06): the stored key is found with its exact entry and a near-miss key
+    // is missing.
+    void R20_upgraded_v30() { producerUpgrade(next, 2); }
+    void R20_upgraded_staged() { producerUpgrade(staged, 2); }
+    void R20_upgraded_direct() { producerUpgrade(direct, 3); }
+    // R14 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): the v10 host refuses release 1 (the control)
+    // and still refuses after each step. One host start per process: the native profile installs
+    // once (1470.12).
+    void R14_host_v29() {
+        hostRefuses([](V27Store &s) { s.stop(); }, 1);
     }
-    // R14 v30 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): at built v30 the v10 host
-    // still refuses. One host start per process: the native profile installs once (1470.12).
-    void R14_host_upgraded_v30() {
-        scenario([] {
-            const auto refuses = [](const QString &path, const char *what) {
-                Rig r("fresh", [&](auto &o) {
-                    o.store_path = path.toStdString();
-                    o.writer_limits = profile;
-                    o.writer_limits.pending_batches = 128;
-                });
-                r.start(false);
-                r.refused_activation();
-                const auto o = r.log->matching(hooks::EventKind::operation_refused);
-                require(o.size() == 1 && o.front().refusal == host::Failure::unavailable, what);
-            };
-            V27Store s(V27Store::sealed_v26);
-            s.stop();
-            api_882_v28::build_v27(s.file);
-            twitch_963_v29::build_v28(s.file);
-            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
-                                        twitch_963_v29::id, twitch_963_v29::digest);
-            s.open();
-            s.stop();
-            session_016_v26::apply_step(s.file, rule_intake_v30::statements, 30,
-                                        rule_intake_v30::id, rule_intake_v30::digest);
-            refuses(s.path, "At v30 host start is still operation_refused/unavailable");
-        });
-    }
-    // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances directly to v38 or takes the frozen steps to v37. At each the bound
-    // producers answer as at v27 (R01, R03), never unavailable as at v26 (R06): the stored key is
-    // found with its exact entry and a near-miss key is missing.
-    void R20_upgraded_v37() { producerUpgrade(37); }
-    void R20_upgraded_from_v29() { producerUpgrade(29); }
+    void R14_host_upgraded_v30() { hostRefuses(next, 2); }
+    void R14_host_upgraded_staged() { hostRefuses(staged, 2); }
+    void R14_host_upgraded_direct() { hostRefuses(direct, 3); }
 
   private:
-    void producerUpgrade(int from) {
-        scenario([from] {
-            V27Store s(V27Store::sealed_v26);
-            s.stop();
-            api_882_v28::build_v27(s.file);
-            twitch_963_v29::build_v28(s.file);
-            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
-                                        twitch_963_v29::id, twitch_963_v29::digest);
-            s.open();
-            require(storage_035_fixture::head(*s.writer) == 29, "Setup: the store is at v29");
+    // Each takes the populated store of release 1 from its open writer to a stopped later version.
+    using Upgrade = void (*)(V27Store &);
+    static void next(V27Store &s) {
+        s.stop();
+        domain::add_second(s.file);
+    }
+    // `next` with every earlier row and the whole version compared.
+    static void staged(V27Store &s) {
+        auto expected = domain::contents(s.path);
+        next(s);
+        expected.try_emplace("fixture_domain_a");
+        require(domain::contents(s.path) == expected, "Every earlier row is kept");
+        domain::require_version(s.path, 2);
+    }
+    static void direct(V27Store &s) {
+        domain::advance(*s.writer, s.path, 1);
+        s.stop();
+    }
+
+    static void producerUpgrade(Upgrade upgrade, int to) {
+        scenario([&] {
+            V27Store s(V27Store::first);
+            require(storage_035_fixture::head(*s.writer) == 1, "Setup: the store is at release 1");
             s.key("streamer", A, "bind-a", "rev-a");
-            upgrade(s, from);
+            upgrade(s);
             s.open();
-            require(storage_035_fixture::head(*s.writer) == (from == 29 ? 38 : from),
-                    "Reopened at exact head");
+            require(storage_035_fixture::head(*s.writer) == to, "Reopened at the exact version");
             id::SqlIdentityProducers p;
             std::optional<Answer> found, near_miss;
             s.bound(p, [&](auto &) {
@@ -663,93 +662,26 @@ class Access001bTests : public QObject {
             require(failed(*near_miss, RF::missing), "P6 answers missing for a near miss");
         });
     }
-    // R14 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 37 or 38 the v10 host
-    // still refuses. One host start per process: the native profile installs once (1470.12).
-  private slots:
-    void R14_host_upgraded_v37() { hostUpgrade(37); }
-    void R14_host_upgraded_from_v29() { hostUpgrade(29); }
+    static void hostRefuses(Upgrade upgrade, int at) {
+        scenario([&] {
+            V27Store s(V27Store::first);
+            upgrade(s);
+            s3::expect_rows(af::Observer(s.path).rows(s3::select_history), domain::history(at),
+                            "The store is at its version");
+            Rig r("fresh", [&](auto &o) {
+                o.store_path = s.path.toStdString();
+                o.writer_limits = profile;
+                o.writer_limits.pending_batches = 128;
+            });
+            r.start(false);
+            r.refused_activation();
+            const auto o = r.log->matching(hooks::EventKind::operation_refused);
+            require(o.size() == 1 && o.front().refusal == host::Failure::unavailable,
+                    "Host start is operation_refused/unavailable");
+        });
+    }
 
-  private:
-    void hostUpgrade(int from) {
-        scenario([from] {
-            const auto refuses = [](const QString &path, const char *what) {
-                Rig r("fresh", [&](auto &o) {
-                    o.store_path = path.toStdString();
-                    o.writer_limits = profile;
-                    o.writer_limits.pending_batches = 128;
-                });
-                r.start(false);
-                r.refused_activation();
-                const auto o = r.log->matching(hooks::EventKind::operation_refused);
-                require(o.size() == 1 && o.front().refusal == host::Failure::unavailable, what);
-            };
-            V27Store s(V27Store::sealed_v26);
-            s.stop();
-            api_882_v28::build_v27(s.file);
-            twitch_963_v29::build_v28(s.file);
-            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
-                                        twitch_963_v29::id, twitch_963_v29::digest);
-            s.open();
-            upgrade(s, from);
-            refuses(s.path, "At upgraded head host start is still operation_refused/unavailable");
-        });
-    }
-    // 29 advances the v29 store itself; 37 stays a frozen head.
-    static void upgrade(V27Store &s, int from) {
-        if (from == 29) {
-            const auto advanced = storage_035_fixture::advance(*s.writer);
-            s.stop();
-            storage_003_fixture::expect_current(advanced, 38, 9);
-            return;
-        }
-        s.stop();
-        session_016_v26::apply_step(s.file, rule_intake_v30::statements, 30, rule_intake_v30::id,
-                                    rule_intake_v30::digest);
-        session_016_v26::apply_step(s.file, overlay_v31::statements, 31, overlay_v31::id,
-                                    overlay_v31::digest);
-        if (from >= 32)
-            session_016_v26::apply_step(s.file, scene_v32::statements, 32, scene_v32::id,
-                                        scene_v32::digest);
-        if (from >= 33)
-            session_016_v26::apply_step(s.file, history_v33::statements, 33, history_v33::id,
-                                        history_v33::digest);
-        if (from >= 34)
-            session_016_v26::apply_step(s.file, rate_state_v34::statements, 34, rate_state_v34::id,
-                                        rate_state_v34::digest);
-        if (from >= 35)
-            session_016_v26::apply_step(s.file, setup_sections_v35::statements, 35,
-                                        setup_sections_v35::id, setup_sections_v35::digest);
-        if (from >= 36)
-            session_016_v26::apply_step(s.file, restore_review_v36::statements, 36,
-                                        restore_review_v36::id, restore_review_v36::digest);
-        if (from >= 37)
-            session_016_v26::apply_step(s.file, timer_adjustments_v37::statements, 37,
-                                        timer_adjustments_v37::id, timer_adjustments_v37::digest);
-    }
   private slots:
-    // R14 v29 (#1470, 1470.12 pt 2): the v10 host refuses a store at v29 (control).
-    void R14_host_v29() {
-        scenario([] {
-            const auto refuses = [](const QString &path, const char *what) {
-                Rig r("fresh", [&](auto &o) {
-                    o.store_path = path.toStdString();
-                    o.writer_limits = profile;
-                    o.writer_limits.pending_batches = 128;
-                });
-                r.start(false);
-                r.refused_activation();
-                const auto o = r.log->matching(hooks::EventKind::operation_refused);
-                require(o.size() == 1 && o.front().refusal == host::Failure::unavailable, what);
-            };
-            V27Store s(V27Store::sealed_v26);
-            s.stop();
-            api_882_v28::build_v27(s.file);
-            twitch_963_v29::build_v28(s.file);
-            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
-                                        twitch_963_v29::id, twitch_963_v29::digest);
-            refuses(s.path, "Setup: at v29 host start is operation_refused/unavailable");
-        });
-    }
     // R07 (GE G11): unbound producers answer unavailable before any access.
     void R07_unbound() {
         scenario([] {
@@ -1044,17 +976,18 @@ class Access001bTests : public QObject {
             is(token(*open), "invalid_data", "R16 T2 open: P8");
         });
     }
-    // R16, the below-v27 rule of P8-P14 (1401.3; 1046.15 Q1): on the sealed v26 head each answers
+    // R16, the below-v27 rule of P8-P14 (1401.3; 1046.15 Q1): on a populated v21 each answers
     // unavailable and runs no SQL on the absent tables (the execution commits).
     void R16_below_v27() {
         scenario([] {
-            V27Store old(V27Store::sealed_v26);
+            V27Store old(V27Store::below);
+            old.stop();
+            old.open();
             id::SqlIdentityProducers p;
-            bool v26 = false, v27 = true;
+            bool release = true;
             std::vector<std::string> got;
             stage(old, p, clock_at(1000), [&](const SqliteWorkSession &session) {
-                v26 = sd::CatalogWriterAccess::verified_v26(session);
-                v27 = sd::CatalogWriterAccess::verified_v27(session);
+                release = sd::CatalogWriterAccess::verified_release(session) != nullptr;
                 got = {
                     token(p.read_enrollment_control(I, "")),
                     token(p.compare_exchange_enrollment_control(
@@ -1065,9 +998,10 @@ class Access001bTests : public QObject {
                     token(p.compare_exchange_recovery_control(recovery(false), initial(eight()))),
                     token(p.append_audit(audit("setup_code_issued")))};
             });
-            require(v26 && !v27, "Setup: the store is the sealed v26 head");
+            require(!release, "Setup: v21 is no release");
             for (std::size_t i = 0; i < got.size(); ++i)
-                is(got[i], "unavailable", "R16 v26: P" + std::to_string(8 + i));
+                is(got[i], "unavailable", "R16 v21: P" + std::to_string(8 + i));
+            old.v21(MigrationMode::inspect);
         });
     }
     // R17 (IE O3): P8 carries the current code exactly; its revision is T2's.

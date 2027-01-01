@@ -5,9 +5,7 @@
 foreach(target IN ITEMS
         server_rates_015_controls server_storage_035_suite_old_store
         server_access_001a_storage server_api_882_step
-        server_overlay_484_upgrade server_scene_drafts_1262_upgrade server_rates_009_plan_store
-        server_rates_016_codec server_rates_016_rules007_control server_api_009a_4a
-        server_access_001b_old_list)
+        server_rates_009_plan_store server_rates_016_codec server_rates_016_rules007_control)
     if(TARGET ${target})
         target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp")
         target_compile_definitions(${target} PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG

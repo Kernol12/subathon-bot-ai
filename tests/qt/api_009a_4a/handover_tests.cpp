@@ -2,9 +2,7 @@
 #include "../api_006/intake_fixture.hpp"
 #include "../api_882/fixture.hpp"
 #include "../rules_007/fakes.hpp"
-#include "../storage_035/successor_support.hpp"
-#include <QSqlDatabase>
-#include <QSqlQuery>
+#include "../storage_035/format2/domain_advance.hpp"
 #include "clock_head_move_p.hpp"
 #include "clock_start_checkpoint.hpp"
 #include "connector_intake_owner_p.hpp"
@@ -22,6 +20,7 @@ namespace rs = rule_chain_state;
 namespace sd = subathon::server::detail;
 namespace tw = twitch_intake;
 namespace es = twitch_eventsub;
+namespace domain = storage_035_domain;
 using Status = intake::IntakeStatus;
 constexpr StorageLimits limits{64, 4096, 65536, 33554432, 8192, 33554432};
 
@@ -409,6 +408,7 @@ class Handover final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void deniedAfterRestart() {
         check([] {
             Recovery r(1, 2);
@@ -569,89 +569,39 @@ class Handover final : public QObject {
                     "C10 no second credit");
         });
     }
+#endif
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void M05_upgrade_and_resume_data() {
         QTest::addColumn<int>("start");
-        QTest::newRow("custody") << 30;
-        QTest::newRow("overlay") << 31;
-        QTest::newRow("scene") << 32;
-        QTest::newRow("past-days") << 33;
-        QTest::newRow("rate-state") << 34;
-        QTest::newRow("setup-sections") << 35;
-        QTest::newRow("restore-review") << 36;
-        QTest::newRow("timer-adjustments") << 37;
+        QTest::newRow("custody") << 1;
+        QTest::newRow("restore-review") << 2;
     }
     void M05_upgrade_and_resume() {
         QFETCH(int, start);
         check([start] {
-            require(sd::sqlite_successor_catalog().entries.back().version == 38,
-                    "Scene-publication migration available for the custody upgrade");
             const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
                 // Prepare a stopped predecessor by removing exactly the empty additive delta.
                 storage_003_fixture::shutdown_writer(db.writer());
                 {
-                    auto c = QSqlDatabase::addDatabase("QSQLITE", "handover-predecessor");
-                    c.setDatabaseName(db.path());
-                    require(c.open() && c.transaction(), "Open disposable predecessor");
-                    QSqlQuery q(c);
-                    require(q.exec("DROP TABLE subathon_scene_publications") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=38") &&
-                                q.numRowsAffected() == 1,
-                            "Remove scene-publication delta");
-                    if (start < 37)
-                        require(
-                            q.exec("DROP TABLE subathon_timer_adjustments") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=37") &&
-                                q.numRowsAffected() == 1,
-                            "Remove timer-adjustment delta");
-                    if (start < 36)
-                        require(
-                            q.exec("DROP TABLE subathon_restores") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=36") &&
-                                q.numRowsAffected() == 1,
-                            "Remove restore-review delta");
-                    if (start < 35)
-                        require(
-                            q.exec("DROP TABLE subathon_setup_sections") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=35") &&
-                                q.numRowsAffected() == 1,
-                            "Remove setup-section delta");
-                    if (start < 34)
-                        require(
-                            q.exec("DROP TABLE subathon_rate_sync_state") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=34") &&
-                                q.numRowsAffected() == 1,
-                            "Remove rate-state delta");
-                    if (start < 33)
-                        require(
-                            q.exec("DROP TABLE subathon_reporting_currency") &&
-                                q.exec("DROP TABLE subathon_manual_history") &&
-                                q.exec("DROP TABLE subathon_history_days") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=33") &&
-                                q.numRowsAffected() == 1,
-                            "Remove past-day delta");
-                    if (start < 32)
-                        require(
-                            q.exec("DROP TABLE subathon_scene_drafts") &&
-                                q.exec("DROP TABLE subathon_scene_revisions") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=32") &&
-                                q.numRowsAffected() == 1,
-                            "Remove scene delta");
-                    if (start == 30)
-                        require(
-                            q.exec("DROP TABLE subathon_overlay_grants") &&
-                                q.exec("DROP TABLE subathon_overlay_grant_audit") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=31") &&
-                                q.numRowsAffected() == 1,
-                            "Exact v30 schema and history");
-                    require(c.commit(), "Commit predecessor");
+                    domain::Observer q(db.path());
+                    QStringList steps{"BEGIN", "DROP TABLE fixture_domain_c",
+                                      "DROP TABLE fixture_domain_b"};
+                    if (start == 1)
+                        steps << "DROP TABLE fixture_domain_a";
+                    for (const auto &sql :
+                         steps << QString("DELETE FROM subathon_migration_history WHERE version>%1")
+                                      .arg(start))
+                        (void)q.rows(sql);
+                    require(q.rows("SELECT changes()").front().front().toInt() == 3 - start,
+                            "Every later history row was there and goes");
+                    (void)q.rows("COMMIT");
                 }
-                QSqlDatabase::removeDatabase("handover-predecessor");
+                domain::require_version(db.path(), start);
                 db.reopen(profile);
                 require(storage_035_fixture::head(db.writer()) == start,
                         "Authenticated custody head");
                 prepare();
-                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 38,
-                                                    38 - start);
+                domain::advance(db.writer(), db.path(), start);
                 db.reopen(profile);
             };
             Rig r;
@@ -703,6 +653,7 @@ class Handover final : public QObject {
                     "Inspect of H reports the repeated payment reference");
         });
     }
+#else
     void restartAfterMark() {
         check([] {
             Rig r;
@@ -879,6 +830,7 @@ class Handover final : public QObject {
                     "C12-C reconcile without second pass");
         });
     }
+#endif
 };
 } // namespace
 QTEST_GUILESS_MAIN(Handover)

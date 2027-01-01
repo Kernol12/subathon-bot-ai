@@ -2,14 +2,15 @@
 // API-882 (#882): the step v28 rows S1-S4, S6, U1 and U3 of the PR case table
 // (connector-intake-holds-v1.md §1 (d), §4, §5; successor-catalog K17). S5 is the revised-baseline
 // commit itself. Expected values come from the contract and v28_entry.hpp's independently derived
-// literals, never from a run. Stores: the production fresh-store entry on an empty file, and v27
-// and v28 heads built outside the writer on an empty v23 store (776.95: build_v24 to build_v28).
-// SQL text, names and version tokens are compared as whole tokens, with near-miss probes. K17
-// (#963): the v28 rows follow the production head N (38 since #445) and hold v28 as the fifth
-// entry; the #963 rows M1, M2 and M4 (twitch-management-audit-v1.md §7, Correction C4) pin the
-// v29 entry with twitch_001/v29_entry.hpp's independently derived literals.
+// literals, never from a run. SQL text, names and version tokens are compared as whole tokens, with
+// near-miss probes. The #963 rows M1, M2 and M4 (twitch-management-audit-v1.md §7, Correction C4)
+// use twitch_001/v29_entry.hpp's independently derived literals. Four programs share the rows
+// (#738): T01, T04, T12, S1 and M1 pin the heads 28 to 38 of format 1 on the temporary old list,
+// with stores built outside the writer on an empty v23 store (776.95). The fresh stores run on the
+// shipped release 1, the advances and refusals on the versions 1 to 3 of the domain list, and the
+// stores below holds and audit and the two inspections on the plain list.
 #include "../session_016/v26_entry.hpp"
-#include "../storage_035/v38_entry.hpp"
+#include "../storage_035/format2/domain_advance.hpp"
 #include "v28_entry.hpp"
 #include "w1_heads.hpp"
 #include <subathon/server/sqlite_permission_graph.hpp>
@@ -43,6 +44,7 @@ namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
 namespace core = subathon::core;
+namespace domain = storage_035_domain;
 namespace rc = subathon::server::rule_chain_state;
 
 // A disposable store and its ordinary writer (access_001a/storage_tests.cpp:26-34).
@@ -55,7 +57,7 @@ struct Store {
                 "The ordinary writer opens the disposable store");
     }
 };
-MigrationResult fresh(Store &s) {
+[[maybe_unused]] MigrationResult fresh(Store &s) {
     s.open();
     return s3::collect_migration<MigrationResult>(
         [&](auto done) { return sd::enqueue_fresh_store(s.writer, {}, std::move(done)); });
@@ -113,30 +115,36 @@ class Raw final {
 };
 
 QString q(std::string_view value) { return rates_015::qtext(value); }
-QString lit(std::string_view value) { return "t:" + q(value); }
+[[maybe_unused]] QString lit(std::string_view value) { return "t:" + q(value); }
 
-QList<QStringList> catalog(const QString &path) {
+[[maybe_unused]] QList<QStringList> catalog(const QString &path) {
     Raw raw(path);
     return raw.rows("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name");
 }
-QList<QStringList> without_v28(QList<QStringList> rows) {
-    rows.removeIf([](const QStringList &r) { return v28::v28_table(r[2].mid(2)); });
-    return rows;
-}
-QList<QStringList> only_v28(QList<QStringList> rows) {
+[[maybe_unused]] QList<QStringList> only_v28(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return !v28::v28_table(r[2].mid(2)); });
     return rows;
 }
-QList<QStringList> without_v29(QList<QStringList> rows) {
-    rows.removeIf([](const QStringList &r) { return v29::v29_table(r[2].mid(2)); });
-    return rows;
-}
-QList<QStringList> only_v29(QList<QStringList> rows) {
+[[maybe_unused]] QList<QStringList> only_v29(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return !v29::v29_table(r[2].mid(2)); });
     return rows;
 }
+// The 371 objects of v30: `rows` without exactly the literal objects of the later steps. T12
+// compares them and the 366 of v29 with stores that were built step by step.
+[[maybe_unused]] QList<QStringList> at_v30(const QList<QStringList> &rows) {
+    return v31::without_v31(v32::without_v32(v33::without_v33(v34::without_v34(
+        v35::without_v35(v36::without_v36(v37::without_v37(v38::without_v38(rows))))))));
+}
+// The frozen objects of release 1 as catalog() reads a store.
+[[maybe_unused]] QList<QStringList> frozen_catalog() {
+    QList<QStringList> rows;
+    for (const auto &o : domain::frozen().objects)
+        rows.append({"t:" + o[0].bytes, "t:" + o[1].bytes, "t:" + o[2].bytes,
+                     o[3].type == 't' ? "t:" + QString(o[3].bytes) : QString("null")});
+    return rows;
+}
 // A name's near misses (suffix, upper case, empty) are no schema object, one assertion each.
-void name_probes(Raw &raw, const QString &name) {
+[[maybe_unused]] void name_probes(Raw &raw, const QString &name) {
     for (const auto &miss : {name + "_x", name.toUpper(), QString()})
         require(raw.rows("SELECT count(*) FROM sqlite_schema WHERE name='" + miss + "'") ==
                     QList<QStringList>{{"i:0"}},
@@ -171,7 +179,7 @@ class NoMilestones final : public rc::MilestonePort {
         return {};
     }
 };
-rc::ChainRefusal host_start(SqliteWriter &writer) {
+[[maybe_unused]] rc::ChainRefusal host_start(SqliteWriter &writer) {
     NoArrivals arrivals;
     NoActions actions;
     NoMilestones milestones;
@@ -183,7 +191,7 @@ rc::ChainRefusal host_start(SqliteWriter &writer) {
 struct Gates {
     bool routed = false, rate_sync = false, carriers = false;
 };
-Gates gates(SqliteWriter &writer) {
+[[maybe_unused]] Gates gates(SqliteWriter &writer) {
     Gates g;
     in_session(writer, [&g](const auto &s) {
         g.routed = sd::routed_successor(s);
@@ -201,7 +209,7 @@ core::ReceiptInput legacy(const std::string &id) {
             {"support", 1, 45, {}, {}, core::ReceiptMoney{"4.2", "CHF"}, shared, {}},
             {50, "connection", "cfg", "ctx"}};
 }
-void seed_legacy(SqliteWriter &writer) {
+[[maybe_unused]] void seed_legacy(SqliteWriter &writer) {
     in_session(writer, [](const auto &s) {
         SqliteRetainedContextStore retained(s);
         require(retained.retain({{RetainedKind::configuration, "cfg"}, "configuration", {}}) ==
@@ -236,21 +244,8 @@ const QString attempts_query =
 class Api882StepTests final : public QObject {
     Q_OBJECT
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     s3::DisposableFile empty_v22_, empty_v23_, v27_, v28_;
-
-    std::unique_ptr<Store> open_v27() {
-        auto s = std::make_unique<Store>();
-        v27_.copy_to(s->file);
-        s->open();
-        return s;
-    }
-    // K17 (#963): head-28 coverage through the built v28 store.
-    std::unique_ptr<Store> open_v28() {
-        auto s = std::make_unique<Store>();
-        v28_.copy_to(s->file);
-        s->open();
-        return s;
-    }
 
     // Build a stopped predecessor without depending on the production tail.
     void build_v29(Store &s) {
@@ -258,12 +253,47 @@ class Api882StepTests final : public QObject {
         session_016_v26::apply_step(s.file, std::array{v29::statement}, 29, v29::id, v29::digest);
     }
 
-    void build_v30(Store &s, std::string_view digest = v30::digest) {
+    void build_v30(Store &s) {
         build_v29(s);
-        session_016_v26::apply_step(s.file, v30::statements, 30, v30::id, digest);
+        session_016_v26::apply_step(s.file, v30::statements, 30, v30::id, v30::digest);
     }
+#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+    // A store of version 1 or 2, built outside the writer, with its ordinary writer open.
+    static std::unique_ptr<Store> opened(int version) {
+        auto s = std::make_unique<Store>();
+        domain::build(s->file, version);
+        s->open();
+        return s;
+    }
+    // Two receipts with one payment reference, their attempts and the objects of v28 and v29
+    // survive the advance, which writes no row into `empty`.
+    static void upgrade(int version, const QStringList &empty) {
+        const auto s = opened(version);
+        seed_legacy(s->writer);
+        const auto read = [&s] {
+            Raw raw(s->path());
+            const auto rows = catalog(s->path());
+            return std::tuple{raw.rows(receipts_query), raw.rows(attempts_query), only_v28(rows),
+                              only_v29(rows)};
+        };
+        const auto before = read();
+        const auto &[receipts, attempts, holds, audit] = before;
+        require(receipts.size() == 2 && attempts.size() == 2 && holds.size() == v28::objects &&
+                    audit.size() == v29::objects,
+                "Precondition: two receipts, one attempt each, seven v28 and two v29 objects");
+        domain::advance(s->writer, s->path(), version);
+        require(read() == before, "Receipts, attempts and objects keep their bytes");
+        s->open();
+        require(head(s->writer) == 3, "The reopened store is at version 3 and refuses DDL");
+        s3::shutdown_writer(s->writer);
+        for (const auto &table : empty)
+            require(Raw(s->path()).rows("SELECT * FROM " + table).isEmpty(),
+                    "The upgrade writes no row into " + table);
+    }
+#endif
 
   private slots:
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     void initTestCase() {
         row([this] {
             build_empty_v22(empty_v22_);
@@ -278,17 +308,16 @@ class Api882StepTests final : public QObject {
             v29::build_v28(v28_);
         });
     }
+#endif
 
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     void M02_fresh_overlay() {
-        row([this] {
-            Store old, s;
-            build_v30(old);
-            s3::expect_current(fresh(s), 38, 38);
+        row([] {
+            Store s;
+            s3::expect_current(fresh(s), 1, 1);
+            domain::require_version(s.path(), 1);
             const auto rows = catalog(s.path());
-            require(rows.size() == 408 && v31::without_v31(v32::without_v32(v33::without_v33(
-                                              v34::without_v34(v35::without_v35(v36::without_v36(
-                                                  v37::without_v37(v38::without_v38(rows)))))))) ==
-                                              catalog(old.path()),
+            require(rows.size() == 408 && at_v30(rows).size() == 371,
                     "All 371 predecessors plus twelve tables, nineteen indexes and six triggers");
             QList<QStringList> projected;
             for (const auto &o : production().entries.back().projection)
@@ -309,52 +338,53 @@ class Api882StepTests final : public QObject {
                         "No drafts or revisions");
             for (auto name : v31::tables)
                 require(Raw(s.path()).rows("SELECT * FROM " + q(name)).isEmpty(), "No grants or audit");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 2), domain::history(1),
                             "Exact head history");
             s.open();
             s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
                                    return sd::enqueue_fresh_store(s.writer, {}, done);
                                }),
-                               38, 0);
+                               1, 0);
             s3::shutdown_writer(s.writer);
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void M04_refusals() {
-        row([this] {
+        row([] {
             Store s;
-            build_v30(s);
+            domain::build(s.file, 1);
             s.open();
-            const auto before = catalog(s.path());
+            const auto before = domain::contents(s.path());
             bool reached = false;
             auto result = advance(s.writer, {}, {[&](const MigrationProgress &p) {
                                       return reached = p.checkpoint == MigrationCheckpoint::before_commit;
                                   }});
             require(reached && result.reason == MigrationReason::cancelled &&
                         result.work.transaction == TransactionOutcome::rolled_back &&
-                        head(s.writer) == 30, "Cancelled upgrade remains at custody");
+                        head(s.writer) == 1,
+                    "Cancelled upgrade remains at version 1");
             s3::shutdown_writer(s.writer);
-            require(catalog(s.path()) == before, "Both new tables rolled back");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 31), v30::history30(),
-                            "No overlay history after cancellation");
+            domain::require_version(s.path(), 1);
+            require(domain::contents(s.path()) == before, "Every row as before");
             for (auto reason : {MigrationReason::catalog_mismatch, MigrationReason::schema_mismatch,
                                 MigrationReason::unsupported_version}) {
                 Store bad;
                 s.file.copy_to(bad.file);
-                session_016_v26::apply_step(bad.file, v31::statements, 31, v31::id,
-                                            reason == MigrationReason::catalog_mismatch ?
-                                                v30::digest : v31::digest);
+                domain::add_second(bad.file, reason == MigrationReason::catalog_mismatch
+                                                 ? frozen_v38::release_digest
+                                                 : domain::digest_2);
                 if (reason == MigrationReason::schema_mismatch)
-                    require(Raw(bad.path()).exec("DROP TABLE subathon_overlay_grants"), "Missing grant table");
+                    require(Raw(bad.path()).exec("DROP TABLE fixture_domain_a"), "Missing table");
                 if (reason == MigrationReason::unsupported_version) {
-                    v38::build_v37(bad.file, 31);
-                    session_016_v26::apply_step(bad.file, v38::statements, 38, v38::id,
-                                                v38::digest);
+                    session_016_v26::apply_step(bad.file, domain::sql_3, 3, domain::id_3,
+                                                domain::digest_3);
                 }
                 if (reason == MigrationReason::unsupported_version)
                     require(Raw(bad.path())
                                 .exec("INSERT INTO subathon_migration_history VALUES"
-                                      "(39,'past-tail',zeroblob(32))"),
+                                      "(4,'past-tail',zeroblob(32))"),
                             "Past tail");
                 bad.open();
                 refuse(bad.path(), {StorageError::invalid_options, reason},
@@ -364,10 +394,12 @@ class Api882StepTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none,
                     "Open the cancelled upgrade on a fresh writer");
-            s3::expect_current(advance(next), 38, 8);
+            domain::advance(next, s.path(), 1);
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     void t01_custody_tail() {
         row([] {
             const auto entries = production().entries;
@@ -383,21 +415,24 @@ class Api882StepTests final : public QObject {
                     "The two custody statements match #1466 in order");
         });
     }
+#endif
 
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     void t02_full_projection() {
-        row([this] {
-            Store s;
-            build_v30(s);
+        row([] {
+            domain::require_entries(production(), 1);
             QList<QStringList> projected;
-            require(production().entries.size() == 15, "Exact successor count");
-            for (const auto &o : production().entries[6].projection)
+            for (const auto &o : production().entries.front().projection)
                 projected.append({lit(o.type), lit(o.name), lit(o.table_name),
                                   o.sql ? lit(*o.sql) : QString("null")});
-            require(projected == catalog(s.path()),
+            require(at_v30(projected).size() == 371 &&
+                        at_v30(projected) == at_v30(frozen_catalog()),
                     "All 371 v30 projection rows match the independent store");
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     void t04_populated_v29_advance() {
         row([this] {
             Store s;
@@ -439,16 +474,21 @@ class Api882StepTests final : public QObject {
                     "R6: v38 is not a rebuild donor");
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    void t04_populated_v29_advance() {
+        row([] { upgrade(1, {"subathon_rule_intake"}); });
+    }
+#endif
+
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     void t05_fresh_custody() {
-        row([this] {
-            Store s, previous;
-            build_v29(previous);
+        row([] {
+            Store s;
             (void)fresh(s);
-            const auto rows = v33::without_v33(v34::without_v34(v35::without_v35(
-                v36::without_v36(v37::without_v37(v38::without_v38(catalog(s.path())))))));
-            require(v30::without_v30(v31::without_v31(v32::without_v32(rows))) ==
-                        catalog(previous.path()),
+            const auto before = v30::without_v30(at_v30(catalog(s.path())));
+            require(before.size() == 366 && before == v30::without_v30(at_v30(frozen_catalog())),
                     "Fresh preserves the predecessor projection");
             require(Raw(s.path()).rows("SELECT * FROM subathon_rule_intake").isEmpty(),
                     "Fresh custody is empty");
@@ -459,55 +499,62 @@ class Api882StepTests final : public QObject {
         row([] {
             Store s;
             (void)fresh(s);
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
-                            "The fresh chain includes exactly one custody and one grant step");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 2), domain::history(1),
+                            "The fresh chain is exactly release 1");
         });
     }
 
     void t07_recognition_meter() {
         row([] {
+            domain::require_seals({{1, 20, 408, 396'372}, {12, 187, 824, 941'352}},
+                                  {209, 8'804, 414, 470'699});
             Store s;
             (void)fresh(s);
             s.open();
-            const auto charge = Fixture::recognition_charge(s.writer);
+            domain::require_recognition(s.writer, 1);
             s3::shutdown_writer(s.writer);
-            require(charge == std::array<qsizetype, 5>{10, 1009, 453, 5177, 476365},
-                    "Exact v38 recognition charge");
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void t08_wrong_custody_digest() {
-        row([this] {
+        row([] {
             Store s;
-            build_v30(s, v29::digest);
+            domain::build(s.file, 1);
+            domain::add_second(s.file, frozen_v38::release_digest);
             s.open();
             refuse(s.path(), {StorageError::invalid_options, MigrationReason::catalog_mismatch},
                    [&](auto done) { return Fixture::enqueue(s.writer, {}, done); });
             s3::shutdown_writer(s.writer);
         });
     }
+#endif
 
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     void t10_verify_custody() {
-        row([this] {
+        row([] {
             Store s;
             (void)fresh(s);
             s.open();
             const auto before = file_state(s.path());
-            s3::expect_current(advance(s.writer), 38, 0);
-            require(file_state(s.path()) == before, "Advance verifies v38 without writing");
+            s3::expect_current(advance(s.writer), 1, 0);
+            require(file_state(s.path()) == before, "Advance verifies release 1 without writing");
             s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
                                    return sd::enqueue_fresh_store(s.writer, {}, std::move(done));
                                }),
-                               38, 0);
-            require(file_state(s.path()) == before, "Fresh verifies v38 without writing");
+                               1, 0);
+            require(file_state(s.path()) == before, "Fresh verifies release 1 without writing");
             s3::shutdown_writer(s.writer);
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void t11_fresh_refuses_v29() {
-        row([this] {
+        row([] {
             Store s;
-            build_v29(s);
+            domain::build(s.file, 1);
             s.open();
             refuse(
                 s.path(), {StorageError::invalid_options, MigrationReason::feature_not_implemented},
@@ -515,7 +562,9 @@ class Api882StepTests final : public QObject {
             s3::shutdown_writer(s.writer);
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     void t12_exact_witness() {
         row([this] {
             using A = sd::CatalogWriterAccess;
@@ -569,6 +618,9 @@ class Api882StepTests final : public QObject {
                                                         false, true, false, false, false},
                     "Only verified_v29 holds at the audit step");
             s3::shutdown_writer(old.writer);
+            const auto frozen = at_v30(frozen_catalog());
+            require(v30::without_v30(frozen) == catalog(old.path()),
+                    "The 366 frozen objects of v29 are those of the built v29 store");
             build_v30(current);
             current.open();
             require(witnesses(current.writer) == std::array{false, false, false, false, false,
@@ -581,6 +633,8 @@ class Api882StepTests final : public QObject {
             require(host_start(current.writer) == rc::ChainRefusal::unsupported_version,
                     "RULES-007 refuses the authenticated v30");
             s3::shutdown_writer(current.writer);
+            require(frozen == catalog(current.path()),
+                    "The 371 frozen objects of v30 are those of the built v30 store");
             session_016_v26::apply_step(current.file, v31::statements, 31, v31::id, v31::digest);
             Store overlay;
             current.file.copy_to(overlay.file);
@@ -696,32 +750,33 @@ class Api882StepTests final : public QObject {
             s3::shutdown_writer(corrections.writer);
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void t19_host_refuses_v32() {
-        row([this] {
+        row([] {
             Store s;
-            build_v30(s);
-            session_016_v26::apply_step(s.file, v31::statements, 31, v31::id, v31::digest);
-            v33::build_v32(s.file, 31);
+            domain::build(s.file, 2);
             s.open();
-            require(head(s.writer) == 32, "The predecessor is authenticated at v32");
+            require(head(s.writer) == 2, "The predecessor is authenticated at 2");
+            domain::require_recognition(s.writer, 2);
             const auto started = host_start(s.writer);
             s3::shutdown_writer(s.writer);
-            require(started == rc::ChainRefusal::unsupported_version, "RULES-007 refuses v32");
+            require(started == rc::ChainRefusal::unsupported_version, "RULES-007 refuses 2");
         });
     }
 
     void t19_host_requires_last_entry() {
-        row([this] {
+        row([] {
             Store s;
-            build_v29(s);
+            domain::build(s.file, 1);
             s.open();
             const auto before = host_start(s.writer);
             s3::shutdown_writer(s.writer);
             require(before == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses the authenticated v29");
-            const auto upgraded = open_v28();
-            (void)advance(upgraded->writer);
+                    "RULES-007 refuses the authenticated version 1");
+            const auto upgraded = opened(1);
+            domain::advance(upgraded->writer, upgraded->path(), 1);
             upgraded->open();
             require(host_start(upgraded->writer) == rc::ChainRefusal::none,
                     "RULES-007 starts on the upgrade");
@@ -730,7 +785,7 @@ class Api882StepTests final : public QObject {
     }
 
     void t21_retained_relations() {
-        row([this] {
+        row([] {
             const auto read = [](SqliteWriter &writer) {
                 const auto g = gates(writer);
                 bool holds = false;
@@ -739,10 +794,10 @@ class Api882StepTests final : public QObject {
                 });
                 return std::tuple{head(writer), g.routed, g.rate_sync, g.carriers, holds};
             };
-            auto s = open_v27();
-            require(read(s->writer) == std::tuple{27, true, true, true, false},
-                    "The v27 store has no holds");
-            (void)advance(s->writer);
+            auto s = opened(1);
+            require(read(s->writer) == std::tuple{1, true, true, true, true},
+                    "Version 1 has all four");
+            domain::advance(s->writer, s->path(), 1);
             s->open();
             const auto after = read(s->writer);
             in_session(s->writer, [](const auto &session) {
@@ -758,49 +813,30 @@ class Api882StepTests final : public QObject {
                         "R16: no graph was seeded");
             });
             s3::shutdown_writer(s->writer);
-            require(after == std::tuple{38, true, true, true, true},
-                    "Upgraded v38 routes all four retained capabilities");
+            require(after == std::tuple{3, true, true, true, true},
+                    "Upgraded version 3 routes all four retained capabilities");
         });
     }
 
     void t22_audit_after_upgrade_data() {
-        QTest::addColumn<int>("via"); // the version built before the advance, or 0
-        QTest::newRow("original") << 0;
-        QTest::newRow("past-day") << 33;
-        QTest::newRow("rate-state") << 34;
-        QTest::newRow("setup-sections") << 35;
-        QTest::newRow("restore-review") << 36;
-        QTest::newRow("timer-adjustments") << 37;
-    }
-    void t22_audit_after_upgrade() {
-        QFETCH(int, via);
-        row([this, via] {
-            twitch_audit_rows::m6_below_head(v28_.path());
-            Store s;
-            build_v29(s);
-            if (via == 33)
-                v34::build_v33(s.file, 29);
-            else if (via == 34)
-                v35::build_v34(s.file, 29);
-            else if (via == 35)
-                v36::build_v35(s.file, 29);
-            else if (via == 36)
-                v37::build_v36(s.file, 29);
-            else if (via == 37)
-                v38::build_v37(s.file, 29);
-            s.open();
-            if (via)
-                seed_legacy(s.writer);
-            const auto result = advance(s.writer);
-            if (s.writer.enqueue_work({}, {}) != StorageError::not_open)
-                s3::shutdown_writer(s.writer);
-            twitch_audit_rows::x1_session_configure(s.path());
-            require(result.report && result.report->version == 38 &&
-                        result.report->applied == (via ? 38 - via : 9),
-                    "Audited configure commits after the advance to v38");
-        });
+        QTest::addColumn<int>("via"); // the version before the advance
+        QTest::newRow("original") << 1;
+        QTest::newRow("restore-review") << 2;
     }
 
+    void t22_audit_after_upgrade() {
+        QFETCH(int, via);
+        row([via] {
+            const auto s = opened(via);
+            if (via == 2)
+                seed_legacy(s->writer);
+            domain::advance(s->writer, s->path(), via);
+            twitch_audit_rows::x1_session_configure(s->path());
+        });
+    }
+#endif
+
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     // S1: the production list holds v24-v38; its fifth entry is v28 with the #882 ID, the
     // derived digest and prefix and the four §4 statements byte for byte (index-based since #963;
     // M1 pins the v29 entry).
@@ -825,19 +861,22 @@ class Api882StepTests final : public QObject {
                         QString("Statement %1 is the contract's, byte for byte").arg(i + 1));
         });
     }
+#endif
 
-    // S2: the fresh store reaches N (38 since #445) with history 1-N and the seven v28 objects:
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+    // S2: the fresh store reaches release 1 with its history row and the seven v28 objects:
     // the two §4 tables and two named indexes with their statements as stored SQL, and three
     // autoindexes.
     void s2_fresh_store_at_28() {
         row([] {
             Store s;
             const auto result = fresh(s);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 && result.report->applied == 38,
-                    "The fresh-store entry takes the empty file to head 38 with 38 applied");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
-                            "History rows 1-38, row 28 the #882 ID and digest, no row 39");
+            require(
+                result.reason == MigrationReason::none && result.report &&
+                    result.report->version == 1 && result.report->applied == 1,
+                "The fresh-store entry takes the empty file to release 1 with one step applied");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 2), domain::history(1),
+                            "The one history row of release 1");
             Raw raw(s.path());
             const QList<std::pair<std::string_view, std::string_view>> named{
                 {v28::tables[0], v28::statements[0]},
@@ -867,15 +906,15 @@ class Api882StepTests final : public QObject {
         });
     }
 
-    // S3: W1, the clock initial staging, is admitted on an empty fresh store at N (38 since #445;
-    // 1296.1 (b), CD-2: through routed_successor).
+    // S3: W1, the clock initial staging, is admitted on an empty fresh store of release 1
+    // (1296.1 (b), CD-2: through routed_successor).
     void s3_w1_on_fresh_28() {
         row([] {
             Store s;
             const auto result = fresh(s);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38,
-                    "The fresh store is at head 38");
+                        result.report->version == 1,
+                    "The fresh store is at release 1");
             s.open();
             in_session(s.writer, [](const auto &session) {
                 fresh_head_fixture::initial(
@@ -891,39 +930,41 @@ class Api882StepTests final : public QObject {
             s3::shutdown_writer(s.writer);
         });
     }
+#endif
 
-    // S4: the exact-head gates hold at a built 28 as at 27 (§5 R2, R7-R13, R17-R18, CD-1), and
-    // M4 (#963 §7 "Witness and routing", §8): they hold at the fresh N = 38 too, where the
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    // S4: the exact-head gates hold at a built version 2 (§5 R2, R7-R13, R17-R18, CD-1), and
+    // M4 (#963 §7 "Witness and routing", §8): they hold at the fresh last version 3 too, where the
     // RULES-007 host starts.
     void s4_exact_head_gates_at_28() {
-        row([this] {
-            const auto built = open_v28();
-            require(head(built->writer) == 28, "The built v28 store is at head 28");
-            const auto at28 = gates(built->writer);
-            require(at28.routed, "routed_successor holds at 28");
-            require(at28.rate_sync, "rate_sync_relation holds at 28");
-            require(at28.carriers, "settlement_carriers holds at 28");
+        row([] {
+            const auto built = opened(2);
+            require(head(built->writer) == 2, "The built store is at version 2");
+            const auto at2 = gates(built->writer);
+            require(at2.routed, "routed_successor holds at 2");
+            require(at2.rate_sync, "rate_sync_relation holds at 2");
+            require(at2.carriers, "settlement_carriers holds at 2");
             s3::shutdown_writer(built->writer);
             Store s;
             (void)fresh(s);
             s.open();
-            require(head(s.writer) == 38, "The fresh store is at head 38");
-            const auto at38 = gates(s.writer);
-            require(at38.routed, "routed_successor holds at 38");
-            require(at38.rate_sync, "rate_sync_relation holds at 38");
-            require(at38.carriers, "settlement_carriers holds at 38");
+            require(head(s.writer) == 3, "The fresh store is at version 3");
+            const auto at3 = gates(s.writer);
+            require(at3.routed, "routed_successor holds at 3");
+            require(at3.rate_sync, "rate_sync_relation holds at 3");
+            require(at3.carriers, "settlement_carriers holds at 3");
             const auto started = host_start(s.writer);
             require(started == rc::ChainRefusal::none,
-                    QString("RULES-007 start() at 38 answers none (got %1)")
+                    QString("RULES-007 start() at 3 answers none (got %1)")
                         .arg(static_cast<int>(started)));
             s3::shutdown_writer(s.writer);
         });
     }
 
-    // S6 (§5 R1): a forged v28 history row is catalog_mismatch; a row one past the list is
+    // S6 (§5 R1): a forged row of version 2 is catalog_mismatch; a row one past the list is
     // unsupported_version.
     void s6_forged_and_past_list() {
-        row([this] {
+        row([] {
             const auto seed = [](const QString &path, int version, const QString &id,
                                  const QByteArray &digest) {
                 Raw raw(path);
@@ -935,18 +976,17 @@ class Api882StepTests final : public QObject {
             };
             {
                 Store forged;
-                v27_.copy_to(forged.file);
-                seed(forged.path(), 28, q(v28::id), QByteArray(access_001a_v27::digest.data()));
+                domain::build(forged.file, 1);
+                seed(forged.path(), 2, q(domain::id_2), frozen_v38::release_digest.data());
                 forged.open();
                 refuse(forged.path(),
                        {StorageError::invalid_options, MigrationReason::catalog_mismatch},
                        [&](auto done) { return Fixture::enqueue(forged.writer, {}, done); });
                 s3::shutdown_writer(forged.writer);
             }
-            // K17 (#445): append one past the sealed v38 history.
             Store past;
             (void)fresh(past);
-            seed(past.path(), 39, "successor-past-list-v1", QByteArray(64, 'a'));
+            seed(past.path(), 4, "successor-past-list-v1", QByteArray(64, 'a'));
             past.open();
             refuse(past.path(),
                    {StorageError::invalid_options, MigrationReason::unsupported_version},
@@ -955,86 +995,29 @@ class Api882StepTests final : public QObject {
         });
     }
 
-    // U1 (§4 l.219-220, H10): a v27 store with two support receipts sharing a payment
-    // reference advances to N (38 since #445, the v28 through v38 entries) with zero
-    // rows in both v28 tables and the v29 table; every existing object and row keeps its bytes. U3:
-    // the shipped receipt reader then reads each receipt as written.
+    // U1 (§4 l.219-220, H10): the advance from version 1 writes no hold, payment key or audit row.
     void u1_upgrade_adds_empty_tables() {
-        row([this] {
-            const auto s = open_v27();
-            seed_legacy(s->writer);
-            // Read the committed rows beside the open writer (one writer per path, readers
-            // allowed); the applied advance closes the writer itself (FS9).
-            const auto schema_before = catalog(s->path());
-            QList<QStringList> receipts_before, attempts_before;
-            {
-                Raw raw(s->path());
-                receipts_before = raw.rows(receipts_query);
-                attempts_before = raw.rows(attempts_query);
-            }
-            require(receipts_before.size() == 2 && attempts_before.size() == 2,
-                    "Precondition: two pre-upgrade receipts, one attempt each");
-            const auto result = advance(s->writer);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 && result.report->applied == 11,
-                    "The v27 store advances to 38, applying the v28 through v38 entries");
-            Raw raw(s->path());
-            require(raw.rows("SELECT count(*) FROM subathon_intake_holds") ==
-                        QList<QStringList>{{"i:0"}},
-                    "The upgrade writes no hold row");
-            require(raw.rows("SELECT count(*) FROM subathon_intake_payment_keys") ==
-                        QList<QStringList>{{"i:0"}},
-                    "The upgrade registers no payment key");
-            require(raw.rows(receipts_query) == receipts_before,
-                    "Every receipt row keeps its bytes");
-            require(raw.rows(attempts_query) == attempts_before,
-                    "Every attempt row keeps its bytes");
-            const auto after = v33::without_v33(v34::without_v34(v35::without_v35(
-                v36::without_v36(v37::without_v37(v38::without_v38(catalog(s->path())))))));
-            require(without_v29(without_v28(v30::without_v30(
-                        v31::without_v31(v32::without_v32(after))))) == schema_before,
-                    "Every v27 schema object keeps its bytes");
-            require(only_v28(after).size() == v28::objects, "The seven v28 objects were added");
-            require(only_v29(after).size() == v29::objects, "The two v29 objects were added");
-            require(raw.rows("SELECT count(*) FROM subathon_twitch_management_audit") ==
-                        QList<QStringList>{{"i:0"}},
-                    "The upgrade writes no audit row");
+        row([] {
+            upgrade(1, {"subathon_intake_holds", "subathon_intake_payment_keys",
+                        "subathon_twitch_management_audit"});
         });
     }
 
     void u3_receipt_reader_control_at_28_data() {
-        QTest::addColumn<int>("via"); // the version built before the advance, or 0
-        QTest::newRow("original") << 0;
-        QTest::newRow("past-day") << 33;
-        QTest::newRow("rate-state") << 34;
-        QTest::newRow("setup-sections") << 35;
-        QTest::newRow("restore-review") << 36;
-        QTest::newRow("timer-adjustments") << 37;
+        QTest::addColumn<int>("via"); // the version before the advance
+        QTest::newRow("original") << 1;
+        QTest::newRow("restore-review") << 2;
     }
+
+    // U3: the shipped receipt reader then reads each receipt as written.
     void u3_receipt_reader_control_at_28() {
         QFETCH(int, via);
-        row([this, via] {
-            auto s = std::make_unique<Store>();
-            v27_.copy_to(s->file);
-            if (via == 33)
-                v34::build_v33(s->file, 27);
-            else if (via == 34)
-                v35::build_v34(s->file, 27);
-            else if (via == 35)
-                v36::build_v35(s->file, 27);
-            else if (via == 36)
-                v37::build_v36(s->file, 27);
-            else if (via == 37)
-                v38::build_v37(s->file, 27);
-            s->open();
+        row([via] {
+            auto s = opened(via);
             seed_legacy(s->writer);
-            const auto result = advance(s->writer);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 &&
-                        result.report->applied == (via ? 38 - via : 11),
-                    "The populated store advances to 38");
+            domain::advance(s->writer, s->path(), via);
             s->open();
-            require(head(s->writer) == 38, "The reopened store is at head 38");
+            require(head(s->writer) == 3, "The reopened store is at version 3");
             for (const auto *id : {"P1", "P2"}) {
                 const auto input = legacy(id);
                 std::optional<core::ReceiptRecord> found;
@@ -1057,7 +1040,9 @@ class Api882StepTests final : public QObject {
             s3::shutdown_writer(s->writer);
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     // M1 (#963 §7, Correction C4; K17): the production list's sixth entry is v29 with the #963
     // ID, the derived digest and prefix and the C4 statement byte for byte, and the list carries
     // the derived v38 seal and fresh allowance (storage_035 E01 and X06 recompute both).
@@ -1100,18 +1085,21 @@ class Api882StepTests final : public QObject {
                     "The fresh allowance is {250, 8,804, 451, 476,284}");
         });
     }
+#endif
 
-    // M2 (#963 §7 "Fresh stores and advance", X20): the fresh store at 38 holds the empty audit
-    // relation with C4 as its stored SQL and its key's autoindex with NULL SQL, two objects.
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+    // M2 (#963 §7 "Fresh stores and advance", X20): the fresh store of release 1 holds the empty
+    // audit relation with C4 as its stored SQL and its key's autoindex with NULL SQL, two objects.
     void m2_fresh_store_at_29() {
         row([] {
             Store s;
             const auto result = fresh(s);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 && result.report->applied == 38,
-                    "The fresh-store entry takes the empty file to head 38 with 38 applied");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
-                            "History rows 1-38, row 29 the #963 ID and digest, no row 39");
+            require(
+                result.reason == MigrationReason::none && result.report &&
+                    result.report->version == 1 && result.report->applied == 1,
+                "The fresh-store entry takes the empty file to release 1 with one step applied");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 2), domain::history(1),
+                            "The one history row of release 1");
             Raw raw(s.path());
             require(raw.rows("SELECT type,tbl_name,sql FROM sqlite_schema WHERE name='" +
                              q(v29::table) + "'") ==
@@ -1130,60 +1118,25 @@ class Api882StepTests final : public QObject {
                     "The fresh relation is empty");
         });
     }
+#endif
 
-    // M2 (X20): a populated built v28 store advances once to 38; every v28 object and row keeps
-    // its bytes, the relation is empty, and the reopened store verifies 38 with history 1-38.
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    // M2 (X20): the same from version 2.
     void m2_v28_advances_to_29() {
-        row([this] {
-            const auto s = open_v28();
-            seed_legacy(s->writer);
-            const auto schema_before = catalog(s->path());
-            QList<QStringList> receipts_before;
-            {
-                Raw raw(s->path());
-                receipts_before = raw.rows(receipts_query);
-            }
-            require(receipts_before.size() == 2, "Precondition: two pre-upgrade receipts");
-            const auto result = advance(s->writer);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 && result.report->applied == 10,
-                    "The v28 store advances to 38, applying ten entries");
-            {
-                Raw raw(s->path());
-                require(raw.rows("SELECT count(*) FROM subathon_twitch_management_audit") ==
-                            QList<QStringList>{{"i:0"}},
-                        "The upgrade writes no audit row");
-                require(raw.rows(receipts_query) == receipts_before,
-                        "Every receipt row keeps its bytes");
-            }
-            const auto after = v33::without_v33(v34::without_v34(v35::without_v35(
-                v36::without_v36(v37::without_v37(v38::without_v38(catalog(s->path())))))));
-            require(without_v29(v30::without_v30(v31::without_v31(v32::without_v32(after)))) ==
-                        schema_before,
-                    "Every v28 schema object keeps its bytes");
-            require(only_v29(after).size() == v29::objects, "The two v29 objects were added");
-            s->open();
-            require(head(s->writer) == 38, "The reopened store is at head 38");
-            s3::shutdown_writer(s->writer);
-            s3::expect_rows(s3::read_stopped(s->file, s3::select_history, 39), v38::history38(),
-                            "History rows 1-38 after the advance, no row 39");
+        row([] {
+            upgrade(2, {"subathon_intake_holds", "subathon_intake_payment_keys",
+                        "subathon_twitch_management_audit"});
         });
     }
 
-    // M2 (§7, catalog §5 R1): a v29 history row whose digest is not the derived one, on the v29
-    // objects, is catalog_mismatch (S6 moves the one-past-the-list row to 39).
+    // M2 (§7, catalog §5 R1): the real objects of version 3 with the digest of version 2 are
+    // catalog_mismatch.
     void m2_forged_v29_row() {
-        row([this] {
+        row([] {
             Store forged;
-            v28_.copy_to(forged.file);
-            {
-                Raw raw(forged.path());
-                require(raw.exec(q(v29::statement)), "Apply the v29 statement");
-                require(raw.exec(QString("INSERT INTO subathon_migration_history(version,"
-                                         "migration_id,content_sha256) VALUES (29,'%1',X'%2')")
-                                     .arg(q(v29::id), QString::fromLatin1(v28::digest.data()))),
-                        "Seed a forged v29 history row on the stopped store");
-            }
+            domain::build(forged.file, 2);
+            session_016_v26::apply_step(forged.file, domain::sql_3, 3, domain::id_3,
+                                        domain::digest_2);
             forged.open();
             refuse(forged.path(),
                    {StorageError::invalid_options, MigrationReason::catalog_mismatch},
@@ -1191,6 +1144,87 @@ class Api882StepTests final : public QObject {
             s3::shutdown_writer(forged.writer);
         });
     }
+#endif
+
+#if defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG) && !defined(SUBATHON_SUCCESSOR_OLD_LIST) &&        \
+    !defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+    // T21 and T22 below their relations: on a real v21 store every gate is closed, and on v16 and
+    // v21, which have no audit relation, a management unit rolls back without a write (M6).
+    void t21_below_holds() {
+        row([] {
+            const s3::ProtectedPredecessor old(true);
+            SqliteWriter writer;
+            require(writer.open(old.file.path(), s3::setup_profile) == StorageError::none,
+                    "Open v21");
+            s3::expect_rows(history(writer), s3::expected_history(21), "The exact v21 history");
+            const auto g = gates(writer);
+            in_session(writer, [&g](const auto &session) {
+                require(!g.routed && !g.rate_sync && !g.carriers &&
+                            !subathon::server::connector_intake::holds::available(session),
+                        "v21 has no holds and no later relation");
+            });
+            s3::shutdown_writer(writer);
+        });
+    }
+    void t22_below_audit() {
+        row([] {
+            Store v16;
+            v16.open();
+            auto request =
+                s3::request(MigrationMode::advance, provider_credentials_repository_manifest());
+            request.limits.manifest_utf8_bytes = 2 * 1024 * 1024;
+            s3::expect_current(s3::migrate(v16.writer, std::move(request)), 16, 16);
+            s3::shutdown_writer(v16.writer);
+            const s3::ProtectedPredecessor v21(true);
+            for (const auto &path : {v16.path(), v21.file.path()}) {
+                require(only_v29(catalog(path)).isEmpty(), "The audit relation is absent");
+                twitch_audit_rows::m6_below_head(path);
+            }
+        });
+    }
+    // T04, R4 and R5 on stopped stores: a history of format 1 past the manifest is
+    // unsupported_version, before any changed basis, and a store of format 2 is another catalog
+    // format. None is current, gives a witness or changes.
+    void t04_inspections() {
+        row([] {
+            s3::DisposableFile next, other;
+            build_empty_v22(next);
+            const auto past = s3::probe_stopped(next, s3::setup_profile);
+            require(past.reason == MigrationReason::unsupported_version && !past.witness,
+                    "R5: the clock probe refuses v22, one step past its manifest");
+            rebuild_v23(next);
+            domain::write_first(other.path());
+            const std::pair<const s3::DisposableFile *, MigrationReason> stores[]{
+                {&next, MigrationReason::unsupported_version},
+                { &other,
+                  MigrationReason::unsupported_catalog_format }};
+            for (const auto &[file, reason] : stores) {
+                const auto before = file->seal();
+                const auto probe = s3::probe_stopped(*file, s3::setup_profile);
+                require(probe.disposition == sd::ClockPreOpenResult::Disposition::unavailable &&
+                            probe.reason == reason && !probe.witness,
+                        "R5: the clock probe refuses the store");
+                SqliteWriter writer;
+                require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+                        "Open the store for the refusals");
+                for (const auto mode : {MigrationMode::inspect, MigrationMode::advance}) {
+                    const auto runner =
+                        s3::migrate(writer, s3::request(mode, s3::compiled_successor()));
+                    require(runner.reason == reason && !runner.report,
+                            "R4: the v22 runner refuses the store");
+                }
+                const auto guarded = s3::advance(
+                    writer, s3::request(MigrationMode::advance, s3::compiled_successor()),
+                    {21, sd::ClockPredecessor::ready, "A", "K"});
+                s3::shutdown_writer(writer);
+                require(guarded.migration.reason == reason && !guarded.migration.report &&
+                            guarded.refusal == sd::ClockAdvanceRefusal::none,
+                        "R5: the guarded clock advance refuses before changed_basis");
+                require(file->seal() == before, "The store is unchanged");
+            }
+        });
+    }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Api882StepTests)
