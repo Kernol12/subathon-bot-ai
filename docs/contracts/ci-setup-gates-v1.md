@@ -188,7 +188,8 @@ suite/keyring semantics. APT's own authenticated update remains mandatory.
 ## 3. Preserve update visibility; no new process retry
 
 Keep exactly the CI-001 update invocation:
-`subprocess.run(["sudo", "apt-get", "update"], check=True, timeout=300)`.
+`subprocess.run(["sudo", "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources", "-o", "Dir::Etc::sourceparts=-", "update"], check=True, timeout=300)`.
+(The two `-o` options were added by owner decision JY = A, board.463.)
 Do not capture, buffer, replay, classify, replace or hide its inherited stdout/stderr;
 APT's own failure text stays visible in the ordinary job log. There is no new
 `update_attempt` record, transcript grammar, classification API, retry receipt or wrapper.

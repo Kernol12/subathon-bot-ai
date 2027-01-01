@@ -38,7 +38,9 @@ DIAGNOSTICS = [
         "mirrors.edge.kernel.org")],
 ]
 NETWORK_WRITE = ["sudo", "tee", "/etc/apt/apt.conf.d/99-subathon-network"]
-PRIVILEGED = [NETWORK_WRITE, ["sudo", "apt-get", "update"]]
+PRIVILEGED = [NETWORK_WRITE, [
+    "sudo", "apt-get", "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources",
+    "-o", "Dir::Etc::sourceparts=-", "update"]]
 # Record the old command in the mock so the assertions can detect the extra write.
 LEGACY_MIRROR_WRITE = ["sudo", "tee", "/etc/apt/apt-mirrors.txt"]
 
