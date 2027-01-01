@@ -327,6 +327,7 @@ int main(int argc, char **argv) {
                     [&backups](const QByteArray &id) {
                         return backups ? backups->manual_state(id) : std::nullopt;
                     }};
+                deployment->rates = [&rates] { return rates.get(); };
 #ifdef SUBATHON_SERVER_PROVIDERS
                 if (callback || bound.configuration.streamelements_channel_id)
                     deployment->providers = [&consoles] {

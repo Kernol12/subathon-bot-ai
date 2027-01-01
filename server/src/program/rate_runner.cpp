@@ -125,7 +125,10 @@ struct RateRunner::Impl {
     bool uncertain = false; // The writer does not know what became of a change.
     bool halted = false;    // Until the server starts again.
     bool closed = false, draining = false;
-    std::function<void()> drained; // Waits for the open exchange.
+    const Owner *by = nullptr; // Of the present call, which may do only this.
+    rs::Action may{};
+    bool saved = false, cut = false; // What the store made of it, see Change.
+    std::function<void()> drained;   // Waits for the open exchange.
 
     Impl(RateRunner &runner, const std::string &of, SqliteWriter &store,
          detail::LiveScheduler &scheduler, RatePorts given)
@@ -146,9 +149,17 @@ struct RateRunner::Impl {
             auto result = writer.run_idle_owner_work(work);
             uncertain |= result.transaction == TransactionOutcome::outcome_unknown ||
                          result.error == WorkError::uncertain_outcome;
+            const bool done = result.transaction == TransactionOutcome::committed;
+            cut |= saved && !done;
+            saved |= done;
             return result;
         };
-        p.allowed = own;
+        p.allowed = [this, own](rs::Action action, const rs::Ref &actor, const QByteArray &asked) {
+            if (action == rs::Action::internal_sync)
+                return own(action, actor, asked);
+            return by && action == may && actor == by->account && asked == installation &&
+                   by->allowed();
+        };
         p.clock = [this] { return seen = ports.clock(); };
         p.work = ports.ref;
         p.send = [this](rs::Dispatch &&dispatch) { send(std::move(dispatch)); };
@@ -261,6 +272,39 @@ struct RateRunner::Impl {
         tell(old_basis, now->basis, "rates.basis_old");
     }
 
+    // Whether the owner gets an answer.
+    bool open() const { return service && !closed && !halted && !uncertain; }
+    // One call of the service, with the owner's right for this action alone.
+    auto as(const Owner &who, rs::Action action, const auto &call) {
+        by = &who, may = action;
+        saved = cut = false;
+        auto result = call();
+        by = nullptr;
+        return result;
+    }
+    // A change that arms moves the wake at once. Any other one leaves it and its clocks alone.
+    Change change(const Owner &who, rs::Action action, const auto &call) {
+        if (!open())
+            return {{rs::Outcome::rejected, rs::Cause::unavailable, {}, {}, false}};
+        const auto before = seen;
+        fresh = false;
+        const auto reply = as(who, action, call);
+        halted = uncertain;
+        if (halted)
+            qCritical("rates.restart_required");
+        // What the store refused may be a reservation to give back. The next step restores it.
+        const bool again =
+            reply.cause == rs::Cause::unavailable || reply.cause == rs::Cause::not_saved;
+        if (again)
+            failures = std::max(failures, 1U);
+        if (fresh || again || halted) {
+            pause = 0;
+            schedule();
+        } else
+            seen = before;
+        return {reply, saved, cut};
+    }
+
     // The one try during a stop. Without it the next start closes the request as interrupted.
     void save_last() {
         if (kept && !halted)
@@ -297,6 +341,38 @@ void RateRunner::ready() {
     i.step();
     i.warn();
     i.schedule();
+}
+
+std::variant<rs::View, rs::Cause> RateRunner::view(const Owner &who) {
+    auto &i = *impl_;
+    if (!i.open())
+        return rs::Cause::unavailable;
+    const auto before = i.seen;
+    auto read =
+        i.as(who, rs::Action::view_usage_cache, [&] { return i.service->view(who.account); });
+    i.seen = before;
+    return read;
+}
+RateRunner::Change RateRunner::choose(const Owner &who, const std::string &key,
+                                      std::uint64_t expected) {
+    const auto utc = impl_->ports.clock().utc; // Of the change log. Without it nothing is chosen.
+    const auto now = view(who);
+    const auto *chosen = std::get_if<rs::View>(&now);
+    if (!utc || (!chosen && std::get<rs::Cause>(now) != rs::Cause::not_chosen))
+        return {{rs::Outcome::rejected, rs::Cause::unavailable, {}, {}, false}};
+    const auto settings =
+        chosen ? chosen->settings
+               : rs::Settings{"Frankfurter/ECB", "EUR", std::chrono::year{2026} / 12 / 23};
+    return impl_->change(who, rs::Action::configure_provider, [&] {
+        return impl_->service->choose({who.account, who.account, key, expected}, settings,
+                                      rs::make_settings_log(*utc));
+    });
+}
+RateRunner::Change RateRunner::refresh(const Owner &who, const std::string &key,
+                                       std::uint64_t expected) {
+    return impl_->change(who, rs::Action::manual_sync, [&] {
+        return impl_->service->request_newest({who.account, who.account, key, expected});
+    });
 }
 
 void RateRunner::stop() {

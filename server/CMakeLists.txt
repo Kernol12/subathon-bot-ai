@@ -1002,7 +1002,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         src/program/setup_time.cpp src/program/setup_rules.cpp src/program/rule_draft.cpp
         src/program/setup_milestones.cpp src/program/streamelements_check.cpp
         src/program/backup_routes.cpp src/program/restore_routes.cpp
-        src/program/adjustment_http.cpp)
+        src/program/adjustment_http.cpp src/program/rate_routes.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program
@@ -1013,7 +1013,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
     target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
     target_link_libraries(subathon_server_host PRIVATE subathon_server_milestones
         subathon_rule_simulator subathon_auth_body_decoders subathon_server_file_json
-        subathon_streamelements_astro_session)
+        subathon_streamelements_astro_session subathon_server_rates)
     subathon_target_options(subathon_server_host)
     # The process entry serves through this composition where it exists (main.cpp).
     target_link_libraries(subathon_server PRIVATE subathon_server_host subathon_server_rates)

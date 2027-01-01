@@ -15,6 +15,7 @@
 #include "overlay_transport.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
+#include "rate_routes.hpp"
 #include "restore_routes.hpp"
 #include "rule_draft.hpp"
 #include "session_host.hpp"
@@ -183,6 +184,8 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     backup_routes::Ports backups;
     SqliteWriter *writer = nullptr;
     std::uint32_t review_index = 0; // the first of the eight; set with `pin`
+    std::optional<rates::Ports> rates;
+    std::uint32_t rates_index = 0; // the first of the three, after the reviews; set with `rates`
     const std::vector<std::string> *advertised = nullptr;
     sp::Policy *policy = nullptr;
     sp::Pin pin;
@@ -712,7 +715,16 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return milestones_route->execute(std::move(handle), view);
     if (backups_route && backups_route->handles(view))
         return backups_route->execute(std::move(handle), view);
-    if (input && review_index && input->command.route >= review_index) {
+    if (input && rates && input->command.route >= rates_index &&
+        input->command.route < rates_index + rates::routes().size()) {
+        const auto reply =
+            rates::answer(*rates, rates::Route(input->command.route - rates_index), *input);
+        return (void)handle.finish(
+            reply ? std::optional(ah::OwnedReply{protected_route::encode_reply(*reply)})
+                  : std::nullopt);
+    }
+    if (input && review_index && input->command.route >= review_index &&
+        input->command.route < review_index + review::routes().size()) {
         review::Request request;
         if (review::decode(review::Route(input->command.route - review_index), input->body,
                            request))
@@ -1093,7 +1105,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    adjustment_http::capability,
                    review::credited_capability,
                    adjustment_http::debt_capability,
-                   review::refund_capability};
+                   review::refund_capability,
+                   rates::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1175,6 +1188,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         composition.posts.push_back(
             {std::string(backup_routes::now_target), false, backup_routes::check_now});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
+        std::ranges::copy(rates::routes(), std::back_inserter(composition.posts));
         if (restricted) {
             composition.base.commands = {{std::string(restore_routes::review_target), false}};
             composition.posts = {
@@ -1209,18 +1223,29 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                         [&i] { i.restart_once(); });
                     return pin;
                 }
-                const auto owner = [&i, pin](SqliteWorkContext &context,
-                                             const SqliteWorkSession &session,
-                                             const SessionLookupRequest &lookup,
-                                             const milestone::Permission &act) {
-                    const auto now = i.clock->bind(context);
+                const auto owner_at = [&i, pin](CurrentSessionClock &now,
+                                                const SqliteWorkSession &session,
+                                                const SessionLookupRequest &lookup,
+                                                const milestone::Permission &act) {
                     SqliteAccountSessionUnit accounts(session, fresh_scope());
                     return milestone::authorize(
-                        i.policy->is_current(pin), lookup, accounts, *now, [&](const auto &actor) {
+                        i.policy->is_current(pin), lookup, accounts, now, [&](const auto &actor) {
                             const auto access = setup_owner(session, actor);
                             return access == milestone::Access::permit ? act(actor) : access;
                         });
                 };
+                const auto owner = [&i, owner_at](SqliteWorkContext &context, const auto &session,
+                                                  const auto &lookup, const auto &act) {
+                    return owner_at(*i.clock->bind(context), session, lookup, act);
+                };
+                // Outside a unit of the Host, whose clock knows only those.
+                i.timer->rates_index =
+                    i.timer->review_index + std::uint32_t(review::routes().size());
+                i.timer->rates.emplace(rates::Ports{
+                    *i.writer, i.deployment.rates,
+                    [&i, owner_at](const auto &session, const auto &lookup, const auto &act) {
+                        return owner_at(*i.grant_clock, session, lookup, act);
+                    }});
                 i.timer->link_routes.emplace(
                     link_routes,
                     overlay_links::Ports{i.grants.get(),

@@ -21,13 +21,16 @@ Sessions check the sender of a publication request against this list
 ([AGENTS.md](../AGENTS.md), "Work protocol"). Update it when either thread is
 replaced.
 
-- Coordinator: `89e19235-adf5-4aed-b6d0-875a60ad19fc`
-  ("Subathon Bot Coordinator 2026-12-06").
-- Advisor: `b65a0541-55f4-4c3e-8aaa-6943c8f1f548`
-  ("Coordinator Auto-Advisor 2026-12-06").
+- Coordinator: `mcp:launch:27cf334ed2b04032276fdcf6fb9b896c3f690dee198a73069d437f89136777ca`
+  ("Subathon Bot Coordinator 2027-01-01").
+- Advisor: `mcp:launch:69e09518c96513793584b272949fb77c33e448262eadcee75da4ebde61bd2c2e`
+  ("Coordinator Auto-Advisor 2027-01-01").
 
-The owner created both threads on 6 December 2026. The former threads are no longer
-listed and stay stopped: coordinator
+The owner approved both threads on 1 January 2027. The former threads are no longer
+listed and stay stopped: coordinator `89e19235-adf5-4aed-b6d0-875a60ad19fc`
+("Subathon Bot Coordinator 2026-12-06") and advisor
+`b65a0541-55f4-4c3e-8aaa-6943c8f1f548` ("Coordinator Auto-Advisor 2026-12-06"),
+and before them coordinator
 `mcp:launch:2fa6f2e22770f2c9b846c77adbf0249298d0204fbf305d3f905ec298dc0f05e0`
 ("Subathon Bot Coordinator 2026-11-29 (Claude)") and advisor
 `mcp:launch:12ffde70f0dff8951bf9974306820d3a8fe79bfb5e86718338325d950115fa03`
