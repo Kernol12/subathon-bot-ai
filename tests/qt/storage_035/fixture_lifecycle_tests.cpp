@@ -5,11 +5,11 @@
 // written outside the writer, so setup needs no successor code. STORAGE-047 (#1170) adds the
 // E19 latch checks and E19's lost-ROLLBACK-acknowledgement row.
 // #738: the list is the populated one of catalog format 2 (populated/list.hpp, N = 3). Its first
-// store has every row of a real v23 store, clock checkpoint and evidence included. The program
-// server_storage_035_fixture_v25 makes that store and keeps the three rows on the witnesses of
-// format 1, on the list of two entries after v23 (SUBATHON_FIXTURE_V25_LIST).
-// The rows run through the real successor admission and the writer lifecycle. Expected
-// figures come from contract r5 and derive_b.py's per-head schedules (B5), never from a run.
+// store has every business row of a real v23 store, clock checkpoint and evidence included. The
+// program server_storage_035_fixture_v25 makes that store and keeps the three rows on the witnesses
+// of format 1, on the list of two entries after v23 (SUBATHON_FIXTURE_V25_LIST). The rows run
+// through the real successor admission and the writer lifecycle. Expected figures come from
+// contract r5 and derive_b.py's per-head schedules (B5), never from a run.
 #include "../storage_047/latch_fixture.hpp"
 #include "../storage_047/path_forms.hpp"
 #include "../support/writer_open_probe.hpp"
@@ -197,7 +197,7 @@ void write_first(const s3::DisposableFile &file, const s3::DisposableFile *donor
     {
         Raw raw(file.path());
         if (donor)
-            raw.run("ATTACH '" + donor->path() + "' AS donor");
+            raw.run("ATTACH ? AS donor", {donor->path()});
         raw.run("BEGIN");
         raw.run("UPDATE main.subathon_migration_history SET migration_id=?,content_sha256=?",
                 {QString(populated::id_1), QByteArray::fromHex(populated::digest_1)});

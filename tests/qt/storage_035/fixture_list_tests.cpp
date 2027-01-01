@@ -23,6 +23,11 @@ namespace {
 using namespace storage_035_fixture;
 namespace populated = storage_035_populated;
 
+// What the script derives for the populated list (docs K24), written here apart from the constants
+// that build it.
+constexpr sd::SealedSuccessorLimits fixture_seal{{3, 32, 411, 821'829}, {17, 196, 834, 944'192}};
+constexpr sd::SuccessorAllowance fixture_fresh{214, 8'804, 419, 472'119};
+
 // The two entries of format 1 after v23, only for the E05 variant `statements`.
 EntrySpec spec_a() {
     return {24,
@@ -43,10 +48,9 @@ EntrySpec spec_b() {
 
 // The populated list with its last entry changed by `edit`; every other literal is kept.
 std::unique_ptr<VariantList>
-variant(const std::function<void(EntrySpec &)> &edit,
-        sd::SealedSuccessorLimits seal = populated::sealed,
+variant(const std::function<void(EntrySpec &)> &edit, sd::SealedSuccessorLimits seal = fixture_seal,
         std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {},
-        sd::SuccessorAllowance fresh = populated::fresh) {
+        sd::SuccessorAllowance fresh = fixture_fresh) {
     auto specs = populated::specs();
     edit(specs.back());
     return std::make_unique<VariantList>(std::move(specs), seal, std::move(reorder), 2, fresh);
@@ -180,10 +184,11 @@ class Storage035FixtureListTests final : public QObject {
                                       populated::prefix_3};
             constexpr std::array<std::size_t, 3> sizes{408, 409, 411};
             QCryptographicHash prefix(QCryptographicHash::Sha256);
-            for (const auto &entry : list.entries) {
-                const auto i = std::size_t(entry.version - 1);
+            require(list.entries.size() == sizes.size(), "Three entries");
+            for (std::size_t i = 0; i < sizes.size(); ++i) {
+                const auto &entry = list.entries[i];
                 prefix.addData(QByteArray::fromHex(digests[i]));
-                require(entry.step_sha256_hex == digests[i] &&
+                require(entry.version == int(i) + 1 && entry.step_sha256_hex == digests[i] &&
                             entry.prefix_sha256_hex == prefixes[i] &&
                             prefix.result().toHex() == prefixes[i] &&
                             std::ranges::is_sorted(entry.projection, canonical_less) &&
@@ -192,9 +197,9 @@ class Storage035FixtureListTests final : public QObject {
                             .arg(entry.version)
                             .arg(entry.projection.size()));
             }
-            require(same(list.sealed.migration, populated::sealed.migration) &&
-                        same(list.sealed.allowance, populated::sealed.allowance) && list.fresh &&
-                        same(*list.fresh, populated::fresh),
+            require(same(list.sealed.migration, fixture_seal.migration) &&
+                        same(list.sealed.allowance, fixture_seal.allowance) && list.fresh &&
+                        same(*list.fresh, fixture_fresh),
                     "The seals are the derived {3, 32, 411, 821,829} / {17, 196, 834, 944,192} and "
                     "{214, 8,804, 419, 472,119}");
         });
@@ -203,13 +208,13 @@ class Storage035FixtureListTests final : public QObject {
     // L7 on the fixture list as built, and on E03's changed-statement variant.
     void e37_gate_on_fixture_list() {
         row([] {
-            storage_035_domain::require_seals(populated::sealed, populated::fresh);
+            storage_035_domain::require_seals(fixture_seal, fixture_fresh);
             const auto changed = variant([](EntrySpec &b) {
                 b.statements[1] = "CREATE INDEX fixture_successor_b_a ON fixture_successor_b(A_id)";
             });
             bool gate_refused = false;
             try {
-                shipped_list_gate(changed->catalog, populated::sealed);
+                shipped_list_gate(changed->catalog, fixture_seal);
             } catch (const std::runtime_error &) {
                 gate_refused = true;
             }
@@ -263,20 +268,20 @@ class Storage035FixtureListTests final : public QObject {
                 {&A::result_rows, "result_rows"},
                 {&A::result_value_bytes, "result_value_bytes"}};
             for (const auto &[field, name] : limits) {
-                auto seal = populated::sealed;
+                auto seal = fixture_seal;
                 ++(seal.migration.*field);
                 expect_refused(variant([](EntrySpec &) {}, seal)->catalog, true,
                                QString("E04 limit %1 + 1").arg(name));
             }
             for (const auto &[field, name] : allowance) {
-                auto seal = populated::sealed;
+                auto seal = fixture_seal;
                 ++(seal.allowance.*field);
                 expect_refused(variant([](EntrySpec &) {}, seal)->catalog, true,
                                QString("E04 allowance %1 + 1").arg(name));
-                auto fresh = populated::fresh;
+                auto fresh = fixture_fresh;
                 ++(fresh.*field);
-                expect_refused(variant([](EntrySpec &) {}, populated::sealed, {}, fresh)->catalog,
-                               true, QString("E04 fresh allowance %1 + 1").arg(name));
+                expect_refused(variant([](EntrySpec &) {}, fixture_seal, {}, fresh)->catalog, true,
+                               QString("E04 fresh allowance %1 + 1").arg(name));
             }
         });
     }
@@ -402,7 +407,7 @@ class Storage035FixtureListTests final : public QObject {
     void c943_1_swapped_projection_pair() {
         row([] {
             const auto list =
-                variant([](EntrySpec &) {}, populated::sealed,
+                variant([](EntrySpec &) {}, fixture_seal,
                         [](auto &projection) { std::swap(projection[0], projection[1]); });
             require_literal_digests(list->catalog);
             expect_refused(list->catalog, false, "943.8 swapped projection pair");

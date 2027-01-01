@@ -285,7 +285,7 @@ if(SUBATHON_BUILD_API_1330_HOST_TESTS)
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
     foreach(row HR01 HR02 HR03 HR04 HR05 HR06 HR07 HR08 HR09 HR10 HR11 HR12 HR13 HR14 HR15 HR16 HR17
-            HR18 HR19)
+            HR18 HR19 HR20)
         add_test(NAME api-1330-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1330-host.${row} PROPERTIES
             LABELS "api-1330-host;acceptance;qt;server;loopback" TIMEOUT 240

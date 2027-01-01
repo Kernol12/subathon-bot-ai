@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1330: the owner's four routes for held Twitch contributions and StreamElements tips
-// (docs/contracts/http-api-contribution-review-v1.md) and the read of credited support (#2029,
-// docs/contracts/http-api-credited-support-v1.md) over the service in review_service.hpp.
+// (docs/contracts/http-api-contribution-review-v1.md), the read of credited support and the three
+// routes of a reported refund (#2029, docs/contracts/http-api-credited-support-v1.md and
+// http-api-support-refund-v1.md) over the service in review_service.hpp.
 // Most programs that link the Host do not link the service. So the Host decodes a request and
 // hands it to a port, and only review_reply.cpp, beside the service, makes the answer.
 #include "protected_post.hpp"
@@ -11,6 +12,8 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <subathon/core/receipt.hpp>
+#include <subathon/core/time_debt.hpp>
 #include <subathon/server/api_negotiation.hpp>
 #include <subathon/server/reviewed_credit.hpp>
 #include <subathon/server/sqlite_writer.hpp>
@@ -22,7 +25,8 @@ class RulePorts;
 namespace subathon::server::program::review {
 namespace credit = reviewed_credit;
 inline constexpr std::string_view capability = "api.contribution-review.v1",
-                                  credited_capability = "api.credited-support.v1";
+                                  credited_capability = "api.credited-support.v1",
+                                  refund_capability = "api.support-refund.v1";
 // Of review_service.hpp.
 enum class Failure;
 struct Page;
@@ -54,12 +58,28 @@ struct ResumeRequest {
 struct CreditedRequest {
     std::optional<std::uint64_t> after;
 };
+struct RefundPreviewRequest {
+    credit::Selector subject;
+    core::ReceiptMoney money;
+};
+struct RefundRecordRequest : RefundPreviewRequest {
+    std::int64_t position;
+    std::string operation_id; // decoded bytes
+    credit::Basis expected_revision;
+    std::string reason;
+    core::RefundDeficitPolicy policy;
+};
+struct RefundHistoryRequest {
+    credit::Selector subject;
+    std::int64_t position; // zero for the latest
+};
 using Request =
-    std::variant<ListRequest, PreviewRequest, DecisionRequest, ResumeRequest, CreditedRequest>;
+    std::variant<ListRequest, PreviewRequest, DecisionRequest, ResumeRequest, CreditedRequest,
+                 RefundPreviewRequest, RefundRecordRequest, RefundHistoryRequest>;
 
-// The five POSTs in this order, each with the check of its closed body for the IO owner.
-enum class Route { list, preview, decision, resume, credited };
-const std::array<protected_post::PostRoute, 5> &routes();
+// The eight POSTs in this order, each with the check of its closed body for the IO owner.
+enum class Route { list, preview, decision, resume, credited, refund_preview, refund, history };
+const std::array<protected_post::PostRoute, 8> &routes();
 // The same check, which also gives the request. `out` is a new Request.
 std::optional<auth_body::BodyCause> decode(Route, std::span<const std::byte> body, Request &out);
 

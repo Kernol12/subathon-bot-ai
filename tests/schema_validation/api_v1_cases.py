@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 41,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 42,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3 to 4 (#2069), http-api-owner-setup-v1 revision 1 and
@@ -14,7 +14,8 @@ http-api-contribution-review-v1 revision 1 to 7 (#1847, #1576, #1967, #1986),
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960),
 http-api-restore-v1 revision 1 (#1877),
-http-api-credited-support-v1 revision 1 (#2029)).
+http-api-credited-support-v1 revision 1 (#2029),
+http-api-support-refund-v1 revision 1 (#2029)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -200,6 +201,24 @@ def _credited(name, component, base, *cases):
     yield f"credited.{name}_extra", component, {**base, "note": ""}, False
     yield from ((f"credited.{name}_no_{key}", component, {k: v for k, v in base.items() if k != key}, False) for key in base)
     yield from ((f"credited.{name}_{case}", component, {**base, **change}, valid) for case, change, valid in cases)
+# #2029: a reported refund of a tenth of the first tip, as rows F01 to F07 preview, record and read it.
+_REFUND = {**_PAIR, "amount": "0.42", "currency": "EUR"}
+_REPORTED = {**_REFUND, "position": "0", "expected_revision": "0f" * 32, "operation_id": "01",
+             "reason": "said \"returned\"\non the phone", "policy": "stop_at_zero"}
+_ASKED = {"time": {"main_ms": "200", "restoration_ms": "0"}, "units": [{"request_ordinal": "1", "kind": "score", "units": "250000"}]}
+_UNTIMED_ASK = {"time": None, "units": []}
+_TENTH = {**_PLAN, "timer": {**_OUT, "main_removed_ms": "200"}}
+_OWING = {**_PLAN, "timer": {**_OUT, "main_removed_ms": "1000", "deficit_debt_ms": "1000"}, "time_debt_ms": "1000"}
+_QUOTED = {**_REFUND, "position": "0", "accepted_money": _ZERO, "remaining_money": _MONEY, "asked": _ASKED, "refusal": None,
+           "status": "determined", "outcome": _TENTH, "stop": None, "carry": None, "expected_revision": "0f" * 32}
+_UNUSABLE = {**_QUOTED, "status": "unavailable", "outcome": None, "expected_revision": None}
+_NO_QUOTE = {**_UNUSABLE, "asked": None, "refusal": "wrong_currency"}
+_CHOOSE = {**_QUOTED, "status": "choice_required", "outcome": None, "stop": _TENTH, "carry": _OWING}
+_ENTRY = {**_REFUND, "position": "1", "refund_receipt_id": "2", "recorded_utc_ms": "5000", "source": "owner_report", "actor": "you",
+          "reason": _REPORTED["reason"], "policy": "stop_at_zero", "asked": _ASKED, "disposition": "applied",
+          "timer": _TENTH["timer"], "time_debt_ms": "0"}
+_UNTIMED_ENTRY = {**_ENTRY, "policy": "carry_time_debt", "asked": _UNTIMED_ASK, "disposition": None, "timer": None}
+_NO_ORIGIN = {**_ENTRY, "source": "unknown", "actor": None, "reason": None, "policy": None}
 _STOP = {**_PAIR, "provider": "twitch", "reason": "paused"}
 _TIP_ROW = {**_ROW, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "tip": _TIP}
 _AUTOMATIC = {**_ROW, "automatic": True, "needs_resume": True, "resume_unit": "U1"}
@@ -716,6 +735,46 @@ API_V1_CASES = (
                ("tip_payment", {"tip": {**_PAID, "transaction": "a"}}, False)),
     *_credited("cheer", "CreditedRow", _GIVEN_CHEER, ("tip", {"tip": _PAID}, False), ("no_count", {"amount": None}, False), ("zero", {"amount": "0"}, False),
                ("subscription", {"kind": "new_subscription", "amount": None}, True)),
+    *_credited("refund_ask", "RefundPreviewRequest", _REFUND, ("offer", {"amount": "42e-1"}, True),
+               *((f"amount_{i}", {"amount": value}, False) for i, value in enumerate(("0", "-1", "01", ".5", "1e", 1, "1" * 513))),
+               ("currency", {"currency": "eur"}, False), ("receipt_zero", {"receipt_id": "0"}, False),
+               ("contribution_over", {"contribution_id": "18446744073709551616"}, False)),
+    *_credited("refund_report", "RefundRecordRequest", _REPORTED, ("carry", {"policy": "carry_time_debt"}, True),
+               ("review", {"policy": "require_review"}, False), ("no_choice", {"policy": None}, False),
+               ("position_over", {"position": "9223372036854775808"}, False), ("position_number", {"position": 0}, False),
+               ("operation_113", {"operation_id": "ab" * 113}, True), ("operation_114", {"operation_id": "ab" * 114}, False),
+               ("operation_odd", {"operation_id": "abc"}, False), ("revision_short", {"expected_revision": "0" * 63}, False),
+               ("reason_empty", {"reason": ""}, False), ("reason_257", {"reason": "a" * 257}, False)),
+    *_credited("refund_history_ask", "RefundHistoryRequest", {**_PAIR, "position": "0"}, ("last", {"position": "9223372036854775807"}, True),
+               ("padded", {"position": "00"}, False), ("receipt_zero", {"receipt_id": "0"}, False)),
+    *_credited("refund_effects", "RefundRequest", _ASKED, ("untimed", _UNTIMED_ASK, True), ("units_1025", {"units": _ASKED["units"] * 1025}, False),
+               *((f"unit_{i}", {"units": [{**_ASKED["units"][0], **change}]}, valid) for i, (change, valid) in enumerate((
+                   ({"kind": "whole_count"}, True), ({"request_ordinal": "0"}, False), ({"kind": "time"}, False), ({"units": "-1"}, False)))),
+               ("time_negative", {"time": {"main_ms": "-1", "restoration_ms": "0"}}, False)),
+    *_credited("refund_preview", "RefundPreview", _QUOTED, ("untimed", {"asked": _UNTIMED_ASK, "outcome": None}, True),
+               ("untimed_outcome", {"asked": _UNTIMED_ASK}, False), ("timed_no_outcome", {"outcome": None}, False),
+               ("no_revision", {"expected_revision": None}, False), ("no_request", {"asked": None}, False),
+               *((f"refused_{why}", {**_NO_QUOTE, "refusal": why}, True) for why in ("wrong_currency", "exceeds_remaining", "resource_limit")),
+               ("refused_other", {**_NO_QUOTE, "refusal": "invalid_amount"}, False), ("refused_result", {"refusal": "resource_limit"}, False),
+               ("refused_request", {**_NO_QUOTE, "asked": _ASKED}, False), ("refused_revision", {**_NO_QUOTE, "expected_revision": "0" * 64}, False),
+               ("spent", {**_NO_QUOTE, "refusal": "exhausted", "accepted_money": _MONEY, "remaining_money": _ZERO}, True),
+               ("spent_other", {**_NO_QUOTE, "remaining_money": _ZERO}, False), ("left_exhausted", {**_NO_QUOTE, "refusal": "exhausted"}, False),
+               ("not_started", _UNUSABLE, True), ("not_started_revision", {**_UNUSABLE, "expected_revision": "0" * 64}, False),
+               ("choice", _CHOOSE, True), ("choice_stop", {**_CHOOSE, "carry": None}, True), ("choice_outcome", {**_CHOOSE, "outcome": _TENTH}, False),
+               ("choice_none", {**_CHOOSE, "stop": None, "carry": None}, False), ("choice_no_revision", {**_CHOOSE, "expected_revision": None}, False),
+               ("choice_untimed", {**_CHOOSE, "asked": _UNTIMED_ASK}, False), ("determined_stop", {"stop": _TENTH}, False),
+               ("debt", {**_UNUSABLE, "status": "debt_overflow"}, True), ("debt_untimed", {**_UNUSABLE, "status": "debt_overflow", "asked": _UNTIMED_ASK}, False)),
+    *_credited("refund_entry", "RefundEntry", _ENTRY, ("another", {"actor": "another_owner"}, True), ("untimed", _UNTIMED_ENTRY, True),
+               ("unknown", _NO_ORIGIN, True), *((f"unknown_{key}", {**_NO_ORIGIN, key: _ENTRY[key]}, False) for key in ("actor", "reason", "policy")),
+               *((f"owner_{key}", {key: None}, False) for key in ("actor", "reason", "policy", "timer", "disposition")),
+               ("source", {"source": "provider"}, False), ("actor", {"actor": "41"}, False), ("position_zero", {"position": "0"}, False),
+               ("untimed_timer", {"asked": _UNTIMED_ASK}, False), ("utc_before", {"recorded_utc_ms": "-1"}, True)),
+    *_credited("refund_recorded", "RefundRecorded", {"operation_id": "01", "entry": _ENTRY}, ("another", {"entry": {**_ENTRY, "actor": "another_owner"}}, False),
+               ("unknown", {"entry": _NO_ORIGIN}, False), ("none", {"entry": None}, False)),
+    *_credited("refund_history", "RefundHistory", {"entry": _ENTRY, "resolution": None}, ("empty", {"entry": None}, True), ("unknown", {"entry": _NO_ORIGIN}, True),
+               ("held", {"entry": {**_ENTRY, "disposition": "held"}}, True), ("resolved", {"entry": {**_ENTRY, "disposition": "held"}, "resolution": _TENTH}, True),
+               ("resolved_held", {"entry": {**_ENTRY, "disposition": "held"}, "resolution": {**_TENTH, "disposition": "held"}}, False),
+               ("applied_resolved", {"resolution": _TENTH}, False), ("empty_resolved", {"entry": None, "resolution": _TENTH}, False)),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),

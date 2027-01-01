@@ -680,6 +680,58 @@ class Review1330 final : public QObject {
             QVERIFY(r.ask(credited_path, after(mark)) == page(""));
         QVERIFY(r.written() == before);
     }
+    // #2029 part F2 (http-api-support-refund-v1): access and bodies of its three routes, with valid
+    // requests for a credited Cheer, which has no money to refund.
+    void HR20() {
+        ReviewRig r;
+        const auto hex = [](int n) { return QString("ab").repeated(n); };
+        const auto paid = with(pair(), {{"amount", "0.42"}, {"currency", "EUR"}});
+        const auto record = with(paid, {{"position", "0"},
+                                        {"expected_revision", QString(64, '0')},
+                                        {"operation_id", hex(113)},
+                                        {"reason", QString(128, QChar(0xeb))},
+                                        {"policy", "stop_at_zero"}});
+        const std::pair<std::string_view, Fields> family[]{
+            {"/api/v1/support/refund/preview", paid},
+            {"/api/v1/support/refund", record},
+            {"/api/v1/support/refund/history", with(pair(), {{"position", "0"}})}};
+        for (const auto &[path, valid] : family)
+            SAME(r.post(path, body_of(valid)), unavailable);
+        QVERIFY(r.open() && r.cheer());
+        SAME(r.decide("accept", "01", r.revision()), ok_reply(example("review-decision-applied")));
+        const std::string unknown(64, 'c'), other = r.stranger();
+        const auto before = r.written();
+        const std::pair<const char *, QJsonArray> wrong[]{
+            {"contribution_id", {"01", 0}},
+            {"receipt_id", {"0", 1}},
+            {"amount", {"0", "1e257", 1}},
+            {"currency", {"eur", "EURO"}},
+            {"position", {0, "00", "9223372036854775808"}},
+            {"expected_revision", {QString(63, '0')}},
+            {"operation_id", {"AB", "abc", hex(114)}},
+            {"reason", {"", QString(255, 'a') + QChar(0xeb)}},
+            {"policy", {"require_review", QJsonValue()}}};
+        for (const auto &[path, valid] : family) {
+            SAME(r.ask(path, valid, unknown), unauthorized);
+            SAME(r.ask(path, valid, other), forbidden);
+            SAME(r.ask(path, valid), unavailable);
+            std::vector<Fields> refused{with(valid, {{"other", "1"}})};
+            for (const auto &name : valid.keys()) {
+                refused.push_back(valid);
+                refused.back().remove(name);
+                for (const auto &[member, values] : wrong)
+                    for (const auto &value : values)
+                        if (name == member)
+                            refused.push_back(with(valid, {{name, value}}));
+            }
+            for (const auto &fields : refused) // The body comes before the session.
+                for (const auto &who : {unknown, r.token})
+                    SAME(r.post(path, body_of(fields), who), invalid);
+        }
+        SAME(r.post(family[1].first, body_of(with(record, {{"reason", QString(513, 'a')}}))),
+             failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
+        QVERIFY(r.written() == before);
+    }
     // The size of the encoded reply, and the rows that no row over the store has.
     void HR19() {
         const auto cheer = [](std::uint64_t id, std::string name) {
