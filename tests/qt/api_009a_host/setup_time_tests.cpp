@@ -8,6 +8,7 @@
 // Expected bytes come from the contract, never from the program.
 #include "../api_009a/start_seed.hpp"
 #include "adjustment_http_cases.hpp"
+#include "expected_capabilities.hpp"
 #include "program/restore.hpp"
 #include "program/timer_ports.hpp"
 
@@ -305,15 +306,7 @@ constexpr auto waiting_line = "server.restricted";
 const std::string continued = ok_reply(R"({"state":"continued"})");
 const std::string unmatched =
     "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-const std::string ordinary_offer = ok_reply(
-    R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-    R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1",)"
-    R"("api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1",)"
-    R"("api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1",)"
-    R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-    R"("api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1",)"
-    R"("api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1",)"
-    R"("api.timer-debt.v1"]})");
+const std::string ordinary_offer = ok_reply(expected_offer::body());
 std::string offer(const std::string &required = {}) {
     return post("/api/v1/negotiate",
                 R"({"supported_versions":["api.v1"],"required_capabilities":[)" + required + "]}",
@@ -659,18 +652,7 @@ class SetupTimeTests final : public QObject {
         r.open();
         REPLY(r.exchange(TimeRig::get(r.auth())), unavailable); // the pending review
         REPLY(r.time(), ok_reply(settled(unsaved)));
-        REPLY(
-            r.exchange(offer),
-            ok_reply(R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                     R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
-                     R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
-                     R"("api.overlay-links.v1","api.twitch-setup.v1",)"
-                     R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
-                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                     R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                     R"("api.backup-settings.v1","api.backup-now.v1",)"
-                     R"("api.timer-adjustment.v1","api.credited-support.v1",)"
-                     R"("api.timer-debt.v1"]})"));
+        REPLY(r.exchange(offer), ok_reply(expected_offer::body()));
     }
     void V10() {
         TimeRig r;
@@ -968,18 +950,7 @@ class SetupTimeTests final : public QObject {
         SettingsRig r;
         r.open();
         for (const auto &text : {old, required, credited, debt})
-            r.same(
-                capability, r.exchange(text),
-                ok_reply(
-                    R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                    R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
-                    R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
-                    R"("api.overlay-links.v1","api.twitch-setup.v1",)"
-                    R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
-                    R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
-                    R"("api.setup-milestones.v1","api.backup-status.v1",)"
-                    R"("api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1",)"
-                    R"("api.credited-support.v1","api.timer-debt.v1"]})"));
+            r.same(capability, r.exchange(text), ok_reply(expected_offer::body()));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
     }

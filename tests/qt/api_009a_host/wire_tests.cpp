@@ -4,6 +4,7 @@
 // bytes come from bounded-http-foundation-v1 §5 (BF), http-api-v1 (H), http-api-owner-setup-v1
 // (OS), identity-enrollment-v1 (IE), combined_permissions.hpp (#1465) and 1467.3. One process
 // per row.
+#include "expected_capabilities.hpp"
 #include "fixture.hpp"
 
 #include <QFile>
@@ -206,26 +207,9 @@ class Api009aWireTests : public QObject {
         Stack r;
         r.launch(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
-        const std::vector<std::string> four{
-            "api.milestone-progress.v1",  "api.timer-lifecycle.v1",
-            "api.owner-setup.v1",         "api.login.v1",
-            "api.setup-status.v1",        "api.setup-trial.v1",
-            "api.provider-status.v1",     "api.overlay-links.v1",
-            "api.twitch-setup.v1",        "api.streamelements-setup.v1",
-            "api.contribution-review.v1", "api.setup-time.v1",
-            "api.setup-rules.v1",         "api.milestone-details.v1",
-            "api.setup-milestones.v1",    "api.backup-status.v1",
-            "api.backup-settings.v1",     "api.backup-now.v1",
-            "api.timer-adjustment.v1",    "api.credited-support.v1",
-            "api.timer-debt.v1"};
-        QCOMPARE(
-            bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
-            QByteArray::fromStdString(ok_json(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
-                R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1","api.timer-debt.v1"]})")));
-        QCOMPARE(r.serving->advertised(), four);
+        QCOMPARE(bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
+                 QByteArray::fromStdString(ok_json(expected_offer::body())));
+        QCOMPARE(r.serving->advertised(), expected_offer::capabilities());
         // http-api-login-v1 §1 (1573.5): not served until #1445, so an unknown path.
         QCOMPARE(bytes_of(r.send(post("/api/v1/reauthenticate", "{}"))),
                  QByteArray(fixed_400.data(), qsizetype(fixed_400.size())));
