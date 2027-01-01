@@ -3925,6 +3925,16 @@
       }
     },
     {
+      "id": "refund.amount",
+      "description": "Label of the field for the amount of a refund to preview, with the currency of the tip.",
+      "parameters": {"currency": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Amount ({currency})"},
+        "de": {"text": "Betrag ({currency})"}
+      }
+    },
+    {
       "id": "refund.asked",
       "description": "On a refund of a tip: the time it was to take away and the time debt it was to bring back, both as durations.",
       "parameters": {"main": "text", "restore": "text"},
@@ -3942,6 +3952,16 @@
       "translations": {
         "en": {"text": "Count removed {units}"},
         "de": {"text": "Abgezogene Anzahl {units}"}
+      }
+    },
+    {
+      "id": "refund.currency",
+      "description": "Instead of a preview of a refund: the tip has another currency.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The currency does not match this tip."},
+        "de": {"text": "Die Währung passt nicht zu diesem Tip."}
       }
     },
     {
@@ -3965,6 +3985,36 @@
       }
     },
     {
+      "id": "refund.excess",
+      "description": "Instead of a preview of a refund: less is left of the tip.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The amount exceeds what is left."},
+        "de": {"text": "Der Betrag übersteigt den Restbetrag."}
+      }
+    },
+    {
+      "id": "refund.exhausted",
+      "description": "Instead of a preview of a refund: all of the tip was refunded.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Nothing is left to record."},
+        "de": {"text": "Es ist kein Restbetrag mehr zu erfassen."}
+      }
+    },
+    {
+      "id": "refund.full",
+      "description": "Button: previews a refund of all that is left of a tip.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview full remainder"},
+        "de": {"text": "Gesamten Restbetrag prüfen"}
+      }
+    },
+    {
       "id": "refund.held",
       "description": "On a refund of a tip: its time change waits for an earlier one.",
       "parameters": {},
@@ -3975,6 +4025,16 @@
       }
     },
     {
+      "id": "refund.invalid",
+      "description": "Below the field for the amount of a refund: it is not a positive number.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter an amount above zero, for example 4.20, without spaces or thousands separators."},
+        "de": {"text": "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen."}
+      }
+    },
+    {
       "id": "refund.none",
       "description": "Instead of the refunds of a tip: there are none.",
       "parameters": {},
@@ -3982,6 +4042,16 @@
       "translations": {
         "en": {"text": "No refunds recorded."},
         "de": {"text": "Keine Rückerstattungen erfasst."}
+      }
+    },
+    {
+      "id": "refund.notice",
+      "description": "Above the preview of a refund: it changes nothing and can become old.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview only. No refund is recorded and no money is sent. Time and debt can still change."},
+        "de": {"text": "Nur Vorschau. Es wird keine Rückerstattung erfasst und kein Geld gesendet. Zeit und Zeitschuld können sich noch ändern."}
       }
     },
     {
@@ -4015,6 +4085,36 @@
       }
     },
     {
+      "id": "refund.preview",
+      "description": "Button: opens the preview of a refund of a tip.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview refund"},
+        "de": {"text": "Rückerstattung prüfen"}
+      }
+    },
+    {
+      "id": "refund.preview_count",
+      "description": "In the preview of a refund: the whole number that it would take from a count.",
+      "parameters": {"units": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Count to remove {units}"},
+        "de": {"text": "Abzuziehende Anzahl {units}"}
+      }
+    },
+    {
+      "id": "refund.preview_points",
+      "description": "In the preview of a refund: the points that it would take.",
+      "parameters": {"units": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Points to remove {units}"},
+        "de": {"text": "Abzuziehende Punkte {units}"}
+      }
+    },
+    {
       "id": "refund.previous",
       "description": "Button that shows the refund of a tip before the one that is shown.",
       "parameters": {},
@@ -4022,6 +4122,16 @@
       "translations": {
         "en": {"text": "Earlier refund"},
         "de": {"text": "Frühere Rückerstattung"}
+      }
+    },
+    {
+      "id": "refund.quote",
+      "description": "Heading of the preview of a refund: its amount with the currency.",
+      "parameters": {"amount": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If recorded now · {amount}"},
+        "de": {"text": "Wenn jetzt erfasst · {amount}"}
       }
     },
     {
@@ -4042,6 +4152,16 @@
       "translations": {
         "en": {"text": "Origin unknown."},
         "de": {"text": "Herkunft unbekannt."}
+      }
+    },
+    {
+      "id": "refund.would_apply",
+      "description": "In the preview of a refund: this is what it would do to the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Would apply"},
+        "de": {"text": "Würde angewendet"}
       }
     },
     {

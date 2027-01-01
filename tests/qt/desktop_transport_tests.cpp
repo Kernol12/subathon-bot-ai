@@ -693,6 +693,68 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #1599 P1: and so is a preview of one, after the latest was read and a person asks for it.
+    void CreditedP1_preview() {
+        const auto machine = QLocale();
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        const auto restore = qScopeGuard([&machine] { QLocale::setDefault(machine); });
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {
+            negotiatedWith({"api.login.v1", "api.credited-support.v1", "api.support-refund.v1"}),
+            loginSuccess(),
+            reply(200, R"({"items":[{"contribution_id":"0","receipt_id":"1","kind":"tip",)"
+                       R"("amount":null,"arrival_utc_ms":"1000","supporter_name":null,)"
+                       R"("timed":false,"actual":{"main_added_ms":"0","debt_repaid_ms":"0",)"
+                       R"("cap_loss_ms":"0","micro_points":"0"},"tip":{"amount":"4.20",)"
+                       R"("currency":"EUR","settlement_reason":"unclassified",)"
+                       R"("comparison_currency":"EUR","comparison_money":{"numerator":"21",)"
+                       R"("denominator":"5"},"history":"unavailable"}}],)"
+                       R"("next_after_receipt_id":null})"),
+            reply(200, R"({"entry":null,"resolution":null})"),
+            reply(200, R"({"contribution_id":"0","receipt_id":"1","amount":"0.420",)"
+                       R"("currency":"EUR","position":"0","accepted_money":{"numerator":"0",)"
+                       R"("denominator":"1"},"remaining_money":{"numerator":"21",)"
+                       R"("denominator":"5"},"asked":{"time":null,"units":[]},"refusal":null,)"
+                       R"("status":"determined","outcome":null,"stop":null,"carry":null,)"
+                       R"("expected_revision":")" +
+                           QByteArray(64, '0') + R"("})")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *credits = desktop.property("credits").value<QObject *>();
+        QVERIFY(credits && QMetaObject::invokeMethod(credits, "enter"));
+        const auto listed = [&] { return credits->property("rows").toList().size() == 1; };
+        QVERIFY(QTest::qWaitFor(listed, 2000));
+        QVERIFY(QMetaObject::invokeMethod(credits, "history", Q_ARG(int, 0)));
+        const auto none = [&] { return credits->property("historyStatusId") == "refund.none"; };
+        QVERIFY(QTest::qWaitFor(none, 2000));
+        QVERIFY(QMetaObject::invokeMethod(credits, "beginPreview"));
+        QVERIFY(credits->setProperty("refundAmount", "0.420"));
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 4);
+        QVERIFY(QMetaObject::invokeMethod(credits, "calculateRefund"));
+        const auto untimed = [&] {
+            const auto lines = credits->property("previewLines").toList();
+            return std::ranges::any_of(
+                lines, [](const auto &line) { return line.toMap()["word"] == "credit.untimed"; });
+        };
+        QVERIFY(QTest::qWaitFor(untimed, 2000));
+        QCOMPARE(peer.requests.size(), 5);
+        const auto &r = peer.requests.at(4);
+        const auto line = "POST /api/v1/support/refund/preview HTTP/1.1";
+        QVERIFY(protectedEnvelope(r, line, peer.serverPort()));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        const QJsonObject asked{{"contribution_id", "0"},
+                                {"receipt_id", "1"},
+                                {"amount", "0.420"},
+                                {"currency", "EUR"}};
+        QCOMPARE(QJsonDocument::fromJson(r.body).object(), asked);
+        QCOMPARE(r.body.count(':'), 4); // no member twice
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
     // #416 X: a Resume between two reads.
     void ReviewX_resume() {
         Peer peer;
