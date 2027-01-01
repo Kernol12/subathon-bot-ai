@@ -67,7 +67,19 @@ template <Route route> std::optional<BodyCause> check(std::span<const std::byte>
 std::string text(std::string_view word) { return '"' + std::string(word) + '"'; }
 std::string number(auto value) { return text(std::to_string(value)); }
 std::string or_null(const auto &value) { return value ? number(*value) : std::string("null"); }
-// The reasons that the contract names, else null.
+// What the schema names for a command that waits and for a failed fetch. The store accepts more in
+// its saved state, which no shipped program writes. Such a state gets 503 instead of a wrong reply.
+bool waits(Cause cause) {
+    using enum Cause;
+    return cause == busy || cause == retry || cause == provider_wait || cause == clock_unknown ||
+           cause == denied;
+}
+bool fails(Cause cause) {
+    using enum Cause;
+    return cause == provider_wait || cause == transient || cause == invalid_reply ||
+           cause == stale_binding;
+}
+// Null without a reason.
 std::string reason(Cause cause) {
     using enum Cause;
     using Named = std::pair<Cause, std::string_view>;
@@ -145,6 +157,9 @@ api_negotiation::Reply status(const std::variant<rate_sync::View, Cause> &read) 
     const auto *view = std::get_if<rate_sync::View>(&read);
     if (!view && std::get<Cause>(read) != Cause::not_chosen)
         return unavailable();
+    if (view && ((view->result != Cause::none && !fails(view->result)) ||
+                 (view->press.value_or(Cause::none) != Cause::none && !waits(*view->press))))
+        return unavailable();
     return ok(R"({"available":["frankfurter_ecb"],"revision":)" +
               number(view ? view->revision : 0) + R"(,"state":)" +
               (view ? state(*view) : std::string("null")) + '}');
@@ -153,7 +168,10 @@ api_negotiation::Reply receipt(const Request &asked, const rate_sync::Reply &rep
     if (reply.outcome == Outcome::conflict || reply.cause == Cause::stale_binding ||
         reply.cause == Cause::not_chosen)
         return public_reply::failure(409, "conflict");
-    if (reply.outcome > Outcome::held)
+    const bool waiting = reply.outcome == Outcome::pending || reply.outcome == Outcome::held;
+    if (reply.outcome > Outcome::held || reply.outcome == Outcome::stored || reply.attempt == 0 ||
+        (reply.outcome == Outcome::joined && !reply.attempt) ||
+        (waiting ? !waits(reply.cause) : reply.cause != Cause::none || reply.eligible_utc))
         return unavailable();
     return ok(R"({"operation_id":)" + text(asked.id) + R"(,"outcome":)" +
               text(outcomes[int(reply.outcome)]) + R"(,"cause":)" + reason(reply.cause) +
