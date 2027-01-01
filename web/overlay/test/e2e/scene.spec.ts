@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows G01–G10 (#1395): a supplied scene drawn into a live document. The expected positions come
+// Rows G01–G11 (#1395): a supplied scene drawn into a live document. The expected positions come
 // from tests/fixtures/render/v1 (geometry-timing.md, scene-case-map.json) or are worked out by
 // hand. Vite builds scene-entry.ts in memory; no page of output/ is involved and nothing is served.
 import { expect, test, type Page } from '@playwright/test';
@@ -265,4 +265,20 @@ test('G10 one scene in English, in German and in English again, and nothing of a
   mixture.bindings.definitions.find((d: { kind: string }) => d.kind === 'Formatting').localeId = 'de';
   expect(await draw(mixture, seen)).toBe('unavailable');
   expect(await ask('children')).toStrictEqual([]);
+});
+
+test('G11 the target slot follows a changed next goal and is gone with it', async ({ page }) => {
+  const { ask, draw, requests } = await open(page);
+  const state = { slots: [f.slot('target')] };
+  const scene = f.closed([f.node('50')], { definitions: [f.layout({ interval: state, final: state })] });
+  const draws: [bigint[], string[]][] = [
+    [[1000000n, 2000000n], ['2.00']],
+    [[1000000n, 3250000n], ['3.25']],
+    [[1000000n], []],
+  ];
+  for (const [targets, expected] of draws) {
+    expect(await draw(scene, f.seen({}, f.track(1500000n, targets, 1)))).toBe('shown');
+    expect(await page.locator('#scene [data-part="target"]').allTextContents()).toStrictEqual(expected);
+    expect([await ask('count', '[data-part="track"]'), requests]).toStrictEqual([1, []]);
+  }
 });
