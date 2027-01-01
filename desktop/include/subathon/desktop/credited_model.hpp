@@ -10,8 +10,10 @@ namespace subathon::desktop {
 // never by itself, and forgotten when it is left, when the connection is lost and when the session
 // ends or is renewed. Of a tip on it the refunds (http-api-support-refund-v1) can be read, one at a
 // time and only when a person asks, and a loss or a denial forgets them too. Once its latest one is
-// shown, a further one can be previewed for an amount, which records nothing. Detach before
-// replacing a borrowed session or port.
+// shown, a further one can be previewed for an amount, which records nothing, and then recorded
+// with a reason. Without a clear answer that command is kept for this session and no other one is
+// made. It is sent again only by hand, after a read that shows no later refund, which would end
+// it. Detach before replacing a borrowed session or port.
 class CreditedModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -36,6 +38,16 @@ class CreditedModel final : public QObject {
     Q_PROPERTY(bool hasOffer READ hasOffer NOTIFY previewChanged) // to take all that is left
     // What the refund would do, or why that is not known, as the lines of a row.
     Q_PROPERTY(QVariantList previewLines READ previewLines NOTIFY previewChanged)
+    // Why it was made, as it is typed, whether it can be recorded so and whether that is wrong.
+    Q_PROPERTY(QString refundReason READ refundReason WRITE setRefundReason NOTIFY previewChanged)
+    Q_PROPERTY(bool hasReason READ hasReason NOTIFY previewChanged)
+    Q_PROPERTY(bool badReason READ badReason NOTIFY previewChanged)
+    Q_PROPERTY(bool recordable READ recordable NOTIFY previewChanged) // but for a choice
+    // The possible ways to handle missing time, as the contract names them, and the chosen one.
+    Q_PROPERTY(QStringList policies READ policies NOTIFY previewChanged)
+    Q_PROPERTY(QString policy READ policy WRITE setPolicy NOTIFY previewChanged)
+    Q_PROPERTY(int pendingRow READ pendingRow NOTIFY changed) // the tip of the kept command, or -1
+    Q_PROPERTY(QVariantList repeatLines READ repeatLines NOTIFY changed) // what can be sent again
 
   public:
     explicit CreditedModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {
@@ -65,9 +77,19 @@ class CreditedModel final : public QObject {
     void setRefundAmount(const QString &amount); // as it is typed, which sends nothing
     bool badAmount() const { return touched_ && spelled_.isEmpty(); }
     QString refundCurrency() const { return openTip()["currency"].toString(); }
-    bool canCalculate() const { return canRefresh() && !spelled_.isEmpty(); }
+    bool canCalculate() const { return canRefresh() && latest_ && !spelled_.isEmpty(); }
     bool hasOffer() const { return !offer().isEmpty(); }
     QVariantList previewLines() const { return preview_; }
+    QString refundReason() const { return reason_; }
+    void setRefundReason(const QString &reason); // the same, and the preview stays
+    bool hasReason() const;
+    bool badReason() const { return explained_ && !hasReason(); }
+    bool recordable() const { return canRefresh() && !quote_.isEmpty() && hasReason(); }
+    QStringList policies() const;
+    QString policy() const { return policy_; }
+    void setPolicy(const QString &policy);
+    int pendingRow() const;
+    QVariantList repeatLines() const;
     Q_INVOKABLE void enter();
     Q_INVOKABLE void leave();
     Q_INVOKABLE void refresh(); // from the first page, or from the latest refund of the open tip
@@ -79,6 +101,8 @@ class CreditedModel final : public QObject {
     Q_INVOKABLE void beginPreview(); // without an amount, which sends nothing
     Q_INVOKABLE void calculateRefund();
     Q_INVOKABLE void previewFull(); // the same for all that is left, in place of what was typed
+    Q_INVOKABLE void confirmRefund();
+    Q_INVOKABLE void repeatRefund();
 
   signals:
     void changed();
@@ -86,10 +110,17 @@ class CreditedModel final : public QObject {
     void offeredChanged();
 
   private:
+    struct Command {
+        QJsonObject sent;
+        QJsonValue asked; // what it is to take, from its preview
+        QByteArray bytes;
+        bool repeated = false;
+    };
     void sessionChanged();
     void clear();
     void endHistory();
     void endPreview();
+    void withdraw(); // the preview and the choice about it
     QJsonValue openTip() const { return tips_.value(chosen_).value("tip"); }
     QString offer() const;
     void ask(const QString &amount);
@@ -97,6 +128,11 @@ class CreditedModel final : public QObject {
     void readRefund(qint64 position); // or 0 for the latest
     void send(decltype(&ReviewTransport::readCredited) read, const QJsonObject &body);
     void complete(const TransportResult &result);
+    void awaitRefund();
+    void record(const Command &command);
+    void completeRecord(const HttpReply &reply);
+    QVariantList takeRecord(const HttpReply &reply);
+    void forgetBalance();
     QString take(const HttpReply &reply);
     QString takeRefund(const HttpReply &reply);
 
@@ -120,6 +156,11 @@ class CreditedModel final : public QObject {
     QString amount_, spelled_; // as it was typed, and as the contract spells it or empty if wrong
     QString sent_;             // the amount of the preview that waits for its answer, or empty
     QVariantList preview_;
+    QJsonObject quote_; // the whole preview if it can be recorded
+    QString reason_, policy_;
+    bool explained_ = false;                  // whether a reason was typed
+    std::optional<Command> recording_, kept_; // under way, and sent without a clear answer
+    bool outdated_ = false; // whether the page is older than a refund of the open tip
 };
 
 } // namespace subathon::desktop

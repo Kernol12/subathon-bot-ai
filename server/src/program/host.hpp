@@ -16,6 +16,7 @@
 //   overlay links, the Twitch and StreamElements setup, the contribution review, the time settings,
 //   the rules and the milestones of the setup and the backup families check the enrolled owner on
 //   every request.
+//   api.rates.v1 uses the enrolled owner and the running rate service in ordinary service only.
 // - AUTH (#1280): with `edge`, auth_routes' transport, an AuthHost with SetupIssuer,
 //   InitialOwner, SqlIdentityProducers, random_candidate_keys() and LoginIssue, the budget of
 //   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not
@@ -60,6 +61,7 @@
 
 namespace subathon::server::program {
 
+class RateRunner;
 inline constexpr auto console_socket_name = "identity-console.sock";
 
 // The bundled-edge facts (#889, #509, #511); trusted data, never client input.
@@ -86,6 +88,7 @@ struct Deployment {
     // The Twitch callback address in use, bound with the deployment (#1844).
     std::optional<std::string> twitch_callback{};
     backup_routes::Ports backups{};
+    std::function<RateRunner *()> rates{}; // Null until the runner exists (#1927).
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

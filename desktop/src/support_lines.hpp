@@ -20,4 +20,6 @@ QVariantList linesOfSupport(const QJsonObject &row, const QTimeZone &zone);
 QVariantList linesOfTotals(const QJsonObject &totals);
 bool isFraction(const QJsonObject &fraction, int digits); // with two positive parts
 QString decimalOf(const QJsonObject &fraction);
+QString failureOf(const struct HttpReply &reply);
+QString newOperation(); // the ID of one more command
 } // namespace subathon::desktop

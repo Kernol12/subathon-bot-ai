@@ -221,8 +221,8 @@ QVariantList linesOfRefund(const QJsonObject &entry, const QJsonValue &resolutio
                recorded = entry["recorded_utc_ms"].toString();
     const auto position = magnitude(entry["position"]);
     const bool timed = row["timed"].toBool(), held = entry["disposition"] == "held";
-    const auto origin = linesOfOrigin(entry),
-               asked = linesOfAsked(entry["asked"].toObject(), timed);
+    auto origin = linesOfOrigin(entry);
+    const auto asked = linesOfAsked(entry["asked"].toObject(), timed);
     const auto later = resolution.toObject();
     auto effects = linesOfTimer({}, entry);
     if (!http_json::hasExactMembers(entry, {"contribution_id", "receipt_id", "amount", "currency",
@@ -243,12 +243,22 @@ QVariantList linesOfRefund(const QJsonObject &entry, const QJsonValue &resolutio
             return {};
         effects += resolved;
     }
+    if (!timed && origin.size() == 2)
+        origin.removeLast(); // the choice, which has no effect then
     const auto moment = inWords(entry["recorded_utc_ms"], zone, QLocale());
     return QVariantList{
                filled("refund.entry", {{"number", QLocale().toString(*position)},
                                        {"amount", amountOf(amount) + ' ' + currency},
                                        {"when", moment.isEmpty() ? recorded + " ms" : moment}})} +
            origin + asked + effects;
+}
+
+// Whether these parts are all of what a refund was to take, without a sum that could overflow.
+bool addUp(const QJsonObject &entry, const char *asked, const QStringList &parts) {
+    auto rest = magnitude(entry["asked"]["time"][asked]).value_or(0);
+    for (const auto &part : parts)
+        rest = rest < 0 ? rest : rest - magnitude(entry["timer"][part]).value_or(0);
+    return rest == 0;
 }
 
 // What one outcome of a preview would do, or none as above.
@@ -258,9 +268,10 @@ QVariantList linesOfOutcome(const QString &caption, const QJsonValue &outcome) {
                               : QVariantList{};
 }
 
-// The lines of a preview of this amount for the tip in this row, or none as above. Its revision is
-// not checked, because nothing is recorded with it.
-QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &row, const QString &amount) {
+// The lines of a preview of this amount for the tip in this row, or none as above, and the whole
+// preview if that can be recorded.
+QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &row, const QString &amount,
+                            QJsonObject &quote) {
     static const QHash<QString, QString> refusals{
         {"exhausted", "refund.exhausted"},         {"wrong_currency", "refund.currency"},
         {"exceeds_remaining", "refund.excess"},    {"original_time_overflow", "review.numeric"},
@@ -277,11 +288,16 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &row, cons
     const auto outcome = body["outcome"], stop = body["stop"], carry = body["carry"];
     const bool timed = row["timed"].toBool(), single = stop.isNull() && carry.isNull(),
                none = single && outcome.isNull();
+    const bool usable = body["refusal"].isNull() &&
+                        (status == u"determined" || (status == u"choice_required" && !single));
+    const auto revision = body["expected_revision"];
     if (reply.body.size() > 65536 || body["contribution_id"] != row["contribution_id"] ||
         body["receipt_id"] != row["receipt_id"] || body["amount"] != amount ||
         body["currency"] != currency || !position || paid.isEmpty() || left.isEmpty() ||
-        (body["remaining_money"]["numerator"] == "0") != (body["refusal"] == "exhausted"))
+        (body["remaining_money"]["numerator"] == "0") != (body["refusal"] == "exhausted") ||
+        !(usable ? matches(revision.toString(), "[0-9a-f]{64}") : revision.isNull()))
         return {};
+    quote = usable ? body : QJsonObject();
     const QVariantList lines{
         filled("credit.balance",
                {{"number", QLocale().toString(*position)}, {"paid", paid}, {"left", left}}),
@@ -361,6 +377,8 @@ void CreditedModel::endHistory() {
     ++generation_;
     chosen_ = -1;
     asked_ = position_ = 0;
+    outdated_ = false;
+    recording_.reset();
     historyStatus_.clear();
     report_.clear();
     endPreview();
@@ -370,11 +388,18 @@ void CreditedModel::endHistory() {
 }
 
 void CreditedModel::endPreview() {
-    previewing_ = touched_ = false;
+    previewing_ = touched_ = explained_ = false;
     amount_.clear();
     spelled_.clear();
     sent_.clear();
+    reason_.clear();
+    withdraw();
+}
+
+void CreditedModel::withdraw() {
     preview_.clear();
+    quote_ = {};
+    policy_.clear();
 }
 
 void CreditedModel::sessionChanged() {
@@ -396,8 +421,10 @@ void CreditedModel::sessionChanged() {
     const bool refused = status_ == u"elements.denied" || status_ == u"time.invalid";
     const auto status = refused && !renewed ? status_ : kUnavailable;
     clear();
-    if (renewed)
+    if (renewed) {
         mark_.clear();
+        kept_.reset();
+    }
     if (open_ && offered)
         status_ = status;
     const QPointer self(this);
@@ -427,7 +454,7 @@ void CreditedModel::leave() {
 
 void CreditedModel::refresh() {
     if (canRefresh())
-        chosen_ == -1 ? request() : readRefund(0);
+        chosen_ == -1 || (outdated_ && !latest_) ? request() : readRefund(0);
 }
 
 void CreditedModel::next() {
@@ -455,6 +482,8 @@ void CreditedModel::earlier() {
 void CreditedModel::close() {
     if (chosen_ == -1)
         return;
+    if (outdated_)
+        return request();
     endHistory();
     emit changed();
 }
@@ -462,7 +491,7 @@ void CreditedModel::close() {
 // Only the server decides what can be refunded. This hides what cannot be from what was read.
 bool CreditedModel::canPreview() const {
     const auto tip = openTip();
-    return canRefresh() && latest_ && !previewing_ && tip["history"] != "reversed" &&
+    return canRefresh() && latest_ && !kept_ && !previewing_ && tip["history"] != "reversed" &&
            tip["refunds"]["remaining_money"]["numerator"] != "0";
 }
 
@@ -489,7 +518,38 @@ void CreditedModel::setRefundAmount(const QString &amount) {
     touched_ = true;
     amount_ = amount;
     spelled_ = spelledAmount(amount, locale.decimalPoint());
-    preview_.clear();
+    withdraw();
+    emit previewChanged();
+}
+
+// The rule of the server, and not only spaces. Nothing is changed.
+bool CreditedModel::hasReason() const {
+    return !reason_.trimmed().isEmpty() && reason_.isValidUtf16() && reason_.toUtf8().size() <= 256;
+}
+
+void CreditedModel::setRefundReason(const QString &reason) {
+    if (!previewing_ || waiting_ || reason == reason_)
+        return;
+    explained_ = true;
+    reason_ = reason;
+    emit previewChanged();
+}
+
+// None for a tip without time. Otherwise one is to be chosen even if no time is missing now.
+QStringList CreditedModel::policies() const {
+    QStringList ways;
+    if (recordable() && tips_[chosen_]["timed"].toBool())
+        for (const auto &[way, name] :
+             {std::pair("stop_at_zero", "stop"), std::pair("carry_time_debt", "carry")})
+            if (quote_["status"] == "determined" || !quote_[name].isNull())
+                ways << way;
+    return ways;
+}
+
+void CreditedModel::setPolicy(const QString &policy) {
+    if (!policies().contains(policy))
+        return;
+    policy_ = policy;
     emit previewChanged();
 }
 
@@ -502,19 +562,70 @@ void CreditedModel::previewFull() {
     const auto amount = offer();
     if (!canRefresh() || amount.isEmpty())
         return;
-    endPreview();
-    previewing_ = true;
+    touched_ = false; // The reason stays.
+    amount_.clear();
+    spelled_.clear();
     ask(amount);
 }
 
 void CreditedModel::ask(const QString &amount) {
     sent_ = amount;
+    withdraw();
     preview_ = {line({}, "overlay.running")};
     const auto tip = tips_[chosen_];
     send(&ReviewTransport::previewRefund, {{"contribution_id", tip["contribution_id"]},
                                            {"receipt_id", tip["receipt_id"]},
                                            {"amount", amount},
                                            {"currency", refundCurrency()}});
+}
+
+void CreditedModel::confirmRefund() {
+    if (!recordable() || policies().isEmpty() != policy_.isEmpty())
+        return;
+    Command command{{{"operation_id", newOperation()},
+                     {"reason", reason_},
+                     {"policy", policy_.isEmpty() ? "stop_at_zero" : policy_}},
+                    quote_["asked"],
+                    {}};
+    for (const char *name :
+         {"contribution_id", "receipt_id", "amount", "currency", "position", "expected_revision"})
+        command.sent[name] = quote_[name];
+    command.bytes = QJsonDocument(command.sent).toJson(QJsonDocument::Compact);
+    record(command);
+}
+
+void CreditedModel::repeatRefund() {
+    if (!repeatLines().isEmpty())
+        record({kept_->sent, kept_->asked, kept_->bytes, true});
+}
+
+void CreditedModel::record(const Command &command) {
+    awaitRefund();
+    recording_ = command;
+    send(&ReviewTransport::recordRefund, {});
+}
+
+int CreditedModel::pendingRow() const {
+    if (kept_ && refunds_ && !recording_)
+        for (const int row : tips_.keys())
+            if (tips_[row]["contribution_id"] == kept_->sent["contribution_id"] &&
+                tips_[row]["receipt_id"] == kept_->sent["receipt_id"])
+                return row;
+    return -1;
+}
+
+QVariantList CreditedModel::repeatLines() const {
+    if (!canRefresh() || !latest_ || pendingRow() != chosen_ ||
+        magnitude(kept_->sent["position"]) != latest_)
+        return {};
+    const auto &sent = kept_->sent;
+    const auto money = amountOf(sent["amount"].toString()) + ' ' + sent["currency"].toString();
+    QVariantList lines{line("rules.tip_amount", {}, money),
+                       line("refund.reason", {}, sent["reason"].toString())};
+    if (tips_[chosen_]["timed"].toBool())
+        lines << line("refund.policy", sent["policy"] == "stop_at_zero" ? "timer.correction.stop"
+                                                                        : "timer.correction.carry");
+    return lines;
 }
 
 void CreditedModel::request(QString after) { // a copy, because clear() forgets next_
@@ -525,13 +636,18 @@ void CreditedModel::request(QString after) { // a copy, because clear() forgets 
          {{"after_receipt_id", after.isEmpty() ? QJsonValue() : QJsonValue(after)}});
 }
 
-void CreditedModel::readRefund(qint64 position) {
+// Until the next answer nothing that was read of a refund counts.
+void CreditedModel::awaitRefund() {
     endPreview();
     latest_.reset();
     report_.clear();
     position_ = 0;
-    asked_ = position;
     historyStatus_ = "overlay.running";
+}
+
+void CreditedModel::readRefund(qint64 position) {
+    awaitRefund();
+    asked_ = position;
     const auto tip = tips_[chosen_];
     send(&ReviewTransport::readHistory, {{"contribution_id", tip["contribution_id"]},
                                          {"receipt_id", tip["receipt_id"]},
@@ -545,8 +661,11 @@ void CreditedModel::send(decltype(&ReviewTransport::readCredited) read, const QJ
     sent_.isEmpty() ? emit changed() : emit previewChanged();
     if (!self || generation != generation_)
         return;
+    if (recording_)
+        kept_ = recording_;
     (transport_->*read)(
-        login_->authorizationValue(), QJsonDocument(body).toJson(QJsonDocument::Compact),
+        login_->authorizationValue(),
+        recording_ ? recording_->bytes : QJsonDocument(body).toJson(QJsonDocument::Compact),
         [self, generation, session](TransportResult result) {
             if (self && self->generation_ == generation && self->login_->session() == session)
                 self->complete(result);
@@ -558,19 +677,30 @@ void CreditedModel::complete(const TransportResult &result) {
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
         return connection_->transportLost(); // sessionChanged() follows
+    const auto recorded = std::exchange(recording_, {});
     if (reply->status == 401 && login_->denied(session_))
         return;
     if (reply->status == 403) { // which takes the open tip and the whole page away
+        if (recorded && !recorded->repeated)
+            kept_.reset(); // It was refused before anything was recorded.
         clear();
         mark_.clear();
         status_ = "elements.denied";
+    } else if (recorded) {
+        completeRecord(*reply);
     } else if (const auto amount = std::exchange(sent_, {}); !amount.isEmpty()) {
         preview_ = http_json::requestRefused(*reply)
                        ? QVariantList{line({}, "time.invalid")}
-                       : linesOfPreview(*reply, tips_[chosen_], amount);
-        if (preview_.isEmpty())
+                       : linesOfPreview(*reply, tips_[chosen_], amount, quote_);
+        if (preview_.isEmpty()) {
             preview_ = {line({}, "review.no_preview")};
-        return emit previewChanged();
+            quote_ = {};
+        }
+        if (quote_.isEmpty() || magnitude(quote_["position"]) == latest_)
+            return emit previewChanged();
+        awaitRefund(); // as after a conflict
+        historyStatus_ = "refund.conflict";
+        forgetBalance();
     } else {
         const bool refused = http_json::requestRefused(*reply), listed = chosen_ == -1;
         (listed ? status_ : historyStatus_) = refused  ? QString("time.invalid")
@@ -578,6 +708,55 @@ void CreditedModel::complete(const TransportResult &result) {
                                                        : takeRefund(*reply);
     }
     emit changed();
+}
+
+// Only a clear answer ends a command, and after an earlier attempt a refusal is none.
+void CreditedModel::completeRecord(const HttpReply &reply) {
+    const auto code = failureOf(reply);
+    const bool conflict = reply.status == 409 && code == u"conflict",
+               unsupported = reply.status == 422 && code == u"unsupported_capability",
+               unserved =
+                   QList{404, 405, 406, 415}.contains(reply.status) && code == u"invalid_primitive";
+    report_ = takeRecord(reply);
+    historyStatus_ = conflict                            ? "refund.conflict"
+                     : unsupported                       ? "review.no_preview"
+                     : unserved                          ? "time.invalid"
+                     : !http_json::requestRefused(reply) ? ""
+                     : code == u"resource_limit"         ? "review.capacity"
+                                                         : "time.invalid";
+    const bool settled = conflict || !report_.isEmpty();
+    if (settled || (!kept_->repeated && !historyStatus_.isEmpty()))
+        kept_.reset();
+    if (settled)
+        forgetBalance();
+}
+
+// The refund that was recorded, or none if the answer is not exactly about the kept command.
+QVariantList CreditedModel::takeRecord(const HttpReply &reply) {
+    const auto body = http_json::successObject(reply, {"operation_id", "entry"});
+    const auto entry = body["entry"].toObject(), &sent = kept_->sent;
+    const auto position = magnitude(entry["position"]).value_or(0);
+    for (const char *name :
+         {"contribution_id", "receipt_id", "amount", "currency", "reason", "policy"})
+        if (entry[name] != sent[name])
+            return {};
+    if (reply.body.size() > 65536 || body["operation_id"] != sent["operation_id"] ||
+        entry["source"] != "owner_report" || entry["actor"] != "you" ||
+        !addUp(entry, "main_ms", {"main_removed_ms", "deficit_debt_ms", "unapplied_main_ms"}) ||
+        !addUp(entry, "restoration_ms", {"restored_ms", "unapplied_restoration_ms"}) ||
+        entry["asked"] != kept_->asked || position - 1 != magnitude(sent["position"]))
+        return {};
+    const auto lines = linesOfRefund(entry, QJsonValue(), tips_[chosen_], zone_());
+    position_ = lines.isEmpty() ? 0 : position;
+    return lines;
+}
+
+// After a later refund only a new page tells what is left of the open tip.
+void CreditedModel::forgetBalance() {
+    outdated_ = true;
+    auto lines = rows_[chosen_].toList();
+    lines.removeIf([](const QVariant &each) { return each.toMap()["word"] == "credit.balance"; });
+    rows_[chosen_] = lines;
 }
 
 // The same for one refund of the open tip.
@@ -598,7 +777,12 @@ QString CreditedModel::takeRefund(const HttpReply &reply) {
     position_ = position;
     if (asked_ == 0)
         latest_ = position;
-    return {};
+    if (!latest_ || pendingRow() != chosen_ || latest_ <= magnitude(kept_->sent["position"]))
+        return {};
+    kept_.reset(); // Its place is taken. So it was recorded or never will be.
+    if (openTip()["refunds"]["position"] != QString::number(position))
+        forgetBalance();
+    return "refund.advanced";
 }
 
 // Shows the page of a reply. Otherwise says why not and shows nothing of it.

@@ -31,7 +31,9 @@ class ReviewTransport {
                              Completion completion) = 0; // of one tip there, in place of it
     virtual void previewRefund(const QByteArray &authorization, const QByteArray &body,
                                Completion completion) = 0; // the same
-    virtual void cancelCredited() = 0;                     // any of the three
+    virtual void recordRefund(const QByteArray &authorization, const QByteArray &body,
+                              Completion completion) = 0;
+    virtual void cancelCredited() = 0; // any of the four
 };
 std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // the real port
 

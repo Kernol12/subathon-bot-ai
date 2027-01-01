@@ -300,6 +300,14 @@ struct ReviewPeer : ReviewTransport {
         reviewValid &= !creditPending && authorization == reviewBearer;
         creditPending = std::move(completion);
     }
+    // Part 3B: and its recording.
+    QStringList refundRecords;
+    void recordRefund(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) override {
+        refundRecords << QString::fromUtf8(body);
+        reviewValid &= !creditPending && authorization == reviewBearer;
+        creditPending = std::move(completion);
+    }
     void cancelCredited() override { creditLate = std::exchange(creditPending, {}); }
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {

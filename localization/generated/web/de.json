@@ -2759,6 +2759,13 @@
         "text": "Ja"
       }
     },
+    "refund.advanced": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Weitere Rückerstattungen wurden erfasst. Prüfen Sie sie, bevor Sie fortfahren."
+      }
+    },
     "refund.amount": {
       "parameters": {
         "currency": "text"
@@ -2776,6 +2783,27 @@
       "plural": null,
       "forms": {
         "text": "Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen"
+      }
+    },
+    "refund.choose": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wählen Sie, was geschieht, wenn der Timer zu wenig Restzeit hat."
+      }
+    },
+    "refund.confirm": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rückerstattung erfassen"
+      }
+    },
+    "refund.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Vorschau ist veraltet. Prüfen Sie die erfassten Rückerstattungen und berechnen Sie erneut."
       }
     },
     "refund.count": {
@@ -2874,6 +2902,13 @@
         "text": "Ein anderer Inhaber hat diese Rückerstattung erfasst. Begründung"
       }
     },
+    "refund.pending": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Rückerstattung ist möglicherweise schon erfasst. Prüfen Sie die erfassten Rückerstattungen. Ein erneuter Versuch kann sie jetzt erfassen."
+      }
+    },
     "refund.points": {
       "parameters": {
         "units": "text"
@@ -2929,6 +2964,20 @@
       "plural": null,
       "forms": {
         "text": "Wenn jetzt erfasst · {amount}"
+      }
+    },
+    "refund.reason": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Begründung (nötig zum Erfassen)"
+      }
+    },
+    "refund.record_notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erfassen Sie nur eine Rückerstattung, die Sie bereits anderswo ausgezahlt haben. Dabei wird kein Geld gesendet. Zeit und Zeitschuld können sich bis zum Erfassen noch ändern."
       }
     },
     "refund.resolved": {
