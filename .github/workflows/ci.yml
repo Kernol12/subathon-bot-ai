@@ -1644,9 +1644,28 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run RULES-007 chain-state upgrade, successor fixture and prepare_unit acceptance
-        run: >-
-          ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$'
-          --output-on-failure --no-tests=error
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^rules-007$' -LE '^intentional-red$' --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rules-007.xml"
+          python3 - "$RUNNER_TEMP/rules-007.xml" <<'PYTHON'
+          import hashlib, re, sys, xml.etree.ElementTree as ET
+          # #738: every suite on the old list and on the releases of format 2, each with the same named rows once:
+          # their number with both Qt hooks, and the digest of the sorted names.
+          expected = {"upgrade": ("39", "6c8c31523bc9796c"), "chain": ("59", "2ffe854a4121a071"),
+                      "recovery": ("43", "042f4f6e5be940bf"), "successor-fixture": ("12", "2773fe3f6b05ed94")}
+          expected = {f"rules-007-{part}{end}.suite": rows for part, rows in expected.items() for end in ("", "-domain")}
+          cases = [case for case in ET.parse(sys.argv[1]).getroot().findall("testcase") if case.get("name").startswith("rules-007-")]
+          if sorted(case.get("name") for case in cases) != sorted(expected):
+              raise SystemExit(f"RULES-007 ran {sorted(case.get('name') for case in cases)}, expected {sorted(expected)}")
+          for case in cases:
+              name, output = case.get("name"), case.findtext("system-out", "")
+              rows = sorted(re.findall(r"^PASS\s+: (.+)$", output, re.MULTILINE))
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              found = str(len(set(rows))), hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
+              if (found != expected[name] or totals != [(found[0], "0", "0", "0")] or case.find("failure") is not None
+                      or case.find("skipped") is not None or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE)):
+                  raise SystemExit(f"{name} gave {found} and {totals}, expected {expected[name]}. Its rows: {rows}")
+          PYTHON
       - name: Run the RULES permission-graph rule authority adapter (#1113)
         run: ctest --preset sqlite-reference-capture-debug -L '^rules-authority$' --output-on-failure --no-tests=error
       - name: Run the RULES server-file rule-delta action owner (#1121)
@@ -3186,7 +3205,7 @@ jobs:
           count="$(run_setup_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 13 || { echo "Expected 13 setup status tests, found $count"; exit 1; }
           run_setup_status --no-tests=error --output-on-failure
-      - name: Run owner time settings, backups and restore review (#1716, #1678, #1874, #1959, #1960, #1877)
+      - name: Run owner time settings, backups, restore review and exchange rates (#1716, #1678, #1874, #1959, #1960, #1877, #1927)
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_setup_time() {
@@ -3195,7 +3214,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1678-host$' "$@"
           }
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 57 || { echo "Expected 57 time settings, backup and restore tests, found $count"; exit 1; }
+          test "$count" = 67 || { echo "Expected 67 time settings, backup, restore and exchange rate tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
       - name: Run owner setup rules and milestones (#1729, #1761, #1834)
         run: |

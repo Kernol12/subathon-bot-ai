@@ -10,6 +10,7 @@ export type Selected<T> = { known: T } | { unavailable: 'absent' | 'unknown' | '
 export type Ratio = { n: bigint; d: bigint };
 // The milestone track: the score, all current targets in order, the exact reference of each and how
 // many are completed. `progress` says whether the fraction between two targets is available.
+// The caller guarantees one reference for each target and no reference twice.
 type Availability = { progress: 'known' | 'unknown' | 'undisclosed' };
 type Goals = { targetsMicro: readonly bigint[]; milestoneRefs: readonly string[]; completedCount: number };
 export type TrackState = { scoreMicro: bigint } & Goals & Availability;
@@ -145,26 +146,31 @@ export function evaluate(expression: Expression, values: Values, count: Count, d
   return { eq: d === 0n, ne: d !== 0n, lt: d < 0n, le: d <= 0n, gt: d > 0n, ge: d >= 0n }[operator] ?? refuse('operator');
 }
 
+// The closed registry of scene locales with their decimal separators (scene-formatter-locale-v1 §1).
+export const radixes: ReadonlyMap<string, string> = new Map([['en', '.'], ['de', ',']]);
+
 // n / d at a fixed number of places, rounded half to even by magnitude; a rounded zero has no sign.
-function fixed(n: bigint, d: bigint, places: number): string {
+function fixed(n: bigint, d: bigint, places: number, radix: string): string {
   const scaled = roundHalfEven((n < 0n ? -n : n) * 10n ** BigInt(places), d);
   const digits = String(scaled).padStart(places + 1, '0');
   const point = digits.length - places;
-  return `${n < 0n && scaled > 0n ? '-' : ''}${digits.slice(0, point)}${places > 0 ? '.' : ''}${digits.slice(point)}`;
+  return `${n < 0n && scaled > 0n ? '-' : ''}${digits.slice(0, point)}${places > 0 ? radix : ''}${digits.slice(point)}`;
 }
 
-// The English text of an operand, or null without a value. The formatter must fit the operand and
-// the catalog must have every label that the operand can reach, also when there is no value to show.
+// The text of an operand in the locale of the scene, which projectScene has checked, or null
+// without a value. The formatter must fit the operand. The catalogs of that locale and of English,
+// the base, must have every label that the operand can reach, also when there is no value to show.
 export function format(operand: Operand, { localeId, format: { kind, pattern, precision = 0 } }: Formatting, values: Values, catalogs: Catalogs) {
   const { type, value } = read(operand, values);
-  if (localeId !== 'en' || kind !== formatters[type]) refuse('formatter');
+  if (kind !== formatters[type]) refuse('formatter');
   const [id, ends] = kind === 'catalog-label' ? (labels[operand.field] ?? refuse('label')) : ['', []];
-  const texts = ends.map((end) => catalogs[localeId]?.messages[`${id}.${end}`]?.forms['text'] ?? refuse('catalog'));
+  const [texts = []] = [localeId, 'en'].map((locale) => ends.map((end) => catalogs[locale]?.messages[`${id}.${end}`]?.forms['text'] ?? refuse('catalog')));
   if (!('known' in value)) return null;
   if (kind === 'catalog-label') return texts[ends.indexOf(String(value.known).toLowerCase())] ?? refuse('label');
   if (kind === 'literal-text') return operand.text ?? refuse('text');
   const { n, d } = ratio(value.known);
-  if (kind === 'points') return fixed(n, 1_000_000n, precision);
-  if (kind === 'percent') return `${fixed(n * 100n, d, precision)}%`;
-  return formatDuration(n) + (pattern === 'H:MM:SS.mmm' ? `.${String(n % 1000n).padStart(3, '0')}` : '');
+  const radix = radixes.get(localeId)!;
+  if (kind === 'points') return fixed(n, 1_000_000n, precision, radix);
+  if (kind === 'percent') return `${fixed(n * 100n, d, precision, radix)}%`;
+  return formatDuration(n) + (pattern === 'H:MM:SS.mmm' ? `${radix}${String(n % 1000n).padStart(3, '0')}` : '');
 }
