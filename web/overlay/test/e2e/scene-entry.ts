@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The browser side of the rows G01–G07 (#1395), built in memory by scene.spec.ts only. It loads
+// The browser side of every G row (#1395), built in memory by scene.spec.ts only. It loads
 // the built-in font from its local bytes, draws into #scene and reads the live document back.
 // Positions are output pixels from the top left of #scene.
 import font from '../../../../assets/fonts/noto-sans/NotoSans-Regular.ttf?inline';
 import { drawScene, resources, type Observation, type Scene } from '../scene-fixture';
 
-const face = new FontFace('Scene Body', Uint8Array.from(atob(font.slice(font.indexOf(',') + 1)), (c) => c.charCodeAt(0)));
+const face = new FontFace(resources.fonts[0]!.family, Uint8Array.from(atob(font.slice(font.indexOf(',') + 1)), (c) => c.charCodeAt(0)));
 document.fonts.add(face);
 
 const root = document.getElementById('scene')!;

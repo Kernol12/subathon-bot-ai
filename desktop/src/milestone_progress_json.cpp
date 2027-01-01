@@ -48,11 +48,7 @@ std::optional<QJsonObject> bodyOf(const HttpReply &reply) {
     if (reply.status != 200 || reply.body.size() > 65536 ||
         !hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive))
         return std::nullopt;
-    const auto body = strictObject(reply.body);
-    // Qt drops U+FEFF at the start of a string unless it is escaped, but it can belong to a name.
-    if (body && reply.body.contains("\xEF\xBB\xBF"))
-        return strictObject(QByteArray(reply.body).replace("\xEF\xBB\xBF", "\\uFEFF"));
-    return body;
+    return strictObject(reply.body);
 }
 
 std::optional<quint64> distance(const QJsonValue &value) {

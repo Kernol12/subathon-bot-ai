@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the bindings, conditions and formatters of a scene read from one observation
-// (scene-bindings-conditions-timeline-v1 §§2–4, scene-formatter-locale-v1 §3). Times, points and
+// (scene-bindings-conditions-timeline-v1 §§2–4, scene-formatter-locale-v1 §§2–3). Times, points and
 // ratios stay exact (bigint). A field, comparison or formatter outside this set is refused.
 import { formatDuration, roundHalfEven } from './format';
 import type { TimerState } from './wire';
@@ -8,14 +8,19 @@ import type { TimerState } from './wire';
 // A value, or why there is none. Every reason compares as unknown and shows the authored fallback.
 export type Selected<T> = { known: T } | { unavailable: 'absent' | 'unknown' | 'undisclosed' | 'null' };
 export type Ratio = { n: bigint; d: bigint };
-// The milestone track: the score, all current targets in order and how many are completed.
-// `progress` says whether the fraction between two targets is available.
+// The milestone track: the score, all current targets in order, the exact reference of each and how
+// many are completed. `progress` says whether the fraction between two targets is available.
+// The caller guarantees one reference for each target and no reference twice.
 type Availability = { progress: 'known' | 'unknown' | 'undisclosed' };
-export type TrackState = { scoreMicro: bigint; targetsMicro: readonly bigint[]; completedCount: number } & Availability;
-// One sample. The timer holds the values of this moment; nothing here counts them down.
-export type Observation = { timer: Selected<TimerState>; track: Selected<TrackState> };
+type Goals = { targetsMicro: readonly bigint[]; milestoneRefs: readonly string[]; completedCount: number };
+export type TrackState = { scoreMicro: bigint } & Goals & Availability;
+// One sample. The timer holds the values of this moment; nothing here counts them down. The
+// presentation is the reference of the milestone that is on show now, with 0 ≤ age < duration.
+export type Observation = { timer: Selected<TimerState>; track: Selected<TrackState>; presentation: Selected<string> };
+// The generated catalogs (localization/generated/web) by their locale.
+export type Catalogs = { readonly [locale: string]: { messages: { readonly [id: string]: { forms: { readonly [form: string]: string } } } } };
 
-export type Operand = { field: string; reason?: string };
+export type Operand = { field: string; reason?: string; milestoneId?: string; text?: string };
 // A record has the members of its own kind only; the caller's schema check has made sure of that.
 type Comparison = { operand: Operand; operator: string; literal: boolean | string | { numerator: string; denominator: string } };
 export type Expression = { kind: string; children: readonly Expression[]; child: Expression } & Comparison;
@@ -34,11 +39,12 @@ const positive = (value: bigint) => (value > 0n ? value : 0n);
 
 // The two targets around the score. A score that reaches the next one is no state of the server,
 // because the completion is recorded first (milestone-progression-v1 §4).
-function around({ scoreMicro: score, targetsMicro: targets, completedCount: count }: TrackState) {
+function around({ scoreMicro: score, targetsMicro: targets, milestoneRefs: refs, completedCount: count }: TrackState) {
   const [previous, next] = [targets[count - 1], targets[count]];
   const ascending = targets.every((target, i) => i === 0 || targets[i - 1]! < target);
   if (!ascending || targets.slice(0, count).length !== count || (next !== undefined && score >= next)) refuse('track');
-  return { score, previous, next };
+  if (refs.length !== targets.length || new Set(refs).size !== refs.length) refuse('milestones');
+  return { score, previous, next, targets, count };
 }
 
 // Reads every operand once. A field that does not apply is absent, an explicit null stays one.
@@ -71,17 +77,42 @@ export function observe(seen: Observation): Values {
   add(track, 'progress', 'track.progress', ({ score, previous, next }) =>
     previous === undefined || next === undefined ? undefined : { n: positive(score - previous), d: next - previous },
   );
+  // Each goal by its exact reference, the deficit of a completed one only (§4). `*` has the answer
+  // for every reference that is not on the track.
+  const refs = 'known' in seen.track ? seen.track.known.milestoneRefs : [];
+  for (const [place, ref] of ['*', ...refs].entries()) {
+    add(track, 'points', `target.current ${ref}`, ({ targets }) => targets[place - 1]);
+    add(track, 'point-distance', `target.deficit ${ref}`, ({ score, targets, count }) =>
+      place > 0 && place <= count ? positive(targets[place - 1]! - score) : undefined,
+    );
+    add(track, 'description', `milestone.description ${ref}`, () => place > 0 || undefined);
+  }
   const fraction = values.get('track.progress')!;
   const shown = 'known' in seen.track ? seen.track.known.progress : 'known';
   if (shown !== 'known' && 'known' in fraction.value) fraction.value = { unavailable: shown };
   return values;
 }
 
-export const read = ({ field, reason }: Operand, values: Values) =>
-  values.get(reason === undefined ? field : `${field} ${reason}`) ?? refuse('operand');
+export function read({ field, reason, milestoneId }: Operand, values: Values) {
+  if (milestoneId !== undefined) return values.get(`${field} ${milestoneId}`) ?? values.get(`${field} *`) ?? refuse('operand');
+  return values.get(reason === undefined ? field : `${field} ${reason}`) ?? refuse('operand');
+}
 
-// The formatter of every type that has an order; the other types only compare for equality.
-const formatters: Record<string, string> = { duration: 'duration', points: 'points', 'point-distance': 'points', progress: 'percent' };
+// The formatter of every type. Types with a label have no order and only compare for equality.
+const labelled = { lifecycle: 'catalog-label', phase: 'catalog-label', boolean: 'catalog-label', position: 'catalog-label' };
+const numeric = { duration: 'duration', points: 'points', 'point-distance': 'points', progress: 'percent' };
+const formatters: Record<string, string> = { ...labelled, ...numeric, description: 'literal-text' };
+// The closed choice of catalog entries (scene-formatter-locale-v1 §2): the start of the ID for each
+// field and its possible ends. The end for a value is that value in lower case.
+const flags = ['false', 'true'];
+const labels: Record<string, readonly [string, readonly string[]]> = {
+  'timer.lifecycle': ['scene.timer.lifecycle', ['ready', 'active', 'finished']],
+  'timer.phase': ['scene.timer.phase', ['main', 'grace']],
+  'timer.awaitingConfirmation': ['scene.timer.awaiting_confirmation', flags],
+  'pause.active': ['scene.pause.active', flags],
+  'pause.reason': ['scene.pause.reason', flags],
+  'track.position': ['scene.track.position', ['empty', 'before_first', 'between_targets', 'all_completed']],
+};
 const ratio = (value: unknown): Ratio => (typeof value === 'bigint' ? { n: value, d: 1n } : (value as Ratio));
 // left − right by cross products, so only its sign has a meaning; denominators are positive.
 export const difference = (left: Ratio, right: Ratio) => left.n * right.d - right.n * left.d;
@@ -103,7 +134,7 @@ export function evaluate(expression: Expression, values: Values, count: Count, d
   }
   const { type, value } = read(operand, values);
   if (kind !== `comparison-${type}`) refuse('comparison');
-  if (formatters[type] === undefined) {
+  if (type in labelled) {
     if (operator !== 'eq' && operator !== 'ne') refuse('operator');
     return 'known' in value ? (value.known === literal) === (operator === 'eq') : null;
   }
@@ -115,22 +146,31 @@ export function evaluate(expression: Expression, values: Values, count: Count, d
   return { eq: d === 0n, ne: d !== 0n, lt: d < 0n, le: d <= 0n, gt: d > 0n, ge: d >= 0n }[operator] ?? refuse('operator');
 }
 
+// The closed registry of scene locales with their decimal separators (scene-formatter-locale-v1 §1).
+export const radixes: ReadonlyMap<string, string> = new Map([['en', '.'], ['de', ',']]);
+
 // n / d at a fixed number of places, rounded half to even by magnitude; a rounded zero has no sign.
-function fixed(n: bigint, d: bigint, places: number): string {
+function fixed(n: bigint, d: bigint, places: number, radix: string): string {
   const scaled = roundHalfEven((n < 0n ? -n : n) * 10n ** BigInt(places), d);
   const digits = String(scaled).padStart(places + 1, '0');
   const point = digits.length - places;
-  return `${n < 0n && scaled > 0n ? '-' : ''}${digits.slice(0, point)}${places > 0 ? '.' : ''}${digits.slice(point)}`;
+  return `${n < 0n && scaled > 0n ? '-' : ''}${digits.slice(0, point)}${places > 0 ? radix : ''}${digits.slice(point)}`;
 }
 
-// The English text of an operand, or null without a value. The formatter must fit the operand
-// also when there is no value to show.
-export function format(operand: Operand, { localeId, format: { kind, pattern, precision = 0 } }: Formatting, values: Values) {
+// The text of an operand in the locale of the scene, which projectScene has checked, or null
+// without a value. The formatter must fit the operand. The catalogs of that locale and of English,
+// the base, must have every label that the operand can reach, also when there is no value to show.
+export function format(operand: Operand, { localeId, format: { kind, pattern, precision = 0 } }: Formatting, values: Values, catalogs: Catalogs) {
   const { type, value } = read(operand, values);
-  if (localeId !== 'en' || kind !== formatters[type]) refuse('formatter');
+  if (kind !== formatters[type]) refuse('formatter');
+  const [id, ends] = kind === 'catalog-label' ? (labels[operand.field] ?? refuse('label')) : ['', []];
+  const [texts = []] = [localeId, 'en'].map((locale) => ends.map((end) => catalogs[locale]?.messages[`${id}.${end}`]?.forms['text'] ?? refuse('catalog')));
   if (!('known' in value)) return null;
+  if (kind === 'catalog-label') return texts[ends.indexOf(String(value.known).toLowerCase())] ?? refuse('label');
+  if (kind === 'literal-text') return operand.text ?? refuse('text');
   const { n, d } = ratio(value.known);
-  if (kind === 'points') return fixed(n, 1_000_000n, precision);
-  if (kind === 'percent') return `${fixed(n * 100n, d, precision)}%`;
-  return formatDuration(n) + (pattern === 'H:MM:SS.mmm' ? `.${String(n % 1000n).padStart(3, '0')}` : '');
+  const radix = radixes.get(localeId)!;
+  if (kind === 'points') return fixed(n, 1_000_000n, precision, radix);
+  if (kind === 'percent') return `${fixed(n * 100n, d, precision, radix)}%`;
+  return formatDuration(n) + (pattern === 'H:MM:SS.mmm' ? `${radix}${String(n % 1000n).padStart(3, '0')}` : '');
 }

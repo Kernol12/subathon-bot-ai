@@ -2,14 +2,18 @@
 // A frozen scene for one observation: resolves every node, style and definition by its exact
 // identity and projects what each node shows, as plain data without a document. Anything this
 // renderer does not support refuses the whole scene, also in hidden nodes and in branches that
-// are not selected (scene-document-v1 §§2–5, overlay scenes §4). The caller has checked the bytes,
-// their length and the full schemas; here follows only what a schema cannot say.
-import { difference, evaluate, format, observe, read, refuse } from './scene-values';
-import type { Expression, Formatting, Observation, Operand, Ratio } from './scene-values';
+// are not selected (scene-document-v1 §§2–5, overlay scenes §4).
+// The caller guarantees: the checked bytes, length, digest and full schemas; every limit of bytes,
+// owned sizes and reference totals, each repeated use counted, and the other aggregate limits; a
+// direct reference index that agrees with the exact transitive closure; authored ratio literals in
+// lowest terms; one coherent admitted observation; checked features, resources, rights and fonts,
+// each loaded face under a family name of its own.
+import { difference, evaluate, format, observe, radixes, read, refuse } from './scene-values';
+import type { Catalogs, Expression, Formatting, Observation, Operand, Ratio } from './scene-values';
 
 // The supported records of schemas/scene/v1. Where several kinds share a type here, a record has
 // the members of its own kind only, so the code looks at the kind, family or role first.
-export type Ref = { kind: string; version: string; resourceId: string; definitionId: string; revisionId: string };
+export type Ref = { kind: string; version: string; resourceId: string; definitionId: string; revisionId: string; contentKind?: string };
 export type Rgba = readonly number[];
 export type Box = Record<'x' | 'y' | 'width' | 'height', string>;
 export type Frame = Box & Record<'pivotX' | 'pivotY' | 'scaleX' | 'scaleY' | 'rotation', string>;
@@ -25,8 +29,9 @@ type Node = { family: string; variant?: string; nodeId: string; styleId: string;
 type Placed = { text: string; box: Box; presentation: Presentation };
 type State = { text?: Placed; slots: readonly (Placed & { slot: string; format: Ref; unavailableText?: string })[] };
 export type Bar = { box: Box; track: Rgba; fill: Rgba; direction: string; unavailableFill: 'none' | Rgba };
-type Layout = Record<'interval' | 'noOrigin' | 'empty' | 'final', State> & { kind: string; bar: Bar };
-type Identity = Pick<Ref, 'kind' | 'resourceId' | 'definitionId'>;
+type Announcement = { labels: readonly (Placed & { kind: string; milestoneId: string })[]; unavailableText?: Placed };
+type Layout = Record<'interval' | 'noOrigin' | 'empty' | 'final', State> & { kind: string; bar: Bar } & Announcement;
+type Identity = Pick<Ref, 'kind' | 'resourceId' | 'definitionId'> & { version?: string; contentKind?: string };
 type Payload = { operand: Operand; opacity: Operand; expression: Expression; layout: Layout; localeId: string; unavailableText?: string };
 type Definition = Identity & Payload & { format: Ref & Formatting['format'] };
 export type Canvas = { width: string; height: string; fit: string; alignX: string; alignY: string; clip: boolean };
@@ -34,10 +39,10 @@ type Records = { nodes: readonly Node[]; styles: readonly Style[]; mediaAttachme
 type Lists = Record<'intendedOutputs' | 'requiredFeatures' | 'roots', readonly string[]>;
 type Content = { modelVersion: string; canvas: Canvas } & Records & Lists;
 export type Scene = { content: Content; bindings: { version: string; definitions: readonly Definition[] } };
-// What the caller resolved: the features it admits beyond the plain v1 records, and the loaded
-// faces, each under the family name of its own FontFace.
+// What the caller resolved: the features it admits beyond the plain v1 records, the loaded faces,
+// each under the family name of its own FontFace, and the catalogs of the built-in labels.
 export type Font = { resourceId: string; revisionId: string; face: number; slant: string; weight: number; family: string };
-export type Resources = { features: readonly string[]; fonts: readonly Font[] };
+export type Resources = { features: readonly string[]; fonts: readonly Font[]; catalogs: Catalogs };
 
 export type TextView = { part: string; text: string | null; box: Box; presentation: Presentation; families: string[] };
 // `state` is null while the position is unknown, `fraction` is null without a numeric fill.
@@ -48,6 +53,9 @@ export type NodeView = { id: string; frame: Frame; clip: boolean; shows: boolean
 export type Projection = { kind: 'unavailable' } | { kind: 'shown'; nodes: NodeView[] };
 
 const bindingsVersion = 'subathon.scene-bindings-conditions-timeline.v1';
+// The typed announcement binding and the feature that a scene with one must require (#831).
+const announcementVersion = 'subathon.scene-announcement-binding.v2';
+const announcementFeature = 'scene.announcement-binding-r2';
 const states = { empty: 'empty', before_first: 'noOrigin', between_targets: 'interval', all_completed: 'final' } as const;
 
 // An authored decimal as an exact ratio.
@@ -71,13 +79,16 @@ export function projectScene(scene: Scene, seen: Observation, resources: Resourc
   }
 }
 
-function project({ content, bindings }: Scene, seen: Observation, { features, fonts }: Resources): NodeView[] {
+function project({ content, bindings }: Scene, seen: Observation, { features, fonts, catalogs }: Resources): NodeView[] {
   if (content.modelVersion !== 'subathon.scene-document.v1' || bindings.version !== bindingsVersion) refuse('version');
   if (!content.intendedOutputs.includes('browser') || content.mediaAttachments.length > 0) refuse('output');
   if (content.requiredFeatures.length > 256 || !content.requiredFeatures.every((id) => features.includes(id))) refuse('feature');
   const nodes = index(content.nodes, 4096, (node) => node.nodeId);
   const styles = index(content.styles, 4096, (style) => style.styleId);
   const definitions = index(bindings.definitions, 32768, key);
+  // One supported locale for all formatters, also where nothing is drawn (scene-formatter-locale-v1 §1).
+  const locales = new Set(bindings.definitions.filter(({ kind }) => kind === 'Formatting').map(({ localeId }) => localeId));
+  if (locales.size > 1 || ![...locales].every((localeId) => radixes.has(localeId))) refuse('locale');
   const values = observe(seen);
 
   // Each condition is evaluated once, however many nodes use it.
@@ -97,7 +108,7 @@ function project({ content, bindings }: Scene, seen: Observation, { features, fo
     return { part, text, box, presentation, families: [primary, ...(fallback === 'none' ? [] : [fallback])].map(family) };
   };
   const bound = (operand: Operand, { format: ref, unavailableText = null }: { format: Ref; unavailableText?: string | null }) =>
-    format(operand, resolve(ref, 'Formatting'), values) ?? unavailableText;
+    format(operand, resolve(ref, 'Formatting'), values, catalogs) ?? unavailableText;
 
   // The state text, then the slots in array order (README of schemas/scene, 1395.16). What a
   // `target` slot means is still open, so it is refused.
@@ -115,6 +126,26 @@ function project({ content, bindings }: Scene, seen: Observation, { features, fo
     return { bar: { state, fraction, look: layout.bar }, texts: (state && texts.get(state)) ?? [] };
   };
 
+  // The labels of the milestone that is on show, in array order so that a later one covers an
+  // earlier one, or else the authored fallback. Each layout is resolved once, with every face in it.
+  const presented = 'known' in seen.presentation ? seen.presentation.known : null;
+  const announcement = ({ labels, unavailableText }: Layout) => {
+    const view = ({ text, box, presentation }: Placed) => place('text', text, box, presentation);
+    const fallback = unavailableText ? [view(unavailableText)] : [];
+    const placed = labels.map((label) => ({ current: label.kind === 'milestone' && label.milestoneId === presented, text: view(label) }));
+    const current = placed.filter((label) => label.current).map(({ text }) => text);
+    return current.length > 0 ? current : fallback;
+  };
+  const layouts = bindings.definitions.filter(({ kind }) => kind === 'PresentationLayout').map(({ layout }) => layout);
+  const announcements = new Map(layouts.filter(({ kind }) => kind === 'announcement').map((layout) => [layout, announcement(layout)]));
+  // Both sides of the binding must be typed for milestones; the untyped one of v1 is refused.
+  const typed = ({ kind, version, contentKind }: Identity) =>
+    kind === 'AnnouncementBinding' && version === announcementVersion && contentKind === 'milestone';
+  const announced = (binding: Ref) => {
+    const found = definitions.get(key(binding)) ?? refuse('reference');
+    return typed(binding) && typed(found) && found.operand.field === 'announcement.current' && content.requiredFeatures.includes(announcementFeature);
+  };
+
   // What a node draws itself. The style must have the role of its family.
   function own(node: Node, style: Style, depth: number): Partial<Drawing> {
     const { family, variant, binding, content, frame } = node;
@@ -127,6 +158,8 @@ function project({ content, bindings }: Scene, seen: Observation, { features, fo
     }
     if (family === 'progress-bar' && style.role === family && resolve(binding, 'ProgressBinding'))
       return progressBar(resolve(style.layout, 'PresentationLayout').layout);
+    if (family === 'announcement-area' && style.role === family && announced(binding))
+      return { texts: announcements.get(resolve(style.layout, 'PresentationLayout').layout) ?? refuse('layout') };
     if (family !== 'shape-group' || style.role !== variant) return refuse('family');
     if (variant === 'group') return { children: walk(node.children, depth + 1) };
     // A corner radius is at most half of the smaller extent and is never made to fit.

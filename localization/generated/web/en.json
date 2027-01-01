@@ -2759,6 +2759,206 @@
         "text": "Yes"
       }
     },
+    "refund.amount": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Amount ({currency})"
+      }
+    },
+    "refund.asked": {
+      "parameters": {
+        "main": "text",
+        "restore": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Requested: remove {main} · restore time debt {restore}"
+      }
+    },
+    "refund.count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Count removed {units}"
+      }
+    },
+    "refund.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The currency does not match this tip."
+      }
+    },
+    "refund.effects": {
+      "parameters": {
+        "added": "text",
+        "kept": "text",
+        "left": "text",
+        "removed": "text",
+        "restored": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Removed {removed} · Debt restored {restored} · New debt {added} · Not removed {left} · Not restored {kept}"
+      }
+    },
+    "refund.entry": {
+      "parameters": {
+        "amount": "text",
+        "number": "text",
+        "when": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Refund {number} · {amount} · {when}"
+      }
+    },
+    "refund.excess": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The amount exceeds what is left."
+      }
+    },
+    "refund.exhausted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nothing is left to record."
+      }
+    },
+    "refund.full": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview full remainder"
+      }
+    },
+    "refund.held": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time change pending."
+      }
+    },
+    "refund.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter an amount above zero, for example 4.20, without spaces or thousands separators."
+      }
+    },
+    "refund.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No refunds recorded."
+      }
+    },
+    "refund.notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview only. No refund is recorded and no money is sent. Time and debt can still change."
+      }
+    },
+    "refund.other": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Another owner recorded this refund. Reason"
+      }
+    },
+    "refund.points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Points removed {units}"
+      }
+    },
+    "refund.policy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Choice at recording"
+      }
+    },
+    "refund.preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview refund"
+      }
+    },
+    "refund.preview_count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Count to remove {units}"
+      }
+    },
+    "refund.preview_points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Points to remove {units}"
+      }
+    },
+    "refund.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Earlier refund"
+      }
+    },
+    "refund.quote": {
+      "parameters": {
+        "amount": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "If recorded now · {amount}"
+      }
+    },
+    "refund.resolved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Later time change"
+      }
+    },
+    "refund.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Origin unknown."
+      }
+    },
+    "refund.would_apply": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Would apply"
+      }
+    },
+    "refund.you": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You recorded this refund. Reason"
+      }
+    },
     "restore.access": {
       "parameters": {},
       "plural": null,
