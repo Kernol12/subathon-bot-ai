@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1681, contract revision 7: the owner's list, preview, decision and Resume of held Twitch
+// #1681, contract revision 8: the owner's list, preview, decision and Resume of held Twitch
 // contributions and StreamElements tips (#1847), over reviewed_credit.hpp. Typed results only.
 // List and Resume also cover the interrupted first automatic credit of either provider.
 // review_reply.cpp maps them to HTTP (#1330).
@@ -105,6 +105,19 @@
 // is outcome_unknown. Only an acknowledged commit with its verified result permits success. Refresh
 // clock and milestones after a new commit. A failed refresh leaves the record in place and gives
 // unavailable. Never retry automatically.
+// refund_history reads one confirmed tip’s latest (zero) or numbered refund with any later timer
+// resolution. Apply both owner checks and confirmed rollback as for credited. Only a proven empty
+// history at zero gives no entry. An unproved selection is unavailable. Only the current enrolled
+// owner can read a credited StreamElements tip by contribution and original receipt. Read one entry
+// independently of the length of the history. Zero selects the latest and a positive position
+// selects exactly that refund. A negative position or zero receipt is invalid. Missing,
+// contradictory or unreadable selected facts give unavailable without a partial answer. Keep the
+// original pair, refund receipt, resulting position, source amount spelling and currency, recorded
+// UTC milliseconds, requested effects, actual timer disposition and legs, and resulting debt. A
+// verified owner report identifies you or another owner at the time and includes reason and
+// explicit policy, even without time. Any damaged report is unavailable. For another verified
+// refund the origin is unknown and actor, reason and policy are absent. Keep any subsequent timer
+// resolution separate from the recorded effects.
 #include "intake.hpp"
 #include <subathon/server/sqlite_financial_refunds.hpp>
 
@@ -227,6 +240,26 @@ struct RefundReport {
     std::optional<RefundTimerOutcome> timer; // absent without a time basis
     std::int64_t time_debt_ms;
 };
+// The recorded refund that refund_history selects, or only the pair before the first one.
+struct RefundHistory {
+    struct Report { // of an owner
+        enum class Actor { you, another_owner } actor{};
+        std::string reason;
+        core::RefundDeficitPolicy policy{};
+    };
+    struct Entry {
+        core::ReceiptId receipt; // of this refund
+        std::int64_t position, recorded_utc_ms;
+        core::ReceiptMoney money;
+        RefundRequest asked;
+        std::optional<RefundTimerOutcome> timer; // when recorded, absent without a time basis
+        std::int64_t time_debt_ms;
+        std::optional<Report> report; // absent: the origin is unknown
+    };
+    credit::Selector subject;
+    std::optional<Entry> entry{};
+    std::optional<FinancialTimerProjection> resolution{}; // later, of an entry that was held
+};
 struct Decided {
     credit::DecisionStatus status{}; // applied, rejected, held, finished, needs_resume, unsupported
     std::optional<Totals> actual{};  // Applied only, zero for no matching rule.
@@ -262,6 +295,8 @@ class Service final {
     Result<RefundPreview> refund_preview(const SessionLookupRequest &, credit::Selector,
                                          const core::ReceiptMoney &);
     Result<RefundReport> refund(const Refund &);
+    Result<RefundHistory> refund_history(const SessionLookupRequest &, credit::Selector,
+                                         std::int64_t position);
     Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
                                     credit::Settle = {});
     void decide(const Decide &, std::function<void(Result<Decided>)> done);

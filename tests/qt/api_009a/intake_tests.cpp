@@ -2520,14 +2520,9 @@ using Quote =
 using Report = std::tuple<std::uint64_t, std::string, std::string, std::int64_t, std::int64_t,
                           core::ReceiptMoney, Policy, std::optional<RefundTimeAllocation>, Taken,
                           std::optional<RefundTimerOutcome>, std::int64_t>;
-// The credited list instead of a history. It answers no question about one.
-struct Summary {
-    rv::CreditedPage page;
-    bool operator==(const Summary &) const { return false; }
-};
 // An entry as a Report by "you" or "another". One of unknown origin has no name and no reason, and
 // RequireReview, which no report has.
-using History = std::variant<rv::Failure, std::optional<Report>, Summary>;
+using History = std::variant<rv::Failure, std::optional<Report>>;
 template <class T> struct Answered {
     std::optional<rv::Failure> failure{};
     std::optional<T> value{};
@@ -2648,41 +2643,31 @@ struct Reported {
         require(refund(ask).value == want && p.c.r.image() == image,
                 "the first report again, and nothing written");
     }
-    // The history of this tip. A service without it gives its credited list for the same session.
-    template <class S>
-    static History past(S &service, const SessionLookupRequest &who, Pair pair, std::int64_t at) {
-        if constexpr (requires { service.refund_history(who, pair, at); }) {
-            const auto result = service.refund_history(who, pair, at);
-            if (const auto *failure = std::get_if<rv::Failure>(&result))
-                return *failure;
-            const auto &[subject, e, resolution] = std::get<1>(result);
-            require(subject.cid == pair.cid && subject.receipt == pair.receipt && !resolution,
-                    "this pair, and no later resolution");
-            if (!e)
-                return std::optional<Report>{};
-            const auto &by = e->report;
-            const char *actor = !by                                     ? ""
-                                : by->actor == decltype(by->actor)::you ? "you"
-                                                                        : "another";
-            return Report{e->receipt.value,
-                          actor,
-                          by ? by->reason : "",
-                          e->recorded_utc_ms,
-                          e->position,
-                          e->money,
-                          by ? by->policy : Policy::RequireReview,
-                          e->asked.time,
-                          taken(e->asked.units),
-                          e->timer,
-                          e->time_debt_ms};
-        } else {
-            const auto result = service.credited(who);
-            if (const auto *failure = std::get_if<rv::Failure>(&result))
-                return *failure;
-            return Summary{std::get<1>(result)};
-        }
+    static History past(rv::Service &service, const SessionLookupRequest &who, Pair pair,
+                        std::int64_t at) {
+        const auto result = service.refund_history(who, pair, at);
+        if (const auto *failure = std::get_if<rv::Failure>(&result))
+            return *failure;
+        const auto &[subject, e, resolution] = std::get<1>(result);
+        require(subject.cid == pair.cid && subject.receipt == pair.receipt && !resolution,
+                "this pair, and no later resolution");
+        if (!e)
+            return std::optional<Report>{};
+        const auto &by = e->report;
+        const char *actor = !by ? "" : by->actor == decltype(by->actor)::you ? "you" : "another";
+        return Report{e->receipt.value,
+                      actor,
+                      by ? by->reason : "",
+                      e->recorded_utc_ms,
+                      e->position,
+                      e->money,
+                      by ? by->policy : Policy::RequireReview,
+                      e->asked.time,
+                      taken(e->asked.units),
+                      e->timer,
+                      e->time_debt_ms};
     }
-    // At one position, zero for the latest. Answer 0 is a failure, 1 a history and 2 the list.
+    // At one position, zero for the latest. Answer 0 is a failure and 1 a history.
     void tells(std::int64_t at, const History &want, const Pair &pair = firstTip) {
         list->checks = 0;
         const auto image = p.c.r.image();
