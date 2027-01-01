@@ -253,6 +253,14 @@ QVariantList linesOfRefund(const QJsonObject &entry, const QJsonValue &resolutio
            origin + asked + effects;
 }
 
+// Whether these parts are all of what a refund was to take, without a sum that could overflow.
+bool addUp(const QJsonObject &entry, const char *asked, const QStringList &parts) {
+    auto rest = magnitude(entry["asked"]["time"][asked]).value_or(0);
+    for (const auto &part : parts)
+        rest = rest < 0 ? rest : rest - magnitude(entry["timer"][part]).value_or(0);
+    return rest == 0;
+}
+
 // What one outcome of a preview would do, or none as above.
 QVariantList linesOfOutcome(const QString &caption, const QJsonValue &outcome) {
     const auto result = outcome.toObject();
@@ -510,8 +518,7 @@ void CreditedModel::setRefundAmount(const QString &amount) {
     touched_ = true;
     amount_ = amount;
     spelled_ = spelledAmount(amount, locale.decimalPoint());
-    if (latest_) // Otherwise the preview says why that is to be read first.
-        withdraw();
+    withdraw();
     emit previewChanged();
 }
 
@@ -670,26 +677,30 @@ void CreditedModel::complete(const TransportResult &result) {
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
         return connection_->transportLost(); // sessionChanged() follows
-    if (std::exchange(recording_, {}))
-        return completeRecord(*reply);
+    const auto recorded = std::exchange(recording_, {});
     if (reply->status == 401 && login_->denied(session_))
         return;
     if (reply->status == 403) { // which takes the open tip and the whole page away
+        if (recorded && !recorded->repeated)
+            kept_.reset(); // It was refused before anything was recorded.
         clear();
         mark_.clear();
         status_ = "elements.denied";
+    } else if (recorded) {
+        completeRecord(*reply);
     } else if (const auto amount = std::exchange(sent_, {}); !amount.isEmpty()) {
         preview_ = http_json::requestRefused(*reply)
                        ? QVariantList{line({}, "time.invalid")}
                        : linesOfPreview(*reply, tips_[chosen_], amount, quote_);
-        const bool stale = !quote_.isEmpty() && magnitude(quote_["position"]) != latest_;
-        if (stale)
-            latest_.reset(); // which is to be read again first
-        if (preview_.isEmpty() || stale) {
-            preview_ = {line({}, stale ? "refund.conflict" : "review.no_preview")};
+        if (preview_.isEmpty()) {
+            preview_ = {line({}, "review.no_preview")};
             quote_ = {};
         }
-        return emit previewChanged();
+        if (quote_.isEmpty() || magnitude(quote_["position"]) == latest_)
+            return emit previewChanged();
+        awaitRefund(); // as after a conflict
+        historyStatus_ = "refund.conflict";
+        forgetBalance();
     } else {
         const bool refused = http_json::requestRefused(*reply), listed = chosen_ == -1;
         (listed ? status_ : historyStatus_) = refused  ? QString("time.invalid")
@@ -702,13 +713,10 @@ void CreditedModel::complete(const TransportResult &result) {
 // Only a clear answer ends a command, and after an earlier attempt a refusal is none.
 void CreditedModel::completeRecord(const HttpReply &reply) {
     const auto code = failureOf(reply);
-    const bool access = code == u"not_authorized", denied = access && reply.status == 403,
-               conflict = reply.status == 409 && code == u"conflict",
+    const bool conflict = reply.status == 409 && code == u"conflict",
                unsupported = reply.status == 422 && code == u"unsupported_capability",
                unserved =
                    QList{404, 405, 406, 415}.contains(reply.status) && code == u"invalid_primitive";
-    if (access && reply.status == 401 && login_->denied(session_))
-        return;
     report_ = takeRecord(reply);
     historyStatus_ = conflict                            ? "refund.conflict"
                      : unsupported                       ? "review.no_preview"
@@ -717,16 +725,10 @@ void CreditedModel::completeRecord(const HttpReply &reply) {
                      : code == u"resource_limit"         ? "review.capacity"
                                                          : "time.invalid";
     const bool settled = conflict || !report_.isEmpty();
-    if (settled || (!kept_->repeated && (denied || !historyStatus_.isEmpty())))
+    if (settled || (!kept_->repeated && !historyStatus_.isEmpty()))
         kept_.reset();
     if (settled)
         forgetBalance();
-    if (denied) {
-        clear();
-        mark_.clear();
-        status_ = "elements.denied";
-    }
-    emit changed();
 }
 
 // The refund that was recorded, or none if the answer is not exactly about the kept command.
@@ -740,6 +742,8 @@ QVariantList CreditedModel::takeRecord(const HttpReply &reply) {
             return {};
     if (reply.body.size() > 65536 || body["operation_id"] != sent["operation_id"] ||
         entry["source"] != "owner_report" || entry["actor"] != "you" ||
+        !addUp(entry, "main_ms", {"main_removed_ms", "deficit_debt_ms", "unapplied_main_ms"}) ||
+        !addUp(entry, "restoration_ms", {"restored_ms", "unapplied_restoration_ms"}) ||
         entry["asked"] != kept_->asked || position - 1 != magnitude(sent["position"]))
         return {};
     const auto lines = linesOfRefund(entry, QJsonValue(), tips_[chosen_], zone_());
