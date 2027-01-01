@@ -66,6 +66,10 @@ struct RecordedValue {
 // #1944: the arrival takes the configuration and the context of the newest save of a running event.
 // Before the first one it stays as it is. For OwnerInputs::bind_arrival.
 void bind_arrival(const Program &, core::ReceiptArrival &);
+// #1944: the arrivals of the rule host. A new child or release takes the rules in force at its own
+// admission, each by `author`. Borrows the program.
+[[nodiscard]] rule_intake::Arrivals make_rule_arrivals(Program &, std::string installation,
+                                                       std::string author);
 
 struct RuleEntry {
     chain_state::ChainRefusal status;

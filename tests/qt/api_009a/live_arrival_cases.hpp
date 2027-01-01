@@ -116,18 +116,4 @@ inline void overflowed(Credit &c, const Live &x, const Source &source, const QBy
                 !c.r.count("subathon_app_effects") && c.follows(80000),
             "no receipt and no effect");
 }
-
-// TEMPORARY, only while the program does not bind an arrival: uses its binder as soon as there is
-// one, and else the owner as it is today.
-template <class Inputs, class P> void bind(Inputs &inputs, const P &program) {
-    if constexpr (requires { inputs.bind_arrival; })
-        inputs.bind_arrival = [&program](auto &arrival) { bind_arrival(program, arrival); };
-}
-// TEMPORARY, the same for the source of new children: else the frozen rules of today.
-template <class P> auto children(P &program, const rs::RootCapture &frozen) {
-    if constexpr (requires { make_rule_arrivals(program, std::string("I"), std::string("A")); })
-        return make_rule_arrivals(program, std::string("I"), std::string("A"));
-    else
-        return rule_intake::Arrivals("I", frozen, 1);
-}
 } // namespace live_arrival

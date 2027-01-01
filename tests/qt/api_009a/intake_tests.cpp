@@ -324,7 +324,7 @@ struct Owner final : ci::StartupProfileRegistry {
                                    return std::get<Proof>(p.intake->validate(source, item));
                                }};
         if (binds)
-            live_arrival::bind(inputs, *p.c.r.program);
+            inputs.bind_arrival = [this](auto &arrival) { bind_arrival(*p.c.r.program, arrival); };
         acct_004_award::AwardPorts unused;
         auto ports = unused.ports();
         const ci::HandoffValidators validators{};

@@ -288,13 +288,16 @@ rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Inp
 }
 } // namespace
 
-Arrivals::Arrivals(std::string installation, const rules::RootCapture &current,
-                   std::size_t page_size)
-    : installation_(QByteArray::fromStdString(installation)), current_(current),
+Arrivals::Arrivals(std::string installation, Current current, std::size_t page_size)
+    : installation_(QByteArray::fromStdString(installation)), current_(std::move(current)),
       page_size_(page_size) {
-    if (installation.empty() || installation.size() > 4096 || !page_size || page_size > 64)
+    if (installation.empty() || installation.size() > 4096 || !current_ || !page_size ||
+        page_size > 64)
         throw std::invalid_argument("invalid rule intake page");
 }
+Arrivals::Arrivals(std::string installation, const rules::RootCapture &current,
+                   std::size_t page_size)
+    : Arrivals(std::move(installation), [&current] { return current; }, page_size) {}
 std::vector<rules::Arrival> Arrivals::pending(const SqliteWorkSession &s) {
     return page_after(s, {0});
 }
@@ -498,5 +501,7 @@ Arrivals::Paused Arrivals::original(const SqliteWorkSession &s, std::string_view
             std::move(*selected.inputs), std::move(reasons)};
 }
 
-std::optional<rules::RootCapture> Arrivals::in_force(const SqliteWorkSession &) { return current_; }
+std::optional<rules::RootCapture> Arrivals::in_force(const SqliteWorkSession &) {
+    return current_();
+}
 } // namespace subathon::server::rule_intake

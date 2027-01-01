@@ -331,8 +331,7 @@ class CreditTests final : public QObject {
     void L31_new_children() {
         row([] {
             Credit c;
-            const rs::RootCapture frozen{c.file.rules, {"A"}};
-            auto source = live_arrival::children(*c.r.program, frozen);
+            auto source = make_rule_arrivals(*c.r.program, "I", "A");
             const auto admitted = [&] {
                 std::optional<rs::RootCapture> found;
                 c.work([&](auto &s) { found.emplace(source.in_force(s).value()); });
