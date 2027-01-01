@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1927, http-api-rates-v1: rows R01 to R08 of setup_time_tests.cpp. The program, its store, the
+// #1927, http-api-rates-v1: rows R01 to R10 of setup_time_tests.cpp. The program, its store, the
 // rate service and the loopback are real. The clock, the wake and the one HttpPort are scripted, so
 // no row can reach a provider. Every reply is written here from the contract.
 #pragma once
@@ -101,6 +101,7 @@ struct Rates final : sd::LiveScheduler {
     QSemaphore answers;
     pg::RateExchange answer = tw::TransportFailure::not_sent;
     std::string replies;
+    std::function<void()> timed;  // The service asks for the time.
     std::function<void()> looked; // The server looks for the runner, after a first right.
     std::unique_ptr<pg::RateRunner> runner;
 
@@ -121,7 +122,12 @@ struct Rates final : sd::LiveScheduler {
         require(r.ready(), "a started program");
         runner = std::make_unique<pg::RateRunner>(
             "I", *r.writer, *this,
-            pg::RatePorts{[this] { return now; }, [this] { return std::make_unique<Port>(*this); },
+            pg::RatePorts{[this] {
+                              if (timed)
+                                  timed();
+                              return now;
+                          },
+                          [this] { return std::make_unique<Port>(*this); },
                           [] { return QUuid::createUuid().toString().toStdString(); }});
     }
     ~Rates() override {
@@ -215,14 +221,15 @@ struct Rates final : sd::LiveScheduler {
 inline std::string first_line(const std::string &reply) {
     return reply.substr(0, reply.find('\r'));
 }
-// Whole replies byte for byte. A failure shows only the two status lines.
-#define SAME(actual, expected)                                                                     \
+// Whole replies byte for byte. A failure names the case and shows only the two status lines.
+#define SAME_IN(name, actual, expected)                                                            \
     do {                                                                                           \
         const std::string got = (actual), wanted = (expected);                                     \
-        QVERIFY2(got == wanted, (rates::first_line(got) + ", not " + rates::first_line(wanted) +   \
-                                 ", for " #actual)                                                 \
-                                    .c_str());                                                     \
+        QVERIFY2(got == wanted,                                                                    \
+                 (name + ": " + rates::first_line(got) + ", not " + rates::first_line(wanted))     \
+                     .c_str());                                                                    \
     } while (false)
+#define SAME(actual, expected) SAME_IN(std::string("the reply of this line"), actual, expected)
 
 inline void r01(AssemblyRig &&r) {
     Rates x(r);
@@ -249,9 +256,10 @@ inline void r01(AssemblyRig &&r) {
         std::ranges::copy(both(one, seen), std::back_inserter(wrong));
     for (const auto *id : {"10", "null", R"("")", R"("012")", R"("0A")", R"("0g")"})
         std::ranges::copy(both(id, zero), std::back_inserter(wrong));
+    int number = 0;
     for (const auto &lines : {r.auth(), std::string()}) { // before the credentials
         for (const auto &[path, text] : wrong)
-            SAME(text + x.ask(path, text, lines), text + invalid);
+            SAME_IN("case " + std::to_string(++number), x.ask(path, text, lines), invalid);
         for (const auto &[path, text] : both(quoted(std::string(513, 'f')), zero))
             SAME(x.ask(path, text, lines),
                  failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
@@ -451,6 +459,48 @@ inline void r08(AssemblyRig &&r) {
     r.exec("CREATE TRIGGER ended AFTER UPDATE ON subathon_rate_sync_state BEGIN " + end + "2; END");
     SAME(x.refresh("03", "3"), unauthorized);
     // The save and the way back are two changes. The reservation is neither open nor counted.
+    QCOMPARE(x.stored(), "1 sent, 5 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
+}
+
+// A refresh at 10:00 after the first rates, whose own save ends the session.
+inline const auto ended = "EXISTS(SELECT 1 FROM subathon_account_sessions WHERE expires_utc_ms=2)";
+inline bool ending_with_the_save(Rates &x) {
+    x.open();
+    const bool first = x.choose("01", "0") == receipt("01") && x.fire(1) && x.settle(usd("1.30"));
+    x.at(on(10));
+    x.r.exec("CREATE TRIGGER ending AFTER UPDATE ON subathon_rate_sync_state BEGIN UPDATE "
+             "subathon_account_sessions SET lifetime_started_utc_ms=1,authenticated_utc_ms=1,"
+             "expires_utc_ms=2; END");
+    return first;
+}
+// The way back of the reservation is saved, and the server does not learn it.
+inline void r09(AssemblyRig &&r) {
+    Rates x(r);
+    QVERIFY(ending_with_the_save(x));
+    const auto old = x.wake;
+    bool armed = false;
+    x.timed = [&] { // First before the save, then between it and the way back.
+        if (!armed && r.value(QString("SELECT ") + ended).toBool()) {
+            armed = true;
+            r.lose_next_commit();
+        }
+    };
+    SAME(x.refresh("02", "3"), failure("HTTP/1.1 503 Service Unavailable", "outcome_unknown"));
+    QVERIFY(armed && !x.wake && logged("rates.restart_required"));
+    old();
+    QVERIFY(x.sent == 1 && !x.wake);
+}
+// The store refuses the way back, so the reservation stays until the next wake.
+inline void r10(AssemblyRig &&r) {
+    Rates x(r);
+    QVERIFY(ending_with_the_save(x));
+    r.exec(QString("CREATE TRIGGER refusing BEFORE UPDATE ON subathon_rate_sync_state WHEN ") +
+           ended + " BEGIN SELECT RAISE(ABORT,'x'); END");
+    QCOMPARE(r.ending(AssemblyRig::post_json(refresh_path, body(R"("02")", R"("3")"), r.auth())),
+             closed_at_once);
+    QCOMPARE(x.stored(), "1 sent, 4 2/1/1 1,1.0 2,1,1 EUR=1 USD=13/10");
+    r.exec("DROP TRIGGER refusing");
+    QVERIFY(x.fire(1));
     QCOMPARE(x.stored(), "1 sent, 5 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
 }
 } // namespace assembly::rates
