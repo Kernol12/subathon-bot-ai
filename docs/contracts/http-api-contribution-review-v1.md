@@ -29,8 +29,8 @@ The owner can also list support whose automatic credit stopped with no credit ma
 | POST `/api/v1/review/resume` | [ReviewResumeRequest](../../schemas/http/api-v1/examples/review-resume-request.json) | [ReviewResumed](../../schemas/http/api-v1/examples/review-resumed.json) |
 | POST `/api/v1/review/previews` | `ReviewPreviewsRequest` | `ReviewPreviews` |
 
-Import [HTTP API v1](http-api-v1.md) §§1–6 and the protected POST envelope. Append
-`api.contribution-review.v1` last in registry order and advertise it only with the verified edge.
+Import [HTTP API v1](http-api-v1.md) §§1–6 and the protected POST envelope. Register
+`api.contribution-review.v1` in the order of [HTTP API v1](http-api-v1.md) and advertise it only with the verified edge.
 Use DesktopAccountSession or BrowserAccountSession. The limits of the shipped listener are those of
 [setup status](http-api-setup-status-v1.md). There is no fresh authentication and no query.
 
@@ -172,7 +172,7 @@ Send only `items`, an array of one to five `ReviewPreviewRequest` objects. Each 
 
 Simulate at one clock reading in ascending unsigned receipt ID order, as in [contribution review](contribution-review-writer-v1.md). A `ready` Accept changes the projected timer, debt, score and completed milestones for the following rows. A `ready` Reject shows the credit it would suppress when known. It changes nothing for later rows. No other row advances the projection. Nothing is stored.
 
-A 200 body contains only `items`, one result per request item in that order. Use `ReviewPreview` from §3. A pair that does not exist or is already decided, an interrupted automatic credit, damage or an uncertain read fails the whole request as in §6. The client then reads the list again.
+A 200 body contains only `items`, one result per request item in ascending receipt ID order. Use `ReviewPreview` from §3. A pair that does not exist or is already decided, an interrupted automatic credit, damage or an uncertain read fails the whole request as in §6. The client then reads the list again.
 
 A missing required rate choice leaves an Accept `held` with `valuation`. Use exactly the conversion and choice rules of §3. Return no rows on failure. If the complete body exceeds 65,536 bytes or the writer cannot finish the read, return 503 `unavailable`. The client can request fewer rows and must show the new preview.
 
@@ -190,7 +190,7 @@ A contribution that cannot be decided now answers 200 with `status` `held`, `fin
 `needs_resume` or `unsupported` and `blockers` as in §3, without `operation_id` and `actual`.
 No decision and no credit is stored, and the `operation_id` stays free. `needs_resume` means that an
 Accept was cut off and its unit is still open, §5. If this request itself left the unit open, the
-four routes answer 503 `unavailable` until a restart, as without a rule host (§6), and Resume works
+five routes answer 503 `unavailable` until a restart, as without a rule host (§6), and Resume works
 after it.
 
 The exact repeat of a decided request returns the first result, also after a restart or later

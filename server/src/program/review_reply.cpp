@@ -284,7 +284,7 @@ Reply reply(const RefundHistory &past) {
     return whole(object({{"entry", past.entry ? encode(past.subject, *past.entry) : none},
                          {"resolution", encode(past.resolution)}}));
 }
-// #1677: the single replies in the order of the request, all or none.
+// #1677: the single replies by rising receipt, as the decoded request has them, all or none.
 Reply reply(const PreviewsRequest &request, const std::vector<credit::Preview> &views) {
     std::string rows;
     for (std::size_t i = 0; i < request.items.size(); ++i) {

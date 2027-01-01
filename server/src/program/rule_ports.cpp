@@ -400,13 +400,17 @@ bool read_stops(Details &d, const rs::FirstTrial &trial, const rs::RootCapture &
 }
 
 // `goals` is read from the store if it is empty. `next` gets it with the milestones of this award,
-// but what is derived from the score stays so.
-bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfiguration &file,
-                   rs::UnitEffects &unit, std::optional<milestone::Source> &goals,
-                   milestone::Source &next) {
+// but what is derived from the score stays so. False for an award that cannot be calculated, and
+// nothing for a stored history that is damaged or contradicts the state before.
+std::optional<bool> project_award(const SqliteWorkSession &s, Details &d,
+                                  const ServerFileConfiguration &file, rs::UnitEffects &unit,
+                                  std::optional<milestone::Source> &goals,
+                                  milestone::Source &next) {
     if (!goals)
         goals = milestone::stored(s, file);
     const auto before = milestone::progression(file, unit.advanced_before, *goals);
+    if (!before && !std::holds_alternative<milestone::Derive>(*goals))
+        return {};
     const auto after = milestone::progression(file, unit.after, *goals, true);
     if (!before || !after || before->completed_prefix.size() > after->completed_prefix.size())
         return false;
@@ -932,8 +936,12 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (unit.hold || unit.base_token != head.token)
             return {unavailable};
         milestone::Source reached;
-        if (supported && fits && d.blockers.empty() && trial.result == Result::prepared)
-            supported = project_award(s, d, state_->file, unit, from.goals, reached);
+        if (supported && fits && d.blockers.empty() && trial.result == Result::prepared) {
+            const auto awarded = project_award(s, d, state_->file, unit, from.goals, reached);
+            if (!awarded)
+                return {unavailable};
+            supported = *awarded;
+        }
 
         for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
             const auto decision = reviewer->check(s, check, who, proof, &d);
