@@ -193,13 +193,13 @@ foreach(target IN ITEMS server_api_009a_4_intake server_twitch_007_intake
     endif()
 endforeach()
 
-# #1967, #2066: each program of intake_tests.cpp runs in three parts, which together are all its
-# rows.
+# #1967, #2066, #2029: each program of intake_tests.cpp runs in four parts, which together are all
+# its rows.
 foreach(suite IN ITEMS api-009a-4 twitch-007 streamelements-005)
     string(REPLACE "-" "_" target "server_${suite}_intake")
     if(TARGET ${target})
         get_property(labels TEST ${suite}-intake.suite PROPERTY LABELS)
-        foreach(part IN ITEMS review refund)
+        foreach(part IN ITEMS review last refund)
             add_test(NAME ${suite}-intake-${part}.suite COMMAND ${target})
             set_tests_properties(${suite}-intake-${part}.suite PROPERTIES
                 LABELS "${labels}" TIMEOUT 300 ENVIRONMENT INTAKE_PART=${part})

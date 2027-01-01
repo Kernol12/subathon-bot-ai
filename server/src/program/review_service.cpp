@@ -7,9 +7,12 @@
 #include "rule_intake_p.hpp"
 #include "setup_status.hpp"
 #include "sqlite_financial_values.hpp"
+#include "sqlite_receipt_read.hpp"
 #include "tip_comparison_rates.hpp"
+#include <QCryptographicHash>
 #include <sodium.h>
 #include <subathon/server/combined_permissions.hpp>
+#include <subathon/server/financial_refund_application.hpp>
 #include <subathon/server/sqlite_account_sessions.hpp>
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
@@ -24,13 +27,16 @@ constexpr std::size_t page_rows = 16, page_bytes = 65536;
 
 std::string hex(std::string_view text) { return review_detail::bytes(text).toHex().toStdString(); }
 
-// The signed-in owner of one call. Every check reads session, account and permission graph again
-// on the borrowed session. The owner may see and decide every held contribution (board.315 A1), so
-// the facts of a check change nothing.
+// The signed-in owner of one call. Every check reads the session and the account again on the
+// borrowed session, and the permission graph or, in the same work, its revision. The owner may see
+// and decide every held contribution (board.315 A1), so the facts of a check change nothing.
 class Owner final : public credit::Reviewer {
   public:
     Owner(const Ports &ports, const SessionLookupRequest &proof) : ports_(ports), proof_(proof) {}
-    credit::Decision now(const SqliteWorkSession &s) {
+    // `again` after a permitted check of the same work: the session is read again, and of the
+    // permission graph only its revision. It is one transaction of the only writer, so the graph
+    // cannot change after the first check, and its whole read can grow.
+    credit::Decision now(const SqliteWorkSession &s, bool again = false) {
         refused = Failure::unavailable;
         AccountSessionReadScope scope;
         randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
@@ -39,6 +45,9 @@ class Owner final : public credit::Reviewer {
         const auto access = milestone::authorize(
             ports_.current(), proof_, accounts, ports_.clock,
             [&](const ResolvedAccountSession &actor) {
+                if (again)
+                    return unchanged(s, actor) ? milestone::Access::permit
+                                               : milestone::Access::unavailable;
                 const auto trust = combined_permission_graph_trust();
                 const auto read =
                     SqlitePermissionGraphUnit(s, actor.installation_ref, trust).load();
@@ -47,7 +56,7 @@ class Owner final : public credit::Reviewer {
                 if (owner == milestone::Access::permit) {
                     who = {ApplicationPrincipalKind::account, actor.installation_ref,
                            actor.account_ref};
-                    revision = std::to_string(graph->revision);
+                    revision = rights = std::to_string(graph->revision);
                 }
                 return owner;
             });
@@ -58,6 +67,11 @@ class Owner final : public credit::Reviewer {
         refused = access == milestone::Access::denied ? Failure::denied : Failure::unauthorized;
         return {Access::denied, {}};
     }
+    bool is(const ApplicationPrincipalBinding &other) const {
+        return other.kind == who.kind && other.installation_ref == who.installation_ref &&
+               other.principal_ref == who.principal_ref;
+    }
+    bool still(const SqliteWorkSession &s) { return now(s, true).access == Access::permit; }
     // One read, only for an answer that this owner may have, ended by its rollback. Else `refused`.
     bool read(const std::function<void(const SqliteWorkSession &)> &body) {
         bool answered = false;
@@ -95,15 +109,21 @@ class Owner final : public credit::Reviewer {
         return same(s, asked);
     }
     ApplicationPrincipalBinding who;       // of the last permitted check
+    std::string rights;                    // and the revision of its permission graph
     Failure refused{Failure::unavailable}; // of the last check, unavailable after a permit
 
   private:
+    bool unchanged(const SqliteWorkSession &s, const ResolvedAccountSession &actor) const {
+        return actor.installation_ref == who.installation_ref &&
+               actor.account_ref == who.principal_ref &&
+               s.execute({"SELECT revision FROM main.subathon_permission_head "
+                          "WHERE installation_ref=?",
+                          {review_detail::bytes(who.installation_ref)}}) ==
+                   SqlRows{{encode_plan_revision_uint64(std::stoull(rights))}};
+    }
     credit::Decision same(const SqliteWorkSession &s, const ApplicationPrincipalBinding &asked) {
         const auto decision = now(s);
-        return asked.kind == who.kind && asked.installation_ref == who.installation_ref &&
-                       asked.principal_ref == who.principal_ref
-                   ? decision
-                   : credit::Decision{};
+        return is(asked) ? decision : credit::Decision{};
     }
     const Ports &ports_;
     const SessionLookupRequest &proof_;
@@ -374,6 +394,11 @@ void value(CreditedTip &tip, const core::PlanValuation &valuation,
     tip.comparison_money = core::parse_decimal(tip.money.original_decimal).value() * rate;
 }
 
+// Whether the owner can confirm this preview: its only outcome, or one of the two choices.
+bool possible(const FinancialRefundPreview &all) {
+    using enum FinancialPreviewStatus;
+    return all.status == determined || (all.status == choice_required && (all.stop || all.carry));
+}
 Refunds refunds(FinancialRefundQuote quote, const std::vector<ApplicationEffect> &effects,
                 const CreditedTotals &actual, const std::optional<core::TimerState> &observed) {
     Refunds out;
@@ -392,17 +417,23 @@ Refunds refunds(FinancialRefundQuote quote, const std::vector<ApplicationEffect>
     if (const auto *refusal = std::get_if<FinancialQuoteRefusal>(&quote.proposal))
         out.refusal = *refusal;
     out.all = preview_financial_refund(quote, observed, {});
-    using enum FinancialPreviewStatus;
-    if (out.all.status == determined ||
-        (out.all.status == choice_required && (out.all.stop || out.all.carry)))
+    if (possible(out.all))
         out.offer = std::move(quote.money);
     out.balance = std::move(quote.balance);
     return out;
 }
 
-// One credited original. Everything that the store says about it has to agree.
+// The verified first pass of a tip and its inputs, if this read already has them.
+struct Known {
+    FinancialPaymentKey payment;
+    std::optional<RecordedApplicationBundle> pass{};
+    std::optional<ApplicationBundleInputs> inputs{};
+};
+// One credited original. Everything that the store says about it has to agree. With `known` it
+// reads neither the pass nor the refunds again, and the payment has to be that one.
 CreditedRow credited(const SqliteWorkSession &s, const std::string &installation,
-                     credit::Selector subject, const std::optional<core::TimerState> &observed) {
+                     credit::Selector subject, const std::optional<core::TimerState> &observed,
+                     const Known *known = nullptr) {
     using review_detail::bytes;
     const auto id = encode_receipt_uint64(subject.receipt.value);
     const auto cid = encode_contribution_id(subject.cid);
@@ -428,18 +459,21 @@ CreditedRow credited(const SqliteWorkSession &s, const std::string &installation
     // Its first pass, the plan of that pass and the contribution as it is now.
     using Subject = ApplicationSubjectKind;
     const SqliteApplicationBundleStore bundles(s);
-    const auto claim =
-        bundles.lookup_original_claim({Subject::contribution, subject.receipt, subject.cid});
-    require(claim && claim->kind == SqliteOriginalClaimKind::subject);
-    const auto &pass = claim->existing;
+    std::optional<ApplicationOriginalClaimMatch> claim;
+    if (!known)
+        claim =
+            bundles.lookup_original_claim({Subject::contribution, subject.receipt, subject.cid});
+    require(known || (claim && claim->kind == SqliteOriginalClaimKind::subject));
+    const auto &pass = known ? known->pass.value() : claim->existing;
     const auto &operation = pass.intent.operation;
     require(pass.intent.receipt_id == subject.receipt &&
             operation.operation_scope == installation &&
             pass.intent.plan.plan_ref == "rule-chain.plan:" + operation.operation_ref);
-    const auto read = bundles.read_inputs(pass.intent.plan, Subject::contribution);
-    require(read.inputs && read.inputs->current_contribution);
-    const auto &[contribution, anchor] = *read.inputs->current_contribution;
-    const auto &plan = read.inputs->selected_plan.captured;
+    const auto inputs =
+        known ? known->inputs : bundles.read_inputs(pass.intent.plan, Subject::contribution).inputs;
+    require(inputs && inputs->current_contribution);
+    const auto &[contribution, anchor] = *inputs->current_contribution;
+    const auto &plan = inputs->selected_plan.captured;
     const auto &conditions = contribution.state.conditions;
     const auto &facts = contribution.original_facts;
     const auto &receipt = anchor.observation.receipt;
@@ -513,6 +547,9 @@ CreditedRow credited(const SqliteWorkSession &s, const std::string &installation
     tip.money = *facts.money;
     tip.settlement = conditions.settlement_admission.reason;
     value(tip, plan.valuation, conditions);
+    require(!known || payment == known->payment);
+    if (known)
+        return row;
     using enum CreditedTip::History;
     if (!admitted(recorded(s, payment), std::ssize(pass.effects))) {
         tip.history = unavailable;
@@ -590,6 +627,301 @@ CreditedPage credited(const SqliteWorkSession &s, RulePorts &rules, const std::s
             page.next = subject.receipt.value;
     }
     return page;
+}
+
+// ---- One refund that the owner reports (#2029, part E) ----
+
+using Policy = core::RefundDeficitPolicy;
+constexpr qsizetype refund_entries = 30; // earlier refunds and resolutions, beyond those of a page
+
+// Lossless frames, and their SHA-256.
+struct Facts : review_detail::Encode {
+    Facts() : Encode(1024 * 1024) {}
+    void texts(std::initializer_list<std::string_view> all) {
+        for (const auto text : all)
+            b(text);
+    }
+    void numbers(std::initializer_list<std::int64_t> all) {
+        for (const auto one : all)
+            i64(one);
+    }
+    QByteArray digest() const { return QCryptographicHash::hash(data, QCryptographicHash::Sha256); }
+};
+// A reference of one report in its own namespace, the same for one operation of an installation.
+std::string identity(std::string_view use, std::string_view installation, std::string_view of) {
+    Facts w;
+    w.texts({"SRI1", use, installation, of});
+    return "support-refund." + std::string(use) + ":" + w.digest().toHex().toStdString();
+}
+// Everything that the owner confirms. It is stored with the audit, whose decision names its hash.
+QByteArray request(const Refund &asked) {
+    Facts w;
+    const auto &revision = asked.expected_revision;
+    w.texts({"SRQ1",
+             asked.money.original_decimal,
+             asked.money.currency,
+             asked.operation_id,
+             asked.reason,
+             {reinterpret_cast<const char *>(revision.data()), revision.size()}});
+    w.numbers({std::int64_t(asked.subject.cid.value), std::int64_t(asked.subject.receipt.value),
+               asked.position, int(asked.policy.value())});
+    return w.data;
+}
+// A positive amount of a receipt under the bounds of its decimals, in capital letters.
+bool refundable(credit::Selector subject, const core::ReceiptMoney &money) {
+    try {
+        return subject.receipt.value && money.currency.size() == 3 &&
+               std::ranges::all_of(money.currency, [](char c) { return c >= 'A' && c <= 'Z'; }) &&
+               core::parse_decimal(money.original_decimal).value() > 0;
+    } catch (const std::logic_error &) { // its syntax or its size
+        return false;
+    }
+}
+RefundRequest requested(const FinancialEntitlement &all) {
+    RefundRequest out;
+    if (all.time)
+        out.time = {-all.time->main_request, all.time->restoration_request};
+    for (const auto &link : all.components)
+        out.units.push_back({link.original.request_ordinal, link.original.component_kind,
+                             -link.requested_increment});
+    return out;
+}
+
+// The verified credit of one tip, its calculated refund and the one cut that it is compared at.
+struct Refundable : Known {
+    std::optional<FinancialRefundQuote> quote{};
+    std::optional<RulePorts::RefundCut> cut{}; // absent: the clock has no observation
+    RefundPreview shown{};
+};
+
+// Binds the owner, the payment, the credit, the money, the progress, the requests, the score, the
+// debt before, the settings, the pause and the branch of the timer with its possible choices. Never
+// elapsed time, an observation, the Main balance, or the legs and the debt that differ only because
+// time passed. The recording calculates those again.
+credit::Basis revision(const Owner &owner, credit::Selector subject, const Refundable &x,
+                       const core::ReceiptMoney &money) {
+    const auto &all = std::get<FinancialEntitlement>(x.quote->proposal);
+    const auto &balance = x.quote->balance;
+    const auto &[facts, timer, pause] = *x.cut;
+    const auto &[clock, config] = std::tie(facts.clock, facts.timer);
+    const auto &[status, outcome, stop, carry] = x.shown.effects;
+    const auto &paid = x.inputs->current_contribution->contribution.original_facts.money.value();
+    Facts w;
+    w.texts({"SRR1", x.payment.origin.provider, x.payment.origin.source_account,
+             x.payment.payment.identifier_namespace, x.payment.payment.opaque_id,
+             paid.original_decimal, paid.currency});
+    w.texts({owner.who.installation_ref, owner.who.principal_ref, owner.rights,
+             x.pass->intent.operation.operation_ref, x.pass->intent.plan.plan_ref,
+             money.original_decimal, money.currency, clock.configuration_ref,
+             clock.policy_revision_ref});
+    w.exact(balance.accepted_money);
+    w.numbers({std::int64_t(subject.cid.value), std::int64_t(subject.receipt.value),
+               balance.position, balance.timer_open, x.quote->time_debt_ms, int(config.end_mode),
+               config.grace_duration_ms, int(config.grace_reuse),
+               config.hard_end_utc_ms.has_value(), config.hard_end_utc_ms.value_or(0),
+               facts.main_cap_ms.has_value(), facts.main_cap_ms.value_or(0), int(status),
+               outcome ? int(outcome->timer.disposition) : -1, stop.has_value(), carry.has_value(),
+               std::ssize(pause), all.time.has_value(), std::ssize(all.components)});
+    for (const auto reason : pause)
+        w.numbers({int(reason)});
+    if (const auto &time = all.time)
+        w.numbers({time->previous.main, time->previous.restoration, time->cumulative.main,
+                   time->cumulative.restoration});
+    for (const auto &link : all.components)
+        w.numbers({link.request_ordinal, link.original.request_ordinal,
+                   link.expected_prior_cumulative, link.cumulative});
+    for (const auto &score : x.inputs->current_state.balances) {
+        w.texts({score.target_ref});
+        w.numbers({int(score.kind), score.units});
+    }
+    credit::Basis out{};
+    std::ranges::copy(w.digest(), out.begin());
+    return out;
+}
+
+Refundable selected(const SqliteWorkSession &s, const RulePorts &rules, const Owner &owner,
+                    credit::Selector subject, const core::ReceiptMoney &money) {
+    const auto support = read_receipt(s, subject.receipt);
+    require(support && support->original_facts.money && support->original_facts.payment_reference);
+    Refundable x{
+        {{support->identity.origin, *support->original_facts.payment_reference, subject.receipt}}};
+    x.quote = SqliteFinancialRefundStore(s).calculate(
+        x.payment, subject.cid, *support->original_facts.money, refund_entries, money,
+        [&](const auto &credit, const auto &inputs) {
+            x.pass = credit;
+            x.inputs = inputs;
+        });
+    require(x.quote && x.pass);
+    require(credited(s, owner.who.installation_ref, subject, {}, &x).tip.has_value());
+    x.cut = rules.refund_cut(s, x.inputs->current_state, owner.who.installation_ref);
+    const auto &balance = x.quote->balance;
+    auto &shown = x.shown;
+    shown = {balance.position, balance.accepted_money, balance.remaining_money};
+    std::optional<core::TimerState> timer;
+    if (x.cut)
+        timer = x.cut->timer;
+    shown.effects = preview_financial_refund(*x.quote, timer, {});
+    if (const auto *refusal = std::get_if<FinancialQuoteRefusal>(&x.quote->proposal))
+        shown.refusal = *refusal;
+    else
+        shown.asked = requested(std::get<FinancialEntitlement>(x.quote->proposal));
+    if (possible(shown.effects))
+        shown.expected_revision = revision(owner, subject, x, money);
+    return x;
+}
+
+// Whether the command fits into the 480 statements and 593 rows that recordable() leaves it
+// (sqlite_financial_refunds.cpp). So far this work has only read the owner with the permission
+// graph. That can grow, also by an account that does not change its revision, so a new command asks
+// again. The rest of the command takes at most 49 and 38. To take back the first three milestones
+// costs 21 and 6 more, which recordable() leaves to this room.
+bool commandable(const SqliteWorkSession &s) {
+    const auto all = detail::IntakeRecoveryWriterAccess::limits(s);
+    const auto left = detail::IntakeRecoveryWriterAccess::remaining(s);
+    return all.statements_per_batch - left.statements <= 480 - 49 - 21 &&
+           all.result_rows - left.result_rows <= 593 - 38 - 6;
+}
+// What a recording gets from its caller: both grants, for this operation and payment alone, and the
+// cut that the refund was compared at, for exactly its head. A repeat asks for no cut.
+struct Granted final : FinancialRefundAuthority, LiveFinancialRefundInputs {
+    Owner &owner;
+    const ApplicationOperationKey &operation;
+    const FinancialPaymentKey &payment;
+    std::optional<LiveFinancialRefundFacts> facts;
+    Granted(Owner &o, const ApplicationOperationKey &key, const FinancialPaymentKey &paid,
+            std::optional<LiveFinancialRefundFacts> cut = {})
+        : owner(o), operation(key), payment(paid), facts(std::move(cut)) {}
+    bool allows(const SqliteWorkSession &s, FinancialAuthorityUse use,
+                const ApplicationPrincipalBinding &who, const ApplicationOperationKey &key,
+                const FinancialPaymentKey &asked) override {
+        using enum FinancialAuthorityUse;
+        return (use == accept || use == disclose) && owner.is(who) && asked == payment &&
+               key.operation_scope == operation.operation_scope &&
+               key.operation_ref == operation.operation_ref && owner.still(s);
+    }
+    std::optional<LiveFinancialRefundFacts> select(const SqliteWorkSession &,
+                                                   const ApplicationStateSnapshot &head) override {
+        if (facts && facts->clock.checked_head_token != head.token)
+            return {};
+        return facts;
+    }
+};
+
+// Service::refund in its one work, up to the COMMIT. Without a reply nothing may be committed, and
+// `conflict` says that the request is out of date and that the owner may know it.
+struct Recording {
+    const SqliteWorkSession &s;
+    const RulePorts &rules;
+    Owner &owner;
+    const Refund &asked;
+    bool conflict{};
+    const std::string installation = owner.who.installation_ref;
+    const QByteArray document = request(asked);
+    const ApplicationOperationKey operation{"support-refund.v1", named("operation")};
+
+    std::string named(std::string_view use) const {
+        return identity(use, installation, asked.operation_id);
+    }
+    // The stored report of this operation again, for the same request of the same owner.
+    std::optional<FinancialWorkReply> repeat(const FinancialRefundRecord &old) {
+        const auto &c = old.command;
+        const auto &kept = c.audit.envelope.document;
+        require(c.audit.decision_ref == identity("decision", installation, kept.toStdString()));
+        if (kept != document || !owner.is(c.principal)) {
+            conflict = owner.still(s);
+            return {};
+        }
+        const auto &paid = c.correlation.value();
+        require(old.refund_receipt.original_facts.money == asked.money &&
+                old.refund_receipt.identity.opaque_id == named("delivery") &&
+                c.audit.reason == asked.reason && c.audit.actor_ref == c.principal.principal_ref &&
+                c.expected_payment_position == asked.position &&
+                paid.contribution == asked.subject.cid &&
+                paid.payment.support_receipt == asked.subject.receipt);
+        Granted caller(owner, operation, paid.payment);
+        auto reply = stage_live_financial_refund(s, c, old.entitlement, caller, caller);
+        if (reply.disposition != FinancialDisposition::existing || !owner.still(s))
+            return {};
+        s.commit();
+        return reply;
+    }
+    std::optional<FinancialWorkReply> record() {
+        const auto x = selected(s, rules, owner, asked.subject, asked.money);
+        const auto &[status, outcome, stop, carry] = x.shown.effects;
+        const auto &expected = status != FinancialPreviewStatus::choice_required ? outcome
+                               : asked.policy == Policy::StopAtZero              ? stop
+                                                                                 : carry;
+        const bool moved = x.shown.position != asked.position;
+        if (moved || x.shown.expected_revision != asked.expected_revision ||
+            expected.has_value() != x.shown.asked.time.has_value()) {
+            conflict = (moved || x.cut) && owner.still(s); // no answer without the clock
+            return {};
+        }
+        auto facts = x.cut->facts;
+        facts.deficit_policy = asked.policy;
+        const auto &support = x.inputs->current_contribution->contribution;
+        auto arrival = support.original_arrival; // for its retained context
+        arrival.server_timestamp_utc_ms = facts.clock.observed_utc_ms;
+        arrival.connection_ref = "owner-report";
+        const core::ReceiptInput input{
+            {x.payment.origin, "support-refund.delivery.v1", named("delivery")},
+            {"support.refund.owner-report", 1, {}, {}, {}, x.quote->money, x.payment.payment, {}},
+            arrival};
+        Granted caller(owner, operation, x.payment, facts);
+        FinancialRefundCommand command{
+            operation,
+            {},
+            VerifiedRefundCorrelation{x.payment,
+                                      {"support-refund.report.v1", named("refund")},
+                                      named("evidence"),
+                                      asked.subject.cid,
+                                      x.pass->intent.operation,
+                                      x.pass->intent.plan},
+            {named("plan"), 1},
+            asked.position,
+            x.inputs->current_state.token,
+            support.state,
+            owner.who,
+            {owner.who.principal_ref,
+             identity("decision", installation, document.toStdString()),
+             asked.reason,
+             {"support-refund.request.v1", document}}};
+        const auto wanted = expected.value_or(FinancialTimerProjection{{}, x.quote->time_debt_ms});
+        std::optional<FinancialWorkReply> reply;
+        const auto written = write_managed_receipt(
+            s, input, [](const auto &, const auto *prior) { return !prior; },
+            [&](const auto &work, auto receipt, qint64 ordinal, auto disposition) {
+                if (ordinal != 1 || disposition != core::ReceiptDisposition::created)
+                    return false;
+                command.receipt = receipt;
+                reply = stage_live_financial_refund(
+                    work, command, std::get<FinancialEntitlement>(x.quote->proposal), caller,
+                    caller);
+                const auto *made = std::get_if<FinancialRefundRecord>(&reply->record);
+                return reply->disposition == FinancialDisposition::applied && made &&
+                       made->timer.has_value() == expected.has_value() &&
+                       made->timer.value_or(wanted.timer) == wanted.timer &&
+                       made->application.after.time_debt_ms == wanted.time_debt_ms &&
+                       owner.still(work);
+            });
+        if (written.status != ManagedReceiptStatus::committed)
+            return {};
+        return reply;
+    }
+};
+
+RefundReport report(const FinancialRefundRecord &r, Policy policy) {
+    const auto &receipt = r.refund_receipt;
+    return {receipt.id,
+            r.command.audit.actor_ref.value(),
+            r.command.audit.reason.value(),
+            receipt.original_arrival.server_timestamp_utc_ms,
+            r.payment_position,
+            receipt.original_facts.money.value(),
+            policy,
+            requested(r.entitlement),
+            r.timer,
+            r.application.after.time_debt_ms};
 }
 } // namespace
 
@@ -688,6 +1020,74 @@ Result<CreditedPage> Service::credited(const SessionLookupRequest &session,
         }))
         return owner.refused;
     return page;
+}
+
+Result<RefundPreview> Service::refund_preview(const SessionLookupRequest &session,
+                                              credit::Selector subject,
+                                              const core::ReceiptMoney &money) {
+    if (!refundable(subject, money))
+        return Failure::invalid;
+    const auto *rules = host(ports_);
+    if (!rules)
+        return Failure::unavailable;
+    Owner owner(ports_, session);
+    RefundPreview out;
+    if (!owner.read([&](const auto &s) {
+            const bool fits = commandable(s);
+            out = selected(s, *rules, owner, subject, money).shown;
+            if (!fits && !out.refusal)
+                out = {out.position,
+                       out.accepted_money,
+                       out.remaining_money,
+                       {},
+                       FinancialQuoteRefusal::resource_limit};
+        }))
+        return owner.refused;
+    return out;
+}
+
+Result<RefundReport> Service::refund(const Refund &asked) {
+    if (!refundable(asked.subject, asked.money) || asked.position < 0 ||
+        (asked.policy != Policy::StopAtZero && asked.policy != Policy::CarryTimeDebt) ||
+        !operation(asked.operation_id) || !reasoned(asked.reason) ||
+        !review_detail::utf8(asked.reason))
+        return Failure::invalid;
+    auto *rules = host(ports_);
+    if (!rules)
+        return Failure::unavailable;
+    Owner owner(ports_, asked.session);
+    bool conflict = false;
+    // No handler: every failure leaves this work, and only the writer's report decides the answer.
+    const auto work = ports_.writer.run_idle_owner_work([&](const auto &context) -> QVariant {
+        const auto s = context.begin();
+        std::optional<FinancialWorkReply> reply;
+        if (owner.now(s).access == Access::permit) {
+            const bool fits = commandable(s);
+            Recording one{s, *rules, owner, asked};
+            if (const auto old = SqliteFinancialRefundStore(s).lookup(one.operation))
+                reply = one.repeat(*old);
+            else if (fits)
+                reply = one.record();
+            else
+                one.conflict = owner.still(s); // the next preview says resource_limit
+            conflict = one.conflict;
+        }
+        if (reply)
+            return QVariant::fromValue(std::move(*reply));
+        (void)s.cleanup();
+        return {};
+    });
+    const auto broken = rules->broken(work);
+    const auto reply = acknowledged_financial_reply(work);
+    const bool repeated = reply && reply->disposition == FinancialDisposition::existing;
+    if (work.transaction == TransactionOutcome::committed && !repeated &&
+        !rules->reread(ports_.reader))
+        return Failure::unavailable;
+    if (broken == credit::DecisionStatus::uncertain)
+        return Failure::outcome_unknown;
+    if (!reply)
+        return conflict ? Failure::conflict : owner.refused;
+    return report(std::get<FinancialRefundRecord>(reply->record), *asked.policy);
 }
 
 Result<credit::Preview> Service::preview(const SessionLookupRequest &session,

@@ -807,7 +807,7 @@ struct Reviewing {
                                        [] { return true; }, StartRig::lookup(account), request},
                                       [this] { return hostOf(p); });
         if (reply.status != status)
-            qInfo("status %d, expected %d: %s", int(reply.status), status, reply.body.c_str());
+            qInfo("status %d, expected %d", int(reply.status), status);
         require(reply.status == status, "the status of the reply");
         return reply.body;
     }
@@ -815,10 +815,7 @@ struct Reviewing {
     void reads(const rv::Request &request, const QJsonObject &expected, int status = 200) {
         const auto image = p.c.r.image();
         const auto body = post(request, status);
-        const auto got = parsed(body);
-        if (got != expected)
-            qInfo("%s\nexpected %s", body.c_str(), QJsonDocument(expected).toJson().constData());
-        require(got == expected, "the expected body");
+        require(parsed(body) == expected, "the expected body");
         require(post(request, status) == body && p.c.r.image() == image, "only a read");
     }
     void refuses(const rv::Request &request, int status, const char *code) {
@@ -2486,6 +2483,264 @@ struct ManyCredits {
         return out;
     }
 };
+
+// #2029 part E: a refund that the owner reports, as review_service.hpp says. Every expected number
+// is written by hand.
+using Taken = std::vector<std::array<std::int64_t, 3>>; // the ordinal, kind and units of a credit
+using Policy = core::RefundDeficitPolicy;
+struct RefundAsk {
+    std::string money, currency = "EUR", operation = "one", reason = "checked";
+    std::optional<Policy> policy = Policy::StopAtZero;
+    std::int64_t position = 0;
+    rv::credit::Basis revision{};
+    Pair pair = firstTip;
+};
+// The money accepted before and after a refund, and what it asks back.
+struct Taking {
+    core::Exact before, after, total = fin::fraction(21, 5);
+    std::optional<RefundTimeAllocation> time{};
+    Taken units{};
+};
+// From one tenth to another of a tip with 2,000 ms and `scores` credits of 2.5 points each.
+Taking tenths(int from, int to, int scores = 1, const core::Exact &total = fin::fraction(21, 5)) {
+    Taking out{total * from / 10, total * to / 10, total,
+               RefundTimeAllocation{200 * (to - from), 0}};
+    for (int i = 1; i <= scores; ++i)
+        out.units.push_back({i, int(fin::CK::score), 250000 * (to - from)});
+    return out;
+}
+// The position, the accepted and the remaining money, the requested time and points, the refusal,
+// and the status, outcome, Stop and Carry of the preview.
+using Projected = std::optional<FinancialTimerProjection>;
+using Quote =
+    std::tuple<std::int64_t, core::Exact, core::Exact, std::optional<RefundTimeAllocation>, Taken,
+               std::optional<FinancialQuoteRefusal>, FinancialPreviewStatus, Projected, Projected,
+               Projected>;
+// The receipt, actor, reason, UTC, position, money, policy, requests, timer and debt of a report.
+using Report = std::tuple<std::uint64_t, std::string, std::string, std::int64_t, std::int64_t,
+                          core::ReceiptMoney, Policy, std::optional<RefundTimeAllocation>, Taken,
+                          std::optional<RefundTimerOutcome>, std::int64_t>;
+template <class T> struct Answered {
+    std::optional<rv::Failure> failure{};
+    std::optional<T> value{};
+    std::optional<rv::credit::Basis> revision{};
+};
+struct Balances {
+    std::int64_t main, score, debt = 0;
+};
+FinancialTimerProjection projects(const RefundTimerActual &actual, std::int64_t debt = 0,
+                                  RefundTimerDisposition how = RefundTimerDisposition::applied) {
+    return {{how, actual}, debt};
+}
+const FinancialRefundPreview noPreview{FinancialPreviewStatus::unavailable};
+// The service on the store of `p`, whose first tip reached `goals` as `earned` says.
+struct Reported {
+    Providers &p;
+    Targets goals = tipTargets;
+    std::vector<Reached> earned{{1, 2500000, 2}};
+    std::optional<Credits> list{};
+    std::optional<SessionLookupRequest> other{}; // another session of A
+    explicit Reported(Providers &providers) : p(providers) { list.emplace(p); }
+    explicit Reported(ManyCredits &t) : p(t.p), goals(t.targets), list(std::in_place, t.p) {
+        const auto score = t.scores * 2500000LL;
+        const auto count = std::ranges::count_if(goals, [&](auto goal) { return goal <= score; });
+        earned = {{1, score, int(count)}};
+    }
+    void reopens(const std::function<void()> &restart) {
+        list.reset(); // its reader
+        restart();
+        list.emplace(p);
+    }
+    SessionLookupRequest who() const { return other ? *other : StartRig::lookup(list->account); }
+    static Taken taken(const auto &units) {
+        Taken out;
+        for (const auto &one : units)
+            out.push_back({one.request_ordinal, int(one.kind), one.units});
+        return out;
+    }
+    Answered<Quote> preview(const RefundAsk &ask) {
+        const core::ReceiptMoney money{ask.money, ask.currency};
+        list->checks = 0;
+        const auto result = list->service.refund_preview(who(), ask.pair, money);
+        if (const auto *failure = std::get_if<rv::Failure>(&result))
+            return {*failure};
+        const auto &got = std::get<1>(result);
+        const auto &[status, outcome, stop, carry] = got.effects;
+        return {{},
+                Quote{got.position, got.accepted_money, got.remaining_money, got.asked.time,
+                      taken(got.asked.units), got.refusal, status, outcome, stop, carry},
+                got.expected_revision};
+    }
+    Answered<Report> refund(const RefundAsk &ask) {
+        const core::ReceiptMoney money{ask.money, ask.currency};
+        list->checks = 0;
+        const auto result =
+            list->service.refund({who(), ask.pair, money, ask.position, ask.revision, ask.policy,
+                                  ask.operation, ask.reason});
+        if (const auto *failure = std::get_if<rv::Failure>(&result))
+            return {*failure};
+        const auto &got = std::get<1>(result);
+        return {{},
+                Report{got.receipt.value, got.actor_ref, got.reason, got.recorded_utc_ms,
+                       got.position, got.money, got.policy, got.asked.time, taken(got.asked.units),
+                       got.timer, got.time_debt_ms}};
+    }
+    // Gives the request that confirms this preview at `ask.position`.
+    RefundAsk previews(RefundAsk ask, const Taking &t, const FinancialRefundPreview &effects,
+                       std::optional<FinancialQuoteRefusal> refusal = {}) {
+        const auto image = p.c.r.image();
+        const auto got = preview(ask);
+        require(got.value == Quote{ask.position, t.before, t.total - t.before, t.time, t.units,
+                                   refusal, effects.status, effects.outcome, effects.stop,
+                                   effects.carry},
+                "the selected preview");
+        require(got.revision.has_value() == (effects.status != noPreview.status) &&
+                    p.c.r.image() == image,
+                "a revision only for a possible refund, and only a read");
+        ask.revision = got.revision.value_or(ask.revision);
+        return ask;
+    }
+    RefundAsk tenth() { return previews({.money = "0.42"}, tenths(0, 1), determined({200})); }
+    void unseen(const RefundAsk &ask, rv::Failure expected) {
+        const auto image = p.c.r.image();
+        require(preview(ask).failure == expected && p.c.r.image() == image,
+                "the failure of a preview");
+    }
+    // Reads no store, because an uncertain end has closed it.
+    void answers(const RefundAsk &ask, rv::Failure expected) {
+        const auto got = refund(ask);
+        require(!got.value && got.failure == expected,
+                "failure " + std::to_string(got.failure ? int(*got.failure) : -1) + ", expected " +
+                    std::to_string(int(expected)));
+    }
+    void fails(const RefundAsk &ask, rv::Failure expected) {
+        const auto image = p.c.r.image();
+        answers(ask, expected);
+        require(p.c.r.image() == image, "a refusal writes nothing");
+    }
+    // The tip has receipt 1 and nothing else has any.
+    Report report(const RefundAsk &ask, const Taking &t, std::optional<RefundTimerOutcome> timer,
+                  std::int64_t debt = 0) const {
+        const core::ReceiptMoney money{ask.money, ask.currency};
+        return Report(ask.position + 2, "A", ask.reason, p.c.r.now.utc_ms, ask.position + 1, money,
+                      *ask.policy, t.time, t.units, timer, debt);
+    }
+    Report records(const RefundAsk &ask, const Taking &t, std::optional<RefundTimerOutcome> timer,
+                   const Balances &now) {
+        const auto want = report(ask, t, timer, now.debt);
+        require(refund(ask).value == want, "the report of this refund");
+        kept(ask, t, timer, now);
+        return want;
+    }
+    Report records(const RefundAsk &first) {
+        return records(first, tenths(0, 1), projects({200}).timer, {81800, 2250000});
+    }
+    void repeats(const RefundAsk &ask, const Report &want) {
+        const auto image = p.c.r.image();
+        require(refund(ask).value == want && p.c.r.image() == image,
+                "the first report again, and nothing written");
+    }
+    // What the store says about this refund, read apart from the answer.
+    void kept(const RefundAsk &ask, const Taking &t, std::optional<RefundTimerOutcome> timer,
+              const Balances &now) {
+        std::optional<FinancialRefundRecord> found;
+        p.c.work([&](auto &s) {
+            const auto key = s.execute({"SELECT operation_scope,operation_ref FROM "
+                                        "main.subathon_financial_refunds WHERE position=?",
+                                        {qint64(ask.position + 1)}});
+            require(key.size() == 1, "one row of the journal");
+            found = SqliteFinancialRefundStore(s).lookup(
+                {key[0][0].toByteArray().toStdString(), key[0][1].toByteArray().toStdString()});
+        });
+        const auto &r = found.value();
+        const auto &all = r.entitlement;
+        Taken units;
+        for (const auto &link : all.components)
+            units.push_back({link.original.request_ordinal, int(link.original.component_kind),
+                             -link.requested_increment});
+        std::optional<RefundTimeAllocation> time;
+        if (all.time)
+            time = {-all.time->main_request, all.time->restoration_request};
+        require(all.previous_money == t.before && all.accepted_money == t.after &&
+                    units == t.units && time == t.time && r.timer == timer && !r.hold &&
+                    r.milestone_observations.empty() &&
+                    r.application.after.time_debt_ms == now.debt,
+                "the journal of this refund");
+        const auto &who = r.command.principal;
+        const auto &audit = r.command.audit;
+        const auto chosen = [&](const auto &effect) {
+            return !effect.deficit_policy || effect.deficit_policy == ask.policy;
+        };
+        require(who.kind == ApplicationPrincipalKind::account && who.installation_ref == "I" &&
+                    who.principal_ref == "A" && audit.actor_ref == "A" && audit.decision_ref &&
+                    audit.reason == ask.reason && !audit.envelope.document.isEmpty() &&
+                    std::ranges::all_of(r.application.effects, chosen),
+                "the audit and the policy");
+        const auto &own = r.refund_receipt, &tip = r.support_receipt;
+        const auto &arrival = own.original_arrival;
+        auto facts = own.original_facts;
+        require(own.id.value == std::uint64_t(ask.position + 2) && own.attempts.size() == 1 &&
+                    own.attempts[0] ==
+                        core::ReceiptAttempt{arrival, facts, core::ReceiptDisposition::created} &&
+                    p.c.r.count("subathon_receipt_attempts WHERE receipt_id=" +
+                                blob(int(ask.position + 2))) == 1 &&
+                    own.identity.origin == tip.identity.origin &&
+                    own.identity.identifier_namespace != tip.identity.identifier_namespace &&
+                    arrival.server_timestamp_utc_ms == p.c.r.now.utc_ms &&
+                    arrival.connection_ref != tip.original_arrival.connection_ref &&
+                    std::exchange(facts.event_type, "") != tip.original_facts.event_type,
+                "the receipt of the owner's report and its one attempt");
+        core::ReceiptFacts only{};
+        only.schema_version = facts.schema_version;
+        only.money = {ask.money, ask.currency};
+        only.payment_reference = tip.original_facts.payment_reference;
+        require(facts == only, "the money and its payment, and no fact of the provider");
+        require(p.c.follows(now.main, now.score, now.debt), "the head, the clock and the balances");
+        reached(p.c, goals, earned);
+    }
+};
+// File M or another one with its one credited tip.
+struct OneTip {
+    Providers p;
+    Tip tip;
+    Reported r;
+    explicit OneTip(const QByteArray &file = tipFile(), const std::string &frame = paid())
+        : p(file), tip(p), r(p) {
+        require(p.final(frame, 1, Verdict::admitted), "the tip is recorded");
+        earned(p.c);
+        r.list->shows({untouched()});
+    }
+    void at(std::int64_t elapsed) {
+        p.now = elapsed;
+        p.c.r.now = {elapsed, 1000 + elapsed};
+    }
+};
+// 64 milestones, of which a tip with 10 scores reaches the first three.
+Targets farGoals() {
+    Targets goals{point, 2 * point, 4 * point};
+    for (int i = 26; i <= 86; ++i)
+        goals.push_back(i * point);
+    return goals;
+}
+// The whole refund or two of a tenth, and each again in the next process.
+void refunds(ManyCredits &t, bool whole) {
+    Reported r(t);
+    std::vector<std::pair<RefundAsk, Report>> done;
+    const int size = whole ? 10 : 1;
+    for (int i = 0; i < (whole ? 1 : 2); ++i) {
+        const auto part = tenths(size * i, size * (i + 1), t.scores);
+        RefundAsk ask{.money = whole ? "42e-1" : "0.42", .position = i};
+        ask.operation += char('1' + i);
+        ask = r.previews(ask, part, determined({200 * size}));
+        const auto back = size * (i + 1);
+        done.emplace_back(ask,
+                          r.records(ask, part, projects({200 * size}).timer,
+                                    {82000 - 200 * back, t.scores * (2500000LL - 250000 * back)}));
+    }
+    r.reopens([&] { t.restart(); });
+    for (const auto &[ask, report] : done)
+        r.repeats(ask, report);
+}
 
 // #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
 // support event waits in the Qt event loop, as a delivery of either provider does.
@@ -7557,6 +7812,379 @@ class IntakeTests final : public QObject {
             t.repeats();
         });
     }
+    // #2029 part E: the owner reports a refund. The first answer counts as lost.
+    void refund_E01_two_reports() {
+        row([] {
+            OneTip t;
+            auto &p = t.p;
+            auto &r = t.r;
+            const auto one = r.tenth();
+            p.c.r.now = {0, 5000}; // later than the tip
+            const auto first = r.records(one);
+            RefundAsk two{"378e-2", "EUR", "two", "checked", Policy::CarryTimeDebt, 1};
+            two = r.previews(two, tenths(1, 10), determined({1800}));
+            const auto second = r.records(two, tenths(1, 10), projects({1800}).timer, {80000, 0});
+            auto spent = untouched();
+            spent.money->left = left(2, fin::fraction(21, 5), 0, 2000, 2000, 2500000,
+                                     FinancialQuoteRefusal::exhausted);
+            r.reopens([&] { t.tip.restart(); });
+            // The two reports are no work of the intake, and the provider's tip is still a repeat.
+            const auto image = p.c.r.image();
+            const auto idle = p.drive();
+            QVERIFY(idle.review && idle.review->held && idle.review->held->empty() &&
+                    p.c.r.count("subathon_intake_entries") == 1 &&
+                    p.c.r.count("subathon_rule_intake") == 1);
+            t.tip.review->reads(asking(), stopPage());
+            QVERIFY(p.final(paid(), 1, Verdict::retry) && p.c.r.image() == image);
+            r.repeats(one, first);
+            r.repeats(two, second);
+            r.list->shows({spent});
+        });
+    }
+    // A tip at a rate by hand, and one below the limit of the rule, which earned nothing.
+    void refund_E02_foreign_currency() {
+        row([] {
+            {
+                ByHand c;
+                const auto consent = c.offers(byHand);
+                c.applies(consent);
+                c.counted(consent);
+                c.publish(tip_rates::F);
+                c.rates.pin();
+                c.tip->restart();
+                Reported r(c.p);
+                const auto all = tenths(0, 10, 1, fin::fraction(126, 25));
+                r.records(
+                    r.previews({.money = "504e-2", .currency = "USD"}, all, determined({2000})),
+                    all, projects({2000}).timer, {80000, 0});
+            }
+            ByHand c({.amount = "5.039999999999999999"});
+            auto less = byHand;
+            less.value = "5039999999999999999/1200000000000000000";
+            c.applies(c.offers(less, "", nothingEarned()), "0 0 0 0");
+            Reported r(c.p);
+            r.earned.clear();
+            const auto total = core::parse_decimal("5.039999999999999999").value();
+            const Taking all{0, total, total};
+            r.records(r.previews({.money = "5039999999999999999e-18", .currency = "USD"}, all,
+                                 {FinancialPreviewStatus::determined}),
+                      all, {}, {80000, 0});
+        });
+    }
+    // The timer runs between the preview and the confirmation, on an equal store for each policy.
+    void refund_E03_running_timer() {
+        row([] {
+            const auto all = tenths(0, 10);
+            for (const std::int64_t left : {1000, 500})
+                for (const auto policy : {Policy::StopAtZero, Policy::CarryTimeDebt}) {
+                    OneTip t;
+                    auto &r = t.r;
+                    RefundAsk ask{.money = "42e-1", .policy = policy};
+                    const auto early = r.previews(ask, all, determined({2000}));
+                    t.at(81000);
+                    r.fails(early, rv::Failure::conflict); // it was enough time then
+                    ask = r.previews(ask, all,
+                                     {FinancialPreviewStatus::choice_required,
+                                      {},
+                                      projects({1000, 0, 0, 1000, 0}),
+                                      projects({1000, 0, 1000, 0, 0}, 1000)});
+                    t.at(82000 - left);
+                    const auto rest = 2000 - left;
+                    const bool stop = policy == Policy::StopAtZero;
+                    r.records(ask, all,
+                              projects({left, 0, stop ? 0 : rest, stop ? rest : 0, 0}).timer,
+                              {0, 0, stop ? 0 : rest});
+                }
+        });
+    }
+    void refund_E04_two_sessions() {
+        row([] {
+            OneTip t;
+            auto &r = t.r;
+            auto session = epoch::record('A');
+            session.session_ref = "second";
+            session.digest.fill(std::uint8_t('2'));
+            t.p.c.work([&](auto &s) {
+                (void)s.execute({"INSERT INTO main.subathon_account_sessions "
+                                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                 epoch::session_row(session)});
+            });
+            const auto one = r.tenth();
+            r.other = epoch::lookup(session);
+            auto rival = r.tenth();
+            QVERIFY(rival.revision == one.revision);
+            rival.operation = "two";
+            r.other.reset();
+            const auto first = r.records(one);
+            r.other = epoch::lookup(session);
+            r.fails(rival, rv::Failure::conflict);
+            using Change = std::function<void(RefundAsk &)>;
+            for (const auto &change : {Change([](auto &a) { a.money = "0.420"; }),
+                                       Change([](auto &a) { a.policy = Policy::CarryTimeDebt; }),
+                                       Change([](auto &a) { a.reason = "other"; }),
+                                       Change([](auto &a) { a.position = 1; }),
+                                       Change([](auto &a) { a.revision[0] ^= 1; }),
+                                       Change([](auto &a) { a.pair = secondTip; })}) {
+                auto other = one;
+                change(other);
+                r.fails(other, rv::Failure::conflict);
+            }
+            r.repeats(one, first);
+            auto rest = untouched();
+            rest.money->left = left(1, fin::fraction(21, 50), fin::fraction(189, 50), 2000, 200,
+                                    250000, core::ReceiptMoney{"378e-2", "EUR"});
+            r.list->shows({rest});
+        });
+    }
+    void refund_E05_access_and_input() {
+        row([] {
+            using enum rv::Failure;
+            OneTip t;
+            auto &r = t.r;
+            auto &list = *r.list;
+            const auto one = r.tenth();
+            list.account = 'B';
+            r.fails(one, denied);
+            r.unseen(one, denied);
+            list.account = 'A';
+            list.expires = 4; // after everything is written
+            r.fails(one, unauthorized);
+            QCOMPARE(list.checks, 4);
+            list.expires = 0;
+            list.pinned = false;
+            r.fails(one, unavailable);
+            list.pinned = true;
+            const auto host = std::exchange(list.host, [] { return nullptr; });
+            r.fails(one, unavailable);
+            list.host = host;
+            using Change = std::function<void(RefundAsk &)>;
+            for (const auto &[change, shown] : // `shown`: the preview has this fact, too
+                 {std::pair{Change([](auto &a) { a.policy.reset(); }), false},
+                  {[](auto &a) { a.policy = Policy::RequireReview; }, false},
+                  {[](auto &a) { a.reason.clear(); }, false},
+                  {[](auto &a) { a.reason = "\xc3"; }, false},
+                  {[](auto &a) { a.operation = std::string(114, 'o'); }, false},
+                  {[](auto &a) { a.position = -1; }, false},
+                  {[](auto &a) { a.pair.receipt = {0}; }, true},
+                  {[](auto &a) { a.money = "0"; }, true},
+                  {[](auto &a) { a.money = "1e999"; }, true},
+                  {[](auto &a) { a.currency = "eur"; }, true}}) {
+                auto other = one;
+                change(other);
+                r.fails(other, invalid);
+                if (shown)
+                    r.unseen(other, invalid);
+            }
+            r.records(one);
+            list.expires = 1;
+            r.fails(one, unauthorized);
+        });
+    }
+    void refund_E06_refused_amounts() {
+        row([] {
+            using enum FinancialQuoteRefusal;
+            const auto x = core::parse_decimal("1e-256").value();
+            {
+                OneTip t;
+                auto &r = t.r;
+                (void)r.tenth();
+                for (const auto &[ask, refusal] :
+                     {std::pair{RefundAsk{.money = "0.42", .currency = "USD"}, wrong_currency},
+                      {RefundAsk{.money = "4.21"}, exceeds_remaining}})
+                    r.fails(r.previews(ask, {}, noPreview, refusal), rv::Failure::conflict);
+                auto tiny = tenths(0, 0);
+                tiny.after = x;
+                r.records(r.previews({.money = "1e-256"}, tiny, determined({})), tiny,
+                          projects({}).timer, {82000, 2500000});
+                auto tip = untouched();
+                tip.money->left = left(1, x, fin::fraction(21, 5) - x, 2000, 0, 0, resource_limit);
+                r.list->shows({tip});
+            }
+            {
+                Providers p(true, false);
+                QVERIFY(p.welcome());
+                p.event(ws::Text{
+                    1, notification("channel.cheer", R"("is_anonymous":false,"bits":250)")});
+                p.drive();
+                Reported r(p);
+                r.list->shows({{firstTip, rv::Kind::cheer, 250, {5000, 0, 0, 0}}});
+                r.unseen({.money = "0.42"}, rv::Failure::unavailable);
+                r.fails({.money = "0.42"}, rv::Failure::unavailable);
+            }
+            ManyCredits t(82, 1);
+            Reported r(t);
+            r.fails(r.previews({.money = "0.42"}, {}, noPreview, resource_limit),
+                    rv::Failure::conflict);
+        });
+    }
+    void refund_E07_storage_failures() {
+        row([] {
+            {
+                OneTip t;
+                t.tip.review.reset();
+                QStringList open;
+                // Only on the connection of this writer, while it is the only one.
+                t.r.reopens([&] {
+                    open = QSqlDatabase::connectionNames();
+                    require(open.size() == 1, "one connection");
+                    correction::run(open[0], "CREATE TEMP TRIGGER lose BEFORE INSERT ON "
+                                             "main.subathon_financial_refunds "
+                                             "BEGIN SELECT RAISE(ABORT,'E07'); END");
+                });
+                const auto one = t.r.tenth();
+                t.r.fails(one, rv::Failure::unavailable);
+                correction::run(open[0], "DROP TRIGGER temp.lose");
+                t.r.records(one);
+                QCOMPARE(t.p.c.r.count("subathon_financial_refunds"), 1);
+            }
+            OneTip t;
+            const auto one = t.r.tenth();
+            alters(t.p, "app_components", "units=units+1 WHERE component_kind=2");
+            t.r.fails(one, rv::Failure::unavailable);
+        });
+    }
+    // The next process runs on a copy, as in T17.
+    void refund_E08_unknown_ends() {
+        row([] {
+            using subathon::server::testing::SqliteWriterWorkAccess;
+            for (const bool stale : {false, true}) {
+                OneTip t;
+                auto &r = t.r;
+                auto one = r.tenth();
+                const auto first = r.report(one, tenths(0, 1), projects({200}).timer);
+                one.position = stale;
+                if (stale)
+                    QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                                 *t.p.c.r.writer, decision::Fault::lose_next_rollback_ack),
+                             StorageError::none);
+                else
+                    t.tip.loses();
+                r.answers(one, rv::Failure::outcome_unknown);
+                r.answers(one, rv::Failure::unavailable);
+                r.reopens([&] { t.tip.reopen(limits, true); });
+                QCOMPARE(t.p.c.r.count("subathon_financial_refunds"), stale ? 0 : 1);
+                if (stale) {
+                    earned(t.p.c);
+                    continue;
+                }
+                r.kept(one, tenths(0, 1), projects({200}).timer, {81800, 2250000});
+                r.repeats(one, first);
+            }
+        });
+    }
+    void refund_E09_finished_timer() {
+        row([] {
+            OneTip t(edit(tipFile(), R"("end_mode": "grace")", R"("end_mode": "immediate")"));
+            auto &r = t.r;
+            (void)r.tenth();
+            t.at(82000);
+            const auto finished = [&](RefundAsk ask, const Taking &part, std::int64_t ms,
+                                      std::int64_t score) {
+                const auto idle = projects({0, 0, 0, ms, 0}, 0, RefundTimerDisposition::finished);
+                r.records(r.previews(ask, part, {FinancialPreviewStatus::determined, idle}), part,
+                          idle.timer, {0, score});
+                QVERIFY(t.p.c.head().timer.lifecycle == core::TimerLifecycle::Finished);
+            };
+            finished({.money = "0.42"}, tenths(0, 1), 200, 2250000);
+            finished({"378e-2", "EUR", "two", "next", Policy::StopAtZero, 1}, tenths(1, 10), 1800,
+                     0);
+        });
+    }
+    // The largest credits whose refund is offered, and the longest texts of a request.
+    void refund_E10_many_scores() {
+        row([] {
+            {
+                ManyCredits t(81, 1);
+                refunds(t, true);
+            }
+            {
+                ManyCredits t(51, 1);
+                refunds(t, false);
+            }
+            OneTip t(longRules(tipFile()));
+            storedLong(t.p.c);
+            RefundAsk ask{.money = "4.20", .operation = std::string(113, 'o'), .reason = {}};
+            while (ask.reason.size() < 256)
+                ask.reason += "\u00e4";
+            const auto all = tenths(0, 10);
+            ask = t.r.previews(ask, all, determined({2000}));
+            const auto first = t.r.records(ask, all, projects({2000}).timer, {80000, 0});
+            t.r.reopens([&] { t.tip.restart(); });
+            t.r.repeats(ask, first);
+        });
+    }
+    // 2,090 ms, of which the cap loses 90. The list cannot show the second refund any more.
+    void refund_E11_many_times() {
+        row([] {
+            QCOMPARE(farGoals().size(), 64u);
+            ManyCredits t(10, 209, farGoals());
+            refunds(t, false);
+        });
+    }
+    // The dearest offered refund: the rest of the credit of E11, which takes back its three
+    // milestones, beside further accounts in the permission graph. Each one costs the first check
+    // of the owner two rows of the 549 that it may take.
+    void refund_E13_large_graph() {
+        row([] {
+            ManyCredits t(10, 209, farGoals());
+            Reported r(t);
+            r.records(r.previews({.money = "0.42"}, tenths(0, 1, 10), determined({200})),
+                      tenths(0, 1, 10), projects({200}).timer, {81800, 22500000});
+            const auto joins = [&](int first, int last) {
+                t.p.c.work([&](auto &s) {
+                    for (int i = first; i <= last; ++i)
+                        (void)s.execute({"INSERT INTO main.subathon_accounts "
+                                         "VALUES(X'49',?,1,X'43',X'4b')",
+                                         {"more-" + QByteArray::number(i)}});
+                });
+            };
+            const auto leaves = [&] {
+                t.p.c.work([](auto &s) {
+                    (void)s.execute({"DELETE FROM main.subathon_accounts "
+                                     "WHERE account_ref=CAST('more-268' AS BLOB)",
+                                     {}});
+                });
+            };
+            joins(1, 268);
+            RefundAsk ask{.money = "378e-2", .operation = "two", .position = 1};
+            const Taking nothing{fin::fraction(21, 50), {}};
+            r.fails(r.previews(ask, nothing, noPreview, FinancialQuoteRefusal::resource_limit),
+                    rv::Failure::conflict);
+            leaves();
+            ask = r.previews(ask, tenths(1, 10, 10), determined({1800}));
+            joins(268, 268); // without another revision of the graph
+            r.fails(ask, rv::Failure::conflict);
+            leaves();
+            r.records(ask, tenths(1, 10, 10), projects({1800}).timer, {80000, 0});
+        });
+    }
+    // After a restore the tip of another payment can take the place of the old one.
+    void refund_E14_other_payment() {
+        row([] {
+            const auto old = OneTip().r.tenth();
+            {
+                OneTip same;
+                QVERIFY(same.r.tenth().revision == old.revision);
+                same.r.records(old);
+            }
+            OneTip other(tipFile(), altered(tip("one"), "shared", "paid-other"));
+            (void)other.r.tenth();
+            other.r.fails(old, rv::Failure::conflict);
+        });
+    }
+    void refund_E12_many_milestones() {
+        row([] {
+            {
+                ManyCredits t(63, 1, pointsUpTo(64));
+                refunds(t, true);
+            }
+            ManyCredits t(81, 1, pointsUpTo(64));
+            Reported r(t);
+            for (const char *money : {"1e-256", "0.42", "42e-1"})
+                (void)r.previews({.money = money}, {}, noPreview,
+                                 FinancialQuoteRefusal::resource_limit);
+        });
+    }
     // #1924: J01 to J22. Twitch joins an event that runs with StreamElements alone.
     void J01_joins() {
         row([] {
@@ -8108,7 +8736,8 @@ QTEST_GUILESS_MAIN(ProfileIntakeTests)
 #else
 // INTAKE_PART runs one part of the rows, in their order here: `refund` those that begin with
 // refund_ (#2066), `first` the others up to the last row before B01_accepts, `review` the others
-// from there on. Without it the program runs every row (#1967).
+// from there up to the last one before M01_restarts, `last` the others from there on (#2029).
+// Without it the program runs every row (#1967).
 int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     IntakeTests tests;
@@ -8116,20 +8745,18 @@ int main(int argc, char *argv[]) {
     auto arguments = app.arguments();
     if (qEnvironmentVariableIsSet("INTAKE_PART")) {
         const auto part = qgetenv("INTAKE_PART");
-        if (part != "first" && part != "review" && part != "refund")
-            qFatal("INTAKE_PART is first, review or refund");
+        if (part != "first" && part != "review" && part != "last" && part != "refund")
+            qFatal("INTAKE_PART is first, review, last or refund");
         const auto before = arguments.size();
         const auto *rows = tests.metaObject();
-        bool review = false;
+        const char *half = "first";
         for (int i = rows->methodOffset(); i < rows->methodCount(); ++i) {
             const auto row = rows->method(i);
             const auto name = row.name();
-            review = review || name == "B01_accepts";
+            half = name == "B01_accepts" ? "review" : name == "M01_restarts" ? "last" : half;
             if (row.methodType() == QMetaMethod::Slot && row.access() == QMetaMethod::Private &&
                 !row.parameterCount() && !name.endsWith("_data") && name != "init" &&
-                part == (name.startsWith("refund_") ? "refund"
-                         : review                   ? "review"
-                                                    : "first"))
+                part == (name.startsWith("refund_") ? "refund" : half))
                 arguments += QString::fromLatin1(name);
         }
         if (arguments.size() == before)

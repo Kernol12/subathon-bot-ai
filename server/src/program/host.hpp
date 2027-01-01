@@ -10,7 +10,8 @@
 //   api.setup-trial.v1, api.provider-status.v1, api.overlay-links.v1, api.twitch-setup.v1,
 //   api.streamelements-setup.v1, api.contribution-review.v1, api.setup-time.v1,
 //   api.setup-rules.v1, api.milestone-details.v1, api.setup-milestones.v1, api.backup-status.v1,
-//   api.backup-settings.v1, api.backup-now.v1 and api.timer-adjustment.v1. Setup status,
+//   api.backup-settings.v1, api.backup-now.v1, api.timer-adjustment.v1 and
+//   api.credited-support.v1. Credited support also checks the enrolled owner. Setup status,
 //   provider status, setup trials,
 //   overlay links, the Twitch and StreamElements setup, the contribution review, the time settings,
 //   the rules and the milestones of the setup and the backup families check the enrolled owner on

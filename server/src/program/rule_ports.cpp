@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "clock_head_move_p.hpp"
 #include "intake.hpp"
 #include "keyed_recovery_store.hpp"
 #include "milestone_read.hpp"
@@ -356,8 +357,9 @@ void eligibility(Details &d, core::ContributionState state, bool completion) {
     }
 }
 
+// `observed` gets the observation that stored them.
 core::PauseReasons pause_reasons(const SqliteWorkSession &s, const ApplicationStateSnapshot &head,
-                                 bool paused) {
+                                 bool paused, std::string *observed = nullptr) {
     const auto rows = s.execute(
         {R"(SELECT document,pending_revision IS NOT NULL FROM main.subathon_clock_checkpoint
  WHERE singleton=1 AND base_token=? AND configuration_ref=? AND typeof(document)='blob'
@@ -370,6 +372,8 @@ core::PauseReasons pause_reasons(const SqliteWorkSession &s, const ApplicationSt
     review_detail::require(slot && paused == !slot->pause.reasons.empty() &&
                            slot->pause.reasons.contains(core::PauseReason::RecoveryReview) ==
                                rows.front()[1].toBool());
+    if (observed)
+        *observed = slot->observation;
     return slot->pause.reasons;
 }
 
@@ -1316,6 +1320,34 @@ RulePorts::known_stops(const SqliteWorkSession &s, std::string_view installation
     return out;
 }
 bool RulePorts::stopped() const { return state_->stopped; }
+std::optional<RulePorts::RefundCut>
+RulePorts::refund_cut(const SqliteWorkSession &s, const ApplicationStateSnapshot &head,
+                      const std::string &installation) const {
+    const auto cut = state_->cut(s, head);
+    if (!cut)
+        return {};
+    auto known = detail::clock_head::decode_sas1(cut->advanced.envelope.document);
+    review_detail::require(known && known->basis == head.token);
+    auto &clock = known->clock;
+    clock.configuration_ref = known->configuration;
+    clock.policy_revision_ref = known->policy;
+    clock.checked_head_token = head.token;
+    // The clock gives a finished head no step, and the application asks for one.
+    if (clock.segments.empty() && head.timer.lifecycle == core::TimerLifecycle::Finished)
+        clock.segments.push_back({0, clock.observed_utc_ms, cut->paused});
+    std::string evidence;
+    auto pause = pause_reasons(s, head, cut->paused, &evidence);
+    if (pause.contains(core::PauseReason::RecoveryReview))
+        return {};
+    const auto &file = state_->file;
+    return RefundCut{{std::move(clock), file.timer.config, std::move(evidence), cut->paused, false,
+                      file.timer.maximum_main_ms, {}, {installation, file.milestones.track_ref},
+                      MilestoneRefundPolicy::review},
+                     cut->advanced.timer, std::move(pause)};
+}
+std::optional<rc::DecisionStatus> RulePorts::broken(const SqliteWorkResult &work) {
+    return state_->broken<rc::DecisionStatus>(work);
+}
 void RulePorts::on_credit_resumed(std::function<void()> wake) {
     state_->credit_resumed = std::move(wake);
 }

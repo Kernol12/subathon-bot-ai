@@ -7,6 +7,7 @@
 #include <subathon/server/api_negotiation.hpp>
 #include <subathon/server/connector_intake_start.hpp>
 #include <subathon/server/credential_storage.hpp>
+#include <subathon/server/financial_refund_application.hpp>
 #include <subathon/server/reviewed_credit.hpp>
 #include <subathon/server/rule_intake_handover.hpp>
 #include <subathon/server/streamelements_astro_session.hpp>
@@ -141,6 +142,18 @@ class RulePorts final {
     known_stops(const SqliteWorkSession &, std::string_view installation,
                 std::span<const reviewed_credit::Selector>) const;
     [[nodiscard]] bool stopped() const;
+    // For a refund of credited support (#2029). Use one verified cut for refund comparison and
+    // application on the same head. Stop the host on an uncertain or abnormally committed command.
+    // No cut: the clock or its pause state is not available. The caller adds the owner's choice.
+    struct RefundCut {
+        LiveFinancialRefundFacts facts;
+        core::TimerState timer; // as observed
+        core::PauseReasons pause;
+    };
+    [[nodiscard]] std::optional<RefundCut> refund_cut(const SqliteWorkSession &,
+                                                      const ApplicationStateSnapshot &,
+                                                      const std::string &installation) const;
+    std::optional<reviewed_credit::DecisionStatus> broken(const SqliteWorkResult &);
     // After a committed credit: the live clock, then the milestone progress from the reader, both
     // within this call. Whether both reads worked.
     [[nodiscard]] bool reread(SqliteReader &) const;
