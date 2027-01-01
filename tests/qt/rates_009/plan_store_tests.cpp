@@ -98,6 +98,32 @@ void seed(const QString &path, const ReceiptMoney &amount = money) {
         "Seed matching receipt and arrival references");
 }
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+// The rows of the STORAGE-021 donor (seed_plans in storage_021/bounds_tests.cpp) in their old
+// shape: receipt 1 with a configuration and a context of its own and 128 plans without a valuation.
+// No case names them, and every refusal has to keep them.
+void seed_donor_rows(const QString &path) {
+    sql::ReceiptFixture raw(path);
+    require(raw.open() && raw.exec("PRAGMA foreign_keys=ON"), "Open with foreign keys");
+    for (const auto *row :
+         {"INSERT INTO subathon_retained_configurations VALUES(X'4b',X'01')",
+          "INSERT INTO subathon_retained_contexts VALUES(X'43',X'01',X'4b')",
+          "INSERT INTO subathon_receipts(receipt_id,provider,source_account,identifier_namespace,"
+          "opaque_id,event_type,schema_version,server_timestamp_utc_ms,connection_ref,"
+          "configuration_ref,modifier_context_ref) "
+          "VALUES(X'0000000000000001',X'50',X'41',X'4e',X'49',X'45',1,0,X'53',X'4b',X'43')",
+          "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<128) INSERT INTO "
+          "subathon_plan_headers(plan_ref,event_ref,root_event_ref,receipt_id,head_revision) "
+          "SELECT CAST(printf('plan-%03d',i) AS BLOB),X'45',X'45',X'0000000000000001',"
+          "X'0000000000000001' FROM n ORDER BY i",
+          "INSERT INTO subathon_plan_revisions(plan_ref,revision,payment_evidence,monetary,"
+          "missing_rate,review,evidence_policy,policy_ref,application,reversal,settlement,"
+          "valuation_state) SELECT plan_ref,head_revision,0,0,0,0,0,X'50',0,0,0,0 "
+          "FROM subathon_plan_headers ORDER BY plan_ref"})
+        require(raw.exec(row), QString("Insert the donor row ") + row);
+}
+#endif
+
 void write_plan(SqliteWriter &writer, const Revision &r, const std::string &ref = "P",
                 std::source_location at = std::source_location::current()) {
     try {
@@ -550,26 +576,39 @@ class ExactPlanStore final : public QObject {
 
   private slots:
     // #738: one program for each list. On the domain list P1-P8 and P10-P19 run on one store that
-    // took its receipt and references from release 1 to version 3, on the plain list all others.
+    // took two receipts and 128 plans from release 1 to version 3, on the plain list all others.
     void initTestCase() {
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
         head::row([&] {
             namespace domain = storage_035_domain;
             DisposableFile file;
             domain::build(file, 1);
+            seed_donor_rows(file.path());
             seed(file.path());
+            {
+                sql::ReceiptFixture raw(file.path());
+                require(raw.open(), "Observe version 1");
+                // Each receipt with its configuration, its context and the number of its plans.
+                expect_rows(
+                    raw.rows("SELECT concat_ws(' ',hex(receipt_id),quote(c.reference),"
+                             "quote(c.document),quote(m.reference),quote(m.document),"
+                             "quote(m.configuration_ref),(SELECT count(*) FROM "
+                             "subathon_plan_headers h WHERE h.receipt_id=r.receipt_id)) "
+                             "FROM subathon_receipts r JOIN subathon_retained_configurations c "
+                             "ON c.reference=r.configuration_ref JOIN subathon_retained_contexts m "
+                             "ON m.reference=r.modifier_context_ref ORDER BY receipt_id"),
+                    {{"0000000000000001 X'4B' X'01' X'43' X'01' X'4B' 128"},
+                     {"0000000000000007 X'67' X'78' X'6D' X'78' NULL 0"}},
+                    "Two receipts, each with its own configuration and context");
+                require(raw.count("subathon_receipt_attempts") == 1 &&
+                            raw.count("subathon_plan_revisions") == 128 &&
+                            raw.scalar("SELECT count(*) FROM subathon_plan_revisions WHERE "
+                                       "valuation_state=0 AND parent_revision IS NULL")
+                                    .toInt() == 128,
+                        "One arrival and 128 revisions without a valuation");
+            }
             SqliteWriter w;
             open_writer(w, file.path());
-            // As in the donor, 128 plans that no row names. Every refusal has to keep them too.
-            for (int n = 1; n <= 128; ++n)
-                write_plan(w, revision(1), "other-" + std::to_string(n));
-            const auto before = domain::contents(file.path());
-            const auto count = [&](const char *table) { return before.at(table).size(); };
-            require(count("subathon_receipts") == 1 && count("subathon_receipt_attempts") == 1 &&
-                        count("subathon_retained_configurations") == 1 &&
-                        count("subathon_retained_contexts") == 1 &&
-                        count("subathon_plan_revisions") == 128,
-                    "The receipt with its references and the other plans");
             domain::advance(w, file.path(), 1); // Every row keeps its bytes.
             file.copy_to(master);
         });

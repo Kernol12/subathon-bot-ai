@@ -1000,10 +1000,11 @@ class Storage035SuiteTests final : public QObject {
 #endif
 };
 
-// #1304 and #738: both programs run this suite's rows and then fresh_store_tests.cpp. On the shipped
-// list those are X01-X07, X10-X15 and the snapshots, and the frozen v38 rows (frozen_v38_tests.cpp)
-// end the run. The old list ends with snapshotB_upgraded. X08 and X09 run only in the format-2
-// program (format2/format2_tests.cpp). All parts run.
+// #1304 and #738: both programs run this suite's rows and then fresh_store_tests.cpp. On the
+// shipped list those include X01-X07 and X10-X15, and the frozen v38 rows (frozen_v38_tests.cpp)
+// end the run. The old list has only snapshotB_upgraded there. All snapshots need
+// SUBATHON_SNAPSHOT_CASES. X08 and X09 run only in the format-2 program
+// (format2/format2_tests.cpp). All parts run.
 int run_fresh_store_tests(int argc, char **argv);
 int run_frozen_v38_tests(int argc, char **argv);
 

@@ -78,10 +78,18 @@ inline void rows(std::initializer_list<const char *> names, int older) {
     }
 }
 // Runs `body` on the open v21 store with installation I, where the feature has no `table`. Every
-// row and the history stay as they are, so the version alone refuses.
+// row, the schema, the header and the history stay as they are, so the version alone refuses.
 inline void below(SqliteWriter &writer, const QString &path, const char *table, auto body) {
     const auto before = domain::contents(path);
     Observer db(path);
+    const auto objects = db.rows(domain::schema);
+    const auto v21 = [&db] {
+        s3::expect_rows(db.rows("SELECT * FROM subathon_catalog"),
+                        {{s3::integer(1), s3::integer(1), "subathon.sqlite-store"}},
+                        "The v21 header");
+        s3::expect_rows(db.rows(s3::select_history), s3::expected_history(21), "The v21 history");
+    };
+    v21();
     s3::expect_rows(db.rows("SELECT * FROM subathon_account_installation"),
                     {{1LL, QByteArray("I"), QByteArray("E"), QByteArray("R")}}, "Installation I");
     s35::in_session(writer, [](const auto &session) {
@@ -90,6 +98,7 @@ inline void below(SqliteWriter &writer, const QString &path, const char *table, 
     body();
     require(before.size() > 50 && !before.contains(table) && domain::contents(path) == before,
             "The table is absent and nothing is written");
-    s3::expect_rows(db.rows(s3::select_history), s3::expected_history(21), "The v21 history");
+    require(db.rows(domain::schema) == objects, "The schema is unchanged");
+    v21();
 }
 } // namespace rate_stores
