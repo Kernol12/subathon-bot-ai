@@ -147,4 +147,5 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
     # variant needs the fixture writer variant's accessors.
     target_compile_definitions(server_storage_003_head_writers PRIVATE
         SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
+    subathon_add_domain_suite(server_storage_003_head_writers storage-003-head-writers)
 endif()

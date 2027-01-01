@@ -54,7 +54,7 @@ subathon_add_qt_suite(server_acct_012_reference_settlement
     LABELS "acct-012;acceptance;qt;server" TIMEOUT 180)
 
 # #1046 upgrade controls (AGENT_WORKFLOW.md, one per existing reader): STORAGE-036's populated
-# stores advanced through the production list to v26. Built where the STORAGE-036 stores are.
+# stores advanced on the domain list (#738). Built where the STORAGE-036 stores are.
 if(SUBATHON_BUILD_STORAGE_036_STAGE1)
     subathon_add_qt_suite(server_acct_012_reader_controls
         NAME acct-012-reader-controls
@@ -69,4 +69,5 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
         LABELS "acct-012;acceptance;qt;server" TIMEOUT 900)
     target_include_directories(server_acct_012_reader_controls PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" ../storage_021)
+    subathon_link_domain_catalog(server_acct_012_reader_controls)
 endif()
