@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/restart_store_copy.hpp"
 #include "live_fixture.hpp"
+#include "publication_cases.hpp"
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 using namespace scene_sql;
 namespace {
@@ -352,6 +353,30 @@ class Drafts : public QObject {
             kept(db, rows, {publication(1), damaged});
         });
     }
+    void liveLongScene() { // R445B-1: a publication has a scene id of at most 256 bytes
+        fresh([](Store &db, Tables &rows) {
+            const std::string scene(257, 'S');
+            const auto add = [&](const char *draft, const char *revision, SceneDraftBase base) {
+                return db.call(CreateSceneDraft{{scene}, {draft}, base, empty(revision, scene)});
+            };
+            add("D", "A", KnownNoLive{}).expect(accepted("A", false, KnownNoLive{}, scene));
+            const auto id = QByteArray::fromStdString(scene);
+            const auto sized = [](const char *size) { return QByteArray::fromHex(size); };
+            append(rows, a, {}, {}, id,
+                   blank().replace(sized("0000000153"), sized("00000101") + id));
+            kept(db, rows, {});
+            auto damaged = publication(1);
+            damaged[2] = id;
+            damaged[4] = a;
+            damaged[6] = QByteArray("D");
+            raw::corrupt(db.path, {insert("publications", damaged)});
+            const auto r = add("E", "B", live);
+            require(std::holds_alternative<SceneDraftStorageError>(r.value) && !r.work.value &&
+                        r.work.transaction == Tx::rolled_back,
+                    "A live publication of a longer scene id is a known storage failure");
+            kept(db, rows, {damaged});
+        });
+    }
     void liveOtherScene() {
         fresh([](Store &db, Tables &rows) {
             publish(db, 1, 'T');
@@ -368,6 +393,17 @@ class Drafts : public QObject {
             kept(db, later, {publication(1, 'T'), publication(2)});
         });
     }
+    // #445: publish and restore in one transaction (B01-B10).
+    void publishFirst() { scenario(scene_publication::first); }
+    void publishHistory() { scenario(scene_publication::history); }
+    void publishStale() { scenario(scene_publication::stale); }
+    void publishReplay() { scenario(scene_publication::replay); }
+    void publishAuthority() { scenario(scene_publication::authority); }
+    void publishUnsupported() { scenario(scene_publication::unsupported); }
+    void publishDamaged() { scenario(scene_publication::damaged); }
+    void publishOrdinal() { scenario(scene_publication::ordinal); }
+    void publishRollback() { scenario(scene_publication::rollback); }
+    void publishLost() { scenario(scene_publication::lost); }
 };
 } // namespace
 QTEST_GUILESS_MAIN(Drafts)

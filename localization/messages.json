@@ -3925,6 +3925,136 @@
       }
     },
     {
+      "id": "refund.asked",
+      "description": "On a refund of a tip: the time it was to take away and the time debt it was to bring back, both as durations.",
+      "parameters": {"main": "text", "restore": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Requested: remove {main} · restore time debt {restore}"},
+        "de": {"text": "Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen"}
+      }
+    },
+    {
+      "id": "refund.count",
+      "description": "On a refund of a tip: how much of a counted unit it took back.",
+      "parameters": {"units": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Count removed {units}"},
+        "de": {"text": "Abgezogene Anzahl {units}"}
+      }
+    },
+    {
+      "id": "refund.effects",
+      "description": "On a refund of a tip: what it did to the timer, in five durations.",
+      "parameters": {"removed": "text", "restored": "text", "added": "text", "left": "text", "kept": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Removed {removed} · Debt restored {restored} · New debt {added} · Not removed {left} · Not restored {kept}"},
+        "de": {"text": "Abgezogen {removed} · Zeitschuld wiederhergestellt {restored} · Neue Zeitschuld {added} · Nicht abgezogen {left} · Nicht wiederhergestellt {kept}"}
+      }
+    },
+    {
+      "id": "refund.entry",
+      "description": "Heading of a refund of a tip: its number among them, its amount with the currency and when it was recorded.",
+      "parameters": {"number": "text", "amount": "text", "when": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Refund {number} · {amount} · {when}"},
+        "de": {"text": "Rückerstattung {number} · {amount} · {when}"}
+      }
+    },
+    {
+      "id": "refund.held",
+      "description": "On a refund of a tip: its time change waits for an earlier one.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time change pending."},
+        "de": {"text": "Zeitänderung ausstehend."}
+      }
+    },
+    {
+      "id": "refund.none",
+      "description": "Instead of the refunds of a tip: there are none.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No refunds recorded."},
+        "de": {"text": "Keine Rückerstattungen erfasst."}
+      }
+    },
+    {
+      "id": "refund.other",
+      "description": "On a refund of a tip: who recorded it, before the reason of that person.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Another owner recorded this refund. Reason"},
+        "de": {"text": "Ein anderer Inhaber hat diese Rückerstattung erfasst. Begründung"}
+      }
+    },
+    {
+      "id": "refund.points",
+      "description": "On a refund of a tip: how many points it took back.",
+      "parameters": {"units": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Points removed {units}"},
+        "de": {"text": "Abgezogene Punkte {units}"}
+      }
+    },
+    {
+      "id": "refund.policy",
+      "description": "On a refund of a tip: before the choice for time that is more than the time left.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Choice at recording"},
+        "de": {"text": "Auswahl bei der Erfassung"}
+      }
+    },
+    {
+      "id": "refund.previous",
+      "description": "Button that shows the refund of a tip before the one that is shown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Earlier refund"},
+        "de": {"text": "Frühere Rückerstattung"}
+      }
+    },
+    {
+      "id": "refund.resolved",
+      "description": "On a refund of a tip: before what became of its pending time change later.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Later time change"},
+        "de": {"text": "Spätere Zeitänderung"}
+      }
+    },
+    {
+      "id": "refund.unknown",
+      "description": "On a refund of a tip: nobody is known to have recorded it.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Origin unknown."},
+        "de": {"text": "Herkunft unbekannt."}
+      }
+    },
+    {
+      "id": "refund.you",
+      "description": "On a refund of a tip: who recorded it, before the reason of that person.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You recorded this refund. Reason"},
+        "de": {"text": "Sie haben diese Rückerstattung erfasst. Begründung"}
+      }
+    },
+    {
       "id": "restore.access",
       "description": "Page of a restored event: what the restore changed for everyone who signs in.",
       "parameters": {},

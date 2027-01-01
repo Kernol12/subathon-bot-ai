@@ -936,6 +936,15 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
     subathon_target_options(subathon_server_milestones)
 endif()
 
+# #445: publish and restore of a scene. No route uses it yet.
+if(TARGET subathon_server_milestones AND TARGET subathon_sqlite_scene_drafts)
+    add_library(subathon_server_scenes STATIC EXCLUDE_FROM_ALL
+        src/program/scene_publication.cpp src/scene_freeze.cpp)
+    target_link_libraries(subathon_server_scenes PUBLIC subathon_server_milestones
+        subathon_sqlite_scene_drafts PRIVATE subathon_combined_permissions Sodium::Sodium)
+    subathon_target_options(subathon_server_scenes)
+endif()
+
 option(SUBATHON_TWITCH_OBSERVER "Log Twitch EventSub observer codes" OFF)
 if(SUBATHON_TWITCH_OBSERVER AND SUBATHON_BUILD_TWITCH_007_TESTS)
     message(FATAL_ERROR "Twitch observer tests need the default intake archive")

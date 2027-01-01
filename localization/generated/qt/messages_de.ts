@@ -1962,6 +1962,71 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="refund.asked">
+      <source>Requested: remove {main} · restore time debt {restore}</source>
+      <extracomment>On a refund of a tip: the time it was to take away and the time debt it was to bring back, both as durations.</extracomment>
+      <translation>Angefordert: {main} abziehen · {restore} Zeitschuld wiederherstellen</translation>
+    </message>
+    <message id="refund.count">
+      <source>Count removed {units}</source>
+      <extracomment>On a refund of a tip: how much of a counted unit it took back.</extracomment>
+      <translation>Abgezogene Anzahl {units}</translation>
+    </message>
+    <message id="refund.effects">
+      <source>Removed {removed} · Debt restored {restored} · New debt {added} · Not removed {left} · Not restored {kept}</source>
+      <extracomment>On a refund of a tip: what it did to the timer, in five durations.</extracomment>
+      <translation>Abgezogen {removed} · Zeitschuld wiederhergestellt {restored} · Neue Zeitschuld {added} · Nicht abgezogen {left} · Nicht wiederhergestellt {kept}</translation>
+    </message>
+    <message id="refund.entry">
+      <source>Refund {number} · {amount} · {when}</source>
+      <extracomment>Heading of a refund of a tip: its number among them, its amount with the currency and when it was recorded.</extracomment>
+      <translation>Rückerstattung {number} · {amount} · {when}</translation>
+    </message>
+    <message id="refund.held">
+      <source>Time change pending.</source>
+      <extracomment>On a refund of a tip: its time change waits for an earlier one.</extracomment>
+      <translation>Zeitänderung ausstehend.</translation>
+    </message>
+    <message id="refund.none">
+      <source>No refunds recorded.</source>
+      <extracomment>Instead of the refunds of a tip: there are none.</extracomment>
+      <translation>Keine Rückerstattungen erfasst.</translation>
+    </message>
+    <message id="refund.other">
+      <source>Another owner recorded this refund. Reason</source>
+      <extracomment>On a refund of a tip: who recorded it, before the reason of that person.</extracomment>
+      <translation>Ein anderer Inhaber hat diese Rückerstattung erfasst. Begründung</translation>
+    </message>
+    <message id="refund.points">
+      <source>Points removed {units}</source>
+      <extracomment>On a refund of a tip: how many points it took back.</extracomment>
+      <translation>Abgezogene Punkte {units}</translation>
+    </message>
+    <message id="refund.policy">
+      <source>Choice at recording</source>
+      <extracomment>On a refund of a tip: before the choice for time that is more than the time left.</extracomment>
+      <translation>Auswahl bei der Erfassung</translation>
+    </message>
+    <message id="refund.previous">
+      <source>Earlier refund</source>
+      <extracomment>Button that shows the refund of a tip before the one that is shown.</extracomment>
+      <translation>Frühere Rückerstattung</translation>
+    </message>
+    <message id="refund.resolved">
+      <source>Later time change</source>
+      <extracomment>On a refund of a tip: before what became of its pending time change later.</extracomment>
+      <translation>Spätere Zeitänderung</translation>
+    </message>
+    <message id="refund.unknown">
+      <source>Origin unknown.</source>
+      <extracomment>On a refund of a tip: nobody is known to have recorded it.</extracomment>
+      <translation>Herkunft unbekannt.</translation>
+    </message>
+    <message id="refund.you">
+      <source>You recorded this refund. Reason</source>
+      <extracomment>On a refund of a tip: who recorded it, before the reason of that person.</extracomment>
+      <translation>Sie haben diese Rückerstattung erfasst. Begründung</translation>
+    </message>
     <message id="restore.access">
       <source>The server is waiting for you to continue. Accounts, roles and passwords are back to their settings in the backup. Everyone must sign in again. A link you replaced may work again.</source>
       <extracomment>Page of a restored event: what the restore changed for everyone who signs in.</extracomment>

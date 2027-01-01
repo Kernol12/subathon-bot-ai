@@ -25,8 +25,19 @@ std::optional<quint64> number(const QJsonValue &value) {
     return ok && QString::number(result) == value.toString() ? std::optional(result) : std::nullopt;
 }
 
+// A canonical decimal string of a signed 64-bit number.
+std::optional<qint64> signedNumber(const QJsonValue &value) {
+    const auto result = value.toString().toLongLong();
+    return QString::number(result) == value.toString() ? std::optional(result) : std::nullopt;
+}
+
 bool matches(const QString &text, const char *form) {
     return QRegularExpression(QRegularExpression::anchoredPattern(form)).match(text).hasMatch();
+}
+
+bool isAmount(const QString &text) {
+    return text.size() <= 512 &&
+           matches(text, "(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 }
 
 QVariant line(const QString &caption, const QString &word, const QString &text) {
@@ -115,11 +126,9 @@ QVariantList linesOfSupport(const QJsonObject &row, const QTimeZone &zone) {
 
     QVariantList lines;
     if (row["kind"].toString() == u"tip") {
-        static const char positive[] =
-            "(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?";
         const auto money = row["tip"]["amount"].toString(),
                    currency = row["tip"]["currency"].toString();
-        if (money.size() > 512 || !matches(money, positive) || !matches(currency, "[A-Z]{3}"))
+        if (!isAmount(money) || !matches(currency, "[A-Z]{3}"))
             return {};
         lines << line({}, kind.word) << line("rules.tip_amount", {}, money + ' ' + currency);
     } else {
@@ -201,12 +210,6 @@ QString spelledRate(QString typed, const QString &sign) {
                        parts.capturedLength(1) + parts.capturedLength(3) <= 256 &&
                        typed.contains(positive);
     return right ? typed.replace(',', '.') : QString();
-}
-
-// A canonical decimal string of a signed 64-bit number.
-std::optional<qint64> signedNumber(const QJsonValue &value) {
-    const auto result = value.toString().toLongLong();
-    return QString::number(result) == value.toString() ? std::optional(result) : std::nullopt;
 }
 
 // The code of a failure, or none if it is not as the contract says.
