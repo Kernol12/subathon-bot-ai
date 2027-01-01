@@ -9,7 +9,6 @@
 #include "start_fixture.hpp"
 
 #include <QProcess>
-#include <subathon/server/arrival_rule_configuration.hpp>
 
 namespace live_rules {
 using api009a3::Route, api009a3::StartRig, api009a3::disposition, api009a3::state;
@@ -29,14 +28,22 @@ inline View expected(const Live &x) {
     return {x.ref.toStdString(), x.file_key.toStdString(), x.context.toStdString(), x.rcf1, x.file,
             x.revision};
 }
-// The RCF1 of F's one rule, by the reviewed codec, with other versions or another description.
+// The RCF1 of F's one rule, laid out by hand from API-036 rule 7, with other versions or another
+// description.
 inline QByteArray rule_rcf1(const QByteArray &ref, const std::string &version = "1",
                             const std::optional<std::string> &description = {}) {
-    auto input = f_rules(ref.toStdString());
-    auto &rule = input.rules[0];
-    rule.version_ref = rule.actions[0].version_ref = version;
-    rule.description = description.value_or(rule.description);
-    return encode_rule_configuration(core::validate_rule_configuration(input));
+    const auto text = [](const QByteArray &bytes) -> QByteArray {
+        return u32(quint32(bytes.size())) + bytes;
+    };
+    const auto own = text(QByteArray::fromStdString(version));
+    const auto told = description.value_or("One minute per subscription");
+    QByteArray out = "RCF1" + text(ref) + u32(32) + u32(256) + u32(1); // Both limits and one rule.
+    out += text("sub") + own + text("Subscription") + text(QByteArray::fromStdString(told));
+    out += '\1' + QByteArray(8, 0) + '\0';  // Enabled, priority 0 and no exclusive group.
+    out += u32(0) + u32(0) + u32(1);        // No exclusion, no common condition, one trigger:
+    out += '\0' + u32(0) + u32(1);          // a subscription without a condition. One action:
+    out += text("add") + own + '\0' + '\0'; // a delta in milliseconds
+    return out + text("main") + '\0' + text("60000"); // of a fixed amount.
 }
 inline View started(const QByteArray &file = f()) {
     const auto ref = version_of(file);
@@ -255,7 +262,8 @@ inline void L03() {
         refused(r, "before the Start");
     });
 }
-// Each newest row has matching retained values, and a sound older one cannot step in.
+// The newest invalid row is refused despite a sound older row. The invalid one-rule files also have
+// zero-rule retained bytes, so those refusals do not isolate one cause.
 inline void L05() {
     struct Damage {
         const char *name;
