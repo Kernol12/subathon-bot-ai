@@ -4,6 +4,7 @@
 // method per row of the PR case table (plan §4 with errata E1, amended by 1468.2). Samples are
 // (monotonic since the head's anchor, UTC) as TL §7 gives them. Server file: config_1305 F
 // (timer "main", Main 3600000, Grace 120000 fresh, no hard end) unless a row edits it.
+#include "live_rules_cases.hpp"
 #include "program/restore.hpp"
 #include "program/restore_review.hpp"
 #include "program/setup_sections.hpp"
@@ -1420,6 +1421,25 @@ class StartTests final : public QObject {
             runs_on(r, with_rules(f(), no_rules));
         });
     }
+    // #1944 part 1: the rules of a running event (live_rules_cases.hpp).
+    void L01_no_live_save() { live_rules::L01(); }
+    void L02_newest_live_rules() { live_rules::L02(); }
+    void L03_live_rules_before_start() { live_rules::L03(); }
+    void L05_damaged_live_rules() { live_rules::L05(); }
+    void L06_live_rules_type_and_size() { live_rules::L06(); }
+    void L08_damaged_retained_values() { live_rules::L08(); }
+    void L09_save_while_running() { live_rules::L09(); }
+    void L10_save_while_paused() { live_rules::L10(); }
+    void L11_save_in_grace() { live_rules::L11(); }
+    void L12_nothing_to_change() { live_rules::L12(); }
+    void L13_no_review_and_no_time() { live_rules::L13(); }
+    void L14_only_the_rules_in_force() { live_rules::L14(); }
+    void L15_last_revision_and_size() { live_rules::L15(); }
+    void L16_refused_or_undone() { live_rules::L16(); }
+    void L17_full_or_stopped() { live_rules::L17(); }
+    void L18_lost_live_ack() { live_rules::L18(); }
+    void L19_ended_before_commit() { live_rules::ended_process(live_rules::before_commit); }
+    void L20_ended_after_commit() { live_rules::ended_process(live_rules::after_commit); }
     // #1834. The newest timer, milestones and rules replace their three values together, and the
     // revision becomes 3. The other values under these four keys stay without effect.
     void S25_saved_milestones_with_timer_and_rules() {

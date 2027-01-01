@@ -198,16 +198,6 @@ bool committed(const SqliteWorkResult &work) {
     return work.transaction == TransactionOutcome::committed && work.error == WorkError::none &&
            work.value.has_value();
 }
-
-bool retained(const SqliteWorkSession &session, const ServerFileConfiguration &file) {
-    SqliteRetainedContextStore store(session);
-    auto matches = [&](const std::string &ref, const QByteArray &bytes) {
-        auto doc = store.find({RetainedKind::configuration, ref});
-        return doc && !doc->configuration && doc->document == bytes;
-    };
-    return matches(file.configuration_ref, file.rules_document) &&
-           matches(file.file_ref, file.file_document);
-}
 } // namespace
 
 void Program::start(QStringList arguments, std::function<void(Startup)> done) {
@@ -320,6 +310,8 @@ void Program::bind(bool fresh) {
     auto status = Status::store_refused;
     std::optional<ServerFileConfiguration> effective;
     BackupSettings backups;
+    std::int64_t rules = 0; // the revision of the Start's rules (#1944)
+    std::unique_ptr<const LiveRules> live;
     auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) -> QVariant {
         auto session = context.begin();
         const auto *line = refused_restore(session, folder, installation_, waits);
@@ -354,6 +346,7 @@ void Program::bind(bool fresh) {
                 status = Status::ready;
                 effective.emplace(std::move(*file));
                 backups = saved->backups;
+                rules = saved->rules.revision;
             }
         }
         if (effective) {
@@ -363,7 +356,7 @@ void Program::bind(bool fresh) {
                     startup_.operator_reason = mismatch->reason_ref;
                     startup_.message_id = "configuration.changed_after_start";
                 } else {
-                    bound = retained(session, *effective);
+                    bound = retains(session, *effective);
                 }
             } else if (effective->milestones.targets.size() > 64) {
                 // #1781: a new event cannot start with more. A started one goes on as before.
@@ -371,6 +364,15 @@ void Program::bind(bool fresh) {
                 startup_.file_error = ServerFileRefusal::resource_limit;
                 startup_.file_fault = "resource_limit at milestones.targets, at most 64 milestones";
             }
+        }
+        // #1944: a live save needs its Start and everything that it stored.
+        if (status == Status::ready) {
+            auto read =
+                read_live_rules(session, installation_, bound ? &*effective : nullptr, rules);
+            if (read)
+                live = std::move(*read);
+            else
+                status = Status::store_refused;
         }
         // #1877: a clock that the review cannot show keeps the line of open_store().
         if (waits && status == Status::ready &&
@@ -386,6 +388,7 @@ void Program::bind(bool fresh) {
     if (status != Status::ready)
         return finish(status);
     file_.emplace(std::move(*effective));
+    live_ = std::move(live);
     backups_ = backups;
     startup_.operator_reason.clear(); // The line of open_store() for a restored copy.
     if (waits)

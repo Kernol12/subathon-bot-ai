@@ -115,6 +115,20 @@ class Program final {
     // The settings in force now, on Qt. Ask at the moment of use and keep no reference beyond that
     // turn of the loop (#1716).
     const ServerFileConfiguration *configuration() const;
+    // #1944, sqlite-setup-sections-v1.md §5: the rules in force since the newest save of a running
+    // event. Null without one: then those of configuration(), which no such save changes. Ask as
+    // there.
+    const LiveRules *live_rules() const { return live_.get(); }
+    // One save on the caller's unit, by an owner that the caller has checked. Its time is that of
+    // the projected timer, so `change.utc_ms` is not read. `check` runs once, after every check of
+    // the state and before any write. Only with `staged` it sets `next`; any other result wrote
+    // nothing. Damaged stored data and a conflict behind the first write end the unit and throw.
+    [[nodiscard]] RulesSave stage_live_rules(const SqliteWorkSession &, const RulesChange &change,
+                                             const RulesCheck &check,
+                                             std::unique_ptr<const LiveRules> &next);
+    // The first step of its completion, as publish().
+    void publish_live_rules(const SqliteWorkResult &work,
+                            std::unique_ptr<const LiveRules> next) noexcept;
     // #1678, #1761, #1834: the first step of the completion of a unit that ran save_timer,
     // save_rules or save_milestones. Only its known commit puts `next` in force; an empty `next`
     // changes nothing.
@@ -168,7 +182,8 @@ class Program final {
     // In force instead of file_ after a save of this run (#1678). file_ stays, because the
     // activation lent it (Bound).
     std::unique_ptr<const ServerFileConfiguration> saved_;
-    BackupSettings backups_; // #1959
+    std::unique_ptr<const LiveRules> live_; // #1944
+    BackupSettings backups_;                // #1959
     std::unique_ptr<detail::LiveClock> clock_;
     std::function<void(Startup)> completion_;
     Startup startup_;

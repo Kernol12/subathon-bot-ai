@@ -2,7 +2,8 @@
 #pragma once
 // #1682, #1774, #1761, #1834 and #1817, sqlite-setup-sections-v1.md §4: the saved setup sections
 // `timer`, `rules`, `milestones` and `streamelements` on the caller's active session. #1959 adds
-// `backups` (§3), which is no value of the server file.
+// `backups` (§3), which is no value of the server file, and #1944 the rules of a running event
+// (§5).
 #include <subathon/server/server_file_configuration.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 
@@ -37,9 +38,31 @@ struct SavedSections {
 // The newest saved sections of the bound installation. nullopt: the store is not served, because
 // it is not release 1, v35, v36, v37 or v38, belongs to another installation, names an unknown
 // section or holds a damaged newest row. Older rows are never read. Read only. SqliteWorkFailure
-// propagates.
+// propagates. It knows the name `live_rules` (§5) but not its rows: read_live_rules checks those.
 [[nodiscard]] std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &session,
                                                                const std::string &installation);
+
+// #1944, §5: the rules that the newest live save has put in force.
+struct LiveRules {
+    std::int64_t revision{0};
+    ServerFileConfiguration file; // the file of the Start with only these rules, under its version
+    std::string context_ref;      // of an arrival under them
+};
+// Whether exactly the two configuration documents of `file` are retained. Read only.
+[[nodiscard]] bool retains(const SqliteWorkSession &session, const ServerFileConfiguration &file);
+// For a start, an image and a save, after read_saved_sections. Null: no live save. nullopt: the
+// newest one is damaged or one of its three retained values is not exactly there. `start` is the
+// retained file of the Start, null without one, and `started_revision` that of its `rules`. Read
+// only. SqliteWorkFailure and RetentionFailure propagate.
+[[nodiscard]] std::optional<std::unique_ptr<const LiveRules>>
+read_live_rules(const SqliteWorkSession &session, const std::string &installation,
+                const ServerFileConfiguration *start, std::int64_t started_revision);
+// Only for live_rules.cpp: the newest row as in SavedSections, and a new one of a checked save.
+[[nodiscard]] std::optional<SavedSection> newest_live_rules(const SqliteWorkSession &session,
+                                                            const std::string &installation);
+void append_live_rules(const SqliteWorkSession &session, const std::string &installation,
+                       std::int64_t revision, const QByteArray &document,
+                       const std::string &account_ref, std::int64_t utc_ms);
 
 // The revisions of the newest saved sections if they are the ones in force in `current`, each 0 if
 // it was never saved. nullopt: as above, or another section is in force. Read only.

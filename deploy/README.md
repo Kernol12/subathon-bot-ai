@@ -27,6 +27,8 @@ A new event can start with at most 64 milestones. With more, up to 4,096, the st
 
 A server program from before the saved rules or the saved milestones does not know that section. It refuses a database that holds it with `store.refused`, so do not go back to such a program.
 
+After you save rules during an event, an older server refuses the database with `store.refused` because it cannot read those rules, so use a server that supports changes during an event.
+
 A rule may exclude only a rule of the same file that ranks lower: one with a smaller `priority`, or with the same `priority` and later in the list. This also holds for rules that are off. Otherwise the start is refused, for example with `configuration.invalid (invalid_value at rules.definitions[1].excluded_rule_refs[0], no such rule)` or `configuration.invalid (invalid_value at rules.definitions[1].excluded_rule_refs[0], rules.definitions[0] does not rank lower)`. Counting starts at 0, so this is the first exclusion of the second rule. Only the first mistake is named. A subathon that an older server started with such a file cannot go on with this server, because a corrected file counts as changed. Keep its database and start again with the corrected file and a new one. A backup of such a subathon is refused as well.
 
 ## Linux startup example
