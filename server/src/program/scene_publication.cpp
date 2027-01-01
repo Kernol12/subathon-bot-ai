@@ -4,10 +4,10 @@
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_scene_drafts.hpp"
 
-#include <QtEndian>
 #include <limits>
 #include <sodium.h>
 #include <subathon/server/combined_permissions.hpp>
+#include <subathon/server/sqlite_application_plans.hpp>
 
 namespace subathon::server::program {
 namespace {
@@ -29,8 +29,12 @@ struct Owner {
     bool operator==(const Owner &) const = default;
 };
 // The enrolled owner behind the request, from the session and the whole graph of this transaction.
+// With `before`, the owner of that first check, it reads the session again but of the graph only
+// its head. Every change of the graph moves the revision there, and a second whole read of many
+// rights would not fit into the statements of one work.
 std::variant<Failure, Owner> owner(const SqliteWorkSession &s, const Ports &ports,
-                                   const SessionLookupRequest &proof) {
+                                   const SessionLookupRequest &proof,
+                                   const Owner *before = nullptr) {
     AccountSessionReadScope scope;
     randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
     SqliteAccountSessionUnit accounts(s, scope);
@@ -38,6 +42,15 @@ std::variant<Failure, Owner> owner(const SqliteWorkSession &s, const Ports &port
     using enum milestone::Access;
     switch (milestone::authorize(
         ports.current(), proof, accounts, ports.clock, [&](const ResolvedAccountSession &actor) {
+            if (before) {
+                who = {actor.installation_ref, actor.account_ref, actor.session_ref,
+                       before->rights};
+                const auto head = s.execute({"SELECT 1 FROM main.subathon_permission_head WHERE "
+                                             "installation_ref=? AND owner_ref=? AND revision=?",
+                                             {bytes(who.installation), bytes(who.account),
+                                              encode_plan_revision_uint64(who.rights)}});
+                return who == *before && head.size() == 1 ? permit : unavailable;
+            }
             const auto trust = combined_permission_graph_trust();
             const auto read = SqlitePermissionGraphUnit(s, actor.installation_ref, trust).load();
             const auto *graph = std::get_if<StoredPermissionGraph>(&read);
@@ -79,8 +92,6 @@ void append(const SqliteWorkSession &s, const Ports &ports, const Request &r, co
     const auto now = ports.clock.sample_current();
     const auto *time = std::get_if<SessionClockSample>(&now);
     require(time);
-    QByteArray rights(8, '\0');
-    qToBigEndian<quint64>(who.rights, rights.data());
     const auto *draft = std::get_if<DraftId>(&r.from);
     const auto *source = std::get_if<PublicationId>(&r.from);
     const QVariant none;
@@ -93,8 +104,8 @@ void append(const SqliteWorkSession &s, const Ports &ports, const Request &r, co
           bytes(r.revision.bytes), draft ? 1 : 2, draft ? QVariant(bytes(draft->bytes)) : none,
           source ? QVariant(bytes(source->bytes)) : none,
           r.expected ? QVariant(bytes(r.expected->bytes)) : none, bytes(who.account),
-          bytes(r.operation), rights, qlonglong(time->now_utc_ms), frozen.projections,
-          qlonglong(frozen.text.size()), frozen.sha256, frozen.text}});
+          bytes(r.operation), encode_plan_revision_uint64(who.rights), qlonglong(time->now_utc_ms),
+          frozen.projections, qlonglong(frozen.text.size()), frozen.sha256, frozen.text}});
     require(s.execute({"SELECT changes()", {}}).front().front().toLongLong() == 1);
 }
 
@@ -157,11 +168,9 @@ QVariant run(const SqliteWorkContext &context, const Ports &ports, const Request
     const auto *who = std::get_if<Owner>(&first);
     auto result = who ? decide(s, ports, request, *who) : Result(std::get<Failure>(first));
     if (who) { // once more, directly before the commit or the answer
-        const auto last = owner(s, ports, request.session);
+        const auto last = owner(s, ports, request.session, who);
         if (const auto *failure = std::get_if<Failure>(&last))
             result = *failure;
-        else if (std::get<Owner>(last) != *who)
-            result = Failure::unavailable;
     }
     const auto *entry = std::get_if<PublishedScene>(&result);
     if (entry && !entry->replayed)
