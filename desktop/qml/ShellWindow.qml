@@ -22,7 +22,7 @@ Window {
     property var elementsSetup: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
-    property var credits: desktop ? desktop.credits : null
+    property var credits: desktop?.credits ?? null
 
     readonly property bool dark: appearance !== null && appearance.dark
     readonly property color textColor: tones.ink

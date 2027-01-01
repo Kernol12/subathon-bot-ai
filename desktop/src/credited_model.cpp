@@ -206,7 +206,8 @@ void CreditedModel::request(QString after) { // a copy, because clear() forgets 
     emit changed();
     if (!self || generation != generation_)
         return;
-    const QJsonObject body{{"after_receipt_id", after.isEmpty() ? QJsonValue() : after}};
+    const QJsonObject body{
+        {"after_receipt_id", after.isEmpty() ? QJsonValue() : QJsonValue(after)}};
     transport_->readCredited(
         login_->authorizationValue(), QJsonDocument(body).toJson(QJsonDocument::Compact),
         [self, generation, session](TransportResult result) {
@@ -222,8 +223,8 @@ void CreditedModel::complete(const TransportResult &result) {
         return connection_->transportLost(); // sessionChanged() follows
     if (reply->status == 401 && login_->denied(session_))
         return;
-    status_ = reply->status == 403                ? "elements.denied"
-              : http_json::requestRefused(*reply) ? "time.invalid"
+    status_ = reply->status == 403                ? QString("elements.denied")
+              : http_json::requestRefused(*reply) ? QString("time.invalid")
                                                   : take(*reply);
     emit changed();
 }
@@ -251,7 +252,7 @@ QString CreditedModel::take(const HttpReply &reply) {
     if (!more && !next.isNull())
         return kUnavailable;
     if (rows.isEmpty()) // A mark says that there is more.
-        return mark_.isEmpty() ? "credit.empty" : kUnavailable;
+        return mark_.isEmpty() ? QString("credit.empty") : kUnavailable;
     rows_ = rows;
     next_ = next.toString();
     return {};

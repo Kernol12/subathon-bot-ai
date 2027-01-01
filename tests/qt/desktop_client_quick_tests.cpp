@@ -1161,8 +1161,9 @@ class OrbitScenario final : public MilestoneScenario {
     // to the cancelled one. Status 0 is a transport failure.
     Q_INVOKABLE QString creditReads() const { return shell->server.creditReads.join(' '); }
     Q_INVOKABLE bool creditAnswer(int status, const QString &body, bool late = false) {
-        return shell->server.creditAnswer(status ? test::reply(status, body.toUtf8())
-                                                 : TransportResult(TransportFailure{}),
+        return shell->server.creditAnswer(status
+                                              ? TransportResult(test::reply(status, body.toUtf8()))
+                                              : TransportResult(TransportFailure{}),
                                           late);
     }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
