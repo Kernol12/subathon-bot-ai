@@ -4,6 +4,7 @@
 #include "backup_public_key.hpp"
 #include "backup_read.hpp"
 #include "program.hpp"
+#include "restore_operation.hpp"
 #ifdef SUBATHON_SERVER_HOST
 #include "backup_schedule.hpp"
 #include "deployment.hpp"
@@ -106,6 +107,8 @@ int main(int argc, char **argv) {
         return program::run_make_backup(argc, argv);
     if (argc > 1 && std::string_view(argv[1]) == "check-backup")
         return program::run_check_backup(argc, argv);
+    if (argc > 1 && std::string_view(argv[1]) == "restore")
+        return program::run_restore(argc, argv);
 #ifdef SUBATHON_SERVER_HOST
     const std::vector<std::string> original(argv, argv + argc); // before Qt takes its options out
 #endif

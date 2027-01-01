@@ -13,7 +13,72 @@
 // 'its lifecycle is admitted by W1 (Ready or Finished)'; populated P stores
 // reach that state through the shipped owner (867.5).
 // E7 (rate overrides) is tests PR 2 (867.10), with V867T-4.
+//
+// #738: the same source is two programs. storage-036-readers has the plain list and the stores that
+// v21 to v23 make: P, the forged heads and H21. storage-036-readers-domain has the domain list and
+// the other tags with their old names, S22 now on version 1, S23 on 2, S24 on 3, D and I on 1 and
+// U on 3 (domain_stores.hpp).
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#include "domain_stores.hpp"
+#else
 #include "reader_stores.hpp"
+#endif
+
+namespace {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+constexpr int routed_stores[]{st::S22, st::S23, st::S24, st::D, st::U, st::I};
+
+// The writer opens the store and names `reason`, without SQL, when it refuses an advance of it.
+void expect_refused_open(const s3::DisposableFile &file, MigrationReason reason) {
+    const auto copy = copy_of(file);
+    SqliteWriter writer;
+    require(writer.open(copy->path(), s3::setup_profile) == StorageError::none,
+            "Open the refused store");
+    storage_035_fixture::refuse(
+        copy->path(), {StorageError::invalid_options, reason},
+        [&](auto done) { return storage_035_fixture::Fixture::enqueue(writer, {}, done); });
+    s3::shutdown_writer(writer);
+}
+
+#else
+constexpr int routed_stores[]{st::P,    st::Fa22, st::Fa23, st::Fb22,
+                              st::Fb23, st::Fc22, st::Fc23, st::H21};
+
+// Each forged store differs from its intact v22 or v23 store in exactly the named rows.
+void expect_forged(const Stores &made) {
+    const auto header = [](const s3::DisposableFile &file) {
+        return s3::read_stopped(file, "SELECT * FROM subathon_catalog", 2);
+    };
+    const auto objects = [](const s3::DisposableFile &file) {
+        return s3::read_stopped(file, "SELECT * FROM sqlite_schema ORDER BY type,name", 500);
+    };
+    const SqlRows own{{1, 1, "subathon.sqlite-store"}}, foreign{{1, 1, "foreign.store"}};
+    for (const int top : {st::S22, st::S23}) {
+        const auto &intact = *made.at(top);
+        const auto history = top == st::S22 ? s3::expected_history(22) : s3::history23();
+        s3::expect_rows(s3::read_stopped(intact, s3::select_history, 24), history,
+                        "Intact history");
+        require(header(intact) == own, "Intact header");
+        const int fa = top == st::S22 ? st::Fa22 : st::Fa23;
+        auto rows = history; // The high tail stays above 21 rows.
+        rows.remove(1, history.size() - 21);
+        auto digest = history;
+        digest[0][2] = QByteArray(32, '\0');
+        for (const auto &[store, expected, name] :
+             {std::tuple{fa, rows, own}, {fa + 2, digest, own}, {fa + 4, digest, foreign}}) {
+            const auto &file = *made.at(store);
+            s3::expect_rows(s3::read_stopped(file, s3::select_history, 24), expected,
+                            QString("History of ") + store_names[store]);
+            require(header(file) == name && objects(file) == objects(intact),
+                    QString("Header and schema of ") + store_names[store]);
+        }
+    }
+    require(header(*made.at(st::H21)) == foreign, "Header of H21");
+    s3::expect_rows(s3::read_stopped(*made.at(st::H21), s3::select_history, 22),
+                    s3::expected_history(21), "History of H21");
+}
+#endif
+} // namespace
 
 class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
     Q_OBJECT
@@ -21,11 +86,27 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
   private slots:
     void initTestCase() {
         try {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+            derived = derive_domain;
+#else
+            derived = derive_below_v24;
+#endif
             build_a();
             build_g();
             build_e();
             build_financial(false);
             build_financial(true);
+            for (const auto &made : stores)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+                for (const auto [store, reason] :
+                     {std::pair{st::D, MigrationReason::catalog_mismatch},
+                      {st::U, MigrationReason::unsupported_version},
+                      { st::I,
+                        MigrationReason::schema_mismatch }})
+                    expect_refused_open(*made.at(store), reason);
+#else
+                expect_forged(made);
+#endif
         } catch (const std::exception &failure) {
             QFAIL(failure.what());
         }
@@ -33,6 +114,7 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
 
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // Base G before routing (867.9): one unreleased application group that a
     // Stop fences and no decision holds or skips; edit B is released.
     void interruptedBaseIsUnheldAndStopped() {
@@ -83,7 +165,10 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
                                        "singleton=1 AND catalog_format=1 AND "
                                        "store_identity='subathon.sqlite-store'),"
                                        "(SELECT count(*) FROM subathon_migration_history)",
-                                       {}}) == SqlRows{{1, version}},
+                                       {}}) ==
+                                SqlRows{
+                                    { 1,
+                                      version }},
                             "One qualifying header row and the full history");
                     const auto expected = version < 19    ? Catalog::legacy
                                           : version == 19 ? Catalog::review
@@ -98,12 +183,14 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
         }
     }
 
+#endif
+
     // E1-E8 and E1b: one row per normal entry and store.
     void routing_data() {
         QTest::addColumn<int>("entry");
         QTest::addColumn<int>("store");
         for (std::size_t i = 0; i < entries.size(); ++i)
-            for (int s = 0; s < st::count; ++s)
+            for (const int s : routed_stores)
                 if (s != st::H21 || entries[i].name.startsWith("E1"))
                     QTest::newRow((entries[i].name + " / " + store_names[s]).constData())
                         << int(i) << s;
@@ -135,9 +222,11 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
             s3::shutdown_writer(writer);
             if (failure)
                 std::rethrow_exception(failure);
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
             if (store == st::S24)
-                s3::expect_rows(s3::read_stopped(*file, s3::select_history, 25),
-                                rates_015::history24(), "S24 holds the v24 history row");
+                s3::expect_rows(s3::read_stopped(*file, s3::select_history, 4), domain::history(3),
+                                "S24 holds the history of version 3");
+#endif
             require((store <= st::routed && e.writes) ||
                         (file->seal() == before && !QFileInfo::exists(file->path() + "-journal")),
                     "The stopped file is unchanged");

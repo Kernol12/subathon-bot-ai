@@ -81,6 +81,7 @@ class Restore {
         unfinished_ = "restore-unfinished-" + mark_.restore_ref.toHex();
         restored_ = "restored-" + mark_.restore_ref.toHex();
         step(2);
+        files_.reserve(3); // A file that exists always gets its entry for clean().
         make_folder(parent);
         step(3);
         receive(archive, recovery_key);
@@ -202,6 +203,7 @@ class Restore {
         struct stat taken{};
         need(::fstatat(parent_.fd, restored_.constData(), &taken, AT_SYMLINK_NOFOLLOW) != 0,
              End::occupied);
+        done(errno == ENOENT ? 0 : -1); // Any other failure does not say that the name is free.
         done(::mkdirat(parent_.fd, name, 0700), End::occupied);
         made_ = true;
         folder_.open(parent_.fd, name, O_RDONLY | O_DIRECTORY);

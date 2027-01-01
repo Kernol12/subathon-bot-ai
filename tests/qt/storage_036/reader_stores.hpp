@@ -34,8 +34,8 @@ namespace tp = subathon::server::terminal_partition;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 using Owned = std::unique_ptr<s3::DisposableFile>;
 
-// RATES-015 (#872) R7-R13: S24 is S23 advanced through SuccessorAdvanceAccess. Its cells expect
-// the routed S23 values, then the v24 history row (contract rate-sync-publication-v1.md r2).
+// RATES-015 (#872) R7-R13: derive() builds S24, the sealed v24, from S23. The routing suite (#738)
+// has the cells S22, S23 and S24 on the versions 1, 2 and 3 of the domain list (domain_stores.hpp).
 namespace st {
 enum Id { P, S22, S23, S24, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count };
 constexpr int routed = S24;
@@ -146,15 +146,13 @@ constexpr auto forged_step1 =
     "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE version=1";
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
 
-// All stores of one family, from the stopped populated v21 store P (§4).
-Stores derive(Owned p) {
+// P, its v22 and v23 successors and the forged stores of head 0 (§4), all below v24.
+Stores derive_below_v24(Owned p) {
     Stores out;
     out[st::S22] = copy_of(*p);
     advance_v22(*out[st::S22]);
     out[st::S23] = copy_of(*out[st::S22]);
     advance_v23(*out[st::S23]);
-    out[st::S24] = copy_of(*out[st::S23]);
-    advance_v24(*out[st::S24]);
     for (const auto top : {st::S22, st::S23}) {
         const int fa = top == st::S22 ? st::Fa22 : st::Fa23, fb = fa + 2, fc = fa + 4;
         out[fa] = copy_of(*out[top]); // 21 rows, top kept: head 0 by row count
@@ -167,6 +165,15 @@ Stores derive(Owned p) {
     }
     out[st::H21] = copy_of(*p);
     alter(*out[st::H21], foreign_header);
+    out[st::P] = std::move(p);
+    return out;
+}
+
+// All stores of one family, from the stopped populated v21 store P (§4).
+Stores derive(Owned p) {
+    auto out = derive_below_v24(std::move(p));
+    out[st::S24] = copy_of(*out[st::S23]);
+    advance_v24(*out[st::S24]);
     out[st::D] = copy_of(*out[st::S22]); // catalog_mismatch
     alter(*out[st::D], "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
                        "WHERE version=22");
@@ -174,7 +181,6 @@ Stores derive(Owned p) {
     append_past_list(*out[st::U]);
     out[st::I] = copy_of(*out[st::S22]); // schema_mismatch: one family table's DDL
     alter(*out[st::I], "ALTER TABLE subathon_milestone_groups ADD COLUMN drift INTEGER", false);
-    out[st::P] = std::move(p);
     return out;
 }
 
@@ -233,7 +239,9 @@ ReaderEntry reader(const char *name, Base base, SessionBody body) {
             [body](auto &w) { refuses(w, body); }};
 }
 
-void reopen_financial(finance::File &file, StorageLimits limits) {
+// #738: on the domain list the one writer of the store stays (producer_fixture.hpp).
+void reopen_financial([[maybe_unused]] finance::File &file, [[maybe_unused]] StorageLimits limits) {
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     auto drained = std::make_shared<bool>(false);
     require(file.writer->shutdown([drained] { *drained = true; }) == StorageError::none &&
                 QTest::qWaitFor([drained] { return *drained; }, 10000),
@@ -241,6 +249,7 @@ void reopen_financial(finance::File &file, StorageLimits limits) {
     file.observer.reset();
     file.writer.reset();
     file.open(limits);
+#endif
 }
 
 void advance_financial(finance::File &file) {
@@ -369,6 +378,8 @@ struct ReaderStores {
     std::unique_ptr<Populated> a, g;
     std::unique_ptr<predecessor::Populated> e;
     std::array<std::unique_ptr<live::Fixture>, 2> fins;
+    // How a family's stores come from its P; the suites of #738 set their own before build_*().
+    Stores (*derived)(Owned) = derive;
     std::array<Stores, base_count> stores;
     std::vector<ReaderEntry> entries;
 
@@ -390,7 +401,7 @@ struct ReaderStores {
         const auto bound = bind_replace(a->db, owner, replacing);
         const auto replaced = commit(a->db, owner, replacing, Disposition::committed, bound.get());
         (void)commit(a->db, owner, stop("stop-held-edit", edited(*a)), Disposition::committed);
-        stores[base_a] = derive(snapshot(a->db.path()));
+        stores[base_a] = derived(snapshot(a->db.path()));
 
         auto &facts = a->facts;
         using Preview = ContributionReview::PreviewResult;
@@ -404,17 +415,23 @@ struct ReaderStores {
                        ? &*rows->front().facts
                        : nullptr;
         };
-        // P's preview through the shipped v21 reader is the oracle (867.11).
+        // P's preview through the shipped v21 reader is the oracle (867.11), here on the writer
+        // that produced it. A list of format 1 also opens P again and finds the same.
         const auto v21 = [&] {
+            const auto live = review_call<Preview>(a->db.writer(), facts, preview);
+            require(row(live) && row(live)->selector == eligible.selector,
+                    "The producer discloses the eligible row");
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
             const auto copy = copy_of(*stores[base_a].at(st::P));
             SqliteWriter writer;
             require(writer.open(copy->path(), s3::setup_profile) == StorageError::none,
                     "Open P for the v21 preview");
             const auto result = review_call<Preview>(writer, facts, preview);
             s3::shutdown_writer(writer);
-            require(row(result) && row(result)->selector == eligible.selector,
+            require(row(result) && same_preview(*row(result), *row(live)),
                     "P discloses the eligible row");
-            return *row(result);
+#endif
+            return *row(live);
         }();
         // Store A's finished timer keeps only the score request as an effect: the
         // policy lists micro-points as a finished sibling (producer_fixture.hpp:64-67).
@@ -504,7 +521,7 @@ struct ReaderStores {
         });
         require(released.disposition == MilestoneReleaseDisposition::released,
                 "Edit B is released behind the stopped application group");
-        stores[base_g] = derive(snapshot(g->db.path()));
+        stores[base_g] = derived(snapshot(g->db.path()));
         // pending() drops the stopped group no decision holds only with the
         // interruption flag (sqlite_milestone_groups.cpp:292-303, milestone_detail.hpp:
         // 177-205) and the released edit always (sqlite_milestone_groups.cpp:400-404).
@@ -570,7 +587,7 @@ struct ReaderStores {
             "AND operation_ref=? AND request_ordinal=1",
             {QByteArray::fromStdString(contradictory.operation_scope),
              QByteArray::fromStdString(contradictory.operation_ref)});
-        stores[base_e] = derive(snapshot(e->db.path()));
+        stores[base_e] = derived(snapshot(e->db.path()));
 
         // Case::positive() requests 4 ms and 7 micro-points, both physical effects.
         entries.push_back(reader("E1 dense", base_e, [dense](const auto &s) {
@@ -725,7 +742,7 @@ struct ReaderStores {
         };
         if (!closed) {
             finish();
-            stores[base_f1] = derive(snapshot(file.path));
+            stores[base_f1] = derived(snapshot(file.path));
             const auto cid = file.cid;
             entries.push_back(reader("E5 active", base_f1, [cid, hold](const auto &s) {
                 const auto held = SqliteFinancialRefundStore(s).active({cid});
@@ -748,7 +765,7 @@ struct ReaderStores {
         const auto saved = live::resolved(fin->resolve(closure), closure,
                                           RefundTimerOutcome{finance::TD::applied, {4}});
         finish();
-        stores[base_f2] = derive(snapshot(file.path));
+        stores[base_f2] = derived(snapshot(file.path));
         entries.push_back(reader("E5 lookup", base_f2, [original, first](const auto &s) {
             const auto r = SqliteFinancialRefundStore(s).lookup(original.operation);
             require(r && r->timer == first.timer && r->payment_position == first.payment_position,

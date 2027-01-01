@@ -10,10 +10,10 @@ inline void advance_fixture(CatalogFile &db) {
     const auto version = manifest.steps.back().version;
     MigrationLimits limits;
     limits.schema_objects = manifest.steps.back().expected_schema.size();
-    db.reopen(predecessor::migration_profile());
+    reopen(db, predecessor::migration_profile());
     report(migrate(db.writer(), {MigrationMode::advance, manifest, limits, {}}),
            CatalogState::current, version, version, 1);
-    db.reopen(profile());
+    reopen(db, profile());
     report(migrate(db.writer(), {MigrationMode::inspect, std::move(manifest), limits, {}}),
            CatalogState::current, version, version, 0);
 }

@@ -8,13 +8,20 @@ namespace storage_027_fixture {
 namespace edit = milestone_target_edit_fixture;
 using namespace std::chrono_literals;
 
+// #738: a program on the domain list keeps its one writer, since a second open refuses format 1.
+inline void reopen([[maybe_unused]] CatalogFile &db, [[maybe_unused]] StorageLimits limits) {
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    db.reopen(limits);
+#endif
+}
+
 inline void install_protected(predecessor::Populated &f) {
     const auto manifest = connector_intake_repository_manifest();
     expect_same_manifest(manifest, predecessor::successor());
-    f.db.reopen(predecessor::migration_profile());
+    reopen(f.db, predecessor::migration_profile());
     report(migrate(f.db.writer(), {MigrationMode::advance, manifest, {}, {}}),
            CatalogState::current, 20, 20, 1);
-    f.db.reopen(profile());
+    reopen(f.db, profile());
     report(migrate(f.db.writer(), {MigrationMode::inspect, manifest, {}, {}}),
            CatalogState::current, 20, 20, 0);
 }
