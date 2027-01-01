@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1927, http-api-rates-v1: rows R01 to R07 of setup_time_tests.cpp. The program, its store, the
+// #1927, http-api-rates-v1: rows R01 to R08 of setup_time_tests.cpp. The program, its store, the
 // rate service and the loopback are real. The clock, the wake and the one HttpPort are scripted, so
 // no row can reach a provider. Every reply is written here from the contract.
 #pragma once
@@ -101,6 +101,7 @@ struct Rates final : sd::LiveScheduler {
     QSemaphore answers;
     pg::RateExchange answer = tw::TransportFailure::not_sent;
     std::string replies;
+    std::function<void()> looked; // The server looks for the runner, after a first right.
     std::unique_ptr<pg::RateRunner> runner;
 
     void arm(std::int64_t ms, std::function<void()> fn) override {
@@ -111,7 +112,11 @@ struct Rates final : sd::LiveScheduler {
     // The program and a runner on its lent writer, which is not ready yet.
     explicit Rates(AssemblyRig &rig) : r(rig) {
         auto d = r.deployment(true);
-        lend(d, [this] { return runner.get(); });
+        lend(d, [this] {
+            if (looked)
+                looked();
+            return runner.get();
+        });
         r.launch_scripted(std::move(d));
         require(r.ready(), "a started program");
         runner = std::make_unique<pg::RateRunner>(
@@ -255,7 +260,7 @@ inline void r01(AssemblyRig &&r) {
     }
     const std::string longest(512, 'f'), most = "18446744073709551615";
     SAME(x.refresh(longest, most) + x.choose(longest, most), conflict + conflict);
-    QCOMPARE(x.stored(), "0 sent, none 0,0.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "0 sent, none 0,0.0 1,0,0");
     QVERIFY(x.delays == std::vector<qint64>{minute});
 }
 
@@ -273,7 +278,7 @@ inline void r02(AssemblyRig &&r) {
     SAME(x.choose("02", "0", second), conflict);
     SAME(x.choose("02", "1", second), receipt("02", R"(outcome:"unchanged")"));
     SAME(x.status(), shown());
-    QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0");
     QVERIFY(x.delays == (std::vector<qint64>{minute, 0}));
 }
 
@@ -284,7 +289,7 @@ inline void r03(AssemblyRig &&r) {
     QVERIFY(x.fire(1));
     SAME(x.refresh("02", "2"), receipt("02", R"(outcome:"joined" attempt:"1")"));
     SAME(x.status(), shown(R"(revision:"2" newest:"1" requests:"1" uncertain:"1")"));
-    QCOMPARE(x.stored(), "1 sent, 2 1/1/1 1,1.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "1 sent, 2 1/1/1 1,1.0 1,0,0");
     QVERIFY(x.settle(usd("1.30")));
     SAME(x.status(), shown(fetched("3", on(8), "1")));
     QCOMPARE(x.stored(), "1 sent, 3 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
@@ -342,7 +347,7 @@ void r05(auto &&r) {
     const auto refused =
         three(forbidden) + three(unauthorized) + three(forbidden) + three(unavailable);
     SAME(strangers(), refused);
-    QCOMPARE(x.stored(), "0 sent, none 0,0.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "0 sent, none 0,0.0 1,0,0");
     SAME(x.choose("01", "0"), receipt("01"));
     SAME(strangers(), refused); // also of the saved choice
     const auto expiry = r.value("SELECT max(expires_utc_ms) FROM subathon_account_sessions");
@@ -353,7 +358,7 @@ void r05(auto &&r) {
     SAME(x.status(), shown());
     SAME(r.logout(r.auth()), ok_reply("{}"));
     SAME(x.all(r.auth()), three(unauthorized));
-    QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0");
     QVERIFY(x.delays == (std::vector<qint64>{minute, 0}));
 }
 
@@ -391,7 +396,7 @@ inline void r06(AssemblyRig &&r) {
     QVERIFY(r.signIn());
     x.runner->ready();
     SAME(x.choose("01", "0"), receipt("01", "replayed:true"));
-    QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "0 sent, 1 0/0/0 1,1.0 1,0,0");
     QVERIFY(x.delays == std::vector<qint64>{0});
     QVERIFY(x.fire(1) && x.settle(usd("1.30")));
     QCOMPARE(x.stored(), "1 sent, 3 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
@@ -410,7 +415,7 @@ inline void r07(AssemblyRig &&r) {
                                      {refresh_path, body(R"("02")", R"("0")")}})
         QCOMPARE(r.ending(AssemblyRig::post_json(path, text, r.auth())), refused_at_once);
     QVERIFY(queue.drain());
-    QCOMPARE(x.stored(), "0 sent, none 0,0.0 1,0,0 EUR=1");
+    QCOMPARE(x.stored(), "0 sent, none 0,0.0 1,0,0");
     QVERIFY(x.delays == std::vector<qint64>{minute});
     SAME(x.choose("01", "0"), receipt("01"));
     QVERIFY(x.fire(1) && x.settle(usd("1.30")));
@@ -424,5 +429,27 @@ inline void r07(AssemblyRig &&r) {
     }
     QCOMPARE(x.stored(), "1 sent, 3 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
     QVERIFY(x.delays.size() == arms && x.wake);
+}
+
+// The session ends inside a refresh: before its save, then together with it, before it leaves.
+inline void r08(AssemblyRig &&r) {
+    Rates x(r);
+    x.open();
+    SAME(x.choose("01", "0"), receipt("01"));
+    QVERIFY(x.fire(1) && x.settle(usd("1.30")));
+    x.at(on(10));
+    const auto expiry =
+        r.value("SELECT max(expires_utc_ms) FROM subathon_account_sessions").toString();
+    const QString end = "UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+                        "authenticated_utc_ms=1,expires_utc_ms=";
+    x.looked = [&] { r.exec(end + '2'); };
+    SAME(x.refresh("02", "3"), unauthorized);
+    QCOMPARE(x.stored(), "1 sent, 3 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
+    x.looked = {};
+    r.exec(end + expiry);
+    r.exec("CREATE TRIGGER ended AFTER UPDATE ON subathon_rate_sync_state BEGIN " + end + "2; END");
+    SAME(x.refresh("03", "3"), unauthorized);
+    // The save and the way back are two changes. The reservation is neither open nor counted.
+    QCOMPARE(x.stored(), "1 sent, 5 1/0/0 1,1.0 2,1,1 EUR=1 USD=13/10");
 }
 } // namespace assembly::rates

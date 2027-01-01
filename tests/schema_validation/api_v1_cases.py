@@ -224,7 +224,7 @@ _NO_ORIGIN = {**_ENTRY, "source": "unknown", "actor": None, "reason": None, "pol
 _U64, _I64_LOW = "18446744073709551615", "-9223372036854775808"
 _REFRESH = {"operation_id": "03", "expected_revision": "5"}
 _ACCEPTED = {"operation_id": "03", "outcome": "accepted", "cause": None, "attempt": "2", "eligible_utc_ms": None, "replayed": False}
-_HELD = {**_ACCEPTED, "outcome": "held", "cause": "provider_wait", "attempt": None}
+_WAITING_REPLY = {**_ACCEPTED, "outcome": "held", "cause": "provider_wait", "attempt": None}
 _BASIS = {"rate_date": "2026-12-01", "date_warning": "clear", "fetched_utc_ms": "1796112000000"}
 _RATES = {"source": "frankfurter_ecb", "interval_ms": "43200000", "fetch_threshold_ms": "86400000", "publication_threshold_ms": "259200000",
           "newest": None, "press": None, "next_slot_utc_ms": "1796155200000", "permitted_utc_ms": "1796119320000", "history": "succeeded",
@@ -234,7 +234,7 @@ _RATES = {"source": "frankfurter_ecb", "interval_ms": "43200000", "fetch_thresho
 _WAITS = ["retry", "provider_wait", "unreadable_wait", "endless_wait", "unresolved_date"]
 def _rates(name, component, base, *cases):
     yield from ((case.replace("credited.", "rates.", 1), *rest) for case, *rest in _credited(name, component, base, *cases))
-_COMMAND = (("longest", {"operation_id": "ff" * 256, "expected_revision": _U64}, True), ("operation_257", {"operation_id": "ff" * 257}, False),
+_RATE_COMMAND = (("longest", {"operation_id": "ff" * 256, "expected_revision": _U64}, True), ("operation_257", {"operation_id": "ff" * 257}, False),
             ("operation_odd", {"operation_id": "012"}, False), ("operation_upper", {"operation_id": "0A"}, False),
             ("revision_over", {"expected_revision": "18446744073709551616"}, False), ("revision_padded", {"expected_revision": "05"}, False),
             ("revision_number", {"expected_revision": 5}, False), ("revision_null", {"expected_revision": None}, False))
@@ -795,15 +795,15 @@ API_V1_CASES = (
                ("resolved_held", {"entry": {**_ENTRY, "disposition": "held"}, "resolution": {**_TENTH, "disposition": "held"}}, False),
                ("applied_resolved", {"resolution": _TENTH}, False), ("empty_resolved", {"entry": None, "resolution": _TENTH}, False)),
     *_rates("ask", "RateStatusRequest", {}),
-    *_rates("choice", "RateChoice", {**_REFRESH, "source": "frankfurter_ecb"}, *_COMMAND, ("other", {"source": "open_exchange_rates"}, False),
+    *_rates("choice", "RateChoice", {**_REFRESH, "source": "frankfurter_ecb"}, *_RATE_COMMAND, ("other", {"source": "open_exchange_rates"}, False),
             ("none", {"source": None}, False)),
-    *_rates("refresh", "RateRefresh", _REFRESH, *_COMMAND),
+    *_rates("refresh", "RateRefresh", _REFRESH, *_RATE_COMMAND),
     *_rates("receipt", "RateReceipt", _ACCEPTED, ("unchanged", {"outcome": "unchanged", "attempt": None, "replayed": True}, True), ("most", {"attempt": _U64}, True),
             ("attempt_zero", {"attempt": "0"}, False), ("joined", {"outcome": "joined"}, True), ("joined_none", {"outcome": "joined", "attempt": None}, False),
-            ("rejected", {"outcome": "rejected"}, False), ("caused", {"cause": "busy"}, False), ("known_end", {"eligible_utc_ms": "1"}, False), ("held", _HELD, True),
-            ("held_end", {**_HELD, "eligible_utc_ms": _I64_LOW}, True), ("held_no_cause", {**_HELD, "cause": None}, False),
-            *((f"pending_{why}", {**_HELD, "outcome": "pending", "cause": why}, True) for why in ("busy", "retry", "clock_unknown", "denied")),
-            ("pending_other", {**_HELD, "outcome": "pending", "cause": "other"}, False), ("replay_null", {"replayed": None}, False)),
+            ("rejected", {"outcome": "rejected"}, False), ("caused", {"cause": "busy"}, False), ("known_end", {"eligible_utc_ms": "1"}, False), ("held", _WAITING_REPLY, True),
+            ("held_end", {**_WAITING_REPLY, "eligible_utc_ms": _I64_LOW}, True), ("held_no_cause", {**_WAITING_REPLY, "cause": None}, False),
+            *((f"pending_{why}", {**_WAITING_REPLY, "outcome": "pending", "cause": why}, True) for why in ("busy", "retry", "clock_unknown", "denied")),
+            ("pending_other", {**_WAITING_REPLY, "outcome": "pending", "cause": "other"}, False), ("replay_null", {"replayed": None}, False)),
     *_rates("basis", "RateBasis", _BASIS, ("unknown", {"rate_date": None, "date_warning": "unknown", "fetched_utc_ms": None}, True),
             ("due", {"date_warning": "due"}, True), ("no_fetch", {"date_warning": "no_fetch"}, False), ("short_year", {"rate_date": "26-12-01"}, False),
             ("time", {"rate_date": "2026-12-01\n"}, False), ("fetched_low", {"fetched_utc_ms": _I64_LOW}, True), ("fetched_number", {"fetched_utc_ms": 1}, False)),

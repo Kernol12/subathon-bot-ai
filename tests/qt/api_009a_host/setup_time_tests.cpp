@@ -5,7 +5,7 @@
 // http-api-restore-v1: B01–B04 are the review and Continue of a restored copy (#1877).
 // http-api-timer-commands-v1: D01–D09 read and correct the remaining time (#1588).
 // http-api-timer-lifecycle-v1 §2.1: TD01–TD06 read it with the outstanding time debt (#2069).
-// http-api-rates-v1: R01–R07 choose the rate source, read its status and refresh by hand (#1927).
+// http-api-rates-v1: R01–R08 choose the rate source, read its status and refresh by hand (#1927).
 // Expected bytes come from the contract, never from the program.
 #include "../api_009a/start_seed.hpp"
 #include "adjustment_http_cases.hpp"
@@ -1952,6 +1952,7 @@ class SetupTimeTests final : public QObject {
     void R05() { rates::r05(TimeRig()); }
     void R06() { rates::r06(TimeRig()); }
     void R07() { rates::r07(TimeRig()); }
+    void R08() { rates::r08(TimeRig()); }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)
 #include "setup_time_tests.moc"
