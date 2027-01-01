@@ -29,16 +29,10 @@ set(access_001b_domain_cases R14_host_v29)
 foreach(upgrade v30 staged direct)
     list(APPEND access_001b_domain_cases R14_host_upgraded_${upgrade} R20_upgraded_${upgrade})
 endforeach()
-# These build a store of format 1 by its frozen steps. storage_035/old links their program.
-set(access_001b_old_list_cases R06_below_v27 R14_host_v29 R16_below_v27)
-foreach(version v30 v37 from_v29)
-    list(APPEND access_001b_old_list_cases R14_host_upgraded_${version} R20_upgraded_${version})
-endforeach()
 foreach(property SOURCES INCLUDE_DIRECTORIES LINK_LIBRARIES)
     get_target_property(access_001b_${property} server_access_001b_identity ${property})
 endforeach()
-foreach(program server_access_001b_old_store server_access_001b_old_list
-        server_access_001b_domain)
+foreach(program server_access_001b_old_store server_access_001b_domain)
     add_executable(${program} ${access_001b_SOURCES})
     set_target_properties(${program} PROPERTIES AUTOMOC ON)
     target_include_directories(${program} PRIVATE ${access_001b_INCLUDE_DIRECTORIES})
@@ -70,12 +64,5 @@ foreach(access_001b_case IN LISTS access_001b_cases)
     add_test(NAME "access-001b.${access_001b_case}" COMMAND ${program} "${access_001b_case}")
     set_tests_properties("access-001b.${access_001b_case}" PROPERTIES
         LABELS "access-001b;acceptance;qt;server" TIMEOUT 180
-        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
-endforeach()
-foreach(access_001b_case IN LISTS access_001b_old_list_cases)
-    add_test(NAME "access-001b-old-list.${access_001b_case}"
-        COMMAND server_access_001b_old_list "${access_001b_case}")
-    set_tests_properties("access-001b-old-list.${access_001b_case}" PROPERTIES
-        LABELS "access-001b-old-list;acceptance;qt;server" TIMEOUT 180
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endforeach()

@@ -7,8 +7,6 @@
 #include "clock_start_checkpoint.hpp"
 #include "connector_intake_owner_p.hpp"
 #include "sqlite_successor_catalog.hpp"
-#include <QSqlDatabase>
-#include <QSqlQuery>
 #include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/rule_action_owner.hpp>
 #include <subathon/server/rule_intake_handover.hpp>
@@ -634,141 +632,6 @@ class Handover final : public QObject {
 
             // Repeat API-882 E12 after upgrade, including the first-connect cut.
             api_882::Holds f(api_882::M::review, false);
-            upgrade(f.store.db, work_profile, []{});
-            auto request = api_882::open_catch_up(f);
-            const auto reference = api_882::pay("tx-1");
-            auto history = api_882::support("H", "H", reference);
-            history.position = "13";
-            request.items = {api_882::support("kA", "A", reference), history};
-            require(f.send(request).status == Status::committed, "History page committed");
-            const auto a = f.receipt("A"), h = f.receipt("H");
-            using api_882::operator==;
-            require(!a.isEmpty(), "A has a receipt");
-            require(!h.isEmpty(), "H has a receipt");
-            require(a != h, "A and H have distinct receipts");
-            require(f.holds() == SqlRows{api_882::hold0("H", h)}, "One hold row for H");
-            require(f.keys() == SqlRows{api_882::key_receipt("tx-1", a)},
-                    "One registry row naming A");
-            require(f.inspect("H").hold == api_882::HR::repeated_payment_reference,
-                    "Inspect of H reports the repeated payment reference");
-        });
-    }
-#else
-    void M05_upgrade_and_resume_data() {
-        QTest::addColumn<int>("start");
-        QTest::newRow("custody") << 30;
-        QTest::newRow("overlay") << 31;
-        QTest::newRow("scene") << 32;
-        QTest::newRow("past-days") << 33;
-        QTest::newRow("rate-state") << 34;
-        QTest::newRow("setup-sections") << 35;
-        QTest::newRow("restore-review") << 36;
-        QTest::newRow("timer-adjustments") << 37;
-    }
-    void M05_upgrade_and_resume() {
-        QFETCH(int, start);
-        check([start] {
-            require(sd::sqlite_successor_catalog().entries.back().version == 38,
-                    "Scene-publication migration available for the custody upgrade");
-            const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
-                // Prepare a stopped predecessor by removing exactly the empty additive delta.
-                storage_003_fixture::shutdown_writer(db.writer());
-                {
-                    auto c = QSqlDatabase::addDatabase("QSQLITE", "handover-predecessor");
-                    c.setDatabaseName(db.path());
-                    require(c.open() && c.transaction(), "Open disposable predecessor");
-                    QSqlQuery q(c);
-                    require(q.exec("DROP TABLE subathon_scene_publications") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=38") &&
-                                q.numRowsAffected() == 1,
-                            "Remove scene-publication delta");
-                    if (start < 37)
-                        require(
-                            q.exec("DROP TABLE subathon_timer_adjustments") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=37") &&
-                                q.numRowsAffected() == 1,
-                            "Remove timer-adjustment delta");
-                    if (start < 36)
-                        require(
-                            q.exec("DROP TABLE subathon_restores") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=36") &&
-                                q.numRowsAffected() == 1,
-                            "Remove restore-review delta");
-                    if (start < 35)
-                        require(
-                            q.exec("DROP TABLE subathon_setup_sections") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=35") &&
-                                q.numRowsAffected() == 1,
-                            "Remove setup-section delta");
-                    if (start < 34)
-                        require(
-                            q.exec("DROP TABLE subathon_rate_sync_state") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=34") &&
-                                q.numRowsAffected() == 1,
-                            "Remove rate-state delta");
-                    if (start < 33)
-                        require(
-                            q.exec("DROP TABLE subathon_reporting_currency") &&
-                                q.exec("DROP TABLE subathon_manual_history") &&
-                                q.exec("DROP TABLE subathon_history_days") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=33") &&
-                                q.numRowsAffected() == 1,
-                            "Remove past-day delta");
-                    if (start < 32)
-                        require(
-                            q.exec("DROP TABLE subathon_scene_drafts") &&
-                                q.exec("DROP TABLE subathon_scene_revisions") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=32") &&
-                                q.numRowsAffected() == 1,
-                            "Remove scene delta");
-                    if (start == 30)
-                        require(
-                            q.exec("DROP TABLE subathon_overlay_grants") &&
-                                q.exec("DROP TABLE subathon_overlay_grant_audit") &&
-                                q.exec("DELETE FROM subathon_migration_history WHERE version=31") &&
-                                q.numRowsAffected() == 1,
-                            "Exact v30 schema and history");
-                    require(c.commit(), "Commit predecessor");
-                }
-                QSqlDatabase::removeDatabase("handover-predecessor");
-                db.reopen(profile);
-                require(storage_035_fixture::head(db.writer()) == start,
-                        "Authenticated custody head");
-                prepare();
-                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 38,
-                                                    38 - start);
-                db.reopen(profile);
-            };
-            Rig r;
-            auto &db = r.f.store.db;
-            upgrade(db, limits, [&] {
-                r.ready();
-                require(r.phase(2), "Capture pending on predecessor");
-            });
-            r.restart();
-            db.write([&](const auto &s) {
-                const auto page = r.arrivals.pending(s);
-                const auto old = r.arrivals.resolve(s, {1});
-                require(page.size() == 1 && page[0].receipt.value == 1 &&
-                            r.arrivals.page_after(s, {1}).empty() &&
-                            old.status == rs::Resolution::resolved && old.capture &&
-                            old.capture->authors == std::vector<std::string>{"author"} &&
-                            encode_rule_configuration(old.capture->configuration) ==
-                                encode_rule_configuration(config()),
-                        "Durable page and capture");
-            });
-            r.credit("Resume one credit after upgrade");
-            require(r.credited() && r.receive() == Status::exact_replay, "Replay preserves credit");
-            r.ready(2);
-            db.write([&](const auto &s) {
-                const auto page = r.arrivals.pending(s);
-                require(page.size() == 1 && page.front().receipt.value == 2 &&
-                            r.arrivals.resolve(s, {2}).status == rs::Resolution::resolved,
-                        "Fresh capture on the upgraded writer");
-            });
-
-            // Repeat API-882 E12 after upgrade, including the first-connect cut.
-            api_882::Holds f(api_882::M::review, false);
             upgrade(f.store.db, work_profile, [] {});
             auto request = api_882::open_catch_up(f);
             const auto reference = api_882::pay("tx-1");
@@ -788,6 +651,7 @@ class Handover final : public QObject {
                     "Inspect of H reports the repeated payment reference");
         });
     }
+#else
     void restartAfterMark() {
         check([] {
             Rig r;

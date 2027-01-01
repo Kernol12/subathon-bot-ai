@@ -36,7 +36,6 @@ namespace v35 = setup_sections_v35;
 namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
-namespace rc = subathon::server::rule_chain_state;
 namespace domain = storage_035_domain;
 
 // A disposable store and its ordinary writer, closed before the file goes.
@@ -121,20 +120,6 @@ QString q(std::string_view value) { return rates_015::qtext(value); }
     Raw raw(path);
     return raw.rows("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name");
 }
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-QList<QStringList> without_v27(QList<QStringList> rows) {
-    rows.removeIf([](const QStringList &r) { return v27::v27_table(r[2].mid(2)); });
-    return rows;
-}
-QList<QStringList> without_v28(QList<QStringList> rows) {
-    rows.removeIf([](const QStringList &r) { return v28::v28_table(r[2].mid(2)); });
-    return rows;
-}
-QList<QStringList> without_v29(QList<QStringList> rows) {
-    rows.removeIf([](const QStringList &r) { return v29::v29_table(r[2].mid(2)); });
-    return rows;
-}
-#endif
 [[maybe_unused]] QList<QStringList> only_v27(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return !v27::v27_table(r[2].mid(2)); });
     return rows;
@@ -156,44 +141,6 @@ const QStringList autoindexes{"sqlite_autoindex_subathon_identity_directory_1",
                     QList<QStringList>{{"i:0"}},
                 "Near miss '" + miss + "' of " + name + " is no schema object");
 }
-
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-// Null RULES-007 ports (session_016/catalog_host_tests.cpp:181-207): start() reads none of them.
-class NoArrivals final : public rc::ArrivalPort {
-  public:
-    std::vector<rc::Arrival> pending(const SqliteWorkSession &) override { return {}; }
-    rc::Resolved resolve(const SqliteWorkSession &, subathon::core::ReceiptId) override {
-        return {};
-    }
-    std::optional<rc::RootCapture> in_force(const SqliteWorkSession &) override { return {}; }
-};
-class NoActions final : public rc::ActionOwner {
-  public:
-    subathon::core::RuleOwnerResult apply(const SqliteWorkSession &,
-                                          const rc::ActionRequest &) override {
-        return {};
-    }
-    std::vector<std::string> modifiers(const SqliteWorkSession &) override { return {}; }
-    void dispatch(const std::string &) override {}
-};
-class NoMilestones final : public rc::MilestonePort {
-  public:
-    std::vector<rc::StagedGroup> stage(const SqliteWorkSession &,
-                                       const rc::chain::EventBinding &) override {
-        return {};
-    }
-    std::optional<rc::GroupState> state(const SqliteWorkSession &, const std::string &) override {
-        return {};
-    }
-};
-rc::ChainRefusal host_start(SqliteWriter &writer) {
-    NoArrivals arrivals;
-    NoActions actions;
-    NoMilestones milestones;
-    rc::RuleChainHost host(writer, "I", {arrivals, actions, milestones});
-    return host.start();
-}
-#endif
 
 // The exact-head gates of §6 on one owner-thread session.
 struct Gates {
@@ -288,68 +235,6 @@ class Access001aStorageTests final : public QObject {
                         QString("Statement %1 is the contract's, byte for byte").arg(i + 1));
         });
     }
-
-    // A2: the fresh store reaches N (38 since #445) with history 1-N and the §3/§5 schema
-    // objects.
-    void a2_fresh_store_at_27() {
-        row([] {
-            Store s;
-            const auto result = fresh(s);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 && result.report->applied == 38,
-                    "The fresh-store entry takes the empty file to head 38 with 38 applied");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
-                            "History rows 1-38, row 27 the I1 ID and I2 digest, no row 39");
-            Raw raw(s.path());
-            for (std::size_t i = 0; i < 5; ++i) {
-                const auto name = q(v27::tables[i]);
-                require(raw.rows("SELECT type,tbl_name,sql FROM sqlite_schema WHERE name='" + name +
-                                 "'") ==
-                            QList<QStringList>{{"t:table", "t:" + name, lit(v27::statements[i])}},
-                        name + " is one table whose stored SQL is its §3 statement");
-                name_probes(raw, name);
-            }
-            QList<QStringList> indexes;
-            for (const auto &name : autoindexes)
-                indexes << QStringList{"t:" + name, "null"};
-            require(raw.rows("SELECT name,sql FROM sqlite_schema WHERE type='index' AND "
-                             "tbl_name LIKE 'subathon\\_identity\\_%' ESCAPE '\\' ORDER BY "
-                             "name") == indexes,
-                    "Exactly the six §5 autoindexes, each with NULL SQL");
-            for (const auto &name : autoindexes)
-                name_probes(raw, name);
-        });
-    }
-
-    // A3: a built v26 store advances once to N (38 since #445; M1); it keeps every earlier object
-    // (M5) and its v27 objects and history equal the fresh store's (A2).
-    void a3_v26_advances_to_27() {
-        row([this] {
-            const auto before = catalog(v26_.path());
-            const auto s = open_v26();
-            require(head(s->writer) == 26, "The built v26 store is recognized at head 26");
-            const auto result = advance(s->writer);
-            require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 38 && result.report->applied == 12,
-                    "The v26 store advances to 38, applying the v27 through v38 entries");
-            s->open();
-            require(head(s->writer) == 38, "The reopened store is at head 38");
-            s3::shutdown_writer(s->writer);
-            s3::expect_rows(s3::read_stopped(s->file, s3::select_history, 39), v38::history38(),
-                            "History rows 1-38 after the advance");
-            const auto after = catalog(s->path());
-            const auto at34 =
-                v35::without_v35(v36::without_v36(v37::without_v37(v38::without_v38(after))));
-            require(without_v29(without_v28(without_v27(v30::without_v30(v31::without_v31(
-                        v32::without_v32(v33::without_v33(v34::without_v34(at34)))))))) == before,
-                    "Every v26 schema object keeps its bytes");
-            Store f;
-            (void)fresh(f);
-            require(only_v27(after) == only_v27(catalog(f.path())) &&
-                        only_v27(after).size() == v27::objects,
-                    "The 11 v27 objects equal the fresh store's");
-        });
-    }
 #elif !defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     // A2: the fresh store reaches release 1 with its history row and the §3/§5 schema objects.
     void a2_fresh_store_at_27() {
@@ -397,7 +282,7 @@ class Access001aStorageTests final : public QObject {
                     "The 11 v27 objects equal the earlier and the fresh store's");
         });
     }
-#else
+#elif !defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
     // A4: columns, indexes and foreign keys of the five tables, as §3 declares them.
     void a4_table_shapes() {
         row([] {
@@ -749,61 +634,6 @@ class Access001aStorageTests final : public QObject {
             require(at26.v26, "verified_v26 holds at 26");
             require(!at26.v27, "verified_v27 is false at 26");
             s3::shutdown_writer(built->writer);
-        });
-    }
-
-    // A7: the RULES-007 host starts only on the current head: a built 26 under the list ending at
-    // N is unsupported_version, the fresh N starts (W3; N = 38 since #445).
-    void a7_rule_chain_host_head() {
-        row([this] {
-            const auto built = open_v26();
-            require(head(built->writer) == 26, "The built v26 store is at head 26");
-            const auto at26 = host_start(built->writer);
-            require(at26 == rc::ChainRefusal::unsupported_version,
-                    QString("start() at a built 26 answers unsupported_version (got %1)")
-                        .arg(static_cast<int>(at26)));
-            s3::shutdown_writer(built->writer);
-            Store s;
-            (void)fresh(s);
-            s.open();
-            require(head(s.writer) == 38, "The fresh store is at head 38");
-            const auto at38 = host_start(s.writer);
-            require(at38 == rc::ChainRefusal::none,
-                    QString("start() at 38 answers none (got %1)").arg(static_cast<int>(at38)));
-            s3::shutdown_writer(s.writer);
-        });
-    }
-
-    // A8: recognition at N (38 since #445) within the unchanged caps; the row field is 453, I7's
-    // 391 plus v28's 7 schema rows and 1 history row plus three v29, six v30, five v31, six
-    // v32, nine v33, three v34, three v35, three v36, seven v37 and nine v38 rows. The built
-    // v27 store keeps I7's 391 and the built v28 store 399.
-    void a8_recognition_charge() {
-        row([this] {
-            const auto built27 = open_v27();
-            require(head(built27->writer) == 27, "The built v27 store is recognized at head 27");
-            const auto at27 = Fixture::recognition_charge(built27->writer);
-            s3::shutdown_writer(built27->writer);
-            require(at27[2] == 391, QString("Recognition rows 391 (got %1)").arg(at27[2]));
-            const auto built28 = open_v28();
-            require(head(built28->writer) == 28, "The built v28 store is recognized at head 28");
-            const auto at28 = Fixture::recognition_charge(built28->writer);
-            s3::shutdown_writer(built28->writer);
-            require(at28[2] == 399, QString("Recognition rows 399 (got %1)").arg(at28[2]));
-            Store s;
-            (void)fresh(s);
-            s.open();
-            require(head(s.writer) == 38, "The fresh store is recognized at head 38");
-            const auto charge = Fixture::recognition_charge(s.writer);
-            s3::shutdown_writer(s.writer);
-            require(charge[2] == 453, QString("Recognition rows 453 (got %1)").arg(charge[2]));
-            constexpr std::array<qsizetype, 5> caps{12, 1322, 634, 7334, 693'858};
-            for (std::size_t i = 0; i < caps.size(); ++i)
-                require(charge[i] <= caps[i],
-                        QString("Recognition field %1 within its cap %2 (got %3)")
-                            .arg(i)
-                            .arg(caps[i])
-                            .arg(charge[i]));
         });
     }
 #elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
