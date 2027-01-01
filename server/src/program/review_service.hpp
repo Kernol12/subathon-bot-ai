@@ -108,16 +108,17 @@
 // refund_history reads one confirmed tip’s latest (zero) or numbered refund with any later timer
 // resolution. Apply both owner checks and confirmed rollback as for credited. Only a proven empty
 // history at zero gives no entry. An unproved selection is unavailable. Only the current enrolled
-// owner can read a credited StreamElements tip by contribution and original receipt. Read one entry
-// independently of the length of the history. Zero selects the latest and a positive position
-// selects exactly that refund. A negative position or zero receipt is invalid. Missing,
-// contradictory or unreadable selected facts give unavailable without a partial answer. Keep the
-// original pair, refund receipt, resulting position, source amount spelling and currency, recorded
-// UTC milliseconds, requested effects, actual timer disposition and legs, and resulting debt. A
-// verified owner report identifies you or another owner at the time and includes reason and
-// explicit policy, even without time. Any damaged report is unavailable. For another verified
-// refund the origin is unknown and actor, reason and policy are absent. Keep any subsequent timer
-// resolution separate from the recorded effects.
+// owner can read a credited StreamElements tip by contribution and original receipt. Do not walk
+// the history and set no limit on positions. The lookup of the selected entry still reads the
+// earlier progress of the same tip. Zero selects the latest and a positive position selects exactly
+// that refund. A negative position or zero receipt is invalid. Missing, contradictory or unreadable
+// selected facts give unavailable without a partial answer. Keep the original pair, refund receipt,
+// resulting position, source amount spelling and currency, recorded UTC milliseconds, requested
+// effects, actual timer disposition and legs, and resulting debt. A verified owner report
+// identifies you or another owner at the time and includes reason and explicit policy, even without
+// time. Any damaged report is unavailable. For another verified refund the origin is unknown and
+// actor, reason and policy are absent. Keep any subsequent timer resolution separate from the
+// recorded effects.
 #include "intake.hpp"
 #include <subathon/server/sqlite_financial_refunds.hpp>
 

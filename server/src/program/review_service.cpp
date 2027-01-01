@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "review_service.hpp"
 
+#include "clock_head_move_p.hpp"
 #include "contribution_review_wire.hpp"
 #include "json_text.hpp"
 #include "review_bounds.hpp"
@@ -938,13 +939,14 @@ std::optional<RefundHistory::Report> reported(const Owner &owner, const Financia
         return text.starts_with("support-refund.") || text.ends_with("owner-report");
     };
     if (!frame.startsWith(QByteArray("\0\0\0\4SRQ1", 8)) &&
-        std::ranges::none_of(
-            std::array{c.operation.operation_scope, c.operation.operation_ref,
-                       c.financial_plan.plan_ref, paid.refund.identifier_namespace,
-                       paid.evidence_ref, audit.envelope.format_ref,
-                       audit.decision_ref.value_or(""), own.identity.identifier_namespace,
-                       own.original_facts.event_type, own.original_arrival.connection_ref},
-            sign))
+        std::ranges::none_of(std::array{c.operation.operation_scope, c.operation.operation_ref,
+                                        c.financial_plan.plan_ref, paid.refund.identifier_namespace,
+                                        paid.refund.opaque_id, paid.evidence_ref,
+                                        audit.envelope.format_ref, audit.decision_ref.value_or(""),
+                                        own.identity.identifier_namespace, own.identity.opaque_id,
+                                        own.original_facts.event_type,
+                                        own.original_arrival.connection_ref},
+                             sign))
         return {};
     // Only the frame has the operation ID, the revision and the policy. Everything else in it is
     // compared by writing the whole request again.
@@ -979,7 +981,11 @@ std::optional<RefundHistory::Report> reported(const Owner &owner, const Financia
     auto arrival = r.support_receipt.original_arrival;
     arrival.server_timestamp_utc_ms = own.original_arrival.server_timestamp_utc_ms;
     arrival.connection_ref = "owner-report";
-    require((asked.policy == Policy::StopAtZero || asked.policy == Policy::CarryTimeDebt) &&
+    // The state after the refund keeps the clock that gave the receipt its time.
+    const auto state = detail::clock_head::decode_sas1(r.application.after.envelope.document);
+    require(state && state->clock.observed_utc_ms == arrival.server_timestamp_utc_ms &&
+            operation(asked.operation_id) && reasoned(asked.reason) &&
+            (asked.policy == Policy::StopAtZero || asked.policy == Policy::CarryTimeDebt) &&
             request(asked) == frame && audit.envelope.format_ref == "support-refund.request.v1" &&
             audit.decision_ref == identity("decision", installation, frame.toStdString()) &&
             c.principal.kind == ApplicationPrincipalKind::account &&
@@ -1014,7 +1020,8 @@ std::optional<ApplicationOperationKey> operation_of(const SqliteWorkSession &s, 
         return {};
     return {{financial_sql::reference(rows[0][0]), financial_sql::reference(rows[0][1])}};
 }
-// Reads the head and the selected entry, never the other ones.
+// Does not walk the history. The lookup of the selected entry still reads the earlier progress of
+// this tip.
 RefundHistory history(const SqliteWorkSession &s, const Owner &owner, credit::Selector subject,
                       std::int64_t position) {
     using financial_sql::operation_values;
