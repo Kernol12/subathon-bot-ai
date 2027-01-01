@@ -1379,4 +1379,88 @@ PageCase {
         rules.editText(1, "a\r\nb")
         compare([item("rulesDescription").text, rules.draft.texts[1].text], ["a\nb", "a\r\nb"])
     }
+
+    // #1854: an outcome or refusal that a page has brought into view stays there in another language. Each of these
+    // brings one up and gives the item that says it; for a field that is the whole of it, with its label.
+    readonly property var refusals: ({
+        Time: () => {
+            enterTime("G")
+            press("timeEdit")
+            type("timeDate", "2024-13-01")
+            press("timeSave")
+            return item("timeDate").parent.parent
+        },
+        Milestones: () => {
+            enter({capabilities: everything.concat("api.setup-milestones.v1"), timer: "ready", setup: 0, progress: 503})
+            press("menuMilestones")
+            orbit.targets("61 0 6d31 100000000 " + "W ".repeat(50) + "W")
+            settle()
+            press("milestoneEdit")
+            orbit.setByTool(shown("milestoneName"), "A")
+            press("milestoneSave")
+            verify(orbit.targetsSaveAnswer("false invalid_value name"))
+            return item("milestoneName").parent.parent
+        },
+        Rules: () => {
+            begin("G", "G")
+            press("rulesSwitch")
+            type("rulesBits", "100")
+            press("rulesRun")
+            verify(orbit.draftAnswer("G off"))
+            settle()
+            orbit.rules("hold")
+            press("rulesSave")
+            verify(orbit.ruleSaveAnswer("409 conflict"))
+            settle()
+            orbit.rules("Pair")
+            settle()
+            return labels(item("rulesTrial")).pop().parent
+        },
+        "Owner setup": () => {
+            enter({capabilities: everything.concat("api.owner-setup.v1")})
+            signOut(200)
+            orbit.script("owner-setup", 503)
+            item("setupCode").text = "c".repeat(26)
+            press("setUp")
+            return item("setupMessage")
+        }})
+    // The Windows machine has no DejaVu Sans. Anywhere else a row fails when its font does not draw the text.
+    function test_L1_kept_data() {
+        const fonts = ["Noto Sans", "DejaVu Sans"].slice(0, Qt.platform.os === "windows" ? 1 : 2)
+        return [].concat(...Object.keys(refusals).map(page => fonts.map(font => ({tag: page + ", " + font, page, font}))))
+    }
+    function test_L1_kept(row) {
+        const said = refusals[row.page](), flick = view(), top = () => said.mapToItem(flick, 0, 0).y
+        const whole = when => verify(top() >= 0 && top() + said.height <= flick.height, when + ": from " + top() + " to " + (top() + said.height))
+        flick.parent.font.family = row.font
+        settle()
+        compare([orbit.drawnFaces(labels(said)[0] ?? said)[0], win.width, win.height], [row.font, 940, 600])
+        // Before the sign-in the choice scrolls with the page.
+        if (!hidden("menuServer"))
+            item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
+        // Just above the lower edge, where longer words push it out.
+        flick.contentY += top() + said.height + 4 - flick.height
+        settle()
+        verify(flick.contentY > 0 && flick.contentY <= flick.contentHeight - flick.height, "a place that one can scroll to")
+        whole("before")
+        for (const language of ["de", "en"]) {
+            choose(language)
+            whole(language)
+        }
+    }
+    // Nothing was brought into view, or the owner has scrolled away from it.
+    function test_L2_still_data() { return [{tag: "nothing"}, {tag: "scrolled away", away: true}] }
+    function test_L2_still(row) {
+        row.away ? refusals.Rules() : begin("G", "G")
+        const flick = view()
+        item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
+        flick.contentY = 40
+        settle()
+        for (const language of ["de", "en"]) {
+            const extent = flick.contentHeight
+            choose(language)
+            verify(flick.contentHeight !== extent, "the texts have moved")
+            compare(flick.contentY, 40, language)
+        }
+    }
 }
