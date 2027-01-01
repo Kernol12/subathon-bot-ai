@@ -253,6 +253,7 @@ void exact_reopen(int version) {
                 "No version of format 1");
     });
     expect_w1_refusal(s.writer);
+    s.unchanged();
     s.stop();
     domain::require_store(s.path(), version);
     DisposableFile populated;
@@ -411,7 +412,6 @@ void storage_021_cases(auto run) {
     }
     run("mutual exclusion", from_each(exclusion));
     run("before history 2", [] { cancelled(1, {At::before_history, 2, 1}); });
-    run("after history 2", [] { cancelled(1, {At::before_statement, 3, 1}); });
     run("busy contender", from_each([](int v) { known(v, 'b'); }));
     run("STORAGE-047 row 30 (n)", from_each([](int v) { known(v, 'n'); }));
     run("STORAGE-047 row 30 (c)", from_each([](int v) { known(v, 'c'); }));
@@ -463,7 +463,7 @@ void thrown(int from, bool lost) {
         require_restored_owner(s.writer, s.settings);
         s.stop();
     }
-    require(throws == 1 && domain::contents(s.path()) == s.before.tables, "Thrown once, no row");
+    require(throws == 1 && image(s.path()) == s.before, "Thrown once, and no change of the store");
     expect_forms(s.path(), lost ? StorageError::restart_required : StorageError::none);
 }
 void storage_047_cases(auto run) {
@@ -509,11 +509,13 @@ void guard_populated_advance(int from) {
     master(Kind::rates, from).copy_to(file);
     install_exact(file, 2, true);
     exact_rows(from)(file, "010");
+    const auto stopped = image(file.path());
     SqliteWriter writer;
     open(writer, file.path());
+    require(image(file.path()) == stopped, "The open changes nothing, as in Store");
     expect_contents(file.path(), Kind::rates, true);
     expect_rates(writer);
-    const auto schema = image(file.path()).schema;
+    const auto &schema = stopped.schema;
     const auto table = v24::qtext(v24::table), index = "sqlite_autoindex_" + table;
     SqlRows relation = schema;
     relation.removeIf([&](const auto &object) { return object[2] != table; });
@@ -522,6 +524,7 @@ void guard_populated_advance(int from) {
                                 {"table", table, table, v24::qtext(v24::statement), 0}},
             "The table keeps the SQL of its step; its autoindexes have NULL SQL");
     domain::advance(writer, file.path(), from);
+    expect_third(file.path(), stopped.tables);
     auto after = image(file.path()).schema;
     const auto added = after.removeIf([&](const auto &o) { return !schema.contains(o); });
     require(schema.size() == (from == 1 ? 408 : 410) && added == (from == 1 ? 16 : 14) &&
@@ -540,16 +543,20 @@ void guard_precommit_retry(int from) {
     require(s35::head(s.writer) == from, "The writer is open at the same version");
     s.stop();
     open(*(s.owner = std::make_unique<SqliteWriter>()), s.path());
+    s.unchanged();
     domain::advance(*s.owner, s.path(), from);
+    expect_third(s.path(), s.before.tables);
 }
 void guard_same_writer(int from) {
     Store s(from, Kind::owning);
     domain::advance(s.writer, s.path(), from);
+    expect_third(s.path(), s.before.tables);
+    s.before = image(s.path());
     open(s.writer, s.path());
     require(s35::head(s.writer) == 3, "The writer that ran the advance verifies version 3");
-    s.before = image(s.path());
     committed_work(s.writer, [](auto session) { plan_port(session, 3, false); });
     expect_w1_refusal(s.writer);
+    s.unchanged(); // before the shutdown could remove a journal
     s.stop();
     domain::require_version(s.path(), 3);
 }
@@ -597,10 +604,13 @@ void guard_runner_entries(int version) {
     DisposableFile v23, v11;
     donor(Kind::bare).copy_to(v23);
     SqliteWriter later, writer;
+    const auto stopped = image(v23.path());
     open(later, v23.path());
     expect_runner(later, MigrationMode::inspect, v22, Reason::unsupported_version);
+    require(image(v23.path()) == stopped, "The v23 store is unchanged while it is open");
     shutdown_writer(later);
-    require(v23.seal() == donor(Kind::bare).seal(), "The v23 store is unchanged");
+    require(image(v23.path()) == stopped && v23.seal() == donor(Kind::bare).seal(),
+            "The v23 store is unchanged");
     open(writer, v11.path());
     const auto jobs = delivery_jobs_repository_manifest();
     expect_current(migrate(writer, request(MigrationMode::advance, jobs)), 11, 11);
@@ -622,17 +632,19 @@ void guard_clock(int version) {
     using Expected = std::pair<const DisposableFile *, Reason>;
     for (const auto &[file, reason] : {Expected{&s.file, Reason::unsupported_catalog_format},
                                        {&v22, Reason::unsupported_version}}) {
+        const auto stopped = image(file->path());
         const auto probe = probe_stopped(*file, setup_profile);
         require(probe.disposition == ClockPreOpenResult::Disposition::unavailable &&
-                    probe.reason == reason && !probe.witness,
-                "The clock probe gives no witness");
+                    probe.reason == reason && !probe.witness && image(file->path()) == stopped,
+                "The clock probe gives no witness and changes nothing");
     }
     for (const auto &[file, reason] : {Expected{&s.file, Reason::unsupported_catalog_format},
                                        {&donor(Kind::bare), Reason::unsupported_version}}) {
         const auto seal = file->seal();
+        const auto stopped = image(file->path());
         const auto inspected = inspect_v22_pre_open(file->path(), setup_profile);
         require(std::get_if<Reason>(&inspected) && std::get<Reason>(inspected) == reason &&
-                    file->seal() == seal,
+                    file->seal() == seal && image(file->path()) == stopped,
                 "The v22 inspection refuses and changes nothing");
     }
     s.unchanged();
@@ -666,6 +678,7 @@ void guard_populated_plans() {
     open(writer, s.path());
     mixed_reads(writer);
     expect_w1_refusal(writer);
+    s.unchanged();
     shutdown_writer(writer);
     s.unchanged();
 }

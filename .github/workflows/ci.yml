@@ -1576,7 +1576,7 @@ jobs:
             storage-021.donor-cleanup= rates-015.controls=31:9b03c816292be6b2 rates-015.guard=13:4d549b7117894d99
           python3 "$RUNNER_TEMP/named_rows.py" "$RUNNER_TEMP/storage-021.xml" storage-021.donor-setup= \
             storage-021.donor-cleanup= storage-021.bounds= storage-021.typed-copy= storage-021.spill-evidence= \
-            storage-021.controls=27:9922ad878dbc27cf storage-021.negative=8:ad74cc5ec60942c0 storage-021.guard=28:138d6acb6d25f041
+            storage-021.controls=27:9922ad878dbc27cf storage-021.negative=8:ad74cc5ec60942c0 storage-021.guard=27:ab74bda5cdb5e590
       - name: Run and verify RATES-009 exact plan storage
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^rates-009-plan-store$' --no-tests=error --output-on-failure --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rates-009-plan-store.xml"

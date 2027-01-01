@@ -221,7 +221,7 @@ void seed_rates(SqliteWriter &writer) {
 }
 #endif
 
-// R4: a caller cannot pass the versions 23 and 24.
+// R4: a caller cannot pass the versions 23 and 24, and a refused manifest delivers nothing.
 void refuse_caller_manifests(SqliteWriter &owner) {
     auto v1_v23 = compiled_successor();
     v1_v23.steps.append(s35::to_step(sqlite_v23_step_data()));
@@ -235,11 +235,14 @@ void refuse_caller_manifests(SqliteWriter &owner) {
         step.expected_schema.append({"index", "sqlite_autoindex_" + name + suffix, name, {}});
     v1_v24.steps.append(step);
     v1_v24.supported_starting_versions.append(24);
+    const auto calls = std::make_shared<int>(0);
     for (const auto &manifest : {v1_v23, v1_v24})
         for (const auto mode : {MigrationMode::inspect, MigrationMode::advance})
-            expect_admission(
-                SqliteMigrationRunner::enqueue(owner, request(mode, manifest), [](auto) {}),
-                invalid);
+            expect_admission(SqliteMigrationRunner::enqueue(owner, request(mode, manifest),
+                                                            [calls](auto) { ++*calls; }),
+                             invalid);
+    QCoreApplication::processEvents();
+    require(*calls == 0, "No completion of a refused manifest");
 }
 
 #ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
@@ -338,16 +341,24 @@ void exact_port_reads(const DisposableFile &stopped) {
                                  1),
                     {{QString::fromLatin1(expected)}}, "Exact legacy/exact revision order");
     };
+    // No read changes the file, neither while the writer is open nor after it has stopped. An equal
+    // file without WAL bytes and journal has the same rows, schema, header and history.
     const auto read = [](const DisposableFile &file, auto body) {
+        const auto seal = file.seal();
         SqliteWriter writer;
         require(writer.open(file.path(), setup_profile) == StorageError::none, "Normal reopen");
         std::exception_ptr failure;
         try {
             body(writer);
+            QCoreApplication::processEvents();
+            require(main_digest(file.path()) == seal && wal_bytes(file.path()).isEmpty() &&
+                        !QFileInfo::exists(file.path() + "-journal"),
+                    "A read or its refusal changes nothing");
         } catch (...) {
             failure = std::current_exception();
         }
         shutdown_writer(writer);
+        require(file.seal() == seal, "The stopped file is unchanged");
         if (failure)
             std::rethrow_exception(failure);
     };

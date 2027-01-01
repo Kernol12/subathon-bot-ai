@@ -70,7 +70,7 @@ void write_first(const DisposableFile &file, const DisposableFile &from) {
     domain::write_first(file.path());
     {
         Observer db(file.path());
-        (void)db.rows("ATTACH '" + from.path() + "' AS donor");
+        (void)db.rows("ATTACH '" + from.path().replace("'", "''") + "' AS donor");
         (void)db.rows("BEGIN");
         const auto triggers = db.rows("SELECT name,sql FROM sqlite_schema WHERE type='trigger'");
         for (const auto &trigger : triggers)
@@ -98,6 +98,35 @@ void write_first(const DisposableFile &file, const DisposableFile &from) {
     require(from.seal() == seal, "The donor keeps its bytes");
 }
 
+void expect_contents(const QString &path, Kind kind, bool exact = false);
+
+// The linked list against numbers of their own. The identities, prefixes and sizes come from a
+// separate script over the frozen objects, the seeds and the statements of the two later steps, the
+// limits and both allowances from K23.
+void expect_list() {
+    QStringList steps;
+    for (const auto &e : sqlite_successor_catalog().entries)
+        steps << QString("%1 %2 %3 %4 %5 %6")
+                     .arg(e.version)
+                     .arg(domain::text(e.id))
+                     .arg(e.statements.size())
+                     .arg(e.projection.size())
+                     .arg(domain::text(e.step_sha256_hex), domain::text(e.prefix_sha256_hex));
+    require(steps ==
+                QStringList{"1 release-bootstrap-v1 195 408 "
+                            "45248f907e42e94f6dec4028281cd6a2447246171b37647ef25537e0fda2ca17 "
+                            "da48dda1a347a3e6ab834a96e0cf5893a273a7ee1d1a104a5ad9ba72fbd2fa48",
+                            "2 fixture-domain-two 1 410 "
+                            "143a2e9348b39c6b5e9ec1934bac734b64d148ad4922dcf63cdab857e42380d7 "
+                            "eb445ed53aaa31784b8731b15b12341ddfd319d828ed6e5c30cc30608aec11ba",
+                            "3 fixture-domain-three 9 424 "
+                            "c2e453f790d0a6954ca53f75c0723e942e404c62a4a7ab541926a7e2caff3a74 "
+                            "8b12bf937cbf8f52e4300520a62f563bcea496097537e2c89671f271764427e7"},
+            "The linked list: " + steps.join(", "));
+    domain::require_seals({{3, 20, 424, 825'239}, {24, 277, 860, 955'012}},
+                          {221, 8'804, 432, 477'529});
+}
+
 const DisposableFile &master(Kind kind, int version) {
     static std::map<std::pair<Kind, int>, DisposableFile> made;
     if (const auto found = made.find({kind, version}); found != made.end())
@@ -105,6 +134,7 @@ const DisposableFile &master(Kind kind, int version) {
     const auto &first = version == 1 ? donor(kind) : master(kind, 1);
     const auto &file = made[{kind, version}];
     if (version == 1) {
+        expect_list();
         write_first(file, first);
     } else {
         first.copy_to(file);
@@ -116,6 +146,7 @@ const DisposableFile &master(Kind kind, int version) {
         } else {
             SqliteWriter writer;
             open(writer, file.path());
+            expect_contents(file.path(), kind);
             domain::advance(writer, file.path(), 1);
         }
     }
@@ -125,7 +156,7 @@ const DisposableFile &master(Kind kind, int version) {
 
 // The literal contents of a store: the number of rows of every table that is not empty, used by a
 // receipt or not, then the rows themselves. `exact` is a store after install_exact.
-void expect_contents(const QString &path, Kind kind, bool exact = false) {
+void expect_contents(const QString &path, Kind kind, bool exact) {
     Observer db(path);
     const auto expect = [&db](const QString &sql, const QString &expected) {
         QStringList lines;
@@ -213,13 +244,16 @@ auto exact_rows(int version) {
     };
 }
 
-// A copy of one master, opened by the real writer and compared with the literals before any step.
+// A copy of one master. Its picture is that of the stopped file and stays the reference. The open
+// by the real writer changes nothing in it: of the files it only adds an empty WAL, which FileState
+// reads as no bytes, as it reads a missing one. Then the literals, before any step.
 struct Store {
     Store(int from, Kind kind = Kind::bare) : version(from) {
         master(kind, from).copy_to(file);
-        open(writer, path());
-        expect_contents(path(), kind);
         before = image(path());
+        open(writer, path());
+        unchanged();
+        expect_contents(path(), kind);
         settings = owner_settings(writer);
     }
     QString path() const { return file.path(); }
