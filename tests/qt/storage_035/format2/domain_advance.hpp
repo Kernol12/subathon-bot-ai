@@ -44,7 +44,8 @@ inline void require_seals(const sd::SealedSuccessorLimits &limits,
     }
 }
 
-// Every application table with the storage class and the bytes of each column of each row.
+// Every application table, each row as its rowid and then the storage class and bytes of each
+// column.
 inline Tables contents(const QString &path) {
     Observer db(path);
     Tables out;
@@ -52,7 +53,7 @@ inline Tables contents(const QString &path) {
          db.rows("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT IN "
                  "('subathon_catalog','subathon_migration_history')")) {
         const auto name = table[0].toString();
-        QStringList cells;
+        QStringList cells{"typeof(rowid),CAST(rowid AS BLOB)"};
         for (const auto &column : db.rows("SELECT name FROM pragma_table_info('" + name + "')"))
             cells << QString("typeof(\"%1\"),CAST(\"%1\" AS BLOB)").arg(column[0].toString());
         auto &rows = out[name.toUtf8()];
@@ -75,10 +76,15 @@ inline void require_store(const QString &path, int head) {
     require(db.rows(schema) == whole_schema(head), "The whole schema, NULL SQL included");
 }
 // Also an exact release for a new writer of the stopped store. The rule host starts on it only at
-// the end of the linked list.
+// the last version of the list that this program is built for.
 inline void require_version(const QString &path, int head) {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    constexpr int last = 3;
+#else
+    constexpr int last = 1;
+#endif
     require_store(path, head);
-    require_release(path, head, std::size_t(head) == sd::sqlite_successor_catalog().entries.size());
+    require_release(path, head, head == last);
 }
 
 // Version 2 on a stopped version 1: the literal step and its history row.
@@ -107,6 +113,9 @@ inline void write_first(const QString &path) {
     }
     frozen_v38::Contents made;
     made.tables = contents(path);
+    for (auto &[name, rows] : made.tables)
+        for (auto &row : rows)
+            row.erase(row.begin()); // The reference has no rowids.
     require(frozen_v38::compare_seeds(made, reference).isEmpty(), "Exactly the four seeds");
 }
 // A new stopped store of version 1 or 2, recognized by the linked list.

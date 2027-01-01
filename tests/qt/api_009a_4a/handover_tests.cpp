@@ -590,9 +590,11 @@ class Handover final : public QObject {
                         steps << "DROP TABLE fixture_domain_a";
                     for (const auto &sql :
                          steps << QString("DELETE FROM subathon_migration_history WHERE version>%1")
-                                      .arg(start)
-                               << "COMMIT")
+                                      .arg(start))
                         (void)q.rows(sql);
+                    require(q.rows("SELECT changes()").front().front().toInt() == 3 - start,
+                            "Every later history row was there and goes");
+                    (void)q.rows("COMMIT");
                 }
                 domain::require_version(db.path(), start);
                 db.reopen(profile);

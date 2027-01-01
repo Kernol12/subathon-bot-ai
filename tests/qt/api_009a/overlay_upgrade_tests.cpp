@@ -122,8 +122,11 @@ class Upgrade final : public QObject {
                    [&](auto done) { return sd::enqueue_fresh_store(old.writer, {}, done); });
             s3::shutdown_writer(old.writer);
             const auto stopped = f.seal();
+            const auto donor = domain::contents(f.path());
             f.copy_to(copy.file);
             copy.open(start);
+            require(domain::contents(copy.file.path()) == donor,
+                    "The opened copy has every row of the stopped donor");
             domain::advance(copy.writer, copy.file.path(), start);
             require(f.seal() == stopped, "The stopped donor is unchanged");
             sql::Observer b(copy.file.path());

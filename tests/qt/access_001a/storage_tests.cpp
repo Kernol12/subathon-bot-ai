@@ -275,6 +275,9 @@ class Access001aStorageTests final : public QObject {
             s.open();
             const auto before = only_v27(catalog(s.path()));
             domain::advance(s.writer, s.path(), 1);
+            s.open();
+            require(head(s.writer) == 3, "The reopened store is at version 3 and refuses DDL");
+            s3::shutdown_writer(s.writer);
             const auto after = only_v27(catalog(s.path()));
             s3::expect_current(fresh(f), 3, 3);
             require(after == before && after == only_v27(catalog(f.path())) &&
@@ -643,8 +646,14 @@ class Access001aStorageTests final : public QObject {
         row([] {
             Store first, s;
             domain::build(first.file, 1);
+            first.open();
+            require(head(first.writer) == 1, "The store is at version 1 and refuses DDL");
+            s3::shutdown_writer(first.writer);
             domain::require_release(first.path(), 1, false);
             s3::expect_current(fresh(s), 3, 3);
+            s.open();
+            require(head(s.writer) == 3, "The fresh store is at version 3 and refuses DDL");
+            s3::shutdown_writer(s.writer);
             domain::require_version(s.path(), 3);
         });
     }

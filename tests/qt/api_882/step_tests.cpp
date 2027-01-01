@@ -129,21 +129,20 @@ QString q(std::string_view value) { return rates_015::qtext(value); }
     rows.removeIf([](const QStringList &r) { return !v29::v29_table(r[2].mid(2)); });
     return rows;
 }
-#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-// The 371 objects of v30: `rows` without exactly the literal objects of the later steps.
-QList<QStringList> at_v30(const QList<QStringList> &rows) {
+// The 371 objects of v30: `rows` without exactly the literal objects of the later steps. T12
+// compares them and the 366 of v29 with stores that were built step by step.
+[[maybe_unused]] QList<QStringList> at_v30(const QList<QStringList> &rows) {
     return v31::without_v31(v32::without_v32(v33::without_v33(v34::without_v34(
         v35::without_v35(v36::without_v36(v37::without_v37(v38::without_v38(rows))))))));
 }
 // The frozen objects of release 1 as catalog() reads a store.
-QList<QStringList> frozen_catalog() {
+[[maybe_unused]] QList<QStringList> frozen_catalog() {
     QList<QStringList> rows;
     for (const auto &o : domain::frozen().objects)
         rows.append({"t:" + o[0].bytes, "t:" + o[1].bytes, "t:" + o[2].bytes,
                      o[3].type == 't' ? "t:" + QString(o[3].bytes) : QString("null")});
     return rows;
 }
-#endif
 // A name's near misses (suffix, upper case, empty) are no schema object, one assertion each.
 [[maybe_unused]] void name_probes(Raw &raw, const QString &name) {
     for (const auto &miss : {name + "_x", name.toUpper(), QString()})
@@ -284,6 +283,9 @@ class Api882StepTests final : public QObject {
                 "Precondition: two receipts, one attempt each, seven v28 and two v29 objects");
         domain::advance(s->writer, s->path(), version);
         require(read() == before, "Receipts, attempts and objects keep their bytes");
+        s->open();
+        require(head(s->writer) == 3, "The reopened store is at version 3 and refuses DDL");
+        s3::shutdown_writer(s->writer);
         for (const auto &table : empty)
             require(Raw(s->path()).rows("SELECT * FROM " + table).isEmpty(),
                     "The upgrade writes no row into " + table);
@@ -616,6 +618,9 @@ class Api882StepTests final : public QObject {
                                                         false, true, false, false, false},
                     "Only verified_v29 holds at the audit step");
             s3::shutdown_writer(old.writer);
+            const auto frozen = at_v30(frozen_catalog());
+            require(v30::without_v30(frozen) == catalog(old.path()),
+                    "The 366 frozen objects of v29 are those of the built v29 store");
             build_v30(current);
             current.open();
             require(witnesses(current.writer) == std::array{false, false, false, false, false,
@@ -628,6 +633,8 @@ class Api882StepTests final : public QObject {
             require(host_start(current.writer) == rc::ChainRefusal::unsupported_version,
                     "RULES-007 refuses the authenticated v30");
             s3::shutdown_writer(current.writer);
+            require(frozen == catalog(current.path()),
+                    "The 371 frozen objects of v30 are those of the built v30 store");
             session_016_v26::apply_step(current.file, v31::statements, 31, v31::id, v31::digest);
             Store overlay;
             current.file.copy_to(overlay.file);
@@ -1114,9 +1121,12 @@ class Api882StepTests final : public QObject {
 #endif
 
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
-    // M2 (X20): the same from version 2, without an audit row.
+    // M2 (X20): the same from version 2.
     void m2_v28_advances_to_29() {
-        row([] { upgrade(2, {"subathon_twitch_management_audit"}); });
+        row([] {
+            upgrade(2, {"subathon_intake_holds", "subathon_intake_payment_keys",
+                        "subathon_twitch_management_audit"});
+        });
     }
 
     // M2 (§7, catalog §5 R1): the real objects of version 3 with the digest of version 2 are
