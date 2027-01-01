@@ -7,7 +7,13 @@
 #include <limits>
 
 // Restores an encrypted backup into a new folder (#326 part A, storage-007-restore-v1 §§1-3,
-// decisions 326.6 and 326.7). Linux. No command calls it yet.
+// decisions 326.6 and 326.7). Linux.
+//
+// Console revision 1. Run subathon-server restore ARCHIVE --recovery-key FILE --into FOLDER. Stop
+// the server and workers first. Use an existing absolute parent. Only a complete success reports
+// the new folder name, installation and presence of a credential key on stdout and exits 0. Failure
+// exits 1 with a reason on stderr when safe. Never write into either input. The operator selects
+// the copy separately.
 //
 // The caller has a QCoreApplication, has stopped the server and its workers, has the parent for
 // itself and trusts the origin of the backup. The operation cannot check any of this. `archive` and
@@ -26,9 +32,10 @@
 // folder to restored-<R> and flushes the parent. Only then it returns `published`.
 //
 // It touches no older installation, asks nothing, starts no server, repeats nothing and logs
-// nothing. It handles no signal: a process that ends early leaves the unfinished folder, which can
-// hold readable data and the credential key. Every start of the server refuses it, and no later
-// restore uses or removes it.
+// nothing. No signal is handled. A stop before creation leaves nothing. A stop between creation and
+// rename can leave an unfinished folder with readable data and the credential key. After rename the
+// final folder may remain. Never use an interrupted copy. Every start of the server refuses the
+// unfinished folder, and no later restore uses or removes it.
 namespace subathon::server::program {
 enum class RestoreEnd {
     published,
@@ -63,6 +70,7 @@ struct RestoreOutcome {
 };
 [[nodiscard]] RestoreOutcome restore_backup(const char *archive, const char *recovery_key,
                                             const char *parent);
+[[nodiscard]] int run_restore(int argc, char **argv);
 
 // For tests only. Production uses an empty setup. No argument or environment value reaches it.
 namespace testing {
@@ -80,5 +88,14 @@ struct RestoreSetup {
 };
 [[nodiscard]] RestoreOutcome restore_backup(const char *archive, const char *recovery_key,
                                             const char *parent, const RestoreSetup &setup);
+
+// The command with other users, outputs and another operation. Uses the QCoreApplication of the
+// test if there is one.
+struct RestoreCommandSetup {
+    uid_t real, effective;
+    int out, err; // Used in place of standard output and standard error. They stay open.
+    std::function<RestoreOutcome(const char *, const char *, const char *)> restore;
+};
+[[nodiscard]] int run_restore(int argc, char **argv, const RestoreCommandSetup &setup);
 } // namespace testing
 } // namespace subathon::server::program

@@ -27,6 +27,8 @@ target_compile_definitions(server_api_009a_restore PRIVATE
     $<TARGET_PROPERTY:server_api_009a,COMPILE_DEFINITIONS>)
 target_include_directories(server_api_009a_restore PRIVATE ../storage_021)
 add_dependencies(server_api_009a_restore subathon_server)
+target_compile_definitions(server_api_009a_restore PRIVATE RESTORE_LOOKUP_FAULT) # H1, #1996.
+target_link_options(server_api_009a_restore PRIVATE LINKER:--wrap=fstatat)
 # #738: domain_identity, U06, U07 and U09 run on release 1 with two more steps, the domain list of
 # storage_035/format2. They and the second copy of the program, which makes their backups, compile
 # the leaf with it and are never shipped (K23 of sqlite-successor-catalog-v1.md).

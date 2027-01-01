@@ -34,8 +34,9 @@ constexpr auto copy_remains =
 constexpr auto was_interrupted = "The backup check was interrupted.\n";
 constexpr auto bad_contents = "The database or its saved settings could not be verified.\n";
 constexpr auto other_version = "This program cannot check this database version.\n";
+} // namespace
 
-const char *refusal(BackupReadStatus status) {
+const char *backup_refusal(BackupReadStatus status) {
     switch (status) {
     case BackupReadStatus::archive_file:
         return "Check the backup file and its permissions.\n";
@@ -55,9 +56,7 @@ const char *refusal(BackupReadStatus status) {
     }
 }
 
-// Writes all of `text` without a buffer, but nothing into one of the two files or into a regular
-// file that could be one of them.
-bool print(int fd, std::string_view text, const BackupRead &read) {
+bool print_safely(int fd, std::string_view text, const BackupRead &read) {
     struct stat out{};
     if (fstat(fd, &out) != 0 || (S_ISREG(out.st_mode) && !read.inputs_known))
         return false;
@@ -76,6 +75,7 @@ bool print(int fd, std::string_view text, const BackupRead &read) {
     return true;
 }
 
+namespace {
 volatile std::sig_atomic_t interrupted = 0;
 extern "C" void interrupt(int) { interrupted = 1; }
 
@@ -303,7 +303,7 @@ int testing::run_check_backup(int argc, char **argv, const BackupCheckSetup &set
     std::signal(SIGXFSZ, SIG_IGN);
     BackupRead read{BackupReadStatus::stopped};
     const auto refuse = [&](std::string_view line) {
-        print(setup.err, line, read); // Best effort. The exit code tells of the failure too.
+        print_safely(setup.err, line, read); // Best effort. The exit code tells of the failure too.
         return EXIT_FAILURE;
     };
     if (argc != 5 || *argv[2] == '\0' || std::string_view(argv[3]) != "--recovery-key" ||
@@ -322,7 +322,7 @@ int testing::run_check_backup(int argc, char **argv, const BackupCheckSetup &set
         if (read.status == BackupReadStatus::stopped)
             problem = received.problem;
         else if (read.status != BackupReadStatus::opened)
-            problem = refusal(read.status);
+            problem = backup_refusal(read.status);
         else if (complete && interrupted == 0)
             problem = check(received, argv);
     } catch (...) {
@@ -344,7 +344,7 @@ int testing::run_check_backup(int argc, char **argv, const BackupCheckSetup &set
         text += "The configuration file is missing or not valid.\n";
     if (read.unopened != 0)
         text += "Saved credentials that do not open: " + std::to_string(read.unopened) + ".\n";
-    if (!print(setup.out, text, read))
+    if (!print_safely(setup.out, text, read))
         return refuse(not_shown);
     return complete ? EXIT_SUCCESS : 2;
 }

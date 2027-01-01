@@ -176,6 +176,37 @@ independent restarts disabled. After stop, systemd clears the two private
 runtime directories, including the console, scratch and rendered Caddy copy.
 Require fresh checks on every start.
 
+## Restore a backup
+
+This has not been rehearsed on a real installation yet. Practise it with a copy first. Follow [the
+steps](../README.md#restore-a-backup) in this way:
+
+1. Run `systemctl stop subathon.target` and wait for both services to become inactive.
+2. As `subathon-server`, with the [exports](#builder-handoff), restore into
+   `/var/lib/subathon/state`. Keep the preflight, the mounts and all original files as they are.
+3. If the new folder has a `credential.key`, exactly its bytes must be in the separate read-only
+   mount at `/etc/subathon/keys/credential.key`. Keep an older key elsewhere. If it has none, the
+   copy has no saved credentials. Keep the site's own key and option, because preflight needs it.
+4. In the full `ExecStart` of `installation.conf` select the `store.sqlite` and `server.json` of the
+   new folder. Run `systemctl daemon-reload` and start only `subathon.target`.
+
+Never recreate a store that is only missing. **A new computer or a new, empty disk** is a fresh
+site. Before step 2 [provision it](#provision-the-site-while-stopped) as in its steps 3 and 4, with
+the empty `state/store.sqlite` but without a new credential key, and do not start the service. In
+step 3 provision exactly the key of the new folder, or a new one if it has none. In step 4 also
+enter the installation ID as below, and write the [deployment
+record](#deployment-record) only now, with the same ID. The empty store stays unused.
+
+**The ID in `ExecStart`:** from an old `ExecStart` copy the value of `--installation` exactly as it is
+written there, with all its signs and quotes. Without one, run the command below and put the printed
+text after `--installation`, unchanged and without quotes. If nothing is printed, stop. The command
+needs `$HEX`. From an old deployment record set it with `HEX=` and the value of `installation_ref`.
+Without a record [step 7](../README.md#restore-a-backup) reads `$HEX` from the new folder, also if the
+restore printed an ID without a `?`. A new record gets `$HEX` as its `installation_ref`.
+```sh
+python3 -c 'import sys; print("".join("\\x%02x" % c for c in bytes.fromhex(sys.argv[1]).replace(b"%", b"%%").replace(b"$", b"$$")))' "$HEX"
+```
+
 ## Certificate renewal
 
 Track expiry and obtain the new pair externally. The edge uses loaded files
