@@ -6,9 +6,7 @@
 #include "../api_009a/start_fixture.hpp"
 #include "../support/restart_store_copy.hpp"
 #include "live_fixture.hpp"
-#if __has_include("program/scene_publication.hpp")
 #include "program/scene_publication.hpp"
-#endif
 
 namespace scene_publication {
 using namespace scene_sql;
@@ -132,7 +130,6 @@ struct Env {
 
     std::shared_ptr<Seen> send(const Command &c) {
         auto seen = std::make_shared<Seen>();
-#if __has_include("program/scene_publication.hpp")
         using namespace subathon::server::program;
         constexpr SceneProfile profiles[]{SceneProfile::empty_browser, SceneProfile::missing,
                                           SceneProfile::none};
@@ -162,9 +159,6 @@ struct Env {
             });
         require(admission == StorageError::none, "The writer admits the publication");
         seen->admitted = true;
-#else
-        (void)c; // Nothing publishes yet, so nothing is seen.
-#endif
         return seen;
     }
     // One completion with this answer, pair and end of the transaction, and exactly the expected

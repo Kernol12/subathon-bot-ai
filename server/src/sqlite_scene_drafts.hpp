@@ -14,9 +14,28 @@ class SqliteSceneDraftRepository final : public SceneDraftRepository {
     QByteArray installation_;
 };
 
-// The live publication of a scene with its revision, or nullopt for its proved absence. Reads in
-// the caller's open transaction for its verified installation. Throws SceneDraftStorageError for a
+// The bounded reads behind the repository, in the caller's open transaction for its verified
+// installation. Each gives nullopt only for proved absence, throws SceneDraftStorageError for a
 // damaged row and passes writer failures on.
+[[nodiscard]] std::optional<SceneDraftRecord> find_scene_draft(const SqliteWorkSession &,
+                                                               const QByteArray &installation,
+                                                               const SceneId &, const DraftId &);
+[[nodiscard]] std::optional<SceneRevisionRecord> find_scene_revision(const SqliteWorkSession &,
+                                                                     const QByteArray &installation,
+                                                                     const SceneId &,
+                                                                     const SceneRevisionId &);
+// A publication without its frozen text. `which` is the trusted condition that selects one row.
+struct StoredPublication {
+    SceneId scene;
+    PublicationId id;
+    SceneRevisionId revision;
+    std::variant<DraftId, PublicationId> from; // the published draft, or the restored publication
+    std::optional<PublicationId> expected;
+};
+[[nodiscard]] std::optional<StoredPublication>
+find_publication(const SqliteWorkSession &, const QString &which, const QVariantList &key);
+
+// The live publication of a scene with its revision.
 using SceneLiveHead = std::pair<PublicationId, SceneRevisionId>;
 [[nodiscard]] std::optional<SceneLiveHead>
 live_head(const SqliteWorkSession &, const QByteArray &installation, const SceneId &);

@@ -44,13 +44,10 @@ template <class F> auto guarded(const SqliteWorkSession &session, F operation) {
     }
 }
 
-class Transaction final : public SceneDraftTransaction {
+// The bounded statements of one open transaction, for drafts and for publications.
+struct Reads {
     SqliteWorkSession session_;
     QByteArray installation_;
-    std::map<Key, std::optional<SceneDraftRecord>> drafts_;
-    std::map<RevisionKey, std::optional<SceneRevisionRecord>> revisions_;
-    const SceneRevisionRecord *pending_ = nullptr;
-    bool paired_ = false;
 
     void changed(const SqlStatement &statement) {
         (void)session_.execute(statement);
@@ -125,10 +122,17 @@ class Transaction final : public SceneDraftTransaction {
             revision.parent = SceneRevisionId{row->at(1).toByteArray().toStdString()};
         return revision;
     }
+};
+
+class Transaction final : public SceneDraftTransaction, Reads {
+    std::map<Key, std::optional<SceneDraftRecord>> drafts_;
+    std::map<RevisionKey, std::optional<SceneRevisionRecord>> revisions_;
+    const SceneRevisionRecord *pending_ = nullptr;
+    bool paired_ = false;
 
   public:
     Transaction(SqliteWorkSession session, QByteArray installation)
-        : session_(session), installation_(std::move(installation)) {
+        : Reads{session, std::move(installation)} {
         require((detail::CatalogWriterAccess::verified_release(session_) ||
                  detail::CatalogWriterAccess::verified_v32(session_) ||
                  detail::CatalogWriterAccess::verified_v33(session_) ||
@@ -259,39 +263,61 @@ StorageError enqueue(SqliteWriter &writer, const QByteArray &installation, Reque
 }
 } // namespace
 
-std::optional<SceneLiveHead> live_head(const SqliteWorkSession &session,
-                                       const QByteArray &installation, const SceneId &scene) {
+std::optional<SceneDraftRecord> find_scene_draft(const SqliteWorkSession &session,
+                                                 const QByteArray &installation,
+                                                 const SceneId &scene, const DraftId &draft) {
+    return Reads{session, installation}.readDraft(scene, draft);
+}
+std::optional<SceneRevisionRecord> find_scene_revision(const SqliteWorkSession &session,
+                                                       const QByteArray &installation,
+                                                       const SceneId &scene,
+                                                       const SceneRevisionId &revision) {
+    return Reads{session, installation}.readRevision(scene, revision);
+}
+
+std::optional<StoredPublication> find_publication(const SqliteWorkSession &session,
+                                                  const QString &which, const QVariantList &key) {
     const auto id = [](const QString &column) {
         return "typeof(" + column + ")='blob' AND length(" + column + ") BETWEEN 1 AND 256";
     };
-    // The greatest ordinal is chosen first and checked then, so damage never reads as absence.
-    const QString row = "FROM main.subathon_scene_publications p WHERE installation_ref=? AND "
-                        "scene_id=? ORDER BY ordinal DESC LIMIT 1";
+    // The row is chosen first and checked then, so damage never reads as absence.
     const QString earlier = "SELECT e.publication_id FROM main.subathon_scene_publications e WHERE "
                             "e.installation_ref=p.installation_ref AND e.scene_id=p.scene_id AND "
                             "e.ordinal<p.ordinal ";
     const QString valid =
-        "ordinal>0 AND " + id("publication_id") + " AND " + id("revision_id") +
-        " AND (expected_id IS NULL OR " + id("expected_id") + ") AND expected_id IS (" + earlier +
+        "ordinal>0 AND " + id("scene_id") + " AND " + id("publication_id") + " AND " +
+        id("revision_id") + " AND (expected_id IS NULL OR " + id("expected_id") +
+        ") AND expected_id IS (" + earlier +
         "ORDER BY e.ordinal DESC LIMIT 1) AND EXISTS(SELECT 1 FROM main.subathon_scene_revisions r "
         "WHERE r.installation_ref=p.installation_ref AND r.scene_id=p.scene_id AND "
         "r.revision_id=p.revision_id AND (route=2 OR r.draft_id=p.draft_id)) AND "
         "CASE route WHEN 1 THEN source_id IS NULL AND " +
         id("draft_id") + " WHEN 2 THEN draft_id IS NULL AND " + id("source_id") + " AND EXISTS(" +
         earlier + "AND e.publication_id=p.source_id AND e.revision_id=p.revision_id) ELSE 0 END";
-    const QVariantList key{installation, blob(scene)};
-    const auto meta =
-        session.execute({"SELECT CASE WHEN " + valid +
-                             " THEN length(publication_id)+length(revision_id) ELSE -1 END " + row,
-                         key});
-    if (meta.empty())
+    const auto row = Reads{session, {}}.fetch(
+        "scene_id,publication_id,revision_id,coalesce(draft_id,source_id),expected_id,route",
+        "FROM main.subathon_scene_publications p WHERE " + which, valid, key, 6,
+        "length(scene_id)+length(publication_id)+length(revision_id)+"
+        "length(coalesce(draft_id,source_id))+coalesce(length(expected_id),0)");
+    if (!row)
         return {};
-    const auto bytes = meta.front().front().toLongLong();
-    require(bytes > 0);
-    session.preflight_result(1, 2 * 8 + bytes);
-    const auto live = session.execute({"SELECT publication_id,revision_id " + row, key}).front();
-    return SceneLiveHead{PublicationId{live.at(0).toByteArray().toStdString()},
-                         SceneRevisionId{live.at(1).toByteArray().toStdString()}};
+    const auto text = [&](qsizetype cell) { return row->at(cell).toByteArray().toStdString(); };
+    StoredPublication found{{text(0)}, {text(1)}, {text(2)}, DraftId{text(3)}, {}};
+    if (row->at(5).toInt() == 2)
+        found.from = PublicationId{text(3)};
+    if (!row->at(4).isNull())
+        found.expected = PublicationId{text(4)};
+    return found;
+}
+
+std::optional<SceneLiveHead> live_head(const SqliteWorkSession &session,
+                                       const QByteArray &installation, const SceneId &scene) {
+    const auto live =
+        find_publication(session, "installation_ref=? AND scene_id=? ORDER BY ordinal DESC LIMIT 1",
+                         {installation, blob(scene)});
+    if (!live)
+        return {};
+    return SceneLiveHead{live->id, live->revision};
 }
 
 SqliteSceneDraftRepository::SqliteSceneDraftRepository(SqliteWorkContext context,
