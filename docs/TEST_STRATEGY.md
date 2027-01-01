@@ -362,7 +362,7 @@ and the libraries that are loaded when the window opens, not those that later pa
 `tests/tooling/test_windows_handoff.py` has two tests for the way out of GitHub: H1 compares `windows-handoff.yml`
 with the job in `ci.yml` and pins its own lines, H2 runs `handoff.py` offline. The real download and upload are not tested.
 `tests/tooling/test_docker_image.py` has six methods for the files of the offline check image (#1498). The last step of
-`deployment-assembled` runs `tests/deployment_001/check_docker_image.py`: one build, one file list and four backup checks.
+`deployment-assembled` runs `tests/deployment_001/check_docker_image.py`: one build, its files and libraries and four backup checks.
 Named presets retain their existing suite
 and SDK closure: SQLite presets include earlier compiled migration stages, including
 the initial-capture prefix for account/session storage; milestone,
