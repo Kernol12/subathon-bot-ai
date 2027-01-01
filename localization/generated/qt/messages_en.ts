@@ -122,6 +122,36 @@
       <extracomment>Heading of the card with the server address.</extracomment>
       <translation>Connect to your server</translation>
     </message>
+    <message id="credit.balance">
+      <source>Refunds recorded: {number} · Refunded {paid} · Left {left}</source>
+      <extracomment>Refunds of a credited tip: how many, then what was paid back and what is left, both with their currency.</extracomment>
+      <translation>Refunds recorded: {number} · Refunded {paid} · Left {left}</translation>
+    </message>
+    <message id="credit.empty">
+      <source>Nothing has been credited yet.</source>
+      <extracomment>No support has been credited.</extracomment>
+      <translation>Nothing has been credited yet.</translation>
+    </message>
+    <message id="credit.reversed">
+      <source>Another reversal prevents a balance from being shown.</source>
+      <extracomment>Instead of the refunds of a credited tip: something else took the credit back.</extracomment>
+      <translation>Another reversal prevents a balance from being shown.</translation>
+    </message>
+    <message id="credit.title">
+      <source>Credited support</source>
+      <extracomment>Title and menu entry of the page of support that was credited.</extracomment>
+      <translation>Credited support</translation>
+    </message>
+    <message id="credit.unavailable">
+      <source>The credited support is not available right now.</source>
+      <extracomment>The page of credited support could not be read.</extracomment>
+      <translation>The credited support is not available right now.</translation>
+    </message>
+    <message id="credit.untimed">
+      <source>This credit had no time component.</source>
+      <extracomment>Instead of the time of a credit that could not change the timer.</extracomment>
+      <translation>This credit had no time component.</translation>
+    </message>
     <message id="elements.cancelled">
       <source>The check was cancelled.</source>
       <extracomment>StreamElements token card, the check: cancelled.</extracomment>

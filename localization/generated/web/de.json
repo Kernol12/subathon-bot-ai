@@ -171,6 +171,52 @@
         "text": "Mit dem Server verbinden"
       }
     },
+    "credit.balance": {
+      "parameters": {
+        "left": "text",
+        "number": "text",
+        "paid": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Erfasste Rückerstattungen: {number} · Erstattet {paid} · Übrig {left}"
+      }
+    },
+    "credit.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Noch nichts gutgeschrieben."
+      }
+    },
+    "credit.reversed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wegen einer anderen Rückbuchung ist kein Restbetrag verfügbar."
+      }
+    },
+    "credit.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gutgeschrieben"
+      }
+    },
+    "credit.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Gutschriften sind gerade nicht verfügbar."
+      }
+    },
+    "credit.untimed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zu dieser Gutschrift gehörte keine Zeit."
+      }
+    },
     "elements.cancelled": {
       "parameters": {},
       "plural": null,

@@ -245,6 +245,66 @@
       }
     },
     {
+      "id": "credit.balance",
+      "description": "Refunds of a credited tip: how many, then what was paid back and what is left, both with their currency.",
+      "parameters": {"number": "text", "paid": "text", "left": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Refunds recorded: {number} · Refunded {paid} · Left {left}"},
+        "de": {"text": "Erfasste Rückerstattungen: {number} · Erstattet {paid} · Übrig {left}"}
+      }
+    },
+    {
+      "id": "credit.empty",
+      "description": "No support has been credited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Nothing has been credited yet."},
+        "de": {"text": "Noch nichts gutgeschrieben."}
+      }
+    },
+    {
+      "id": "credit.reversed",
+      "description": "Instead of the refunds of a credited tip: something else took the credit back.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Another reversal prevents a balance from being shown."},
+        "de": {"text": "Wegen einer anderen Rückbuchung ist kein Restbetrag verfügbar."}
+      }
+    },
+    {
+      "id": "credit.title",
+      "description": "Title and menu entry of the page of support that was credited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Credited support"},
+        "de": {"text": "Gutgeschrieben"}
+      }
+    },
+    {
+      "id": "credit.unavailable",
+      "description": "The page of credited support could not be read.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The credited support is not available right now."},
+        "de": {"text": "Die Gutschriften sind gerade nicht verfügbar."}
+      }
+    },
+    {
+      "id": "credit.untimed",
+      "description": "Instead of the time of a credit that could not change the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This credit had no time component."},
+        "de": {"text": "Zu dieser Gutschrift gehörte keine Zeit."}
+      }
+    },
+    {
       "id": "elements.cancelled",
       "description": "StreamElements token card, the check: cancelled.",
       "parameters": {},

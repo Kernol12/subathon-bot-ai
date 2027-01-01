@@ -279,12 +279,12 @@ struct ReviewPeer : ReviewTransport {
     Completion creditPending, creditLate;
 
     void readCredited(const QByteArray &authorization, const QByteArray &body,
-                      Completion completion) {
+                      Completion completion) override {
         creditReads << QByteArray(body.constData(), body.size());
         reviewValid &= !creditPending && authorization == reviewBearer;
         creditPending = std::move(completion);
     }
-    void cancelCredited() { creditLate = std::exchange(creditPending, {}); }
+    void cancelCredited() override { creditLate = std::exchange(creditPending, {}); }
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
         holdReview(false, authorization, body, std::move(completion));
