@@ -148,6 +148,11 @@ OrbitCase {
             refresh(good)
             says(said, "after " + tag)
         }
+        // 01:00 on 31 December in UTC, so west of it the day before.
+        orbit.newYork()
+        refresh(status(facts({permitted_utc_ms: "-82800000"})))
+        const west = texts(item("ratesPanel"))
+        compare(west[west.indexOf("Earliest allowed") + 1], "30 December 1969, 20:00 (UTC-5)")
     }
 
     function test_A6_left() {
@@ -203,6 +208,8 @@ OrbitCase {
         press("menuRates")
         reads(15)
         saysAlone("Please wait…")
+        answer(none) // only if it was read with the new sign-in
+        says(["No rate source selected.", about])
     }
 
     function test_A8_whole() {

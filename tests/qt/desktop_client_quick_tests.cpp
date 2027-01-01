@@ -1199,6 +1199,7 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();
     }
+    Q_INVOKABLE void newYork() { shell->zone = QTimeZone("America/New_York"); } // #2108
     Q_INVOKABLE bool checkedOf(QQuickItem *item) const {
         return QAccessible::queryAccessibleInterface(item)->state().checked;
     }
