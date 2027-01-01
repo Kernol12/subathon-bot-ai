@@ -157,7 +157,7 @@ Window {
         timePage.arrange(restorePage)
         for (const part of [access, setup, setupCard, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
-                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, creditsPage, ratesPage, panels])
+                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, creditsPage, rateCommands, ratesPage, panels])
             part.forceLayout()
     }
 
@@ -798,6 +798,14 @@ Window {
                 model: window.credits
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
                 onTurned: scroll.contentItem.contentY = 0
+            }
+            RatesView.Commands {
+                id: rateCommands
+                visible: window.page === "rates"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.rates
+                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
             }
             RatesView {
                 id: ratesPage

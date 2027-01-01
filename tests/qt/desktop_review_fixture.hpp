@@ -321,11 +321,11 @@ struct ReviewPeer : ReviewTransport {
     // Part B: and its two commands, which take the place of a read.
     QByteArrayList rateCommands; // each as its route and its body
     void chooseRates(const QByteArray &authorization, const QByteArray &body,
-                     Completion completion) {
+                     Completion completion) override {
         holdRates("choose ", authorization, body, std::move(completion));
     }
     void refreshRates(const QByteArray &authorization, const QByteArray &body,
-                      Completion completion) {
+                      Completion completion) override {
         holdRates("refresh ", authorization, body, std::move(completion));
     }
     void holdRates(const QByteArray &route, const QByteArray &authorization, const QByteArray &body,

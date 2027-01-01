@@ -5,10 +5,12 @@
 
 namespace subathon::desktop {
 
-// The exchange rates of the server (http-api-rates-v1), which the page only reads so far: on entry,
-// by hand, and once after a connection that was lost and came back with the same session. They are
-// forgotten when the page is left, the connection is lost or the session ends or is renewed. Detach
-// before replacing a borrowed session or port.
+// The exchange rates of the server (http-api-rates-v1). They are read on entry, by hand, after each
+// command, and once after a connection that was lost and came back with the same session. They are
+// forgotten when the page is left, the connection is lost or the session ends or is renewed.
+// A choice of the source and a fetch are commands. Without a clear answer one is kept until the
+// session ends, only retry() sends it again, and no other can be sent meanwhile. Detach before
+// replacing a borrowed session or port.
 class RatesModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -16,6 +18,11 @@ class RatesModel final : public QObject {
     // Lines as in ReviewModel. One with a text and a word has both: a value and what it means.
     Q_PROPERTY(QVariantList rows READ rows NOTIFY changed)
     Q_PROPERTY(bool canCheck READ canCheck NOTIFY changed)
+    // That of the last good read, which is "0" before the first choice, or empty.
+    Q_PROPERTY(QString revision READ revision NOTIFY changed)
+    Q_PROPERTY(bool canChoose READ canChoose NOTIFY changed)   // or fetch
+    Q_PROPERTY(QVariantList report READ report NOTIFY changed) // what became of the last command
+    Q_PROPERTY(QString retryId READ retryId NOTIFY changed)    // what retry() repeats, or empty
 
   public:
     explicit RatesModel(std::function<QTimeZone()> zone) : zone_(std::move(zone)) {}
@@ -26,19 +33,34 @@ class RatesModel final : public QObject {
     QString statusId() const { return status_; }
     QVariantList rows() const { return rows_; }
     bool canCheck() const { return open_ && connected_ && !waiting_; }
+    QString revision() const { return revision_; }
+    bool canChoose() const { return canCheck() && !revision_.isEmpty() && !kept_; }
+    QVariantList report() const { return report_; }
+    QString retryId() const;
     Q_INVOKABLE void enter();
     Q_INVOKABLE void leave();
-    Q_INVOKABLE void check(); // reads them again
+    Q_INVOKABLE void check();  // reads them again
+    Q_INVOKABLE void choose(); // the only source there is
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void retry(); // the kept command, byte for byte
 
   signals:
     void changed();
     void offeredChanged();
 
   private:
+    struct Command {
+        bool choice; // or a fetch
+        QString id;
+        QByteArray bytes;
+        bool repeated = false;
+    };
     void sessionChanged();
     void clear();
+    void send(bool choice);
     void request();
     void complete(const TransportResult &result);
+    void completeCommand(const HttpReply &reply);
     QString take(const HttpReply &reply);
 
     std::function<QTimeZone()> zone_;
@@ -49,8 +71,9 @@ class RatesModel final : public QObject {
     quint64 generation_ = 0, session_ = 0;
     bool offered_ = false, connected_ = false, open_ = false, waiting_ = false;
     bool returned_ = false; // read again by itself after a loss, and not answered since
-    QString status_;
-    QVariantList rows_;
+    QString status_, revision_;
+    QVariantList rows_, report_;
+    std::optional<Command> sending_, kept_; // under way, and sent without a clear answer
 };
 
 } // namespace subathon::desktop
