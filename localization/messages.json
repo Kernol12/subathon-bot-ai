@@ -4155,6 +4155,16 @@
       }
     },
     {
+      "id": "refund.would_apply",
+      "description": "In the preview of a refund: this is what it would do to the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Would apply"},
+        "de": {"text": "Würde angewendet"}
+      }
+    },
+    {
       "id": "refund.you",
       "description": "On a refund of a tip: who recorded it, before the reason of that person.",
       "parameters": {},

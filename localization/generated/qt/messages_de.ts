@@ -2077,6 +2077,11 @@
       <extracomment>On a refund of a tip: nobody is known to have recorded it.</extracomment>
       <translation>Herkunft unbekannt.</translation>
     </message>
+    <message id="refund.would_apply">
+      <source>Would apply</source>
+      <extracomment>In the preview of a refund: this is what it would do to the timer.</extracomment>
+      <translation>Würde angewendet</translation>
+    </message>
     <message id="refund.you">
       <source>You recorded this refund. Reason</source>
       <extracomment>On a refund of a tip: who recorded it, before the reason of that person.</extracomment>

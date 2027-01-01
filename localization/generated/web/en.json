@@ -2945,6 +2945,13 @@
         "text": "Origin unknown."
       }
     },
+    "refund.would_apply": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Would apply"
+      }
+    },
     "refund.you": {
       "parameters": {},
       "plural": null,

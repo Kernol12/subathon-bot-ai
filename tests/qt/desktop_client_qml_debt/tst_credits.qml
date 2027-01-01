@@ -523,7 +523,7 @@ OrbitCase {
         compare(texts(shown("creditsPanel")).length, 2 + spent.length)
     }
 
-    // #1599 part 3A: the preview of a refund of this tip. Rows P2-P9 are in the examples table of its pull request.
+    // #1599 part 3A: the preview of a refund of this tip. Rows P2-P10 are in the examples table of its pull request.
     readonly property string large: "The result is too large."
     readonly property string failed: "Preview unavailable. Refresh the list or try again later."
     // What the server says to one: that all of the 2 s and 2.5 points can be taken, with these changes.
@@ -539,7 +539,7 @@ OrbitCase {
     // What the page says about it, all below the proof that the tip has no refund.
     function quote(amount, left = "4.2 EUR", back = "0 EUR", number = 0) { return ["Refunds recorded: " + number + " · Refunded " + back + " · Left " + left, "If recorded now · " + amount] }
     function wants(main, points) { return ["Requested: remove " + main + " · restore time debt " + zero, "Points to remove " + points] }
-    readonly property var small: [...quote("0.42 EUR"), ...wants("0:00:00.200", "0.25"), "Applied", moved("0:00:00.200"), debt()]
+    readonly property var small: [...quote("0.42 EUR"), ...wants("0:00:00.200", "0.25"), "Would apply", moved("0:00:00.200"), debt()]
     function plans(lines, card = paid(none), currency = "EUR") {
         says("Close", "No refunds recorded.", ...card, "Preview only. No refund is recorded and no money is sent. Time and debt can still change.", "Amount (" + currency + ")", "Calculate", "Preview full remainder", ...lines)
     }
@@ -625,8 +625,8 @@ OrbitCase {
             press("refundFull")
             compare(item("refundAmount").text, "")
             answer(choice("42e-1", first, second))
-            plans([...quote("4.2 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", ...(first ? ["Applied", moved("0:00:01", zero, zero, "0:00:01"), debt()] : [large]),
-                   "Remove, keep the rest as time debt", ...(second ? ["Applied", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")] : [large])])
+            plans([...quote("4.2 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", ...(first ? ["Would apply", moved("0:00:01", zero, zero, "0:00:01"), debt()] : [large]),
+                   "Remove, keep the rest as time debt", ...(second ? ["Would apply", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")] : [large])])
         }
         asks(["42e-1"], ["42e-1"], ["42e-1"])
         reads(null)
@@ -757,12 +757,12 @@ OrbitCase {
 
     function test_P9_whole() {
         const words = {en: ["Amount (EUR)", "Calculate", "Preview full remainder", "4.20", "Enter an amount above zero, for example 4.20, without spaces or thousands separators.", "Preview refund",
-                 ["Preview only. No refund is recorded and no money is sent. Time and debt can still change."], [...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", "Applied", moved("0:00:01", zero, zero, "0:00:01"), debt(),
-                 "Remove, keep the rest as time debt", "Applied", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")]],
+                 ["Preview only. No refund is recorded and no money is sent. Time and debt can still change."], [...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", "Would apply", moved("0:00:01", zero, zero, "0:00:01"), debt(),
+                 "Remove, keep the rest as time debt", "Would apply", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")]],
             de: ["Betrag (EUR)", "Berechnen", "Gesamten Restbetrag prüfen", "4,20", "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen.", "Rückerstattung prüfen",
                  ["Nur Vorschau. Es wird keine Rückerstattung erfasst und kein Geld gesendet. Zeit und Zeitschuld können sich noch ändern."],
-                 ["Erfasste Rückerstattungen: 0 · Erstattet 0 EUR · Übrig 4.2 EUR", "Wenn jetzt erfasst · 4.20 EUR", "Angefordert: 0:00:02 abziehen · 0:00:00 Zeitschuld wiederherstellen", "Abzuziehende Punkte 2.5", "Abziehen, bei null stoppen", "Angewendet",
-                  "Abgezogen 0:00:01 · Zeitschuld wiederhergestellt 0:00:00 · Neue Zeitschuld 0:00:00 · Nicht abgezogen 0:00:01 · Nicht wiederhergestellt 0:00:00", "Offene Zeitschuld: 0:00:00.", "Abziehen, Rest als Zeitschuld behalten", "Angewendet",
+                 ["Erfasste Rückerstattungen: 0 · Erstattet 0 EUR · Übrig 4.2 EUR", "Wenn jetzt erfasst · 4.20 EUR", "Angefordert: 0:00:02 abziehen · 0:00:00 Zeitschuld wiederherstellen", "Abzuziehende Punkte 2.5", "Abziehen, bei null stoppen", "Würde angewendet",
+                  "Abgezogen 0:00:01 · Zeitschuld wiederhergestellt 0:00:00 · Neue Zeitschuld 0:00:00 · Nicht abgezogen 0:00:01 · Nicht wiederhergestellt 0:00:00", "Offene Zeitschuld: 0:00:00.", "Abziehen, Rest als Zeitschuld behalten", "Würde angewendet",
                   "Abgezogen 0:00:01 · Zeitschuld wiederhergestellt 0:00:00 · Neue Zeitschuld 0:00:01 · Nicht abgezogen 0:00:00 · Nicht wiederhergestellt 0:00:00", "Offene Zeitschuld: 0:00:01."]]}
         const foot = ["Server", "Time", "TimeState"].map(name => "menu" + name).concat("signOut", "signOutMessage", "appearanceSystem", "languageChoice")
         const reach = (name, next) => {

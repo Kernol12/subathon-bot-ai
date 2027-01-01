@@ -107,7 +107,10 @@ Column {
             }
             Connections {
                 target: panel.model
-                function onPreviewChanged() { amount.text = panel.model.refundAmount }
+                // Without a draft the field also forgets what it held, so that Undo never brings it back.
+                function onPreviewChanged() {
+                    panel.model.refundAmount || panel.model.badAmount ? amount.text = panel.model.refundAmount : amount.wipe()
+                }
             }
         }
         // Both are locked until the answer, so the focus goes to the field first.

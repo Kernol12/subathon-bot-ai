@@ -2945,6 +2945,13 @@
         "text": "Herkunft unbekannt."
       }
     },
+    "refund.would_apply": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Würde angewendet"
+      }
+    },
     "refund.you": {
       "parameters": {},
       "plural": null,

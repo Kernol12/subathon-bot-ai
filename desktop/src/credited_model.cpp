@@ -143,11 +143,11 @@ QString amountOf(const QString &amount) {
         {{"numerator", parts.join("") + zeros(shift)}, {"denominator", '1' + zeros(-shift)}});
 }
 
-// What a refund did to the timer and the time debt after it, or none as above.
-QVariantList linesOfTimer(const QString &caption, const QJsonObject &result) {
-    static const QHash<QString, QString> words{{"applied", "rules.applied"},
-                                               {"held", "refund.held"},
-                                               {"finished", "timer.command.finished"}};
+// What a refund did to the timer or would do, and the time debt after it, or none as above.
+QVariantList linesOfTimer(const QString &caption, const QJsonObject &result,
+                          const QString &applied = "rules.applied") {
+    const QHash<QString, QString> words{
+        {"applied", applied}, {"held", "refund.held"}, {"finished", "timer.command.finished"}};
     static const std::pair<const char *, const char *> legs[]{{"main_removed_ms", "removed"},
                                                               {"restored_ms", "restored"},
                                                               {"deficit_debt_ms", "added"},
@@ -254,7 +254,8 @@ QVariantList linesOfRefund(const QJsonObject &entry, const QJsonValue &resolutio
 // What one outcome of a preview would do, or none as above.
 QVariantList linesOfOutcome(const QString &caption, const QJsonValue &outcome) {
     const auto result = outcome.toObject();
-    return result.size() == 3 ? linesOfTimer(caption, result) : QVariantList{};
+    return result.size() == 3 ? linesOfTimer(caption, result, "refund.would_apply")
+                              : QVariantList{};
 }
 
 // The lines of a preview of this amount for the tip in this row, or none as above. Its revision is
@@ -278,7 +279,8 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &row, cons
                none = single && outcome.isNull();
     if (reply.body.size() > 65536 || body["contribution_id"] != row["contribution_id"] ||
         body["receipt_id"] != row["receipt_id"] || body["amount"] != amount ||
-        body["currency"] != currency || !position || paid.isEmpty() || left.isEmpty())
+        body["currency"] != currency || !position || paid.isEmpty() || left.isEmpty() ||
+        (body["remaining_money"]["numerator"] == "0") != (body["refusal"] == "exhausted"))
         return {};
     const QVariantList lines{
         filled("credit.balance",
