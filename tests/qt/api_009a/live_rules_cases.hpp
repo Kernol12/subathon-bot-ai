@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1944 part 1: rows L01 to L20 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs on
+// #1944: rows L01 to L20 and L23 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs on
 // the real program. Nothing in the program calls the save yet, so the rows queue it themselves and
 // complete it as a route will. What is stored and in force is compared with live_rules_fixture.hpp.
 #pragma once
@@ -624,6 +624,45 @@ inline void ended_process(Exit place) {
         ready(r);
         QVERIFY(view_of(*r.program) == (place == after_commit ? expected(x) : started()));
         QVERIFY(records(r.db) == wanted);
+    });
+}
+// A live save needs an event that has started. The refused store differs from each of the first
+// two only in one thing, and a finished event opens as before.
+inline void L23() {
+    const auto x = live(f());
+    for (const bool saved : {true, false})
+        row([&] {
+            StartRig r;
+            seeded(r);
+            if (saved)
+                store(r.db, x);
+            else
+                make_ready(r.db);
+            const auto kept = tables(r.db);
+            ready(r);
+            require(view_of(*r.program) == (saved ? expected(x) : started()) &&
+                        r.connects == int(saved),
+                    "Active with a live save, or Ready without one");
+            if (!saved)
+                require(r.program->unavailable() == Off::not_started && tables(r.db) == kept,
+                        "A Ready timer has not started");
+        });
+    row([&] {
+        StartRig r;
+        running(r);
+        saves(r, {x});
+        QVERIFY(r.fire({3720000, 3721000}));
+        r.stop();
+        ready(r);
+        QVERIFY(view_of(*r.program) == expected(x));
+        QCOMPARE(r.call(Route::state), state("finished", "grace", 0, 0, "[]", 3721000));
+    });
+    row([&] {
+        StartRig r;
+        seeded(r);
+        store(r.db, x);
+        make_ready(r.db);
+        refused(r, "Ready with a live save");
     });
 }
 } // namespace live_rules

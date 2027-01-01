@@ -106,4 +106,47 @@ inline void store(const QString &db, const Live &x) {
                blob(x.text) + ',' + (x.link.isEmpty() ? QByteArray("NULL") : blob(x.link)) + ')';
     sql::corrupt(db, sql);
 }
+// Makes the started event of a stopped store Ready, which the program never stores. Only the
+// lifecycle of the head changes, in its column and in its SAS1 document. The fields before it are
+// walked by hand, and the phase and the two times behind it show that the walk ends there.
+inline void make_ready(const QString &db) {
+    const QString where = " WHERE token=(SELECT token FROM subathon_app_head)";
+    const auto read = [&] {
+        return sql::Observer(db).rows("SELECT * FROM subathon_app_states" + where);
+    };
+    auto rows = read();
+    require(rows.size() == 1 && rows[0].size() == 11, "PREREQUISITE: one head");
+    auto &row = rows[0]; // Column 2 is the document, and 4 to 7 are these four fields.
+    auto document = row[2].toByteArray();
+    qsizetype at = 4; // Behind "SAS1".
+    const auto count = [&] {
+        const auto value = qFromBigEndian<quint32>(document.sliced(at, 4).constData());
+        at += 4;
+        return qsizetype(value);
+    };
+    const auto text = [&] {
+        const auto size = count();
+        at += size;
+    };
+    text(); // The configuration.
+    if (document.at(at++))
+        text(); // The basis.
+    text();     // The clock lineage.
+    text();     // The observation.
+    at += 8;    // Its UTC.
+    const auto steps = count();
+    at += steps * 17; // Elapsed time, UTC and pause of each step.
+    text();           // The policy.
+    const auto active =
+        QByteArray("\1\0", 2) + u32(0) + u32(row[6].toUInt()) + u32(0) + u32(row[7].toUInt());
+    require(document.startsWith("SAS1") && document.mid(at, active.size()) == active &&
+                row[4] == 1 && row[5] == 0,
+            "PREREQUISITE: the head is Active in Main");
+    document[at] = 0;
+    row[2] = document;
+    row[4] = 0;
+    sql::corrupt(db, {"UPDATE subathon_app_states SET lifecycle=0,document=X'" + document.toHex() +
+                      '\'' + where});
+    require(read() == rows, "PREREQUISITE: only the lifecycle has changed");
+}
 } // namespace live_rules

@@ -1440,6 +1440,7 @@ class StartTests final : public QObject {
     void L18_lost_live_ack() { live_rules::L18(); }
     void L19_ended_before_commit() { live_rules::ended_process(live_rules::before_commit); }
     void L20_ended_after_commit() { live_rules::ended_process(live_rules::after_commit); }
+    void L23_ready_with_a_live_save() { live_rules::L23(); }
     // #1834. The newest timer, milestones and rules replace their three values together, and the
     // revision becomes 3. The other values under these four keys stay without effect.
     void S25_saved_milestones_with_timer_and_rules() {
