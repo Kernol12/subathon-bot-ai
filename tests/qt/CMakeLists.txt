@@ -55,10 +55,10 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_link_libraries(desktop_client_quick PRIVATE
         subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest subathon_desktop_runtime)
     subathon_target_options(desktop_client_quick)
-    # One program, eight entries, none near the time limit: the pages (#1785), the page Rules (#1983), the
+    # One program, nine entries, none near the time limit: the pages (#1785), the page Rules (#1983), the
     # main screen's cases (#1602), those of the page Timer (#1905), the Twitch card of Connections (#1707),
-    # its StreamElements card (#1905) and the question for the password (#1723) have folders of their own,
-    # all others stay in desktop_client_qml.
+    # its StreamElements card (#1905), the question for the password (#1723) and the time debt (#2069) have
+    # folders of their own, all others stay in desktop_client_qml.
     add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-pages.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-rules.suite COMMAND desktop_client_quick)
@@ -67,9 +67,10 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     add_test(NAME desktop-client.quick-connections.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-elements.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-password.suite COMMAND desktop_client_quick)
+    add_test(NAME desktop-client.quick-debt.suite COMMAND desktop_client_quick)
     set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite desktop-client.quick-timer.suite
         desktop-client.quick-pages.suite desktop-client.quick-rules.suite desktop-client.quick-elements.suite
-        desktop-client.quick-connections.suite desktop-client.quick-password.suite PROPERTIES
+        desktop-client.quick-connections.suite desktop-client.quick-password.suite desktop-client.quick-debt.suite PROPERTIES
         LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
     set_tests_properties(desktop-client.models.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -97,6 +98,8 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         TIMEOUT 240)
     set_tests_properties(desktop-client.quick-password.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_password")
+    set_tests_properties(desktop-client.quick-debt.suite PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_debt")
 
     subathon_add_qt_suite(desktop_timer_tests
         NAME desktop-timer.models SOURCES desktop_timer_tests.cpp

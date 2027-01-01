@@ -12,10 +12,11 @@ SCRIPT = Path(__file__).resolve().parents[2] / "tools/windows_desktop_ci.py"
 sys.path.insert(0, str(SCRIPT.parent))
 import windows_desktop_ci as ci
 
-# Counted by hand in tests/qt/CMakeLists.txt: 15 client, 2 milestone and 6 single entries.
+# Counted by hand in tests/qt/CMakeLists.txt: 16 client, 2 milestone and 6 single entries.
 NAMES = [f"desktop-client.{suite}.suite" for suite in (
     "models login overlay_links elements twitch_setup transport owner-setup "
-    "quick quick-pages quick-rules quick-main quick-timer quick-connections quick-elements quick-password").split()]
+    "quick quick-pages quick-rules quick-main quick-timer quick-connections quick-elements quick-password "
+    "quick-debt").split()]
 NAMES += ["desktop-milestone.models.suite", "desktop-milestone.r1179-3.suite"]
 NAMES += [f"desktop-{kind}.models.suite" for kind in
           "timer contribution modifier rule integration rate".split()]
