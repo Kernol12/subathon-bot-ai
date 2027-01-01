@@ -264,6 +264,7 @@ class ReviewHttp final : public ReviewTransport {
     ~ReviewHttp() override {
         cancelReview();
         cancelCredited();
+        cancelRates();
     }
 
     void readReview(const QByteArray &authorization, const QByteArray &body,
@@ -302,6 +303,11 @@ class ReviewHttp final : public ReviewTransport {
         post(credited_, "/api/v1/support/refund", authorization, body, std::move(completion));
     }
     void cancelCredited() override { cancelProtected(credited_); }
+    void readRates(const QByteArray &authorization, const QByteArray &body,
+                   Completion completion) override {
+        post(rates_, "/api/v1/rates/status", authorization, body, std::move(completion));
+    }
+    void cancelRates() override { cancelProtected(rates_); }
 
   private:
     // One request at a time in this place.
@@ -315,7 +321,7 @@ class ReviewHttp final : public ReviewTransport {
     }
 
     QUrl origin_;
-    QPointer<QNetworkReply> pending_, credited_;
+    QPointer<QNetworkReply> pending_, credited_, rates_;
     QNetworkAccessManager network_;
 };
 

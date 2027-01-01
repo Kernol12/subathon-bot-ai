@@ -1962,6 +1962,166 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Yes</translation>
     </message>
+    <message id="rates.about">
+      <source>Frankfurter gives a date but no publication time. It publishes no quota and may limit requests. There is no backup source.</source>
+      <extracomment>Exchange rates, what Frankfurter does not say.</extracomment>
+      <translation>Frankfurter gives a date but no publication time. It publishes no quota and may limit requests. There is no backup source.</translation>
+    </message>
+    <message id="rates.age">
+      <source>Age at last check</source>
+      <extracomment>Exchange rates, age of that fetch when the server answered.</extracomment>
+      <translation>Age at last check</translation>
+    </message>
+    <message id="rates.busy">
+      <source>Another request is running.</source>
+      <extracomment>Exchange rates, wait for another request.</extracomment>
+      <translation>Another request is running.</translation>
+    </message>
+    <message id="rates.changed">
+      <source>The settings changed.</source>
+      <extracomment>Exchange rates, failure because of other settings.</extracomment>
+      <translation>The settings changed.</translation>
+    </message>
+    <message id="rates.check">
+      <source>Check status</source>
+      <extracomment>Exchange rates, button that reads the status.</extracomment>
+      <translation>Check status</translation>
+    </message>
+    <message id="rates.clear">
+      <source>Within limit</source>
+      <extracomment>Exchange rates, an age below its limit, after that age.</extracomment>
+      <translation>Within limit</translation>
+    </message>
+    <message id="rates.clock">
+      <source>The time is unknown.</source>
+      <extracomment>Exchange rates, wait because the server does not know the time.</extracomment>
+      <translation>The time is unknown.</translation>
+    </message>
+    <message id="rates.date_limit">
+      <source>Warning period from midnight UTC after the rate date</source>
+      <extracomment>Exchange rates, limit for the age of a rate date.</extracomment>
+      <translation>Warning period from midnight UTC after the rate date</translation>
+    </message>
+    <message id="rates.delay">
+      <source>The source asked us to wait.</source>
+      <extracomment>Exchange rates, wait that the source asked for.</extracomment>
+      <translation>The source asked us to wait.</translation>
+    </message>
+    <message id="rates.denied">
+      <source>Permission is missing.</source>
+      <extracomment>Exchange rates, wait because of a missing permission.</extracomment>
+      <translation>Permission is missing.</translation>
+    </message>
+    <message id="rates.earliest">
+      <source>Earliest allowed</source>
+      <extracomment>Exchange rates, when the next fetch is allowed.</extracomment>
+      <translation>Earliest allowed</translation>
+    </message>
+    <message id="rates.ecb">
+      <source>Frankfurter/ECB</source>
+      <extracomment>Exchange rates, name of the source.</extracomment>
+      <translation>Frankfurter/ECB</translation>
+    </message>
+    <message id="rates.empty">
+      <source>No rate source selected.</source>
+      <extracomment>Exchange rates, no source chosen.</extracomment>
+      <translation>No rate source selected.</translation>
+    </message>
+    <message id="rates.endless">
+      <source>The end of the wait is too far away to show.</source>
+      <extracomment>Exchange rates, wait without an end that can be shown.</extracomment>
+      <translation>The end of the wait is too far away to show.</translation>
+    </message>
+    <message id="rates.failed">
+      <source>Last failed attempt</source>
+      <extracomment>Exchange rates, time of the last failure.</extracomment>
+      <translation>Last failed attempt</translation>
+    </message>
+    <message id="rates.fetch_limit">
+      <source>Warn when fetch age reaches</source>
+      <extracomment>Exchange rates, limit for the age of the fetch.</extracomment>
+      <translation>Warn when fetch age reaches</translation>
+    </message>
+    <message id="rates.fetched">
+      <source>Fetched on</source>
+      <extracomment>Exchange rates, when a rate was fetched.</extracomment>
+      <translation>Fetched on</translation>
+    </message>
+    <message id="rates.fetching">
+      <source>Fetching now.</source>
+      <extracomment>Exchange rates, a fetch is under way.</extracomment>
+      <translation>Fetching now.</translation>
+    </message>
+    <message id="rates.interval">
+      <source>Fetch interval</source>
+      <extracomment>Exchange rates, time between two fetches.</extracomment>
+      <translation>Fetch interval</translation>
+    </message>
+    <message id="rates.invalid">
+      <source>The reply was unusable.</source>
+      <extracomment>Exchange rates, failure because of the reply.</extracomment>
+      <translation>The reply was unusable.</translation>
+    </message>
+    <message id="rates.last">
+      <source>Last successful fetch</source>
+      <extracomment>Exchange rates, time of the last successful fetch.</extracomment>
+      <translation>Last successful fetch</translation>
+    </message>
+    <message id="rates.never">
+      <source>No fetch has succeeded yet.</source>
+      <extracomment>Exchange rates, no successful fetch.</extracomment>
+      <translation>No fetch has succeeded yet.</translation>
+    </message>
+    <message id="rates.old">
+      <source>Too old</source>
+      <extracomment>Exchange rates, an age at its limit, after that age.</extracomment>
+      <translation>Too old</translation>
+    </message>
+    <message id="rates.queued">
+      <source>Manual request waiting</source>
+      <extracomment>Exchange rates, why a fetch by hand still waits.</extracomment>
+      <translation>Manual request waiting</translation>
+    </message>
+    <message id="rates.retry">
+      <source>Waiting to try again.</source>
+      <extracomment>Exchange rates, wait before another attempt.</extracomment>
+      <translation>Waiting to try again.</translation>
+    </message>
+    <message id="rates.slot">
+      <source>Scheduled fetch</source>
+      <extracomment>Exchange rates, time of the next planned fetch.</extracomment>
+      <translation>Scheduled fetch</translation>
+    </message>
+    <message id="rates.temporary">
+      <source>The fetch failed temporarily.</source>
+      <extracomment>Exchange rates, temporary failure.</extracomment>
+      <translation>The fetch failed temporarily.</translation>
+    </message>
+    <message id="rates.title">
+      <source>Exchange rates</source>
+      <extracomment>Exchange rates, name of the page.</extracomment>
+      <translation>Exchange rates</translation>
+    </message>
+    <message id="rates.uncertain">
+      <source>Of those, delivery uncertain</source>
+      <extracomment>Exchange rates, count of the requests without a clear answer.</extracomment>
+      <translation>Of those, delivery uncertain</translation>
+    </message>
+    <message id="rates.unreadable">
+      <source>The wait time is unreadable.</source>
+      <extracomment>Exchange rates, wait that could not be read.</extracomment>
+      <translation>The wait time is unreadable.</translation>
+    </message>
+    <message id="rates.unresolved">
+      <source>The server cannot determine the date yet.</source>
+      <extracomment>Exchange rates, wait until the server knows the date.</extracomment>
+      <translation>The server cannot determine the date yet.</translation>
+    </message>
+    <message id="rates.usage">
+      <source>This server’s usage</source>
+      <extracomment>Exchange rates, count of all requests.</extracomment>
+      <translation>This server’s usage</translation>
+    </message>
     <message id="refund.advanced">
       <source>More refunds have been recorded. Check them before continuing.</source>
       <extracomment>On the refunds of a tip: others came after the one that was sent, which is settled.</extracomment>
