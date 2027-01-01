@@ -399,13 +399,20 @@ bool read_stops(Details &d, const rs::FirstTrial &trial, const rs::RootCapture &
     return true;
 }
 
+// `goals` is read from the store if it is empty. `next` gets it with the milestones of this award,
+// but what is derived from the score stays so.
 bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfiguration &file,
-                   rs::UnitEffects &unit) {
-    const auto source = milestone::stored(s, file);
-    const auto before = milestone::progression(file, unit.advanced_before, source);
-    const auto after = milestone::progression(file, unit.after, source, true);
+                   rs::UnitEffects &unit, std::optional<milestone::Source> &goals,
+                   milestone::Source &next) {
+    if (!goals)
+        goals = milestone::stored(s, file);
+    const auto before = milestone::progression(file, unit.advanced_before, *goals);
+    const auto after = milestone::progression(file, unit.after, *goals, true);
     if (!before || !after || before->completed_prefix.size() > after->completed_prefix.size())
         return false;
+    next = *goals;
+    if (std::holds_alternative<std::vector<core::MilestoneCompletion>>(next))
+        next = after->completed_prefix;
     rc::Award award;
     award.track_ref = file.milestones.track_ref;
     for (auto i = before->completed_prefix.size(); i < after->completed_prefix.size(); ++i) {
@@ -801,9 +808,19 @@ struct RulePorts::Deciding {
     }
 };
 
+// The state that one evaluation starts from: one cut of the stored head and its pause reasons, and
+// after a ready Accept of the same read what that would leave (#1677). Never stored.
+struct RulePorts::Projected {
+    std::string token{}; // of the stored head
+    std::optional<RuleCreditCut> cut{};
+    core::PauseReasons pause{};
+    std::optional<milestone::Source> goals{}; // once an award needs them
+};
+
 RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
                                             const SessionLookupRequest &proof,
-                                            rc::Reviewer *reviewer, Deciding *deciding) {
+                                            rc::Reviewer *reviewer, Deciding *deciding,
+                                            Projected *projected) {
     using enum PreviewStatus;
     const auto &who = request.account;
     if (!reviewer || !addressed(who, proof) ||
@@ -811,8 +828,8 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
          (request.intent != rc::Intent::reject || request.settle != rc::Settle{})) ||
         (request.settle.rate && request.settle.manual))
         return {};
-    return [this, &request, &proof, &who, reviewer,
-            deciding](const SqliteWorkSession &s) -> Preview {
+    return [this, &request, &proof, &who, reviewer, deciding,
+            projected](const SqliteWorkSession &s) -> Preview {
         auto admission = reviewer->check(s, rc::Check::admission, who, proof, nullptr);
         if (admission.access == rc::Access::denied)
             return {denied};
@@ -832,11 +849,20 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         const auto choices = needed(source);
         const bool fits = request.intent == rc::Intent::reject || fitting(request.settle, choices);
         const auto &head = source.inputs.current_state;
-        const auto cut = state_->cut(s, head);
-        if (!cut || head.token.empty() ||
-            cut->advanced.timer.lifecycle == core::TimerLifecycle::Ready)
+        Projected stored;
+        auto &from = projected ? *projected : stored;
+        auto &cut = from.cut;
+        if (!cut) {
+            cut = state_->cut(s, head);
+            if (!cut || head.token.empty() ||
+                cut->advanced.timer.lifecycle == core::TimerLifecycle::Ready)
+                return {unavailable};
+            from.pause = pause_reasons(s, head, cut->paused);
+            from.token = head.token;
+        } else if (head.token != from.token) {
             return {unavailable};
-        const auto pause = pause_reasons(s, head, cut->paused);
+        }
+        const auto &pause = from.pause;
         auto arrival = source.arrival;
         std::optional<core::PlanValuation> rate;
         std::optional<core::RuleExplicitValuation> by_hand; // #1967. A decision also has `rate`.
@@ -905,8 +931,9 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         auto unit = actions->unit_effects(s);
         if (unit.hold || unit.base_token != head.token)
             return {unavailable};
+        milestone::Source reached;
         if (supported && fits && d.blockers.empty() && trial.result == Result::prepared)
-            supported = project_award(s, d, state_->file, unit);
+            supported = project_award(s, d, state_->file, unit, from.goals, reached);
 
         for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
             const auto decision = reviewer->check(s, check, who, proof, &d);
@@ -956,6 +983,9 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
             deciding->credit = trial.credit;
             deciding->actions = actions;
             deciding->effects = d.award->actuals;
+        } else if (projected && request.intent == rc::Intent::accept) {
+            cut->advanced = std::move(unit.after);
+            from.goals = std::move(reached);
         }
         return {ready, std::move(d), value, std::move(shown)};
     };
@@ -983,6 +1013,22 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
         work.error != WorkError::not_committed)
         return {unavailable};
     return answer;
+}
+
+std::vector<Preview> RulePorts::preview_reviews(const SqliteWorkSession &s,
+                                                std::span<const rc::Request> requests,
+                                                const SessionLookupRequest &proof,
+                                                rc::Reviewer *reviewer) {
+    using enum PreviewStatus;
+    Projected projected;
+    std::vector<Preview> out;
+    for (const auto &request : requests) {
+        const auto read = evaluation(request, proof, reviewer, nullptr, &projected);
+        review_detail::require(read && !state_->stopped);
+        const auto status = out.emplace_back(read(s)).status;
+        review_detail::require(status != inert && status != denied && status != unavailable);
+    }
+    return out;
 }
 
 rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
@@ -1320,9 +1366,9 @@ RulePorts::known_stops(const SqliteWorkSession &s, std::string_view installation
     return out;
 }
 bool RulePorts::stopped() const { return state_->stopped; }
-std::optional<RulePorts::RefundCut>
-RulePorts::refund_cut(const SqliteWorkSession &s, const ApplicationStateSnapshot &head,
-                      const std::string &installation) const {
+std::optional<RulePorts::RefundCut> RulePorts::refund_cut(const SqliteWorkSession &s,
+                                                          const ApplicationStateSnapshot &head,
+                                                          const std::string &installation) const {
     const auto cut = state_->cut(s, head);
     if (!cut)
         return {};
@@ -1340,10 +1386,17 @@ RulePorts::refund_cut(const SqliteWorkSession &s, const ApplicationStateSnapshot
     if (pause.contains(core::PauseReason::RecoveryReview))
         return {};
     const auto &file = state_->file;
-    return RefundCut{{std::move(clock), file.timer.config, std::move(evidence), cut->paused, false,
-                      file.timer.maximum_main_ms, {}, {installation, file.milestones.track_ref},
+    return RefundCut{{std::move(clock),
+                      file.timer.config,
+                      std::move(evidence),
+                      cut->paused,
+                      false,
+                      file.timer.maximum_main_ms,
+                      {},
+                      {installation, file.milestones.track_ref},
                       MilestoneRefundPolicy::review},
-                     cut->advanced.timer, std::move(pause)};
+                     cut->advanced.timer,
+                     std::move(pause)};
 }
 std::optional<rc::DecisionStatus> RulePorts::broken(const SqliteWorkResult &work) {
     return state_->broken<rc::DecisionStatus>(work);

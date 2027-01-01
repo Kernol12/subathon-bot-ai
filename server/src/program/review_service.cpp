@@ -74,14 +74,15 @@ class Owner final : public credit::Reviewer {
     }
     bool still(const SqliteWorkSession &s) { return now(s, true).access == Access::permit; }
     // One read, only for an answer that this owner may have, ended by its rollback. Else `refused`.
-    bool read(const std::function<void(const SqliteWorkSession &)> &body) {
+    // `again` is that of now(), for the check after the body.
+    bool read(const std::function<void(const SqliteWorkSession &)> &body, bool again = false) {
         bool answered = false;
         const auto work = ports_.writer.run_idle_owner_work([&](const auto &context) -> QVariant {
             const auto s = context.begin();
             try {
                 if (now(s).access == Access::permit) {
                     body(s);
-                    answered = now(s).access == Access::permit;
+                    answered = now(s, again).access == Access::permit;
                 }
             } catch (...) {
                 answered = false; // Unreadable or damaged.
@@ -1279,6 +1280,31 @@ Result<credit::Preview> Service::preview(const SessionLookupRequest &session,
     if (view.status == inert || view.status == denied || view.status == unavailable)
         return owner.refused;
     return view;
+}
+
+Result<std::vector<credit::Preview>> Service::previews(const SessionLookupRequest &session,
+                                                       std::vector<credit::Request> asked) {
+    bool valid = !asked.empty() && asked.size() <= 5;
+    std::uint64_t last = 0;
+    for (const auto &[account, subject, intent, previous, settle] : asked) {
+        valid = valid && subject.receipt.value > last && chosen(intent, settle);
+        last = subject.receipt.value;
+    }
+    if (!valid)
+        return Failure::invalid;
+    auto *rules = host(ports_);
+    if (!rules)
+        return Failure::unavailable;
+    Owner owner(ports_, session);
+    std::vector<credit::Preview> views;
+    const auto preview = [&](const SqliteWorkSession &s) {
+        for (auto &one : asked)
+            one.account = owner.who;
+        views = rules->preview_reviews(s, asked, session, &owner);
+    };
+    if (!owner.read(preview, true))
+        return owner.refused;
+    return views;
 }
 
 void Service::decide(const Decide &asked, std::function<void(Result<Decided>)> done) {
