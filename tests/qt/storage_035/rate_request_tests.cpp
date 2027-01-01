@@ -6,14 +6,12 @@
 // or the real one of #1791 (World::store and fixtureBytes).
 // The rows of #1803 use the real change log instead of the fake one.
 #include "../rates_016/fixture.hpp"
-#include "../storage_035/v38_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
 #include "frankfurter_ecb.hpp"
 #include "program/writer_profile.hpp"
+#include "rate_stores.hpp"
 #include "rate_sync.hpp"
 #include "sqlite_history_day.hpp"
-#include "successor_support.hpp"
-#include "w1_heads.hpp"
 #include <QTimeZone>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
@@ -1158,7 +1156,7 @@ const LogProof log_proofs[]{
 
 class RateRequestTests final : public QObject {
     Q_OBJECT
-    s3::DisposableFile fresh_, v33_, v34_;
+    s3::DisposableFile fresh_; // The first store of the linked list.
     std::optional<r16::Bases> bases_;
 
     static void rows(std::initializer_list<const char *> names) {
@@ -1174,22 +1172,13 @@ class RateRequestTests final : public QObject {
 
   private slots:
     void initTestCase() {
-        row([this] {
-            SqliteWriter writer;
-            check(writer.open(fresh_.path(), s3::setup_profile) == StorageError::none, "Open");
-            s3::expect_commit(s3::collect_migration<MigrationResult>([&](auto done) {
-                                  return sd::enqueue_fresh_store(writer, {}, std::move(done));
-                              }).work);
-            s3::shutdown_writer(writer);
-            build_empty_v22(v33_);
-            rebuild_v23(v33_);
-            rate_state_v34::build_v33(v33_);
-            v33_.copy_to(v34_);
-            setup_sections_v35::build_v34(v34_, 33);
-        });
+        row([this] { rate_stores::build(fresh_); });
     }
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#endif
     void refuses_data() { rows(refusals, &Act::name); }
     void refuses() {
         QFETCH(int, index);
@@ -1206,46 +1195,61 @@ class RateRequestTests final : public QObject {
             check(w.sent.empty() && w.image() == after, "Nothing is sent, repaired or queued");
         });
     }
+#if defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG) && !defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+  private slots:
+#else
+  private:
+#endif
     void olderStore() {
         row([this] {
-            World w(v33_, {}, false);
-            same(restore(w), "rejected unavailable");
-            same(w.choose(wanted_settings(), {"alice", "panel", "key", 0}),
-                 "rejected not_restored");
-            check(w.sent.empty() && w.logged.empty(), "No effect at version 33");
+            World w(fresh_, {}, false);
+            rate_stores::below(*w.writer, w.file.path(), "subathon_rate_sync_state", [&] {
+                same(restore(w), "rejected unavailable");
+                same(w.choose(wanted_settings(), {"alice", "panel", "key", 0}),
+                     "rejected not_restored");
+            });
+            check(w.sent.empty() && w.logged.empty(), "No effect at version 21");
         });
     }
-    // #1682, #1588 and #445. The choice made at an older head is served and edited after the
-    // advance.
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
+    // #1682, #1588 and #445. The choice made at an older version is served and edited after the
+    // advance. The tags are older than the domain list (#738).
     void upgraded_data() {
         QTest::addColumn<int>("start");
-        QTest::newRow("v34") << 34;
-        QTest::newRow("v36") << 36;
-        QTest::newRow("v37") << 37;
+        QTest::newRow("v34") << 1;
+        QTest::newRow("v36") << 2;
     }
     void upgraded() {
         QFETCH(int, start);
         row([this, start] {
             s3::DisposableFile donor;
-            v34_.copy_to(donor);
-            if (start >= 36)
-                timer_adjustments_v37::build_v36(donor, 34);
-            if (start == 37)
-                scene_publications_v38::build_v37(donor, 36);
+            fresh_.copy_to(donor);
+            if (start == 2)
+                rate_stores::add_second(donor);
             World w(donor);
             same(w.choose(), "accepted");
             const auto before = w.sql("SELECT * FROM subathon_rate_sync_state");
             w.service.reset();
-            s3::expect_current(advance(*w.writer), 38, 38 - start);
+            rate_stores::domain::advance(*w.writer, w.file.path(), start);
             w.open();
             w.begin();
             (void)w.service->restore();
             s3::expect_rows(w.sql("SELECT * FROM subathon_rate_sync_state"), before, "Kept");
             same(w.choose(), "unchanged");
             same(w.choose(24h), "accepted");
-            check(w.state().revision == 2 && w.state().interval == 24 * hour, "Edited at v38");
+            check(w.state().revision == 2 && w.state().interval == 24 * hour,
+                  "Edited at version 3");
         });
     }
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#else
+  private slots:
+#endif
     void list() {
         row([] {
             check(std::ranges::equal(ecb_quotes, codes), "The 29 checked currencies, sorted");
@@ -4505,7 +4509,7 @@ class RateRequestTests final : public QObject {
     }
     void logOrder() {
         row([this] {
-            World w(v34_);
+            World w(fresh_);
             w.sql(add(other_entry(7)));
             works(w, "W");
             same(choose_logged(w, first_choice), "accepted");
@@ -4655,7 +4659,7 @@ class RateRequestTests final : public QObject {
 };
 } // namespace
 
-// suite_tests.cpp's main runs this class after the stored state.
+// rates_main.cpp runs this class after the stored state.
 int run_rate_request_tests(int argc, char **argv) {
     RateRequestTests tests;
     return QTest::qExec(&tests, argc, argv);

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1616 cases C2-C8 and D1-D4, sqlite-rate-sync-state-v1.md §§3-5. Wire composes the expected bytes
 // from the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v38_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
+#include "rate_stores.hpp"
 #include "sqlite_rate_sync.hpp"
-#include "successor_support.hpp"
-#include "w1_heads.hpp"
 #include <limits>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
@@ -479,7 +477,7 @@ struct Db {
 
 class RateSyncTests final : public QObject {
     Q_OBJECT
-    s3::DisposableFile fresh_, v33_, v34_;
+    s3::DisposableFile fresh_; // The first store of the linked list.
 
     static void rows(std::initializer_list<const char *> names) {
         QTest::addColumn<int>("index");
@@ -494,59 +492,61 @@ class RateSyncTests final : public QObject {
 
   private slots:
     void initTestCase() {
-        row([this] {
-            SqliteWriter writer;
-            require(writer.open(fresh_.path(), s3::setup_profile) == StorageError::none, "Open");
-            s3::expect_commit(s3::collect_migration<MigrationResult>([&](auto done) {
-                                  return sd::enqueue_fresh_store(writer, {}, std::move(done));
-                              }).work);
-            build_empty_v22(v33_);
-            rebuild_v23(v33_);
-            rate_state_v34::build_v33(v33_);
-            v33_.copy_to(v34_);
-            setup_sections_v35::build_v34(v34_, 33);
-        });
+        row([this] { rate_stores::build(fresh_); });
     }
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
-    // C2. Only the bound installation from v34 on is served, and only there is a missing row an
-    // answer.
-    void bindings_data() { rows({"bound", "v33", "no-installation", "other", "empty", "long"}); }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#endif
+    // C2. Only the bound installation of a store that has the relation is served, and only there is
+    // a missing row an answer. The row v33 is a real store of version 21 (#738).
+    void bindings_data() {
+        rate_stores::rows({"bound", "v33", "no-installation", "other", "empty", "long"}, 1);
+    }
     void bindings() {
         QFETCH(int, index);
         row([this, index] {
-            Db db(index == 1 ? v33_ : fresh_);
+            Db db(fresh_);
             if (index == 2)
                 db.sql("DELETE FROM subathon_account_installation");
             if (index > 2)
                 db.installation = index == 3 ? "J" : QByteArray(index == 4 ? 0 : 4097, 'I');
             const char *wanted = index == 4 ? "invalid" : index == 5 ? "limit" : "unavailable";
-            same(db.read(), index ? wanted : "missing");
-            same(db.save(0, full()), index ? wanted : "staged");
-            same(db.resolve({}, full()), index ? wanted : "applied");
+            const auto answers = [&] {
+                same(db.read(), index ? wanted : "missing");
+                same(db.save(0, full()), index ? wanted : "staged");
+                same(db.resolve({}, full()), index ? wanted : "applied");
+            };
+            if (index == 1)
+                rate_stores::below(*db.writer, db.file.path(), "subathon_rate_sync_state", answers);
+            else
+                answers();
         });
     }
-    // #1682, #1875, #1588 and #445. The state of an older store keeps its bytes, and v38 reads,
-    // extends and settles it.
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
+    // #1682, #1875, #1588 and #445. The state of an older store keeps its bytes, and the last
+    // version reads, extends and settles it. The tags are older than the domain list (#738).
     void upgraded_data() {
         QTest::addColumn<int>("start");
-        QTest::newRow("v34") << 34;
-        QTest::newRow("v36") << 36;
-        QTest::newRow("v37") << 37;
+        QTest::newRow("v34") << 1;
+        QTest::newRow("v36") << 2;
     }
     void upgraded() {
         QFETCH(int, start);
         row([this, start] {
             s3::DisposableFile donor;
-            v34_.copy_to(donor);
-            if (start >= 36)
-                timer_adjustments_v37::build_v36(donor, 34);
-            if (start == 37)
-                scene_publications_v38::build_v37(donor, 36);
+            fresh_.copy_to(donor);
+            if (start == 2)
+                rate_stores::add_second(donor);
             Db db(donor);
             const auto first = full(), second = next(full(), "work-10");
             same(db.save(0, first), "staged");
-            s3::expect_current(advance(*db.writer), 38, 38 - start);
+            rate_stores::domain::advance(*db.writer, db.file.path(), start);
             db.open();
             db.holds(wire(first));
             same(db.read(), wire(first));
@@ -559,6 +559,11 @@ class RateSyncTests final : public QObject {
             same(db.resolve(first, second), "applied");
         });
     }
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#else
+  private slots:
+#endif
     // C3 and C4. The exact bytes and every field come back after a restart.
     void keeps_data() { rows(states); }
     void keeps() {

@@ -2,7 +2,9 @@
 // RATES-016 (#872 codec stage, #1017) tests stage: one test per X row and normative clause of
 // docs/contracts/rate-sync-codecs-v1.md r8, both X28 root variants (C872C-1) and G872-4. Expected
 // values are the contract's, never a build's. Codec rows meet the 872.36 stubs; store rows use the
-// shipped readers on v24 donor stores. *_control slots pass before the implementation (872.37).
+// shipped readers on new stores of release 1. *_control slots pass before the implementation
+// (872.37). #738: on the plain list the program runs the witness and the three *_v23_control slots,
+// which keep their names, on a real store of version 21, on the shipped list all others.
 #include "fixture.hpp"
 
 namespace {
@@ -97,11 +99,76 @@ class Rates016Tests final : public QObject {
 
     Bases b_;
 
+    // The marker of version 21 admits the rates, and the relation of the sync occurrences is
+    // absent.
+    std::unique_ptr<Store> older(const Closure &c) {
+        const auto base = b_.fresh();
+        require(
+            base->sql("SELECT migration_id FROM subathon_migration_history WHERE version=21 AND "
+                      "NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE "
+                      "name='subathon_rate_sync_publication_occurrences')",
+                      {}, false) == "milestone-slot-interruption-storage-v1",
+            "The marker of version 21 without the relation");
+        base->open();
+        require(std::holds_alternative<core::EffectiveRateSnapshot>(head(*base)),
+                "The marker admits the first rates");
+        return b_.store_a(c);
+    }
+
   private slots:
     void initTestCase() {
         row([this] { b_.build(); });
     }
+    // §4 witness: true on a reopened store of release 1, false on one of version 21.
+    void relation_witness() {
+        row([this] {
+            auto s = b_.fresh();
+            s->open();
+            s3::expect_rows(storage_035_fixture::history(*s->writer),
+                            rate_stores::plain ? s3::expected_history(21)
+                                               : frozen_v38::release_history(),
+                            "The exact history");
+            require(call<bool>(*s, [](const auto &ss) { return detail::rate_sync_relation(ss); }) ==
+                        !rate_stores::plain,
+                    "rate_sync_relation holds exactly on release 1");
+        });
+    }
 
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#endif
+    // Control: below the witness the sync IDs keep the column caps (Q4).
+    void rsi1_v23_control() {
+        row([this] {
+            Closure c;
+            c.intent = x3 + zeros(206364);
+            c.with_occurrence = false;
+            refused(retry_x1(*older(c)), Refusal::unsupported_retained_data, "RSI1 v23");
+        });
+    }
+    // Control (872.37): the v23 dispatch is unchanged (Q4).
+    void x14_v23_control() {
+        row([this] {
+            Closure c;
+            c.with_occurrence = false;
+            refused(retry_x1(*older(c)), Refusal::unsupported_retained_data, "X14");
+        });
+    }
+    // Control (872.37): below the witness the sync IDs keep the column caps (Q4).
+    void x20_v23_control() {
+        row([this] {
+            Closure c;
+            c.decision_body = x4 + zeros(9717);
+            c.with_occurrence = false;
+            refused(retry_x1(*older(c)), Refusal::unsupported_retained_data, "X20 v23");
+        });
+    }
+
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#else
+  private slots:
+#endif
     // §8 encoder rows: encode(X-row inputs) equals the literal bytes, and decode inverts it. That
     // pins each field non-default in some row; X12 [1] covers the zero expired index (C016T-6).
     void x_rows_round_trip() {
@@ -184,24 +251,6 @@ class Rates016Tests final : public QObject {
                  {"RSD1", limit([=] { return encode_decision(decision); })}});
         });
     }
-    // §4 witness: true on the verified v24 store, false on v23.
-    void relation_witness() {
-        row([this] {
-            const auto witness = [this](bool v23) {
-                return [this, v23] {
-                    auto s = b_.fresh(v23);
-                    s->open();
-                    require(call<bool>(*s,
-                                       [](const auto &ss) {
-                                           return detail::rate_sync_relation(ss);
-                                       }) == !v23,
-                            "rate_sync_relation holds exactly at v24");
-                };
-            };
-            all({{"v24", witness(false)}, {"v23", witness(true)}});
-        });
-    }
-
     // Positive reads: head() and revision() return the literal successors.
     void store_a_reads() {
         row([this] {
@@ -298,16 +347,6 @@ class Rates016Tests final : public QObject {
             Closure c;
             c.intent = x3 + zeros(206364);
             refused(retry_x1(*b_.store_a(c)), Refusal::resource_limit, "RSI1 v24");
-        });
-    }
-    // Control: below the witness the sync IDs keep the column caps (Q4).
-    void rsi1_v23_control() {
-        row([this] {
-            Closure c;
-            c.intent = x3 + zeros(206364);
-            c.with_occurrence = false;
-            refused(retry_x1(*b_.store_a(c, {}, {}, true)), Refusal::unsupported_retained_data,
-                    "RSI1 v23");
         });
     }
     void x6_empty_work_ref_key() {
@@ -408,15 +447,6 @@ class Rates016Tests final : public QObject {
             refused(head(*b_.store_a(c)), Refusal::invalid_retained_data, "X13");
         });
     }
-    // Control (872.37): the v23 dispatch is unchanged (Q4).
-    void x14_v23_control() {
-        row([this] {
-            Closure c;
-            c.with_occurrence = false;
-            refused(retry_x1(*b_.store_a(c, {}, {}, true)), Refusal::unsupported_retained_data,
-                    "X14");
-        });
-    }
     void x15_manual_key_equal_to_rsk1() {
         row([this] {
             auto s = b_.store_b();
@@ -464,16 +494,6 @@ class Rates016Tests final : public QObject {
             Closure c;
             c.decision_body = x4 + zeros(9717);
             refused(retry_x1(*b_.store_a(c)), Refusal::resource_limit, "X20 v24");
-        });
-    }
-    // Control (872.37): below the witness the sync IDs keep the column caps (Q4).
-    void x20_v23_control() {
-        row([this] {
-            Closure c;
-            c.decision_body = x4 + zeros(9717);
-            c.with_occurrence = false;
-            refused(retry_x1(*b_.store_a(c, {}, {}, true)), Refusal::unsupported_retained_data,
-                    "X20 v23");
         });
     }
     void x21_construction_time() {

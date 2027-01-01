@@ -924,14 +924,33 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
             SUBATHON_SNAPSHOT_CASES
             CONFIG_1305_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/config_1305/fixtures")
     endif()
-    # #738: the rows on stores of format 1, also those of the past days, the rate state and requests.
+    # #738: the rows on stores of format 1.
     subathon_add_old_store_suite(server_storage_035_suite storage-035
-        "storage_035/suite_tests.cpp;storage_035/fresh_store_tests.cpp;storage_035/history_day_tests.cpp;storage_035/rate_sync_tests.cpp;storage_035/rate_request_tests.cpp;storage_021/fake_ops02_update_hold.cpp;storage_021/v23_inspection_fixture.cpp")
+        "storage_035/suite_tests.cpp;storage_035/fresh_store_tests.cpp;storage_021/fake_ops02_update_hold.cpp;storage_021/v23_inspection_fixture.cpp")
     target_include_directories(server_storage_035_suite_old_store PRIVATE storage_021)
     target_compile_definitions(server_storage_035_suite_old_store PRIVATE
         $<TARGET_PROPERTY:server_storage_035_suite,COMPILE_DEFINITIONS>)
     set_tests_properties(storage-035-old-store.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+    # #738: the rate state, the rate requests and the past days on three lists. The new stores run on
+    # the shipped one, the refusals of version 21 on the plain list (storage_035/plain) and the
+    # upgrades on the domain list.
+    foreach(list IN ITEMS "" _plain _domain)
+        string(REPLACE _ - suffix "${list}")
+        subathon_add_qt_suite(server_storage_035_rates${list}
+            NAME storage-035-rates${suffix}
+            SOURCES storage_035/rates_main.cpp storage_035/rate_sync_tests.cpp
+                storage_035/rate_request_tests.cpp storage_035/history_day_tests.cpp
+                storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+            LIBRARIES subathon_rule_chain_state subathon_sqlite_contributions
+                subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+                subathon_sqlite_v23_rebuild_support subathon_sqlite_rate_overrides
+                subathon_contribution_review Qt6::Sql
+            LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+        target_include_directories(server_storage_035_rates${list} PRIVATE
+            "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    endforeach()
+    subathon_link_domain_catalog(server_storage_035_rates_domain)
     # The fixture list (N = 25). Only this executable defines the macro for #943's list (943.2;
     # K18 lets the rules_007 targets define it for their own list). It compiles
     # the real leaf itself, ahead of the archives, so the production leaf member is never
@@ -1118,6 +1137,10 @@ if(SUBATHON_BUILD_RATES_009_STAGE2)
     target_compile_definitions(server_rates_009_plan_store PRIVATE
         STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json"
         RATES_009_DONOR="${storage_021_donors}/v22-1024.sqlite")
+    # #738: P1-P8 and P10-P19 on the domain list, without the donor; all others on the plain list.
+    subathon_add_domain_suite(server_rates_009_plan_store rates-009-plan-store)
+    target_link_libraries(server_rates_009_plan_store_domain PRIVATE subathon_rule_chain_state
+        subathon_sqlite_contributions)
     set_tests_properties(rates-009-plan-store.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor)
 endif()
 
