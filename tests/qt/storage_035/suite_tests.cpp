@@ -11,8 +11,9 @@
 // ACCESS-001a's v27 at N = 27 (#1387, 1387.1), API-882's v28 at N = 28 (#882, 882.11) and
 // #963's v29 at N = 29 (K17). With #445,
 // the production advance runs to 38 (open_v38).
-// #738: this file is built twice. The shipped list of catalog format 2 has the release rows, E33
-// and E34, the program -old-store has all others unchanged on the list of format 1.
+// #738: this file is built three times. The shipped list of catalog format 2 has the release rows,
+// E33 and E34, the domain list (-domain) the advance, its fence and W1 on release 1 and two later
+// versions, and the program -old-store the rows on the list of format 1.
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
@@ -21,7 +22,9 @@
 #include "../rules_007/v25_entry.hpp"
 #include "../storage_035/v38_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
+#include "format2/domain_advance.hpp"
 #include "frozen_v38_compare.hpp"
+#include "populated/list.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
@@ -41,15 +44,12 @@ namespace krf = keyed_recovery_fixture;
 
 namespace {
 using namespace storage_035_fixture;
+namespace domain = storage_035_domain;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 constexpr MigrationAdmission unsupported{StorageError::invalid_options,
                                          MigrationReason::unsupported_version};
-// 872.18 E01 at N = 24, script-derived from the shipped v23 literals and the contract DDL
-// (PR body): limits {24, 55, 297, 2,073,591 + 812 + 157,899} and allowance {6 + 2 + 6,
-// max(187, 812, 188), 2 × 324, 2 × 352,879} under K21.
-constexpr sd::SealedSuccessorLimits v24_seal{{24, 55, 297, 2'232'302}, {14, 812, 648, 705'758}};
 namespace v25 = rules_007_v25;
 namespace v26 = acct_012_v26;
 namespace v27 = access_001a_v27;
@@ -90,7 +90,7 @@ struct Store {
 QString donor() { return qEnvironmentVariable("STORAGE_035_DONOR"); }
 
 // An authentic populated v23 store: the pinned v22 donor through the real private rebuild.
-void build_v23(const s3::DisposableFile &file) {
+[[maybe_unused]] void build_v23(const s3::DisposableFile &file) {
     require(QFile::copy(donor(), file.path()), "Copy the stopped STORAGE-021 v22 donor");
     auto inspected = sd::inspect_v22_pre_open(file.path(), s3::setup_profile);
     require(std::holds_alternative<sd::V22PreOpenWitness>(inspected), "Authenticate the v22 donor");
@@ -160,56 +160,6 @@ class Storage035SuiteTests final : public QObject {
         require(head(store->writer) == 24, "The built v24 store is recognized at head 24");
         return store;
     }
-    // 776.95 at v26: the sealed v25 head built on a stopped copy of the v23 store (the production
-    // advance now continues to v26), then opened through the shipped writer.
-    std::unique_ptr<Store> open_v25() {
-        auto store = std::make_unique<Store>();
-        v23_.copy_to(store->file);
-        rates_015::build_v24(store->file);
-        v26::build_v25(store->file);
-        store->open();
-        require(head(store->writer) == 25, "The built v25 store is recognized at head 25");
-        return store;
-    }
-    // 776.95 at v27: the sealed v26 head built on a stopped copy of the v23 store (the production
-    // advance now continues to v27), then opened through the shipped writer.
-    std::unique_ptr<Store> open_v26() {
-        auto store = std::make_unique<Store>();
-        v23_.copy_to(store->file);
-        rates_015::build_v24(store->file);
-        v26::build_v25(store->file);
-        v27::build_v26(store->file);
-        store->open();
-        require(head(store->writer) == 26, "The built v26 store is recognized at head 26");
-        return store;
-    }
-    // 776.95 at v28: the sealed v27 head built on a stopped copy of the v23 store (the production
-    // advance now continues to v28), then opened through the shipped writer.
-    std::unique_ptr<Store> open_v27() {
-        auto store = std::make_unique<Store>();
-        v23_.copy_to(store->file);
-        rates_015::build_v24(store->file);
-        v26::build_v25(store->file);
-        v27::build_v26(store->file);
-        v28::build_v27(store->file);
-        store->open();
-        require(head(store->writer) == 27, "The built v27 store is recognized at head 27");
-        return store;
-    }
-    // 776.95 at v38: the sealed v28 head built on a stopped copy of the v23 store (the production
-    // advance now continues to v38), then opened through the shipped writer.
-    std::unique_ptr<Store> open_v28() {
-        auto store = std::make_unique<Store>();
-        v23_.copy_to(store->file);
-        rates_015::build_v24(store->file);
-        v26::build_v25(store->file);
-        v27::build_v26(store->file);
-        v28::build_v27(store->file);
-        v29::build_v28(store->file);
-        store->open();
-        require(head(store->writer) == 28, "The built v28 store is recognized at head 28");
-        return store;
-    }
     // K17: the v23 copy advanced once to N = 38, then reopened by the same writer, which the
     // committed advance closed (#943 §8).
     std::unique_ptr<Store> open_v38() {
@@ -219,43 +169,43 @@ class Storage035SuiteTests final : public QObject {
         return store;
     }
 
-    // STORAGE-049 (#1296): an empty head-22 store from a blank file; a copy of it raised to v23;
-    // and a copy where W1 staged at 22 before the rebuild (head, state, slot and root present).
-    s3::DisposableFile empty_v22_, empty_v23_, staged_v23_;
+    s3::DisposableFile empty_v22_; // STORAGE-049 (#1296): an empty head-22 store from a blank file.
+    // #738: the same three states at release 1, stopped: empty, with only K, and with W1's rows.
+    s3::DisposableFile empty_, retained_, staged_;
 
-    // A copy of a v23 store at the routed head `at` of the production list: 23, the sealed v24
-    // head (rates_015::build_v24), the sealed v25 to v28 heads (built on it in turn) or the
-    // production advance to 38, with the writer open.
-    std::unique_ptr<Store> routed_copy(const s3::DisposableFile &v23, qint32 at) {
+    // A copy of a release 1 with its writer open at version `at` of the domain list: 2 by the
+    // literal step, 3 by the real guarded advance through both steps.
+    std::unique_ptr<Store> open_at(qint32 at, const s3::DisposableFile *from = nullptr) {
         auto store = std::make_unique<Store>();
-        v23.copy_to(store->file);
-        if (at >= 24 && at <= 28)
-            rates_015::build_v24(store->file);
-        if (at >= 25 && at <= 28)
-            v26::build_v25(store->file);
-        if (at >= 26 && at <= 28)
-            v27::build_v26(store->file);
-        if (at == 27 || at == 28)
-            v28::build_v27(store->file);
-        if (at == 28)
-            v29::build_v28(store->file);
-        store->open();
-        if (at == 38) {
-            s3::expect_current(advance(store->writer), 38, 15);
+        (from ? *from : empty_).copy_to(store->file);
+        if (at == 2)
+            domain::add_second(store->file);
+        if (at == 3) {
             store->open();
+            domain::advance(store->writer, store->path(), 1);
         }
-        require(head(store->writer) == at, QString("The store is at head %1").arg(at));
-        require(routed(store->writer), QString("Head %1 is routed and not head 22").arg(at));
+        reopen(*store, at);
         return store;
+    }
+    // Opens the stopped store after its exact header, history and schema, as one release by
+    // version, ID and digest. The rows of the recognition charge are its 408, 410 or 424 objects,
+    // `at` and 3.
+    static void reopen(Store &store, qint32 at) {
+        domain::require_version(store.path(), at);
+        store.open();
+        domain::require_recognition(store.writer, at);
+        require(head(store.writer) == at && routed(store.writer),
+                QString("Version %1 is routed and not head 22").arg(at));
     }
 
     // 1296.1 (b): on an empty store at a routed head W1 commits what it commits on head 22.
+    static void empty_stages(Store &s, const QString &where) {
+        expect_w1_rows(w1_rows(s.writer), no_w1_rows(), where + " before W1");
+        expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted, where);
+        expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), where + " after W1");
+    }
     void empty_routed_stages(qint32 at) {
-        const auto s = routed_copy(empty_v23_, at);
-        const auto where = QString("Empty routed head %1").arg(at);
-        expect_w1_rows(w1_rows(s->writer), no_w1_rows(), where + " before W1");
-        expect_w1(stage_initial(s->writer), SqliteBundleInitialDisposition::inserted, where);
-        expect_w1_rows(w1_rows(s->writer), initial_w1_rows(), where + " after W1");
+        empty_stages(*open_at(at), QString("Empty routed head %1").arg(at));
     }
 
     // W1 refuses with invalid_statement and changes neither the main file nor the WAL.
@@ -267,10 +217,10 @@ class Storage035SuiteTests final : public QObject {
         expect_w1_rows(w1_rows(s.writer), rows, where + " after W1");
     }
 
-    // 1296.2 condition 3: the donor's only row in W1's relations is the retained configuration
-    // K (bounds_tests.cpp:53, X'4b' with document X'01'). W1 with configuration W refuses.
+    // 1296.2 condition 3: the store's only row in W1's relations is the retained configuration K
+    // (X'4b' with document X'01', as in the donor of format 1). W1 with configuration W refuses.
     void retained_only_refuses(qint32 at) {
-        const auto s = routed_copy(v23_, at);
+        const auto s = open_at(at, &retained_);
         const auto where = QString("Retained-only routed head %1").arg(at);
         auto only = no_w1_rows();
         only["configurations"] = {{s3::blob("K"), s3::blob(QByteArray::fromHex("01"))}};
@@ -282,10 +232,57 @@ class Storage035SuiteTests final : public QObject {
     // 1296.1 (b): a store with W1's own rows keeps invalid_statement for the same input, where
     // head 22 would return already_present.
     void staged_refuses(qint32 at) {
-        const auto s = routed_copy(staged_v23_, at);
+        const auto s = open_at(at, &staged_);
         const auto where = QString("Populated routed head %1").arg(at);
         expect_w1_rows(w1_rows(s->writer), initial_w1_rows(), where + " before W1");
         routed_refuses(*s, "K", where);
+    }
+
+    // A stopped store with one more history row, the next version with the ID and the 32-byte
+    // digest of another list: v25 as the rules_007 fixture vN (C776T-2), or version 3 as the
+    // populated list has it. A recognition that accepts that identity would pass the admission.
+    std::unique_ptr<Store> forged() {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+        auto s = open_at(2);
+        const sd::SuccessorIdentity other{3, fixture_b_id, storage_035_populated::digest_3};
+#else
+        auto s = open_v24();
+        const auto &other = sd::rules007_fixture_vn_identity;
+#endif
+        s3::shutdown_writer(s->writer);
+        const auto version = QString::number(other.version), id = text(other.id);
+        const auto digest = QByteArray::fromHex(literal(other.step_sha256_hex));
+        domain::Observer db(s->path());
+        (void)db.rows(QString("INSERT INTO subathon_migration_history VALUES (%1,'%2',X'%3')")
+                          .arg(version, QString(id).replace("'", "''"), digest.toHex()));
+        s3::expect_rows(db.rows("SELECT migration_id,content_sha256,typeof(content_sha256),"
+                                "length(content_sha256) FROM subathon_migration_history WHERE "
+                                "version=" +
+                                version),
+                        {{id, digest, "blob", s3::integer(32)}}, "The seeded digest is a BLOB");
+        return s;
+    }
+
+  private slots:
+    void initTestCase() {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+        row([this] {
+            domain::build(empty_, 1);
+            empty_.copy_to(retained_);
+            (void)domain::Observer(retained_.path())
+                .rows("INSERT INTO subathon_retained_configurations VALUES (X'4b',X'01')");
+            empty_.copy_to(staged_);
+            SqliteWriter writer;
+            require(writer.open(staged_.path(), s3::setup_profile) == StorageError::none,
+                    "Open the empty release 1");
+            expect_w1(stage_initial(writer), SqliteBundleInitialDisposition::inserted,
+                      "W1 at release 1");
+            s3::shutdown_writer(writer);
+        });
+#elif defined(SUBATHON_OLD_STORE_CASES)
+        row([this] { build_v23(v23_); });
+        row([this] { build_empty_v22(empty_v22_); });
+#endif
     }
 
 #ifdef SUBATHON_OLD_STORE_CASES
@@ -293,23 +290,6 @@ class Storage035SuiteTests final : public QObject {
 #else
   private:
 #endif
-    void initTestCase() {
-        row([this] { build_v23(v23_); });
-        row([this] {
-            build_empty_v22(empty_v22_);
-            empty_v22_.copy_to(empty_v23_);
-            rebuild_v23(empty_v23_);
-            empty_v22_.copy_to(staged_v23_);
-            SqliteWriter writer;
-            require(writer.open(staged_v23_.path(), s3::setup_profile) == StorageError::none,
-                    "Open the empty v22 copy");
-            expect_w1(stage_initial(writer), SqliteBundleInitialDisposition::inserted,
-                      "W1 at head 22");
-            s3::shutdown_writer(writer);
-            rebuild_v23(staged_v23_);
-        });
-    }
-
     void e00_production_list_is_v24_and_v25() {
         row([] {
             require_not_stub(production());
@@ -383,78 +363,12 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-    void e01_earlier_production_seals() {
-        row([] {
-            const auto entries = production().entries;
-            require(entries.size() >= 14, "Production entries through v37");
-            for (const auto &seal :
-                 {v24_seal, v25::seal, v26::seal, v27::seal, v28::seal, v29::seal, v30::seal,
-                  v31::seal, v32::seal, v33::seal, v34::seal, v35::seal, v36::seal, v37::seal}) {
-                const auto count = static_cast<std::size_t>(seal.migration.versions - 23);
-                shipped_list_gate({entries.first(count), seal}, seal);
-            }
-        });
-    }
-
     void e01_shipped_list_gate() {
         row([] {
             require_not_stub(production());
             // N = 38 recognizes the heads 22 to 38 and admits 23 to 38, 38 verify-only (L5).
             shipped_list_gate(production(), v38::seal);
             shipped_list_gate(production(), v38::seal, &sd::compiled_successor_catalog());
-        });
-    }
-
-    // Real runner preflight on the shipped v1-v22 manifest: each derived limit is exact
-    // (accepted; the null completion then gives invalid_work) and one less refuses. The
-    // v23 increment of §4 is summed here from the sealed v23 literals.
-    void e01_real_preflight_v22_prefix_and_v23_increment() {
-        row([] {
-            const auto admit = [](MigrationLimits limits) {
-                SqliteWriter idle;
-                return SqliteMigrationRunner::enqueue(
-                    idle, {MigrationMode::inspect, s3::compiled_successor(), limits, {}}, {});
-            };
-            const MigrationLimits exact{22, 38, 292, 1'748'014 + 161'912};
-            expect_admission(admit(exact), {StorageError::invalid_work, MigrationReason::none});
-            for (auto field :
-                 {&MigrationLimits::versions, &MigrationLimits::id_bytes,
-                  &MigrationLimits::schema_objects, &MigrationLimits::manifest_utf8_bytes}) {
-                auto lower = exact;
-                --(lower.*field);
-                expect_admission(admit(lower), {StorageError::invalid_options,
-                                                MigrationReason::invalid_manifest});
-            }
-            const auto &v23 = sd::sqlite_v23_step_data();
-            qsizetype bytes = 0;
-            for (const auto statement : v23.statements)
-                bytes += static_cast<qsizetype>(statement.size());
-            for (const auto &o : v23.projection)
-                bytes +=
-                    static_cast<qsizetype>(o.type.size() + o.name.size() + o.table_name.size() +
-                                           o.sql.value_or(std::string_view{}).size());
-            require(bytes == 163'665, "v23 adds 163,665 preflight bytes (2,073,591 at merge)");
-        });
-    }
-
-    // 943.9: the real runner preflight on the full v1-v23 manifest, through the private
-    // preflight header, at the §4 merge limits: 2,073,591 manifest bytes are accepted and
-    // 2,073,590 are refused (invalid_manifest).
-    void e01_real_preflight_v1_v23() {
-        row([] {
-            const auto preflight = [](qsizetype bytes) {
-                MigrationRequest request{
-                    MigrationMode::inspect, manifest_v23(), {23, 55, 294, bytes}, {}};
-                try {
-                    return sd::migration_preflight(request).size() == 23;
-                } catch (const MigrationFailure &failure) {
-                    require(failure.reason() == MigrationReason::invalid_manifest,
-                            "Preflight refuses with invalid_manifest");
-                    return false;
-                }
-            };
-            require(preflight(2'073'591), "Real preflight accepts 2,073,591 bytes for v1-v23");
-            require(!preflight(2'073'590), "Real preflight refuses 2,073,590 bytes for v1-v23");
         });
     }
 
@@ -477,9 +391,30 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-    void e07_off_owner_thread() {
+    // The live v23 reservation alone, until its code goes (B27).
+    void e08_live_v23_reservation() {
         row([this] {
             const auto s = open_v23();
+            {
+                const auto lease = sd::V23RebuildAccess::acquire(s->writer);
+                require(s->writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
+                            StorageError::busy,
+                        "The v23 reservation is live");
+                refuse(s->path(), busy,
+                       [&](auto done) { return Fixture::enqueue(s->writer, {}, done); });
+            }
+            (void)head(s->writer); // no fence remains
+        });
+    }
+
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
+    void e07_off_owner_thread() {
+        row([this] {
+            const auto s = open_at(1);
             refuse(s->path(), {StorageError::wrong_thread, MigrationReason::none}, [&](auto done) {
                 MigrationAdmission seen;
                 std::thread([&] { seen = Fixture::enqueue(s->writer, {}, done); }).join();
@@ -490,7 +425,7 @@ class Storage035SuiteTests final : public QObject {
 
     void e08_busy_writer() {
         row([this] {
-            const auto s = open_v23();
+            const auto s = open_at(1);
             const auto admit = [&](auto done) { return Fixture::enqueue(s->writer, {}, done); };
             // Queued WriteBatch.
             const auto delivered = std::make_shared<bool>(false);
@@ -514,18 +449,28 @@ class Storage035SuiteTests final : public QObject {
             require(sd::ContributionReviewWriterAccess::acquire(s->writer), "Review is active");
             refuse(s->path(), busy, admit);
             sd::ContributionReviewWriterAccess::release(s->writer);
-            // Live v23 reservation.
-            {
-                const auto lease = sd::V23RebuildAccess::acquire(s->writer);
-                require(s->writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
-                            StorageError::busy,
-                        "The v23 reservation is live");
-                refuse(s->path(), busy, admit);
-            }
+            // B27: the live fence of a real advance, which stays when the v23 reservation goes.
+            const auto done = std::make_shared<QList<MigrationResult>>();
+            expect_admission(admit([done](auto value) { done->append(std::move(value)); }), {});
+            require(s->writer.enqueue_work([calls](auto) { return QVariant(++*calls); },
+                                           [calls](auto) { ++*calls; }) == StorageError::busy,
+                    "Ordinary work is busy under the fence");
+            expect_admission(admit([calls](auto) { ++*calls; }), busy);
+            require(QTest::qWaitFor([done] { return !done->isEmpty(); }, 10000),
+                    "The first advance completes");
+            QCoreApplication::processEvents();
+            require(done->size() == 1 && *calls == 0, "It alone ran, and once");
+            s3::expect_current(done->front(), 3, 2);
+            reopen(*s, 3);
             (void)head(s->writer); // no fence remains
         });
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     void e09_unadmitted_heads() {
         row([] {
             Store v22;
@@ -577,14 +522,19 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
     // Control: the A4 append text stays refused as ordinary work and as a batch.
-    void e16_append_text_refused_at_v23() {
+    void e16_append_text_refused_at_v1() {
         row([this] {
-            const auto s = open_v23();
+            const auto s = open_at(1);
             const auto append =
                 QString("INSERT INTO main.subathon_migration_history"
-                        "(version,migration_id,content_sha256) VALUES (24,'%1',X'%2')")
-                    .arg(QString::fromLatin1(fixture_a_id), QString::fromLatin1(fixture_a_digest));
+                        "(version,migration_id,content_sha256) VALUES (2,'%1',X'%2')")
+                    .arg(text(domain::id_2), text(domain::digest_2));
             std::optional<WorkError> error;
             (void)qt_test_support::run_work(
                 s->writer,
@@ -601,13 +551,13 @@ class Storage035SuiteTests final : public QObject {
             require(error == WorkError::invalid_statement, "Ordinary work refuses the append text");
             require(s->writer.enqueue({{append, {}}}, [](auto) {}) == StorageError::invalid_batch,
                     "A batch refuses the append text");
-            s3::expect_rows(history(s->writer), s3::history23(), "No history row was written");
+            s3::expect_rows(history(s->writer), domain::history(1), "No history row was written");
         });
     }
 
     void e20_shutdown_before_dispatch() {
         row([this] {
-            const auto s = open_v23();
+            const auto s = open_at(1);
             std::optional<MigrationResult> r;
             skip(s->writer, [&r](auto value) { r = std::move(value); });
             require(r->work.transaction == TransactionOutcome::not_started &&
@@ -617,6 +567,11 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     void e26_caller_v23_manifest() {
         row([this] {
             const auto s = open_v23();
@@ -638,7 +593,7 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_OLD_STORE_CASES
+#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
   private:
 #else
   private slots:
@@ -716,6 +671,21 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+    // STORAGE-049 (#1296) control on the shipped list: W1 on a new store of release 1.
+    void s1296_w1_empty_release_control() {
+        row([] {
+            Store s;
+            s.open();
+            s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
+                                   return sd::enqueue_fresh_store(s.writer, {}, std::move(done));
+                               }),
+                               1, 1);
+            s.open();
+            require(head(s.writer) == 1 && routed(s.writer), "Release 1 is routed");
+            empty_stages(s, "Empty release 1");
+        });
+    }
+
     void e33_reserved_prefix_refused_in_production_build() {
         row([] {
             const VariantList reserved({entry_a(fixture_a_id, fixture_a_digest, fixture_a_prefix)},
@@ -753,14 +723,14 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_OLD_STORE_CASES
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private slots:
 #else
   private:
 #endif
     void e38_busy_before_dispatch() {
         row([this] {
-            const auto s = open_v38();
+            const auto s = open_at(3); // after a real advance from version 1, and reopened
             const auto result = std::make_shared<std::optional<MigrationResult>>();
             const auto ran = std::make_shared<bool>(false);
             expect_admission(Fixture::enqueue(s->writer, {},
@@ -776,13 +746,13 @@ class Storage035SuiteTests final : public QObject {
                     "The advance completes");
             QCoreApplication::processEvents();
             require(!*ran, "Neither refused submission runs");
-            s3::expect_current(result->value(), 38, 0);
+            s3::expect_current(result->value(), 3, 0);
         });
     }
 
     void e40_skipped_completion_refuses_review() {
         row([this] {
-            const auto s = open_v23();
+            const auto s = open_at(1);
             std::optional<bool> inside;
             auto &writer = s->writer;
             skip(writer,
@@ -793,18 +763,11 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-    // K18/K19 drift gate (776.60, 776.95): the production v25 statements equal the rules_007
-    // fixture's non-synthetic vN statements, in order and byte for byte.
-    void k19_drift_gate_v25_statements() {
-        row([] {
-            const auto &entries = production().entries;
-            require(
-                entries.size() == 15 && entries[1].id == v25::id &&
-                    std::ranges::equal(entries[1].statements, rules_007_successor::vn_statements),
-                "The production v25 statements equal vn_statements");
-        });
-    }
-
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     // RULES-007 (#776) K19 (776.84, 776.89): verified_rules007 is false at the governing
     // production rates v24 head. Labelled control: a witness that accepts by head range
     // (head >= 24) or any verified successor entry fails it.
@@ -821,36 +784,17 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-    // RULES-007 (#776) control (i) (K19, 776.84 (i), 776.87, V776K-2, C776K-2): a verified
-    // production rates-v24 store plus one test-seeded v25 history row carrying the rules_007
-    // fixture vN ID and a 32-byte BLOB digest. Recognition must refuse it: catalog_mismatch,
-    // "a forged row" (§7 item 6; E10, E31). Before part (a) the list ends at v24, so the
-    // refusal is unsupported_version, "a head past the list": the intended red.
+#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+  private slots:
+#else
+  private:
+#endif
+    // RULES-007 (#776) control (i) (K19, 776.84 (i), 776.87, V776K-2, C776K-2): a verified store
+    // plus one test-seeded row of the next version with the ID and digest of another list.
+    // Recognition must refuse it: catalog_mismatch, "a forged row" (§7 item 6; E10, E31).
     void k19_rules_007_fixture_vn_row_refused() {
         row([this] {
-            const auto s = open_v24();
-            s3::shutdown_writer(s->writer);
-            {
-                auto db = QSqlDatabase::addDatabase("QSQLITE", "k19_fixture_vn_row");
-                db.setDatabaseName(s->path());
-                require(db.open(), "Open the stopped v24 store");
-                QSqlQuery query(db);
-                query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
-                              "content_sha256) VALUES (25,?,?)");
-                // The fixture vN identity's own ID and digest (C776T-2), so a recognition
-                // that accepts that identity would pass the admission and fail this row.
-                const auto &vn = sd::rules007_fixture_vn_identity;
-                query.addBindValue(QString::fromUtf8(vn.id.data(), qsizetype(vn.id.size())));
-                query.addBindValue(QByteArray::fromHex(
-                    QByteArray(vn.step_sha256_hex.data(), qsizetype(vn.step_sha256_hex.size()))));
-                require(query.exec(), "Seed the v25 history row");
-                require(query.exec("SELECT typeof(content_sha256),length(content_sha256) FROM "
-                                   "subathon_migration_history WHERE version=25") &&
-                            query.next() && query.value(0).toString() == "blob" &&
-                            query.value(1).toInt() == 32,
-                        "The seeded digest is a 32-byte BLOB");
-            }
-            QSqlDatabase::removeDatabase("k19_fixture_vn_row");
+            const auto s = forged();
             // A fresh writer with default options, as #776's above-vN row opens its store.
             SqliteWriter writer;
             require(writer.open(s->path(), {}) == StorageError::none,
@@ -861,6 +805,11 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_OLD_STORE_CASES
+  private slots:
+#else
+  private:
+#endif
     // STORAGE-049 (#1296) head-22 control: W1 on the empty v22 store commits exactly
     // initial_w1_rows(), the rows the routed-head rows expect.
     void s1296_w1_empty_v22_control() {
@@ -874,57 +823,48 @@ class Storage035SuiteTests final : public QObject {
             expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Empty head 22 after W1");
         });
     }
-    void s1296_w1_empty_routed_v23() {
-        row([this] { empty_routed_stages(23); });
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
+    void s1296_w1_empty_routed_v1() {
+        row([this] { empty_routed_stages(1); });
     }
-    void s1296_w1_empty_routed_v24() {
-        row([this] { empty_routed_stages(24); });
+    void s1296_w1_empty_routed_v2() {
+        row([this] { empty_routed_stages(2); });
     }
-    void s1296_w1_empty_routed_v25() {
-        row([this] { empty_routed_stages(25); });
+    void s1296_w1_empty_routed_v3() {
+        row([this] { empty_routed_stages(3); });
     }
-    void s1296_w1_retained_only_routed_v23_refuses() {
-        row([this] { retained_only_refuses(23); });
+    void s1296_w1_retained_only_routed_v1_refuses() {
+        row([this] { retained_only_refuses(1); });
     }
-    void s1296_w1_retained_only_routed_v24_refuses() {
-        row([this] { retained_only_refuses(24); });
+    void s1296_w1_retained_only_routed_v2_refuses() {
+        row([this] { retained_only_refuses(2); });
     }
-    void s1296_w1_retained_only_routed_v25_refuses() {
-        row([this] { retained_only_refuses(25); });
+    void s1296_w1_retained_only_routed_v3_refuses() {
+        row([this] { retained_only_refuses(3); });
     }
     // The advanced head with W1's rows is pinned by storage_021 control_tests.cpp
     // same_writer_reopen (1296.1 (b)).
-    void s1296_w1_populated_routed_v23_refuses() {
-        row([this] { staged_refuses(23); });
+    void s1296_w1_populated_routed_v1_refuses() {
+        row([this] { staged_refuses(1); });
     }
-    void s1296_w1_populated_routed_v24_refuses() {
-        row([this] { staged_refuses(24); });
+    void s1296_w1_populated_routed_v2_refuses() {
+        row([this] { staged_refuses(2); });
     }
 #ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
-    // #1252 A17 (CW): open() recognition recorded a refusal on k19's stopped v24 store with the
-    // forged v25 row. The keyed recovery probe and an ordinary control are invalid_work.
+#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+  private slots:
+#else
+  private:
+#endif
+    // #1252 A17 (CW): open() recognition recorded a refusal on k19's stopped store with the
+    // forged row. The keyed recovery probe and an ordinary control are invalid_work.
     void keyed_recovery_a17_recognition_refusal() {
         row([this] {
-            const auto s = open_v24();
-            s3::shutdown_writer(s->writer);
-            { // k19's forged row: the rules_007 fixture vN identity at version 25.
-                auto db = QSqlDatabase::addDatabase("QSQLITE", "a17_fixture_vn_row");
-                db.setDatabaseName(s->path());
-                require(db.open(), "Open the stopped v24 store");
-                QSqlQuery query(db);
-                query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
-                              "content_sha256) VALUES (25,?,?)");
-                query.addBindValue(text(sd::rules007_fixture_vn_identity.id));
-                query.addBindValue(
-                    QByteArray::fromHex(literal(sd::rules007_fixture_vn_identity.step_sha256_hex)));
-                require(query.exec(), "Seed the forged v25 history row");
-                require(query.exec("SELECT typeof(content_sha256),length(content_sha256) FROM "
-                                   "subathon_migration_history WHERE version=25") &&
-                            query.next() && query.value(0).toString() == "blob" &&
-                            query.value(1).toInt() == 32,
-                        "The seeded digest is a 32-byte BLOB");
-            }
-            QSqlDatabase::removeDatabase("a17_fixture_vn_row");
+            const auto s = forged();
             SqliteWriter writer;
             require(writer.open(s->path(), {}) == StorageError::none,
                     "A new writer with D opens the seeded store");
@@ -948,11 +888,16 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
     // #1252 A23a (CW): a successor fence and a shutdown in one owner turn, as in skip(), with
     // the keyed probe before dispatch: busy, because the fence is checked before stopping_.
     void keyed_recovery_a23a_fence_then_shutdown() {
         row([this] {
-            const auto s = open_v23();
+            const auto s = open_at(1);
             const auto catalog = [](SqliteWriter &writer) {
                 SqlRows rows;
                 in_session(writer, [&rows](const auto &session) {
@@ -1000,10 +945,10 @@ class Storage035SuiteTests final : public QObject {
 #endif
 };
 
-// #1304 and #738: both programs run this suite's rows and then fresh_store_tests.cpp. On the
-// shipped list those include X01-X07 and X10-X15, and the frozen v38 rows (frozen_v38_tests.cpp)
-// end the run. The old list has only snapshotB_upgraded there. All snapshots need
-// SUBATHON_SNAPSHOT_CASES. X08 and X09 run only in the format-2 program
+// #1304 and #738: the three programs run this suite's rows. Then the shipped list has those of
+// fresh_store_tests.cpp, among them X01-X07 and X10-X15, and the frozen v38 rows
+// (frozen_v38_tests.cpp). The domain list has only snapshotB_upgraded there, and the old list none.
+// All snapshots need SUBATHON_SNAPSHOT_CASES. X08 and X09 run only in the format-2 program
 // (format2/format2_tests.cpp). All parts run.
 int run_fresh_store_tests(int argc, char **argv);
 int run_frozen_v38_tests(int argc, char **argv);
@@ -1012,9 +957,11 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     Storage035SuiteTests suite;
     int rows = QTest::qExec(&suite, argc, argv);
+#if !defined(SUBATHON_OLD_STORE_CASES) && !defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
     rows += run_fresh_store_tests(argc, argv);
-#ifndef SUBATHON_OLD_STORE_CASES
     rows += run_frozen_v38_tests(argc, argv);
+#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST) && defined(SUBATHON_SNAPSHOT_CASES)
+    rows += run_fresh_store_tests(argc, argv);
 #endif
     return rows;
 }

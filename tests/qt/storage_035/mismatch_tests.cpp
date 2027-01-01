@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "w1_heads.hpp"
+#include "format2/domain_advance.hpp"
+#include "format2/format2_support.hpp"
 
-using namespace storage_035_fixture;
+using namespace storage_035_format2;
 
 class Storage035MismatchTests final : public QObject {
     Q_OBJECT
@@ -10,24 +11,30 @@ class Storage035MismatchTests final : public QObject {
     void e42_final_schema_mismatch_rolls_back() {
         row([] {
             const auto &list = sd::sqlite_successor_catalog();
-            require(list.entries.size() == 1 && list.entries.front().id == "fixture-successor-a-v1",
-                    "The mismatch executable selected its v24 fixture");
+            require(list.catalog_format == 2 && list.entries.size() == 2 &&
+                        list.entries[1].id == fixture_a_id,
+                    "The mismatch executable selected its list of two steps");
             require_literal_digests(list);
-            shipped_list_gate(list, list.sealed);
-
-            s3::DisposableFile file;
-            build_empty_v22(file);
-            rebuild_v23(file);
-            SqliteWriter writer;
-            require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
-                    "Open the v23 store");
-            require(head(writer) == 23, "Authenticated at v23");
-            const auto before = file_state(file.path());
-            s3::expect_migration_rollback(advance(writer), MigrationReason::schema_mismatch);
-            require(file_state(file.path()) == before, "Main file and WAL unchanged");
-            require(head(writer) == 23, "Other rollback keeps the writer open at v23");
-            s3::expect_rows(history(writer), s3::history23(), "No v24 history row survived");
-            s3::shutdown_writer(writer);
+            storage_035_domain::require_seals({{2, 22, 6, 1'713}, {14, 187, 22, 5'346}},
+                                              {18, 187, 13, 2'696});
+            Store s;
+            s.seed(1);
+            s.open();
+            require(head(s.writer) == 1, "Authenticated at version 1");
+            const auto before = file_state(s.path());
+            const auto log = std::make_shared<QList<Probe>>();
+            s3::expect_migration_rollback(advance(s.writer, {}, {recording(log)}),
+                                          MigrationReason::schema_mismatch);
+            require(*log == only_begin + QList<Probe>{{At::before_statement, 2, 1},
+                                                      {At::before_history, 2, 1}},
+                    "The statement and the append ran, and only the final inspection refuses");
+            require(file_state(s.path()) == before, "Main file and WAL unchanged");
+            require(head(s.writer) == 1, "Other rollback keeps the writer open at version 1");
+            s3::expect_rows(history(s.writer),
+                            {{s3::integer(1), text(steps[0].id),
+                              s3::blob(QByteArray::fromHex(literal(steps[0].step_sha256_hex)))}},
+                            "No second history row survived");
+            s3::shutdown_writer(s.writer);
         });
     }
 };

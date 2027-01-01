@@ -903,7 +903,6 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
         SOURCES storage_035/suite_tests.cpp storage_035/fresh_store_tests.cpp
-            storage_035/frozen_v38_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support subathon_sqlite_rate_overrides Qt6::Sql
@@ -923,10 +922,16 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     endif()
     # #738: the rows on stores of format 1.
     subathon_add_old_store_suite(server_storage_035_suite storage-035
-        "storage_035/suite_tests.cpp;storage_035/fresh_store_tests.cpp;storage_021/fake_ops02_update_hold.cpp;storage_021/v23_inspection_fixture.cpp")
+        "storage_035/suite_tests.cpp;storage_021/fake_ops02_update_hold.cpp;storage_021/v23_inspection_fixture.cpp")
     target_include_directories(server_storage_035_suite_old_store PRIVATE storage_021)
     target_compile_definitions(server_storage_035_suite_old_store PRIVATE
         $<TARGET_PROPERTY:server_storage_035_suite,COMPILE_DEFINITIONS>)
+    # #738: the advance, its fence, W1 and the snapshot after an advance on the domain list. The
+    # frozen v38 rows run on the shipped list alone.
+    subathon_add_domain_suite(server_storage_035_suite storage-035)
+    target_link_libraries(server_storage_035_suite_domain PRIVATE subathon_rule_chain_state
+        subathon_sqlite_contributions subathon_contribution_review)
+    target_sources(server_storage_035_suite PRIVATE storage_035/frozen_v38_tests.cpp)
     set_tests_properties(storage-035-old-store.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
     # #738: the rate state, the rate requests and the past days on three lists. The new stores run on
@@ -948,25 +953,75 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
             "${PROJECT_SOURCE_DIR}/server/src" storage_021)
     endforeach()
     subathon_link_domain_catalog(server_storage_035_rates_domain)
-    # The fixture list (N = 25). Only this executable defines the macro for #943's list (943.2;
-    # K18 lets the rules_007 targets define it for their own list). It compiles
-    # the real leaf itself, ahead of the archives, so the production leaf member is never
+    # The fixture rows on the populated list of catalog format 2 (#738), and on the list of two
+    # entries after v23 the program of the last three rows on the witnesses of format 1, which also
+    # makes the v23 store of the first. Each defines the macro for its own list (943.2, K18) and
+    # compiles the real leaf itself, ahead of the archives, so the production leaf member is never
     # linked (B3, the 943.5 real-leaf link check): no stub, whole-archive or allow-multiple.
-    subathon_add_qt_suite(server_storage_035_fixture
-        NAME storage-035-fixture
-        SOURCES storage_035/fixture_main.cpp storage_035/fixture_list_tests.cpp
-            storage_035/fixture_lifecycle_tests.cpp
+    foreach(list IN ITEMS "" _v25)
+        string(REPLACE _ - suffix "${list}")
+        subathon_add_qt_suite(server_storage_035_fixture${list}
+            NAME storage-035-fixture${suffix}
+            SOURCES storage_035/fixture_main.cpp storage_035/fixture_lifecycle_tests.cpp
+                "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+                storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+            LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+                subathon_sqlite_v23_rebuild_support Qt6::Sql
+            LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+        target_compile_definitions(server_storage_035_fixture${list} PRIVATE
+            SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+            SUBATHON_FIXTURE_V25_PROGRAM="$<TARGET_FILE:server_storage_035_fixture_v25>")
+        # The writer-lifecycle rows build their populated v23 store from the donor.
+        set_tests_properties(storage-035-fixture${suffix}.suite PROPERTIES
+            FIXTURES_REQUIRED storage_021_donor
+            ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+    endforeach()
+    target_sources(server_storage_035_fixture PRIVATE storage_035/fixture_list_tests.cpp)
+    target_include_directories(server_storage_035_fixture PRIVATE storage_035/populated
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
+    add_dependencies(server_storage_035_fixture server_storage_035_fixture_v25)
+    target_compile_definitions(server_storage_035_fixture_v25 PRIVATE SUBATHON_FIXTURE_V25_LIST)
+    target_include_directories(server_storage_035_fixture_v25 PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
+
+    # #738, only until the originals go: every original row beside its replacement.
+    subathon_add_qt_suite(server_storage_035_suite_original NAME storage-035-original
+        SOURCES storage_035/suite_original.cpp storage_035/fresh_store_original.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support subathon_sqlite_rate_overrides Qt6::Sql
+            subathon_sqlite_snapshot subathon_server_file_configuration
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_include_directories(server_storage_035_suite_original PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_storage_035_suite_original PRIVATE SUBATHON_OLD_STORE_CASES
+        $<TARGET_PROPERTY:server_storage_035_suite,COMPILE_DEFINITIONS>)
+    subathon_add_qt_suite(server_storage_035_fixture_original NAME storage-035-fixture-original
+        SOURCES storage_035/fixture_original_main.cpp storage_035/fixture_list_original.cpp
+            storage_035/fixture_lifecycle_original.cpp
             "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support Qt6::Sql
         LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
-    target_compile_definitions(server_storage_035_fixture PRIVATE
-        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
-    target_include_directories(server_storage_035_fixture PRIVATE
+    target_compile_definitions(server_storage_035_fixture_original PRIVATE
+        SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+        $<$<BOOL:${SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE}>:SUBATHON_KEYED_RECOVERY_WRITER_BASELINE>)
+    target_include_directories(server_storage_035_fixture_original PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
-    # The writer-lifecycle rows build their populated v23 store from the donor.
-    set_tests_properties(storage-035-fixture.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
+    subathon_add_qt_suite(server_storage_035_mismatch_original NAME storage-035-mismatch-original
+        SOURCES storage_035/mismatch_original.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_mismatch_original PRIVATE
+        SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_mismatch_original PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/original_mismatch)
+    set_tests_properties(storage-035-original.suite storage-035-fixture-original.suite PROPERTIES
+        FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 
     # K21: a separate leaf with a sealed projection that disagrees with its DDL.
@@ -1026,6 +1081,8 @@ if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
         "${PROJECT_SOURCE_DIR}/server/src")
     if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         target_compile_definitions(server_storage_035_suite PRIVATE
+            SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
+        target_compile_definitions(server_storage_035_suite_domain PRIVATE
             SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
         target_compile_definitions(server_storage_035_fixture PRIVATE
             SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)

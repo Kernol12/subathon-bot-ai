@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // STORAGE-035 (#943) tests PR B1, contract r5: server_storage_035_fixture, built with
-// SUBATHON_SUCCESSOR_FIXTURE_CATALOG (N = 25). B1 holds the fixture data and the pure list rows:
-// E02-E05, E32, E36, E37, 943.8's swapped pair and 943.6's built-projection check. The writer
-// lifecycle rows are B2 (943.4). This executable's link is B3's member-selection check (943.5).
-// The rows run against the real compiler and the real leaf, compiled into this executable
-// with the macro. Seals come from the author's script (derive.py (#1523)) over shipped literals,
-// never a run. Four of the five E05 variants extend the three steps of catalog format 2 (#738);
-// their digests and seals come from a script of the same kind.
+// SUBATHON_SUCCESSOR_FIXTURE_CATALOG on the populated list of three steps (#738). B1 holds the
+// fixture data and the pure list rows: E02-E05, E32, E36, E37, 943.8's swapped pair and 943.6's
+// built-projection check. The writer lifecycle rows are B2 (943.4). This executable's link is B3's
+// member-selection check (943.5). The rows run against the real compiler and the real leaf,
+// compiled into this executable with the macro. Seals come from the author's script (derive.py
+// (#1523)) over shipped literals, never a run. Four of the five E05 variants extend the three small
+// steps of format2_literals.hpp, the fifth the two entries of format 1. Their digests and seals
+// come from a script of the same kind.
+#include "format2/domain_advance.hpp"
 #include "format2/format2_literals.hpp"
+#include "populated/list.hpp"
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
 
@@ -18,9 +21,9 @@
 
 namespace {
 using namespace storage_035_fixture;
+namespace populated = storage_035_populated;
 
-constexpr sd::SealedSuccessorLimits fixture_seal{{25, 55, 297, 2'387'914}, {17, 197, 650, 703'152}};
-
+// The two entries of format 1 after v23, only for the E05 variant `statements`.
 EntrySpec spec_a() {
     return {24,
             fixture_a_id,
@@ -38,13 +41,15 @@ EntrySpec spec_b() {
             fixture_b_prefix};
 }
 
-// The fixture list with entry 25 changed by `edit`; every other literal is kept.
+// The populated list with its last entry changed by `edit`; every other literal is kept.
 std::unique_ptr<VariantList>
-variant(const std::function<void(EntrySpec &)> &edit, sd::SealedSuccessorLimits seal = fixture_seal,
-        std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {}) {
-    auto b = spec_b();
-    edit(b);
-    return std::make_unique<VariantList>(std::vector{spec_a(), b}, seal, std::move(reorder));
+variant(const std::function<void(EntrySpec &)> &edit,
+        sd::SealedSuccessorLimits seal = populated::sealed,
+        std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {},
+        sd::SuccessorAllowance fresh = populated::fresh) {
+    auto specs = populated::specs();
+    edit(specs.back());
+    return std::make_unique<VariantList>(std::move(specs), seal, std::move(reorder), 2, fresh);
 }
 
 // L4: the list refuses invalid_manifest; the literal check gives `literals`.
@@ -152,52 +157,59 @@ class Storage035FixtureListTests final : public QObject {
         row([] {
             const auto &list = sd::sqlite_successor_catalog();
             require_not_stub(list);
-            require(list.entries.size() == 2 && list.entries[0].version == 24 &&
-                        list.entries[1].version == 25 && list.entries[0].id == fixture_a_id &&
-                        list.entries[1].id == fixture_b_id,
-                    "Exactly the two fixture- entries, v24 and v25");
+            require(list.catalog_format == 2 && list.releases.empty() && list.entries.size() == 3,
+                    "A list of catalog format 2 with three entries and no release");
+            const std::array ids{populated::id_1, fixture_a_id, fixture_b_id};
+            for (std::size_t i = 0; i < 3; ++i)
+                require(list.entries[i].version == int(i) + 1 && list.entries[i].id == ids[i],
+                        QString("Entry %1 has its version and fixture- ID").arg(i + 1));
             require(sd::check_successor_literals(list),
                     "check_successor_literals accepts the fixture list");
         });
     }
 
     // 943.6, passing on main: each built projection is canonical and hashes to its literal,
-    // the prefixes chain from the sealed v1-v23 digests, and the seal is the derived one.
+    // the prefixes chain from version 1, and both seals are the derived ones.
     void fixture_projections_hash_to_literals() {
         row([] {
             const auto &list = sd::sqlite_successor_catalog();
             require_not_stub(list);
             require_literal_digests(list);
+            const std::array digests{populated::digest_1, populated::digest_2, populated::digest_3};
+            const std::array prefixes{populated::prefix_1, populated::prefix_2,
+                                      populated::prefix_3};
+            constexpr std::array<std::size_t, 3> sizes{408, 409, 411};
             QCryptographicHash prefix(QCryptographicHash::Sha256);
-            for (const auto *digest : s3::step_digests)
-                prefix.addData(QByteArray::fromHex(digest));
-            prefix.addData(QByteArray::fromHex(s3::v23_digest));
             for (const auto &entry : list.entries) {
-                prefix.addData(QByteArray::fromHex(literal(entry.step_sha256_hex)));
-                require(prefix.result().toHex() == literal(entry.prefix_sha256_hex) &&
+                const auto i = std::size_t(entry.version - 1);
+                prefix.addData(QByteArray::fromHex(digests[i]));
+                require(entry.step_sha256_hex == digests[i] &&
+                            entry.prefix_sha256_hex == prefixes[i] &&
+                            prefix.result().toHex() == prefixes[i] &&
                             std::ranges::is_sorted(entry.projection, canonical_less) &&
-                            entry.projection.size() == (entry.version == 24 ? 295u : 297u),
+                            entry.projection.size() == sizes[i],
                         QString("v%1: chained prefix, canonical %2-object projection")
                             .arg(entry.version)
                             .arg(entry.projection.size()));
             }
-            require(same(list.sealed.migration, fixture_seal.migration) &&
-                        same(list.sealed.allowance, fixture_seal.allowance),
-                    "The fixture seal is the derived {25, 55, 297, 2,387,914} / {17, 197, 650, "
-                    "703,152}");
+            require(same(list.sealed.migration, populated::sealed.migration) &&
+                        same(list.sealed.allowance, populated::sealed.allowance) && list.fresh &&
+                        same(*list.fresh, populated::fresh),
+                    "The seals are the derived {3, 32, 411, 821,829} / {17, 196, 834, 944,192} and "
+                    "{214, 8,804, 419, 472,119}");
         });
     }
 
     // L7 on the fixture list as built, and on E03's changed-statement variant.
     void e37_gate_on_fixture_list() {
         row([] {
-            shipped_list_gate(sd::sqlite_successor_catalog(), fixture_seal);
+            storage_035_domain::require_seals(populated::sealed, populated::fresh);
             const auto changed = variant([](EntrySpec &b) {
                 b.statements[1] = "CREATE INDEX fixture_successor_b_a ON fixture_successor_b(A_id)";
             });
             bool gate_refused = false;
             try {
-                shipped_list_gate(changed->catalog, fixture_seal);
+                shipped_list_gate(changed->catalog, populated::sealed);
             } catch (const std::runtime_error &) {
                 gate_refused = true;
             }
@@ -209,7 +221,7 @@ class Storage035FixtureListTests final : public QObject {
     void e02_digest_bit() {
         row([] {
             const auto list = variant([](EntrySpec &b) {
-                b.digest = "19708887f1abaf4ba5fec34241da4ba95c952cf0f86238e1e597bcba9b861bb4";
+                b.digest = "72c23534f389ebd9dcb065c57e30831a3ed74437ebc0dcf0253b2ca83778368a";
             });
             expect_refused(list->catalog, false, "E02 digest with one bit changed");
         });
@@ -218,12 +230,12 @@ class Storage035FixtureListTests final : public QObject {
     void e03_prefix_versions_statement() {
         row([] {
             expect_refused(variant([](EntrySpec &b) {
-                               b.prefix = "cfba2164da5a1c2ea68d2d25dbfeea814981fcee7b70829b5d1"
-                                          "04fd18db86051";
+                               b.prefix = "310da1c05800efaf62b2413c88798f55c6926563f46b96d02cb"
+                                          "72e4ca95e0811";
                            })->catalog,
                            false, "E03 wrong prefix literal");
-            expect_refused(variant([](EntrySpec &b) { b.version = 26; })->catalog, false,
-                           "E03 versions 24 and 26");
+            expect_refused(variant([](EntrySpec &b) { b.version = 4; })->catalog, false,
+                           "E03 versions 2 and 4");
             // Same byte count: limits and allowance are unchanged; only the digest differs.
             expect_refused(
                 variant([](EntrySpec &b) {
@@ -251,16 +263,20 @@ class Storage035FixtureListTests final : public QObject {
                 {&A::result_rows, "result_rows"},
                 {&A::result_value_bytes, "result_value_bytes"}};
             for (const auto &[field, name] : limits) {
-                auto seal = fixture_seal;
+                auto seal = populated::sealed;
                 ++(seal.migration.*field);
                 expect_refused(variant([](EntrySpec &) {}, seal)->catalog, true,
                                QString("E04 limit %1 + 1").arg(name));
             }
             for (const auto &[field, name] : allowance) {
-                auto seal = fixture_seal;
+                auto seal = populated::sealed;
                 ++(seal.allowance.*field);
                 expect_refused(variant([](EntrySpec &) {}, seal)->catalog, true,
                                QString("E04 allowance %1 + 1").arg(name));
+                auto fresh = populated::fresh;
+                ++(fresh.*field);
+                expect_refused(variant([](EntrySpec &) {}, populated::sealed, {}, fresh)->catalog,
+                               true, QString("E04 fresh allowance %1 + 1").arg(name));
             }
         });
     }
@@ -371,10 +387,11 @@ class Storage035FixtureListTests final : public QObject {
             const auto list = variant(
                 [](EntrySpec &b) {
                     b.id = "successor-control-b-v1";
-                    b.digest = "b37acb9768afc0ad33582a558b15eb0dbcc2baf8f0786a2cd081d75cc50f2b7f";
-                    b.prefix = "384420244904563f022a3260a7cce8c03630525e2cb207f70babeb55c33a55f8";
+                    b.digest = "560e6d158ec4654f7ea4f803340be4bc8f08b748cc3d3db4a8d22fbffb73dcb1";
+                    b.prefix = "d899208122140bd65682b1a7a8ce008ea573baa87f3667daadcf8af4dfeeffaa";
                 },
-                {{25, 55, 297, 2'387'914}, {17, 187, 650, 703'112}});
+                {{3, 22, 411, 821'829}, {17, 187, 834, 944'152}}, {},
+                sd::SuccessorAllowance{214, 8'804, 419, 472'099});
             require_literal_digests(list->catalog);
             expect_refused(list->catalog, false, "E36 non-reserved ID in the fixture build");
         });
@@ -385,7 +402,7 @@ class Storage035FixtureListTests final : public QObject {
     void c943_1_swapped_projection_pair() {
         row([] {
             const auto list =
-                variant([](EntrySpec &) {}, fixture_seal,
+                variant([](EntrySpec &) {}, populated::sealed,
                         [](auto &projection) { std::swap(projection[0], projection[1]); });
             require_literal_digests(list->catalog);
             expect_refused(list->catalog, false, "943.8 swapped projection pair");
