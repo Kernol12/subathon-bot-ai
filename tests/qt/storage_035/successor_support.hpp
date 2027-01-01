@@ -91,8 +91,10 @@ inline std::pair<QByteArray, QByteArray> file_state(const QString &path) {
     return {read(path), read(path + "-wal")};
 }
 
-// §10: an admission refusal runs no SQL and calls no completion.
-template <class Admit> void refuse(const QString &path, MigrationAdmission expected, Admit admit) {
+// §10: an admission refusal runs no SQL and calls no completion. The count of completions goes back
+// to the caller, who can look at it again after the shutdown of the writer.
+template <class Admit>
+std::shared_ptr<const int> refuse(const QString &path, MigrationAdmission expected, Admit admit) {
     const auto before = file_state(path);
     const auto calls = std::make_shared<int>(0);
     expect_admission(admit([calls](MigrationResult) { ++*calls; }), expected);
@@ -100,6 +102,7 @@ template <class Admit> void refuse(const QString &path, MigrationAdmission expec
     require(*calls == 0, "An admission refusal calls no completion");
     require(file_state(path) == before,
             "An admission refusal leaves the main file and WAL unchanged");
+    return calls;
 }
 
 // Admits a successor advance through the testing friend and waits for delivery.

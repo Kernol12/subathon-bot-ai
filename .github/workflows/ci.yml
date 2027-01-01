@@ -908,7 +908,23 @@ jobs:
       - name: Run reviewed transaction-work acceptance
         run: ctest --preset sqlite-reference-capture-debug -L sqlite-work --no-tests=error
       - name: Run reviewed migration catalog acceptance
-        run: ctest --preset sqlite-reference-capture-debug -L sqlite-migrations --no-tests=error
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L sqlite-migrations --output-on-failure --no-tests=error \
+            --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/sqlite-migrations.xml"
+          python3 - "$RUNNER_TEMP/sqlite-migrations.xml" <<'PYTHON'
+          import re, sys, xml.etree.ElementTree as ET
+          # #738: the suite once, its 35 cases with both Qt hooks, among them the slot of the shared limits.
+          name = "sqlite-migrations.suite"
+          found = [case for case in ET.parse(sys.argv[1]).getroot().findall("testcase") if case.get("name") == name]
+          if len(found) != 1 or any(found[0].find(tag) is not None for tag in ("failure", "skipped")):
+              raise SystemExit(f"Expected exactly one passed {name} result")
+          output = found[0].findtext("system-out", "")
+          totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+          if totals != [("37", "0", "0", "0")]:
+              raise SystemExit(f"{name} must pass its 35 cases and both Qt hooks, got {totals}")
+          if len(re.findall(r"^PASS\s+: \w+::sharedLimitRollback\(\)", output, re.MULTILINE)) != 1:
+              raise SystemExit(f"{name} must pass sharedLimitRollback once")
+          PYTHON
       - name: Run reviewed retained-context acceptance
         run: ctest --preset sqlite-reference-capture-debug -L sqlite-retained --no-tests=error
       - name: Run reviewed identified-receipt acceptance
@@ -1012,6 +1028,11 @@ jobs:
               totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
               if totals != [(count, "0", "0", "0") for count in passed]:
                   raise SystemExit(f"{name} must pass {passed} with both Qt hooks of each class, got {totals}")
+              if name == "storage-035-foreign-key.suite":
+                  rows = re.findall(r"^PASS\s+: \w+::(ff_\w+)\(\)", output, re.MULTILINE)
+                  missing = [row for row in ("ff_parent", "ff_orphan", "ff_floor") if rows.count(row) != 1]
+                  if missing:
+                      raise SystemExit(f"{name} must pass {missing} once each, got {rows}")
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON

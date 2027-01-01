@@ -5,11 +5,18 @@
 #include "chain_state_cases.hpp"
 
 namespace {
-// The store is still `whole`: beside its writer, after the shutdown and after the restart.
-bool still(Scenario &s, const decltype(picture({})) &whole) {
+// The store is still `whole`: beside its writer, after the shutdown and after the restart. The
+// shutdown moves what this writer `wrote` from the WAL to the main file; the rest stays equal.
+bool still(Scenario &s, decltype(picture({})) whole, [[maybe_unused]] bool wrote = false) {
     const bool open = picture(s.path()) == whole;
+    s.host.reset();
     s.writer.reset();
-    const bool stopped = picture(s.path()) == whole;
+    const auto now = picture(s.path());
+#ifdef SUBATHON_RULES_007_RELEASES
+    if (wrote && now.files[1].isEmpty())
+        whole.files = now.files;
+#endif
+    const bool stopped = now == whole;
     return s.restart() == ChainRefusal::none && open && stopped && picture(s.path()) == whole;
 }
 class RulesChainState : public QObject {
@@ -105,10 +112,23 @@ void RulesChainState::b3SelectsTheRules007FixtureList() {
 #include "chain_state_pr2a.hpp"
 
 namespace {
-// successor_refuses(), and the whole stopped store is as it was before its open.
+// successor_refuses(), and the whole stopped store is as it was before its open. Then once more on
+// a writer of its own: the same store beside it after the open and after the refusal, a journal
+// included, and no completion through its shutdown.
 bool refused_unchanged(const QString &path, MigrationAdmission expected) {
     const auto whole = picture(path);
-    return successor_refuses(path, expected) && picture(path) == whole;
+    if (!successor_refuses(path, expected) || picture(path) != whole)
+        return false;
+    const auto calls = std::make_shared<int>(0);
+    SqliteWriter writer;
+    const bool open = writer.open(path, {}) == StorageError::none && picture(path) == whole;
+    const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
+        writer, {}, [calls](MigrationResult) { ++*calls; });
+    const bool refused = admitted.error == expected.error && admitted.reason == expected.reason &&
+                         picture(path) == whole;
+    s3::shutdown_writer(writer);
+    QCoreApplication::processEvents();
+    return open && refused && *calls == 0 && picture(path) == whole;
 }
 // #941 R1: open() recognizes head vN, governing: a governed batch commits, and a batch writing
 // migration history is refused invalid_batch, which only a governing writer refuses (#943 E16;
@@ -133,14 +153,17 @@ void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     QVERIFY(!v22 && !v23);
     (void)s3::owner_pragmas(*s.writer, {{"INSERT INTO rules007_jobs(job) VALUES (X'52')", {}}});
     QCOMPARE(s.scalar("SELECT count(*) FROM rules007_jobs WHERE job=X'52'"), qint64(1));
+    const auto whole = picture(s.path());
     QVERIFY(s.writer->enqueue({{"INSERT INTO main.subathon_migration_history(version,migration_id,"
                                 "content_sha256) VALUES (?,'fixture-rule-chain-above-v1',"
                                 "zeroblob(32))",
                                 {per_list<qint64>(4, 26)}}},
                               [](auto) {}) == StorageError::invalid_batch);
+    QVERIFY(picture(s.path()) == whole);
     QCOMPARE(s.scalar("SELECT count(*) FROM subathon_migration_history WHERE version>?",
                       {per_list<qint64>(3, 25)}),
              qint64(0));
+    QVERIFY(still(s, whole, true));
     QVERIFY(refused_unchanged(
         stopped_copy(s, ".forged",
                      QString("UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
@@ -364,6 +387,7 @@ void RulesChainState::c15UpgradeR6PreOpenInspectionsRefuse() {
 void RulesChainState::c21aReceiptIntakeRefusesReservedOrigin() {
     Scenario s;
     CHAIN_OK(s.vn());
+    const auto whole = picture(s.path());
     std::optional<SqliteReceiptInputError> refused;
     (void)qt_test_support::run_work(
         *s.writer,
@@ -378,9 +402,11 @@ void RulesChainState::c21aReceiptIntakeRefusesReservedOrigin() {
         },
         10000);
     QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QVERIFY(picture(s.path()) == whole);
     QCOMPARE(
         s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?", {QByteArray("id-X")}),
         0);
+    QVERIFY(still(s, whole));
 }
 void RulesChainState::c21bManagedReceiptWriteRefusesReservedOrigin() {
     Scenario s;
@@ -389,6 +415,7 @@ void RulesChainState::c21bManagedReceiptWriteRefusesReservedOrigin() {
     // throw type. write_managed_receipt reaches owner.find_original
     // (sqlite_receipts.cpp:818-820), whose validate_identity (:215-216) throws invalid_identity
     // (:121-126, :109).
+    const auto whole = picture(s.path());
     std::optional<SqliteReceiptInputError> refused;
     (void)qt_test_support::run_work(
         *s.writer,
@@ -406,9 +433,11 @@ void RulesChainState::c21bManagedReceiptWriteRefusesReservedOrigin() {
         },
         10000);
     QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QVERIFY(picture(s.path()) == whole);
     QCOMPARE(
         s.scalar("SELECT count(*) FROM subathon_receipts WHERE opaque_id=?", {QByteArray("id-Y")}),
         0);
+    QVERIFY(still(s, whole));
 }
 // The reference connector's origin is its configuration's synthetic origin; with the reserved
 // provider there, the receipt is refused at intake (refusal present, gate not pinned: 776.70 A2)
@@ -529,6 +558,7 @@ void RulesChainState::c21eIntakeRetryOnInternalReceiptRefused() {
                          s.scalar("SELECT count(*) FROM subathon_receipt_attempts")};
     };
     const auto before = counts();
+    const auto whole = picture(s.path());
     std::optional<SqliteReceiptInputError> refused;
     (void)qt_test_support::run_work(
         *s.writer,
@@ -543,7 +573,9 @@ void RulesChainState::c21eIntakeRetryOnInternalReceiptRefused() {
         },
         10000);
     QVERIFY(refused == SqliteReceiptInputError::invalid_identity);
+    QVERIFY(picture(s.path()) == whole);
     QVERIFY(counts() == before);
+    QVERIFY(still(s, whole, true));
 }
 } // namespace
 
