@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows S01–S08 (#1395): what a scene shows for one observation, before any drawing. The
+// Rows S01–S20 (#1395): what a scene shows for one observation, before any drawing. The
 // expected values are worked out by hand from scene-document-v1 (D), scene-bindings-conditions-
 // timeline-v1 (B) and scene-formatter-locale-v1 (L); captured targets are never an input.
 import { expect, test } from 'vitest';
@@ -16,6 +16,8 @@ const shows = (scene: f.Scene, seen?: f.Observation) => nodes(shown(scene, seen)
 const texts = (scene: f.Scene, seen?: f.Observation) => nodes(shown(scene, seen), (node) => node.texts.map((t) => t.text).join('|') || null);
 const bar = (scene: f.Scene, seen: f.Observation) =>
   nodes(shown(scene, seen), ({ bar, texts }) => [bar?.state, bar?.fraction, ...texts.map((t) => t.text)]);
+// The texts of each node apart, so that an empty text, an omitted one (null) and none all differ.
+const words = (scene: f.Scene, seen?: f.Observation) => nodes(shown(scene, seen), (node) => node.texts.map((t) => t.text));
 type Tree = [string, Tree[]];
 const tree = (node: f.NodeView): Tree => [node.id, node.children.map(tree)];
 
@@ -24,8 +26,10 @@ test('S01 an empty scene is shown, one unknown family, feature or version refuse
   expect(nodes(shown(f.panel()), tree)).toStrictEqual([['41', []]]);
   expect(shown(f.unsupportedPanel())).toStrictEqual(refused);
   const family = f.panel();
-  family.content.nodes.push({ ...f.node('41', { nodeId: '42' }), family: 'hologram' });
+  family.content.nodes.push({ ...family.content.nodes[0], nodeId: '42', attachment: f.plain });
   family.content.roots.push('42');
+  expect(nodes(shown(family), tree)).toStrictEqual([['41', []], ['42', []]]);
+  family.content.nodes[1].family = 'hologram';
   const model = f.panel();
   model.content.modelVersion = 'subathon.scene-document.v2';
   const bindings = f.panel();
@@ -122,18 +126,23 @@ const trackTexts = (precision: number, ...fields: string[]) =>
     },
   );
 const six = { format: f.ref('Formatting', 'ee') };
-const states = { slots: [f.slot('deficit', six), f.slot('remaining', { ...six, unavailableText: 'none left' })] };
+const { box, presentation } = f.slot('text');
+// The same slots in every state, each below a text of its own.
+const state = (text: string) => ({
+  text: { text, box, presentation },
+  slots: [f.slot('deficit', six), f.slot('remaining', { ...six, unavailableText: 'none left' })],
+});
 const interval = f.closed([f.node('50')], {
   definitions: [
-    f.layout({ interval: states, noOrigin: states, empty: states, final: states }),
+    f.layout({ interval: state('on the way'), noOrigin: state('first ahead'), empty: state('no goals'), final: state('all done') }),
     f.formatting('ee', { kind: 'points', precision: 6 }),
   ],
 });
 
 test('S06 the interval 90 to 210 µpt at score 130 and after the reversal to 72', () => {
   const at = (score: bigint) => f.seen({}, f.track(score, [90n, 210n], 1));
-  expect(bar(interval, at(130n))).toStrictEqual([['interval', { n: 40n, d: 120n }, '0.000000', '0.000080']]);
-  expect(bar(interval, at(72n))).toStrictEqual([['interval', { n: 0n, d: 120n }, '0.000018', '0.000138']]);
+  expect(bar(interval, at(130n))).toStrictEqual([['interval', { n: 40n, d: 120n }, 'on the way', '0.000000', '0.000080']]);
+  expect(bar(interval, at(72n))).toStrictEqual([['interval', { n: 0n, d: 120n }, 'on the way', '0.000018', '0.000138']]);
   const percent = trackTexts(2, 'track.progress');
   expect([texts(percent, at(130n)), texts(percent, at(72n))]).toStrictEqual([['33.33%'], ['0.00%']]);
   expect(texts(trackTexts(6, 'track.previousTarget', 'track.score', 'track.nextTarget'), at(130n))).toStrictEqual(['0.000090', '0.000130', '0.000210']);
@@ -141,11 +150,11 @@ test('S06 the interval 90 to 210 µpt at score 130 and after the reversal to 72'
 
 test('S07 the four layout states, and no interval whose score reaches the next target', () => {
   const at = (score: bigint, targets: bigint[], completed: number) => f.seen({}, f.track(score, targets, completed));
-  expect(bar(interval, at(23n, [], 0))).toStrictEqual([['empty', null, '0.000000', 'none left']]);
-  expect(bar(interval, at(45n, [90n], 0))).toStrictEqual([['noOrigin', null, '0.000000', '0.000045']]);
-  expect(bar(interval, at(200n, [210n], 1))).toStrictEqual([['final', null, '0.000010', 'none left']]);
-  expect(bar(interval, at(210n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 0n, d: 40n }, '0.000000', '0.000040']]);
-  expect(bar(interval, at(230n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 20n, d: 40n }, '0.000000', '0.000020']]);
+  expect(bar(interval, at(23n, [], 0))).toStrictEqual([['empty', null, 'no goals', '0.000000', 'none left']]);
+  expect(bar(interval, at(45n, [90n], 0))).toStrictEqual([['noOrigin', null, 'first ahead', '0.000000', '0.000045']]);
+  expect(bar(interval, at(200n, [210n], 1))).toStrictEqual([['final', null, 'all done', '0.000010', 'none left']]);
+  expect(bar(interval, at(210n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 0n, d: 40n }, 'on the way', '0.000000', '0.000040']]);
+  expect(bar(interval, at(230n, [210n, 250n], 1))).toStrictEqual([['interval', { n: 20n, d: 40n }, 'on the way', '0.000000', '0.000020']]);
   // Earned 40 of 40 and 60 of 40.
   for (const score of [250n, 270n]) expect(shown(interval, at(score, [210n, 250n], 1))).toStrictEqual(refused);
 });
@@ -160,4 +169,208 @@ test('S08 64-bit ratios and points are compared exactly and rounded half to even
   const points = (score: bigint) => texts(trackTexts(2, 'track.score'), f.seen({}, f.track(score, [], 0)));
   expect([points(125000n), points(135000n), points(-1n)]).toStrictEqual([['0.12'], ['0.14'], ['0.00']]);
   expect(shows(f.gated(f.compare('points', 'track.score', 'gt', '120000')), f.seen({}, f.track(125000n, [], 0)))).toStrictEqual([true]);
+});
+
+const ready = { lifecycle: 'ready', phase: null, mainMs: null, graceMs: null, observedUtcMs: null } as const;
+const reasons = ['Manual', 'Schedule', 'StreamOffline', 'DesignatedClientDisconnected', 'RecoveryReview', 'StreamStatusUnknown'];
+const unavailables = ['absent', 'unknown', 'undisclosed', 'null'] as const;
+
+test('S09 lifecycle, phase and confirmation have their labels, the last two only while active', () => {
+  const scene = f.lines(f.label('timer.lifecycle'), { ...f.label('timer.phase'), unavailableText: 'wait' }, f.label('timer.awaitingConfirmation'));
+  const at = (state: Partial<TimerState>) => words(scene, f.seen(state));
+  expect(at(ready)).toStrictEqual([['Ready'], ['wait'], [null]]);
+  expect(at({})).toStrictEqual([['Active'], ['Main time'], ['Not awaiting confirmation']]);
+  expect(at({ phase: 'grace' })).toStrictEqual([['Active'], ['Grace period'], ['Not awaiting confirmation']]);
+  expect(at({ awaitingConfirmation: true })).toStrictEqual([['Active'], ['Main time'], ['Awaiting confirmation']]);
+  // The reply of a finished timer keeps its last phase.
+  expect(at({ lifecycle: 'finished', phase: 'grace' })).toStrictEqual([['Finished'], ['wait'], [null]]);
+});
+
+test('S10 the pause and each of its six reasons have their own label', () => {
+  const scene = f.lines(f.label('pause.active'), ...reasons.map((reason) => f.label('pause.reason', { reason })));
+  const at = (...pauseReasons: string[]) => words(scene, f.seen({ pauseReasons }));
+  const off = ['Not in effect'];
+  expect(at()).toStrictEqual([['Countdown not paused'], off, off, off, off, off, off]);
+  const on = ['In effect'];
+  expect(at('manual')).toStrictEqual([['Countdown paused'], on, off, off, off, off, off]);
+  expect(at('schedule')).toStrictEqual([['Countdown paused'], off, on, off, off, off, off]);
+  expect(at('stream_offline')).toStrictEqual([['Countdown paused'], off, off, on, off, off, off]);
+  expect(at('designated_client_disconnected')).toStrictEqual([['Countdown paused'], off, off, off, on, off, off]);
+  expect(at('recovery_review')).toStrictEqual([['Countdown paused'], off, off, off, off, on, off]);
+  expect(at('stream_status_unknown')).toStrictEqual([['Countdown paused'], off, off, off, off, off, on]);
+});
+
+test('S11 a reason is known to be off only with complete evidence', () => {
+  const manual = f.label('pause.reason', { reason: 'Manual' });
+  const scene = f.lines({ ...manual, unavailableText: 'not known' }, manual);
+  expect(words(scene)).toStrictEqual([['Not in effect'], ['Not in effect']]);
+  for (const unavailable of unavailables) expect(words(scene, { ...f.seen(), timer: { unavailable } })).toStrictEqual([['not known'], [null]]);
+});
+
+test('S12 the position comes from the completed prefix, also when the score is below it', () => {
+  const at = (targets: bigint[], completed: number) => words(f.lines(f.label('track.position')), f.seen({}, f.track(45n, targets, completed)));
+  expect(at([], 0)).toStrictEqual([['No targets']]);
+  expect(at([90n], 0)).toStrictEqual([['Before first target']]);
+  expect(at([90n, 210n], 1)).toStrictEqual([['Between targets']]);
+  expect(at([90n, 210n], 2)).toStrictEqual([['All targets completed']]);
+});
+
+test('S13 the fifteen English labels, and no scene without every label that it can reach', () => {
+  const english = f.resources.catalogs.en;
+  const messages: Record<string, { forms: object }> = english.messages;
+  const expected = {
+    'scene.timer.lifecycle.ready': 'Ready',
+    'scene.timer.lifecycle.active': 'Active',
+    'scene.timer.lifecycle.finished': 'Finished',
+    'scene.timer.phase.main': 'Main time',
+    'scene.timer.phase.grace': 'Grace period',
+    'scene.timer.awaiting_confirmation.false': 'Not awaiting confirmation',
+    'scene.timer.awaiting_confirmation.true': 'Awaiting confirmation',
+    'scene.pause.active.false': 'Countdown not paused',
+    'scene.pause.active.true': 'Countdown paused',
+    'scene.pause.reason.false': 'Not in effect',
+    'scene.pause.reason.true': 'In effect',
+    'scene.track.position.empty': 'No targets',
+    'scene.track.position.before_first': 'Before first target',
+    'scene.track.position.between_targets': 'Between targets',
+    'scene.track.position.all_completed': 'All targets completed',
+  };
+  for (const [id, text] of Object.entries(expected)) expect([id, messages[id]?.forms]).toStrictEqual([id, { text }]);
+
+  const visible = f.lines(f.label('timer.lifecycle'));
+  const hidden = structuredClone(visible);
+  hidden.content.nodes[0].visibility = f.hidden;
+  const look = (scene: f.Scene, catalogs: object) => {
+    const resources = { ...f.resources, catalogs: catalogs as typeof f.resources.catalogs };
+    return nodes(f.projectScene(scene, f.seen(ready), resources), (node) => [node.shows, node.texts.map((t) => t.text)]);
+  };
+  const changed = (change: object) => ({ en: { ...english, messages: { ...messages, ...change } } });
+  const { 'scene.timer.lifecycle.active': _active, ...without } = messages;
+  expect(look(visible, { en: english })).toStrictEqual([[true, ['Ready']]]);
+  expect(look(hidden, { en: english })).toStrictEqual([[false, ['Ready']]]);
+  for (const scene of [visible, hidden])
+    for (const catalogs of [{ en: { ...english, messages: without } }, {}]) expect(look(scene, catalogs)).toBe('unavailable');
+  expect(look(visible, changed({ 'scene.timer.phase.main': { forms: { text: 'Another' } } }))).toStrictEqual([[true, ['Ready']]]);
+});
+
+test('S14 a hidden label has the same checks: its formatter, its locale and its field', () => {
+  const scene = (phase: object = {}, lifecycle: object = {}, field = 'timer.phase') => {
+    const found = f.lines({ ...f.label('timer.lifecycle'), ...lifecycle }, { ...f.label(field), ...phase });
+    found.content.nodes[1].visibility = f.hidden;
+    return found;
+  };
+  const look = (found: f.Scene) => nodes(shown(found, f.seen(ready)), (node) => [node.shows, node.texts.map((t) => t.text)]);
+  expect(look(scene())).toStrictEqual([[true, ['Ready']], [false, [null]]]);
+  expect(look(scene({}, {}, 'pause.active'))).toStrictEqual([[true, ['Ready']], [false, ['Countdown not paused']]]);
+  const de = { localeId: 'de' };
+  for (const refusal of [
+    scene({ format: { kind: 'points', precision: 2 } }),
+    scene(de),
+    scene({ localeId: 'en-US' }),
+    scene(de, de),
+    scene({}, {}, 'pause.streamUnknownNotice'),
+  ])
+    expect(look(refusal)).toBe('unavailable');
+});
+
+// Three goals whose references differ only by a leading zero or in their order, two of them reached.
+const goals = (score: bigint) => f.seen({}, f.track(score, [90n, 210n, 350n], 2, 'known', ['0041', '42', '41']));
+
+test('S15 the target of a goal is found by its exact reference, reached or not', () => {
+  const scene = f.lines(
+    f.target('current', '41'),
+    f.target('current', '42'),
+    f.target('current', '0041'),
+    { ...f.target('current', '43'), unavailableText: 'no such goal' },
+  );
+  expect(words(scene, goals(72n))).toStrictEqual([['0.000350'], ['0.000210'], ['0.000090'], ['no such goal']]);
+});
+
+test('S16 each reached goal has its own deficit, never below zero, an unreached one has none', () => {
+  const scene = f.lines(f.target('deficit', '0041'), f.target('deficit', '42'), f.target('deficit', '41'));
+  expect(words(scene, goals(72n))).toStrictEqual([['0.000018'], ['0.000138'], [null]]);
+  expect(words(scene, goals(100n))).toStrictEqual([['0.000000'], ['0.000110'], [null]]);
+});
+
+test('S17 targets and deficits are compared exactly, a missing one is unknown', () => {
+  const one = (score: bigint, target: bigint, completed: number) => f.seen({}, f.track(score, [target], completed, 'known', ['41']));
+  const points = (operator: string, literal: string, milestoneId: string) => f.compare('points', 'target.current', operator, literal, { milestoneId });
+  const reached = one(0n, 125000n, 1);
+  expect(shows(f.gated(points('gt', '120000', '41'), points('ne', '0', '43')), reached)).toStrictEqual([true, null]);
+  expect(words(f.lines(f.target('current', '41', 2)), reached)).toStrictEqual([['0.12']]);
+
+  const deficit = (type: string, operator: string, literal: string) => f.compare(type, 'target.deficit', operator, literal, { milestoneId: '41' });
+  const done = f.lines({ ...f.description('41', 'Done'), condition: deficit('point-distance', 'ge', '0') });
+  expect(shows(done, one(124999n, 125000n, 0))).toStrictEqual([null]);
+  expect([shows(done, one(125000n, 125000n, 1)), words(done, one(125000n, 125000n, 1))]).toStrictEqual([[true], [['Done']]]);
+
+  const widest = one(-(2n ** 63n), 2n ** 63n - 1n, 1);
+  expect(words(f.lines(f.target('deficit', '41')), widest)).toStrictEqual([['18446744073709.551615']]);
+  expect(shows(f.gated(deficit('point-distance', 'gt', '18446744073709551614')), widest)).toStrictEqual([true]);
+  expect(shown(f.gated(deficit('points', 'gt', '18446744073709551614')), widest)).toStrictEqual(refused);
+});
+
+test('S18 a description shows its authored text while its goal is on the track', () => {
+  const scene = f.lines(
+    { ...f.description('41', 'Tor\nzwei'), unavailableText: 'no goal' },
+    { ...f.description('41', ''), unavailableText: 'none' },
+  );
+  const at = (goal: string) => words(scene, f.seen({}, f.track(0n, [90n], 0, 'known', [goal])));
+  expect(at('41')).toStrictEqual([['Tor\nzwei'], ['']]);
+  expect(at('0041')).toStrictEqual([['no goal'], ['none']]);
+});
+
+test('S19 an announcement draws every label of the presented goal in order, else the fallback', () => {
+  const labels = [
+    f.milestone('41', 'A', 1, 2),
+    f.milestone('42', 'B', 7, 9),
+    { kind: 'event', presentationVersionId: '42', ...f.placed('event', 3, 4) },
+    f.milestone('42', 'C', 5, 6),
+  ];
+  const at = (scene: f.Scene, presentation: f.Observation['presentation']) =>
+    nodes(shown(scene, { ...goals(72n), presentation }), (node) => node.texts.map((t) => [t.text, t.box.x, t.box.y]));
+  const scene = f.area(labels, f.placed('soon', 17, 19));
+  expect(at(scene, { known: '42' })).toStrictEqual([[['B', '7', '9'], ['C', '5', '6']]]);
+  for (const other of [{ known: '43' }, ...unavailables.map((unavailable) => ({ unavailable }))]) {
+    expect(at(scene, other)).toStrictEqual([[['soon', '17', '19']]]);
+    expect(at(f.area(labels), other)).toStrictEqual([[]]);
+  }
+});
+
+test('S20 only an exact typed milestone area is supported, also when it is hidden', () => {
+  const presented = { ...f.seen(), presentation: { known: '42' } } as const;
+  const look = (scene: f.Scene, features = f.resources.features) => {
+    const view = f.projectScene(scene, presented, { ...f.resources, features });
+    return nodes(view, (node) => [node.shows, node.texts.map((t) => t.text)]);
+  };
+  // `change` gets the node's reference, which the reference index shares, the definition and the layout.
+  const scene = (visibility: object, change: (ref: any, binding: any, layout: any, content: any) => void = () => {}) => {
+    const found = f.area([f.milestone('42', 'B', 7, 9)], f.placed('soon', 17, 19));
+    const [binding, layout] = ['AnnouncementBinding', 'PresentationLayout'].map((kind) => found.bindings.definitions.find((d: any) => d.kind === kind));
+    found.content.nodes[0].visibility = visibility;
+    change(found.content.nodes[0].binding, binding, layout.layout, found.content);
+    return found;
+  };
+  const v1 = 'subathon.scene-bindings-conditions-timeline.v1';
+  for (const visibility of [{ kind: 'static-visible' }, f.hidden]) {
+    expect(look(scene(visibility))).toStrictEqual([[visibility !== f.hidden, ['B']]]);
+    expect(look(scene(visibility), ['example.rectangle.v1'])).toBe('unavailable');
+    for (const refusal of [
+      scene(visibility, (_ref, _binding, _layout, content) => (content.requiredFeatures = [])),
+      scene(visibility, (ref) => (ref.definitionId = '7232')),
+      scene(visibility, (ref) => (ref.version = v1)),
+      scene(visibility, (_, binding) => (binding.version = v1)),
+      scene(visibility, (ref) => (ref.contentKind = 'event')),
+      scene(visibility, (_, binding) => (binding.contentKind = 'event')),
+      scene(visibility, (ref, binding) => (ref.contentKind = binding.contentKind = 'event')),
+      // The untyped binding of before #831.
+      scene(visibility, (ref, binding) => {
+        ref.version = v1;
+        for (const member of [ref, binding]) delete member.contentKind;
+        delete binding.version;
+      }),
+      scene(visibility, (_ref, _binding, layout) => (layout.unavailableText.presentation.font.primary.weight = 700)),
+    ])
+      expect(look(refusal)).toBe('unavailable');
+  }
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows G01–G07 (#1395): a supplied scene drawn into a live document. The expected positions come
+// Rows G01–G09 (#1395): a supplied scene drawn into a live document. The expected positions come
 // from tests/fixtures/render/v1 (geometry-timing.md, scene-case-map.json) or are worked out by
 // hand. Vite builds scene-entry.ts in memory; no page of output/ is involved and nothing is served.
 import { expect, test, type Page } from '@playwright/test';
@@ -56,6 +56,8 @@ test('G01 fit, crop and stretch place and clip the same panel', async ({ page })
   }
   await draw(sized('aspect-fit'), f.seen(), 300, 100);
   expect(await ask('at', '41', 60, 10)).toStrictEqual([65, 20]);
+  // The canvas begins at 25 and clips the panel, which begins at 5.
+  expect([await ask('hits', 24.8, 20), await ask('hits', 25.2, 20)]).toStrictEqual([[], ['41']]);
 });
 
 test('G02 nested transforms, sibling order, lines, reflection and zero scale', async ({ page }) => {
@@ -207,5 +209,41 @@ test('G07 each drawing replaces the last one whole, a refusal leaves nothing', a
   expect([await ask('children'), await ask('box', '[data-node="41"] > *')]).toStrictEqual([['svg'], [0, 0, 100, 40]]);
   const mixed = f.closed([f.node('41', { attachment: f.plain }), f.node('49', { visibility: { kind: 'static-visible' }, animations: [] })]);
   expect(await draw(mixed)).toBe('unavailable');
+  expect(await ask('children')).toStrictEqual([]);
+});
+
+test('G08 a catalog label follows the timer, a description stays authored text', async ({ page }) => {
+  const { ask, draw, requests } = await open(page);
+  const scene = f.lines(f.label('timer.phase'), f.description('41', 'Grüße <b>&'));
+  for (const [phase, text] of [['main', 'Main time'], ['grace', 'Grace period']] as const) {
+    await draw(scene, f.seen({ phase }, f.track(0n, [90n], 0, 'known', ['41'])));
+    expect(await ask('words')).toStrictEqual([text, 'Grüße <b>&']);
+    expect([await ask('count', 'b'), requests]).toStrictEqual([0, []]);
+  }
+});
+
+test('G09 an announcement at its place, its fallback in the gap, and nothing of an unsupported area', async ({ page }) => {
+  const { ask, draw } = await open(page);
+  const panel = f.node('41', { attachment: f.plain });
+  const area = (fallback?: object) => f.area([f.milestone('42', 'B', 7, 9)], fallback, panel);
+  const [now, gap] = [f.seen({}, undefined, { known: '42' }), f.seen()];
+  // The words, the place of their box and how many panels are drawn.
+  const look = async () => {
+    const box = (await ask('box', '[data-part="text"] div')) as number[] | null;
+    return [await ask('words'), box?.slice(0, 2), await ask('count', '[data-node="41"]')];
+  };
+  const markup = area(f.placed('<i>&', 17, 19));
+  await draw(markup, now);
+  expect(await look()).toStrictEqual([['B'], [7, 9], 1]);
+  await draw(markup, gap);
+  expect([...(await look()), await ask('count', 'i')]).toStrictEqual([['<i>&'], [17, 19], 1, 0]);
+  await draw(area(), gap);
+  expect(await look()).toStrictEqual([[], undefined, 1]);
+  await draw(area(), now);
+  expect(await look()).toStrictEqual([['B'], [7, 9], 1]);
+  const event = area();
+  event.content.nodes[0].visibility = f.hidden;
+  event.content.nodes[0].binding.contentKind = 'event';
+  expect(await draw(event, now)).toBe('unavailable');
   expect(await ask('children')).toStrictEqual([]);
 });

@@ -5,7 +5,7 @@
 import font from '../../../../assets/fonts/noto-sans/NotoSans-Regular.ttf?inline';
 import { drawScene, resources, type Observation, type Scene } from '../scene-fixture';
 
-const face = new FontFace('Scene Body', Uint8Array.from(atob(font.slice(font.indexOf(',') + 1)), (c) => c.charCodeAt(0)));
+const face = new FontFace(resources.fonts[0]!.family, Uint8Array.from(atob(font.slice(font.indexOf(',') + 1)), (c) => c.charCodeAt(0)));
 document.fonts.add(face);
 
 const root = document.getElementById('scene')!;
