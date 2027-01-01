@@ -6024,7 +6024,7 @@ class IntakeTests final : public QObject {
             posted.refuses(severalPreviews,
                            {{"items", QJsonArray{first, accepting(secondTip, recorded)}}}, 503,
                            "unavailable");
-            posted.previews({first}, {rowFor(firstTip, suppressed(), byHand.shown())});
+            posted.previews(QJsonArray{first}, {rowFor(firstTip, suppressed(), byHand.shown())});
         });
     }
     // The time that runs between the preview and the decisions changes neither.
