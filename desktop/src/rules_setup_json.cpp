@@ -189,6 +189,8 @@ struct Node {
     QList<int> children; // indices into the same list, none for a comparison
 };
 
+bool isReference(const QJsonValue &value);
+
 // Each reads one object into `out` and says why it cannot, or nothing.
 QString read(const QJsonObject &action, Change &out) {
     if (action.size() != 3 || !areStrings(action, {"action_ref", "version_ref"}))
@@ -197,7 +199,8 @@ QString read(const QJsonObject &action, Change &out) {
         return kUnknown;
     const auto delta = action["delta"].toObject();
     if (!hasExactMembers(delta, {"unit", "target_ref", "fixed"}) ||
-        !areStrings(delta, delta.keys()) || !isDecimal(delta["fixed"].toString()))
+        !areStrings(delta, delta.keys()) || !isReference(delta["target_ref"]) ||
+        !isDecimal(delta["fixed"].toString()))
         return kMalformed;
     out = {action["action_ref"].toString(), action["version_ref"].toString(),
            delta["unit"].toString(), delta["target_ref"].toString(), delta["fixed"].toString()};
@@ -715,12 +718,10 @@ QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refu
     // An older server asks for the target of an action, which the request leaves out if it is a new
     // one or got another unit.
     static const QRegularExpression aim(
-        QRegularExpression::anchoredPattern(R"(\.actions\[([0-9]+)\]\.delta\.target_ref)"));
-    const auto aimed = aim.match(path);
-    const bool target = code == u"missing_key" && aimed.hasMatch();
+        QRegularExpression::anchoredPattern(R"(\.actions\[[0-9]+\]\.delta\.target_ref)"));
+    const bool target = code == u"missing_key" && aim.match(path).hasMatch();
     if (!body["detail"].isNull() || (out.rule != -1 && out.rule != changedAt) ||
-        !holds(wire, target ? path.chopped(11) : path) ||
-        (target && aimed.captured(1).toInt() > 0 && holds(wire, path)))
+        !holds(wire, target ? path.chopped(11) : path) || (target && holds(wire, path)))
         return kMalformed;
     if (parts.hasCaptured(2))
         out.action = parts.captured(2).toInt() + 1;
@@ -1437,7 +1438,9 @@ Attempt trySwitched(const HttpReply &reply, const Rules &rules, const Edit &edit
         // These are the rules of other settings: those with the change.
         auto changed = proposed(rules, edit);
         changed.configuration = body["configuration_ref"].toString();
-        if (revision && *revision >= 0 && isVersion(accepted["version_ref"], edit) &&
+        // Nothing could be saved after the last revision there is, so that no trial is accepted.
+        if (revision && *revision >= 0 && *revision < std::numeric_limits<qint64>::max() &&
+            isVersion(accepted["version_ref"], edit) &&
             changed.configuration != rules.configuration && hasExactMembers(body, kTrial))
             why = read(body, changed, bits, trial);
         trial.revision = accepted["revision"].toString();

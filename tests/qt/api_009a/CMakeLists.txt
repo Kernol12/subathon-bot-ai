@@ -193,23 +193,28 @@ foreach(target IN ITEMS server_api_009a_4_intake server_twitch_007_intake
     endif()
 endforeach()
 
-# #1967: each program of intake_tests.cpp runs in two parts, which together are all its rows.
+# #1967, #2066, #2029: each program of intake_tests.cpp runs in four parts, which together are all
+# its rows.
 foreach(suite IN ITEMS api-009a-4 twitch-007 streamelements-005)
     string(REPLACE "-" "_" target "server_${suite}_intake")
     if(TARGET ${target})
         get_property(labels TEST ${suite}-intake.suite PROPERTY LABELS)
-        add_test(NAME ${suite}-intake-review.suite COMMAND ${target})
-        set_tests_properties(${suite}-intake-review.suite PROPERTIES
-            LABELS "${labels}" TIMEOUT 300 ENVIRONMENT INTAKE_PART=review)
+        foreach(part IN ITEMS review last refund)
+            add_test(NAME ${suite}-intake-${part}.suite COMMAND ${target})
+            set_tests_properties(${suite}-intake-${part}.suite PROPERTIES
+                LABELS "${labels}" TIMEOUT 300 ENVIRONMENT INTAKE_PART=${part})
+        endforeach()
         set_tests_properties(${suite}-intake.suite PROPERTIES ENVIRONMENT INTAKE_PART=first)
     endif()
 endforeach()
-# #1877: so does the program of credit_tests.cpp, which only api-009a-4 builds.
+# #1877, #1845: so does the program of credit_tests.cpp, which only api-009a-4 builds.
 if(TARGET server_api_009a_4_credit)
     get_property(labels TEST api-009a-4-credit.suite PROPERTY LABELS)
-    add_test(NAME api-009a-4-credit-second.suite COMMAND server_api_009a_4_credit)
-    set_tests_properties(api-009a-4-credit-second.suite PROPERTIES
-        LABELS "${labels}" TIMEOUT 300 ENVIRONMENT CREDIT_PART=second)
+    foreach(part IN ITEMS second limits)
+        add_test(NAME api-009a-4-credit-${part}.suite COMMAND server_api_009a_4_credit)
+        set_tests_properties(api-009a-4-credit-${part}.suite PROPERTIES
+            LABELS "${labels}" TIMEOUT 300 ENVIRONMENT CREDIT_PART=${part})
+    endforeach()
     set_tests_properties(api-009a-4-credit.suite PROPERTIES ENVIRONMENT CREDIT_PART=first)
 endif()
 

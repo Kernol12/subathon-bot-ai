@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 import QtTest
 import Subathon.Desktop
 
@@ -26,10 +27,13 @@ TestCase {
 
     function item(name) { return findChild(win.contentItem, name) }
 
-    function texts(root, inspect = false) {
+    // The texts in order. Every visible button, also a disabled one, adds its name to `names`.
+    function texts(root, inspect = false, names = []) {
         if (!root || !root.visible)
             return []
-        if (root instanceof AbstractButton || root instanceof TextInput)
+        if (root instanceof T.AbstractButton)
+            names.push(root.objectName)
+        if (root instanceof TextInput)
             return [root.text]
         if (root instanceof Text) {
             if (inspect) {
@@ -42,8 +46,13 @@ TestCase {
         }
         let result = []
         for (const child of root.children)
-            result = result.concat(texts(child, inspect))
+            result = result.concat(texts(child, inspect, names))
         return result
+    }
+    function buttons(root = panel) {
+        const names = []
+        texts(root, false, names)
+        return names
     }
 
     // The visible text right after a visible caption.
@@ -74,7 +83,7 @@ TestCase {
         compare(texts(panel), [])
         signIn()
         if (status)
-            compare(texts(panel), [checking])
+            compare([texts(panel), buttons()], [[checking], []])
     }
 
     function answer(code) {
@@ -129,6 +138,7 @@ TestCase {
         verify(before.includes("Check the Timer page. Start is not available right now."))
         verify(milestoneScenario.answerProviders(true))
         tryVerify(() => texts(panel).includes("Show console steps"))
+        compare(buttons(), ["setupToggle", "consoleJump", "runTrial"])
         click("setupToggle")
         answer(2)
         click("menuTimer")
@@ -172,6 +182,7 @@ TestCase {
         verify(texts(panel).includes("Timer controls are unavailable."))
         answer(1)
         compare(texts(panel), [started, "Show setup"])
+        compare(buttons(), ["setupToggle"])
         click("setupToggle")
         click("runTrial")
         verify(texts(panel).includes("Running trial…"))
@@ -189,7 +200,8 @@ TestCase {
         verify(milestoneScenario.languageModel().setLanguage("de"))
         milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         wait(80)
-        const de = texts(panel, true)
+        const names = [], de = texts(panel, true, names)
+        compare(names, ["setupToggle", "runTrial"])
         compare(valueOf(de, scoreChangeGerman), "0")
         verify(de.includes("Nein") && input.activeFocus)
         click("runTrial")
@@ -262,6 +274,7 @@ TestCase {
         click("menuServer")
         click("setupToggle")
         const page = texts(item("guidedSetup"))
+        compare(buttons(item("guidedSetup")), ["setupToggle", "consoleJump"])
         compare([row.state, row.link].map(text => page.includes(text)), [true, true])
         const from = page.indexOf("Twitch") // #1712: the same words as on Connections
         compare(page.slice(from, from + row.facts.length), row.facts)

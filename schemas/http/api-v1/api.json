@@ -3494,7 +3494,7 @@
           "outcome": {"anyOf": [{"$ref": "#/components/schemas/CreditedProjection"}, {"type": "null"}]},
           "stop": {"anyOf": [{"$ref": "#/components/schemas/CreditedProjection"}, {"type": "null"}]},
           "carry": {"anyOf": [{"$ref": "#/components/schemas/CreditedProjection"}, {"type": "null"}]},
-          "offer": {"anyOf": [{"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Positive, spelled as it was received."}, {"type": "null"}]}
+          "offer": {"anyOf": [{"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])", "description": "Positive amount in the calculated receipt spelling."}, {"type": "null"}]}
         },
         "allOf": [
           {"if": {"properties": {"status": {"const": "determined"}}}, "then": {"properties": {"offer": {"type": "string"}}}, "else": {"properties": {"outcome": {"type": "null"}}}},
@@ -3504,7 +3504,8 @@
           {"if": {"properties": {"status": {"const": "choice_required"}, "stop": {"type": "null"}, "carry": {"type": "null"}}}, "then": {"properties": {"offer": {"type": "null"}}}},
           {"if": {"properties": {"status": {"const": "choice_required"}, "offer": {"type": "null"}}}, "then": {"properties": {"stop": {"type": "null"}, "carry": {"type": "null"}}}},
           {"if": {"properties": {"status": {"const": "determined"}, "time": {"type": "object"}}}, "then": {"properties": {"outcome": {"type": "object"}}}},
-          {"if": {"properties": {"time": {"type": "null"}}}, "then": {"properties": {"outcome": {"type": "null"}, "status": {"enum": ["determined", "unavailable"]}}}}
+          {"if": {"properties": {"time": {"type": "null"}}}, "then": {"properties": {"outcome": {"type": "null"}, "status": {"enum": ["determined", "unavailable"]}}}},
+          {"if":{"properties":{"remaining_money":{"properties":{"numerator":{"const":"0"}}}}},"then":{"properties":{"refusal":{"const":"exhausted"}}},"else":{"properties":{"refusal":{"not":{"const":"exhausted"}}}}}
         ]
       },
       "CreditedRow": {

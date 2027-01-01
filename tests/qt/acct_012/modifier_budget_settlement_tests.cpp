@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ACCT-012 (#1046) PR2, I1046-C1 and C1046-K-W: the modifier-capture reference budget.
 #include "../modifier_005/fixture.hpp"
+#include "../modifier_006/restart_cases.hpp"
 #include "../support/fresh_head_fixture.hpp"
 #include "../support/sas1_document.hpp"
 #include "settlement_vectors.hpp"
@@ -154,6 +155,23 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
             const auto want = expected < 0 ? ModifierRecalculationResult{} : Failure(expected);
             require(x.retain(next) == want,
                     "The reference is charged as the evidence equivalent is");
+        });
+    }
+
+    // MODIFIER-006 A (#225): the saved bonus at a restart, on the same fresh store and W1 head.
+    void modifierRestart_data() {
+        QTest::addColumn<int>("row");
+        for (std::size_t i = 0; i < modifier_006_fixture::rows.size(); ++i)
+            QTest::newRow(modifier_006_fixture::rows[i].name) << int(i);
+    }
+    void modifierRestart() {
+        QFETCH(int, row);
+        scenario([&] {
+            modifier_005_fixture::Case c{fresh_head_fixture::production()};
+            c.db.write([](const auto &s) {
+                fresh_head_fixture::initial(s, configuration("cfg-apply-A"), initial_head);
+            });
+            modifier_006_fixture::rows[std::size_t(row)].run(c);
         });
     }
 };

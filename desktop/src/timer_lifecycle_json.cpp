@@ -142,7 +142,8 @@ QString commandMessage(TimerTransport::Kind kind, const HttpReply &reply) {
     return allowed.contains(value) ? "timer.command." + value : QString{};
 }
 
-Correction correction(const HttpReply &reply, qint64 requestedMs) {
+Correction correction(const HttpReply &reply, qint64 requestedMs,
+                      std::optional<TimerViewModel::RemovalPolicy> policy) {
     using State = TimerViewModel::CorrectionState;
     Correction result;
     if (reply.status != 200) {
@@ -158,10 +159,12 @@ Correction correction(const HttpReply &reply, qint64 requestedMs) {
     const auto amounts = object["adjustment"].toObject();
     const auto main = signed64(amounts["main_adjustment_ms"]),
                repaid = signed64(amounts["debt_repaid_ms"]),
+               added = signed64(amounts["debt_added_ms"]),
                limited = signed64(amounts["cap_limited_ms"]),
                unapplied = signed64(amounts["unapplied_ms"]);
     // Each part has the sign of the request and at most what is left of it, so that nothing can
-    // overflow. In the end nothing is left. The timer never holds 2^63 ms that it could lose.
+    // overflow. In the end nothing is left. New debt counts against a removal, and once it is not
+    // negative its sign can be turned. The timer never holds 2^63 ms that it could lose.
     auto rest = requestedMs;
     const auto take = [&rest](qint64 part) {
         const bool fits = rest < 0 ? part <= 0 && part >= rest : part >= 0 && part <= rest;
@@ -169,10 +172,10 @@ Correction correction(const HttpReply &reply, qint64 requestedMs) {
         return fits;
     };
     if (!object["warning"].isNull() || amounts.size() != 6 ||
-        signed64(amounts["requested_ms"]) != requestedMs || !main || !repaid || !limited ||
-        !unapplied || signed64(amounts["debt_added_ms"]) != 0 || *repaid < 0 || *limited < 0 ||
+        signed64(amounts["requested_ms"]) != requestedMs || !main || !repaid || !added ||
+        !limited || !unapplied || *repaid < 0 || *added < 0 || *limited < 0 ||
         *main == std::numeric_limits<qint64>::min() || !take(*main) || !take(*repaid) ||
-        !take(*limited) || !take(*unapplied) || rest != 0)
+        !take(-*added) || !take(*limited) || !take(*unapplied) || rest != 0)
         return result;
 
     static const QHash<QString, QString> refusals{
@@ -182,8 +185,10 @@ Correction correction(const HttpReply &reply, qint64 requestedMs) {
         {"prerequisite_not_ready finished_policy", "timer.command.finished"},
         {"prerequisite_not_ready first_start_absolute_main", "timer.command.not_started"}};
     const auto outcome = object["disposition"].toString() + ' ' + object["prerequisite"].toString();
-    if (outcome == u"accepted none" && (requestedMs < 0 || *unapplied == 0))
-        result = {State::Recorded, {}, *main, *repaid, *limited, *unapplied};
+    // Only a stop at zero leaves a part out, and only the other choice makes debt of it.
+    const bool stops = policy == TimerViewModel::RemovalPolicy::StopAtZero;
+    if (outcome == u"accepted none" && (stops ? *added : *unapplied) == 0)
+        result = {State::Recorded, {}, *main, *repaid, *added, *limited, *unapplied};
     else if (refusals.contains(outcome) && *unapplied == requestedMs)
         result = {State::Refused, refusals[outcome]};
     return result;
