@@ -330,9 +330,9 @@ OrbitCase {
         open(both)
         answer(page([tip(0, {}, {arrival_utc_ms: "-2000"})]))
         past(card, history(null))
-        says("Close", "No refunds recorded.", ...card)
+        says("Close", "Preview refund", "No refunds recorded.", ...card)
         refresh(history(refund("1", {amount: "0.00000001", recorded_utc_ms: "-1", actor: "another_owner", asked: wanted("0", "0"), timer: legs("0")})))
-        says("Close", ...card, head(1, "0.00000001 EUR", "-1 ms"), "Another owner recorded this refund. Reason", "checked", "Choice at recording", "Remove, stop at zero", ...asked(zero, "0"), "Applied", moved(zero), debt())
+        says("Close", "Preview refund", ...card, head(1, "0.00000001 EUR", "-1 ms"), "Another owner recorded this refund. Reason", "checked", "Choice at recording", "Remove, stop at zero", ...asked(zero, "0"), "Applied", moved(zero), debt())
         press("refundClose")
         says(...card, "History")
         pasts(["0", "1", "0"], ["0", "1", "0"])
@@ -347,11 +347,11 @@ OrbitCase {
         answer(page([tip(0, {refunds: refunds(0, {time: {main_ms: "0", restoration_ms: "0", unused_main_ms: "2000", unused_restoration_ms: "1000"}, outcome: {disposition: "applied", timer: legs("2000", "1000"), time_debt_ms: "1000"}})},
                          {actual: Object.assign(actual("2000", "3000"), {debt_repaid_ms: "1000"})})]))
         past(card, history(refund("1", held)))
-        says("Close", ...card, ...waits)
+        says("Close", "Preview refund", ...card, ...waits)
         refresh(history(refund("1", held), {disposition: "applied", timer: legs("500", "1000", "1500"), time_debt_ms: "2500"}))
-        says("Close", ...card, ...waits, "Later time change", "Applied", moved("0:00:00.500", "0:00:01", "0:00:01.500"), debt("0:00:02.500"))
+        says("Close", "Preview refund", ...card, ...waits, "Later time change", "Applied", moved("0:00:00.500", "0:00:01", "0:00:01.500"), debt("0:00:02.500"))
         refresh(history(refund("1", held), {disposition: "finished", timer: legs("0", "0", "0", "2000", "1000"), time_debt_ms: "0"}))
-        says("Close", ...card, ...waits, "Later time change", "The timer has already finished.", moved(zero, zero, zero, "0:00:02", "0:00:01"), debt())
+        says("Close", "Preview refund", ...card, ...waits, "Later time change", "The timer has already finished.", moved(zero, zero, zero, "0:00:02", "0:00:01"), debt())
     }
 
     function test_R6_lost() {
@@ -389,7 +389,7 @@ OrbitCase {
     }
 
     function test_R7_late() {
-        const states = {1: [tip(1), paid("Refunds recorded: 1 · Refunded 0.42 EUR · Left 3.78 EUR"), ["Close"], first], 2: [tip(2), spent, ["Earlier refund", "Close"], second]}
+        const states = {1: [tip(1), paid("Refunds recorded: 1 · Refunded 0.42 EUR · Left 3.78 EUR"), ["Close", "Preview refund"], first], 2: [tip(2), spent, ["Earlier refund", "Close"], second]}
         let last = history(null)
         open(both)
         answer(page([tip()]))
@@ -521,5 +521,297 @@ OrbitCase {
         }
         reach("refundClose")
         compare(texts(shown("creditsPanel")).length, 2 + spent.length)
+    }
+
+    // #1599 part 3A: the preview of a refund of this tip. Rows P2-P9 are in the examples table of its pull request.
+    readonly property string large: "The result is too large."
+    readonly property string failed: "Preview unavailable. Refresh the list or try again later."
+    // What the server says to one: that all of the 2 s and 2.5 points can be taken, with these changes.
+    function projected(timer, time_debt_ms = "0", disposition = "applied") { return {disposition, timer, time_debt_ms} }
+    function preview(amount, more = {}) {
+        const body = Object.assign({contribution_id: "0", receipt_id: "1", amount, currency: "EUR", position: "0", accepted_money: fraction("0/1"), remaining_money: fraction("21/5"), asked: wanted("2000", "2500000"),
+                                    refusal: null, status: "determined", outcome: projected(legs("2000")), stop: null, carry: null}, more)
+        return JSON.stringify(Object.assign(body, {expected_revision: body.status === "determined" || body.stop || body.carry ? "0".repeat(64) : null}))
+    }
+    function choice(amount, stop, carry) { return preview(amount, {status: "choice_required", outcome: null, stop, carry}) }
+    function tenth(more = {}) { return preview("0.42", Object.assign({asked: wanted("200", "250000"), outcome: projected(legs("200"))}, more)) }
+
+    // What the page says about it, all below the proof that the tip has no refund.
+    function quote(amount, left = "4.2 EUR", back = "0 EUR", number = 0) { return ["Refunds recorded: " + number + " · Refunded " + back + " · Left " + left, "If recorded now · " + amount] }
+    function wants(main, points) { return ["Requested: remove " + main + " · restore time debt " + zero, "Points to remove " + points] }
+    readonly property var small: [...quote("0.42 EUR"), ...wants("0:00:00.200", "0.25"), "Applied", moved("0:00:00.200"), debt()]
+    function plans(lines, card = paid(none), currency = "EUR") {
+        says("Close", "No refunds recorded.", ...card, "Preview only. No refund is recorded and no money is sent. Time and debt can still change.", "Amount (" + currency + ")", "Calculate", "Preview full remainder", ...lines)
+    }
+    function asks(...amounts) {
+        const sorted = object => JSON.stringify(Object.entries(object).sort())
+        compare(Array.from(orbit.refundPreviews()).map(body => sorted(JSON.parse(body))), amounts.map(([amount, currency = "EUR"]) => sorted({contribution_id: "0", receipt_id: "1", amount, currency})))
+    }
+    function usual() { verify(win.activeFocusItem.visible && win.activeFocusItem.enabled && orbit.inView(win.activeFocusItem), "the focus stays usable") }
+    function type(text) {
+        item("refundAmount").text = text
+        settle()
+    }
+    function ask(text) {
+        type(text)
+        press("refundCalculate")
+    }
+    // Opens the preview of the first tip, which has no refund and says this.
+    function plan(card = paid(none), currency = "EUR") {
+        past(card, history(null))
+        shown("refundPreview")
+        press("refundPreview")
+        plans([], card, currency)
+        compare([win.activeFocusItem.objectName, item("refundAmount").text], ["refundAmount", ""])
+    }
+
+    function test_P2_partial() {
+        const usable = () => ["refundCalculate", "refundFull", "creditsRefresh", "refundClose"].filter(name => item(name).enabled)
+        open(both)
+        answer(page([tip()]))
+        plan()
+        compare(usable(), ["refundFull", "creditsRefresh", "refundClose"])
+        ask("0.42")
+        plans(["Please wait…"])
+        compare([usable(), item("refundAmount").readOnly], [["refundClose"], true])
+        item("refundCalculate").clicked() // a second press from before the lock
+        settle()
+        asks(["0.42"])
+        usual()
+        answer(tenth())
+        plans(small)
+        compare(labels(item("creditsPanel")).filter(label => label.textFormat !== Text.PlainText && label.text !== "Amount (EUR)"), [])
+        type("0.4")
+        plans([])
+        asks(["0.42"])
+        reads(null)
+        pasts(["0", "1", "0"])
+    }
+
+    function test_P3_typed() {
+        const words = {en: [".", ",", "1,000.00", "Enter an amount above zero, for example 4.20, without spaces or thousands separators.", "If recorded now · 0.420 EUR"],
+                      de: [",", ".", "1.000,00", "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen.", "Wenn jetzt erfasst · 0.420 EUR"]}
+        const state = problem => [texts(shown("creditsPanel")).includes(problem), item("refundCalculate").enabled]
+        open(both)
+        answer(page([tip()]))
+        plan()
+        for (const [language, [sign, other, grouped, problem, quoted]] of Object.entries(words)) {
+            choose(language, false)
+            compare([item("refundAmount").text, ...state(problem)], ["", false, false], "untouched")
+            ask("0" + sign + "420")
+            answer(preview("0.420"))
+            verify(texts(shown("creditsPanel")).includes(quoted))
+            for (const typed of ["0", "-1", "", " ", "1 000", "4" + sign + "20 ", "1".repeat(257), "1e257", "1" + other + "5", grouped, "01", sign + "5"]) {
+                type(typed)
+                compare(state(problem), [true, false], typed)
+            }
+            for (const typed of ["1".repeat(256), "1e256", "1" + sign + "5E-3"]) {
+                type(typed)
+                compare(state(problem), [false, true], typed)
+            }
+        }
+        asks(["0.420"], ["0.420"])
+        reads(null)
+        pasts(["0", "1", "0"])
+    }
+
+    function test_P4_choice() {
+        const stop = projected(legs("1000", "0", "0", "1000")), carry = projected(legs("1000", "0", "1000"), "1000")
+        open(both)
+        answer(page([tip()]))
+        plan()
+        type("1")
+        for (const [first, second] of [[stop, carry], [stop, null], [null, null]]) {
+            press("refundFull")
+            compare(item("refundAmount").text, "")
+            answer(choice("42e-1", first, second))
+            plans([...quote("4.2 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", ...(first ? ["Applied", moved("0:00:01", zero, zero, "0:00:01"), debt()] : [large]),
+                   "Remove, keep the rest as time debt", ...(second ? ["Applied", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")] : [large])])
+        }
+        asks(["42e-1"], ["42e-1"], ["42e-1"])
+        reads(null)
+        pasts(["0", "1", "0"])
+    }
+
+    function test_P5_untimed_and_others() {
+        const whole = "5039999999999999999", left = fraction(whole + "/1000000000000000000"), usd = "5.039999… USD", without = {time: null, units: []}
+        const card = [...paid().slice(0, 9), "4.199999… EUR", "This credit had no time component.", "Score change (points)", "0", "Refunds recorded: 0 · Refunded 0 USD · Left " + usd]
+        card[2] = "5.039999999999999999 USD"
+        open(both)
+        answer(page([tip(0, {amount: "5.039999999999999999", currency: "USD", comparison_money: fraction(whole + "/1200000000000000000"),
+                             refunds: refunds(0, {remaining_money: left, time: null, units: [], timer: legs("0"), outcome: null, offer: whole + "e-18"})}, {timed: false, actual: actual("0", "0", "0")})]))
+        plan(card, "USD")
+        press("refundFull")
+        answer(preview(whole + "e-18", {currency: "USD", remaining_money: left, asked: without, outcome: null}))
+        plans([...quote(usd, usd, "0 USD"), "This credit had no time component."], card, "USD")
+        press("refundClose")
+        refresh(page([tip()]))
+        plan()
+        const kept = legs("0", "0", "0", "2000"), counted = wanted("2000", "2500000"), effects = [moved(zero, zero, zero, "0:00:02"), debt()]
+        counted.units.push({request_ordinal: "3", kind: "whole_count", units: "1"})
+        for (const [more, ...said] of [[{asked: counted, outcome: projected(kept, "0", "held")}, "Count to remove 1", "Time change pending.", ...effects], [{outcome: projected(kept, "0", "finished")}, "The timer has already finished.", ...effects],
+                                       [{status: "unavailable", outcome: null}, failed], [{status: "debt_overflow", outcome: null}, large]]) {
+            ask("4.20")
+            answer(preview("4.20", more))
+            plans([...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), ...said])
+        }
+        asks([whole + "e-18", "USD"], ["4.20"], ["4.20"], ["4.20"], ["4.20"])
+    }
+
+    function test_P6_refused() {
+        const all = {position: "1", accepted_money: fraction("21/5"), remaining_money: fraction("0/1")}
+        open(both)
+        answer(page([tip()]))
+        plan()
+        for (const [amount, refusal, said, more, ...balance] of [["4.21", "exceeds_remaining", "The amount exceeds what is left."], ["0.01", "resource_limit", "A server limit was reached."], ["0.02", "exhausted", "Nothing is left to record.", all, "0 EUR", "4.2 EUR", 1],
+                ["0.03", "wrong_currency", "The currency does not match this tip."], ["0.04", "original_time_overflow", large], ["0.05", "target_out_of_range", large], ["0.06", "score_overflow", large]]) {
+            ask(amount)
+            answer(preview(amount, Object.assign({asked: null, refusal, status: "unavailable", outcome: null}, more)))
+            plans([...quote(amount + " EUR", ...balance), said])
+        }
+    }
+
+    function test_P7_damaged() {
+        const short = legs("200")
+        delete short.restored_ms
+        open(both)
+        answer(page([tip()]))
+        plan()
+        type("0.42")
+        for (const [tag, body] of Object.entries({pair: tenth({receipt_id: "2"}), spelling: tenth({amount: "0.420"}), balance: tenth({remaining_money: fraction("21/0")}), number: tenth({asked: wanted("200", 250000)}), leg: tenth({outcome: projected(short)}),
+                carry: choice("0.42", projected(legs("200")), projected(legs("0", "0", "0", "200"), "0", "held")), code: tenth({asked: null, refusal: "frozen", status: "unavailable", outcome: null})})) {
+            press("refundCalculate")
+            answer(body)
+            compare(texts(item("creditsPanel")).slice(-2), ["Preview full remainder", failed], tag)
+            press("refundCalculate")
+            answer(tenth())
+            plans(small)
+        }
+    }
+
+    function test_P8_lost() {
+        const card = paid(none), list = page([tip()])
+        open(both)
+        answer(list)
+        plan()
+        for (const status of [200, 401]) { // The page is left. The late answer comes last.
+            ask("0.42")
+            press("menuTimer")
+            press("menuCredits")
+            answer(list)
+            plan()
+            answer(status === 200 ? tenth() : "", status, true)
+            plans([])
+        }
+        ask("0.42")
+        choose("de", false)
+        answer(tenth(), 200, true)
+        choose("en", false)
+        compare(item("refundAmount").text, "")
+        plans([])
+        ask("0.42")
+        press("refundClose")
+        usual()
+        answer(tenth(), 200, true)
+        says(...card, "History")
+        plan()
+        ask("0.42")
+        answer(tenth())
+        refresh(history(null)) // which ends the preview
+        says("Close", "Preview refund", "No refunds recorded.", ...card)
+        press("refundPreview")
+        plans([])
+        ask("0.42")
+        for (const [served, ...button] of [[offers], [both, "History"]]) { // the refunds alone
+            regain(served)
+            usual()
+            says("Retry", gone)
+            compare(shown("pageTitle").text, "Credited support")
+            press("creditsRetry")
+            answer(list)
+            says(...card, ...button)
+        }
+        plan()
+        for (const [status, body, said] of [[400, '{"code":"invalid_primitive","correlation_id":null}', "The server rejected the request or its values."], [503, "", failed]]) {
+            ask("0.42")
+            answer(body, status)
+            plans([said])
+        }
+        ask("0.42")
+        answer("", 403)
+        says(denied)
+        refresh(list)
+        plan()
+        ask("0.42")
+        asks(...Array(10).fill(["0.42"]))
+        answer("", 401)
+        verify(hidden("creditsPanel", "menuCredits") && shown("signIn"))
+    }
+
+    function test_P9_whole() {
+        const words = {en: ["Amount (EUR)", "Calculate", "Preview full remainder", "4.20", "Enter an amount above zero, for example 4.20, without spaces or thousands separators.", "Preview refund",
+                 ["Preview only. No refund is recorded and no money is sent. Time and debt can still change."], [...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", "Applied", moved("0:00:01", zero, zero, "0:00:01"), debt(),
+                 "Remove, keep the rest as time debt", "Applied", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")]],
+            de: ["Betrag (EUR)", "Berechnen", "Gesamten Restbetrag prüfen", "4,20", "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen.", "Rückerstattung prüfen",
+                 ["Nur Vorschau. Es wird keine Rückerstattung erfasst und kein Geld gesendet. Zeit und Zeitschuld können sich noch ändern."],
+                 ["Erfasste Rückerstattungen: 0 · Erstattet 0 EUR · Übrig 4.2 EUR", "Wenn jetzt erfasst · 4.20 EUR", "Angefordert: 0:00:02 abziehen · 0:00:00 Zeitschuld wiederherstellen", "Abzuziehende Punkte 2.5", "Abziehen, bei null stoppen", "Angewendet",
+                  "Abgezogen 0:00:01 · Zeitschuld wiederhergestellt 0:00:00 · Neue Zeitschuld 0:00:00 · Nicht abgezogen 0:00:01 · Nicht wiederhergestellt 0:00:00", "Offene Zeitschuld: 0:00:00.", "Abziehen, Rest als Zeitschuld behalten", "Angewendet",
+                  "Abgezogen 0:00:01 · Zeitschuld wiederhergestellt 0:00:00 · Neue Zeitschuld 0:00:01 · Nicht abgezogen 0:00:00 · Nicht wiederhergestellt 0:00:00", "Offene Zeitschuld: 0:00:01."]]}
+        const foot = ["Server", "Time", "TimeState"].map(name => "menu" + name).concat("signOut", "signOutMessage", "appearanceSystem", "languageChoice")
+        const reach = (name, next) => {
+            for (let i = 0; i < 12 && !item(name).activeFocus; ++i)
+                keyClick(Qt.Key_Tab)
+            verify(item(name).activeFocus && marked(item(name)), "reached by Tab, with its mark: " + name)
+            keyClick(Qt.Key_Space)
+            settle()
+            compare(win.activeFocusItem.objectName, next, "after " + name)
+            usual()
+        }
+        open(both.concat("api.overlay-links.v1", "api.setup-time.v1", "api.setup-rules.v1", "api.contribution-review.v1"))
+        answer(page([tip()]))
+        press("signOut")
+        verify(orbit.signOutReply(503))
+        past(paid(none), history(null))
+        for (const [language, [label, calculate, full, typed, problem, opener, notice, said]] of Object.entries(words)) {
+            for (const darkTheme of [false, true]) {
+                choose(language, darkTheme)
+                shown("refundPreview")
+                compare(names(["refundPreview"]), [opener])
+                item("menuServer").forceActiveFocus(Qt.TabFocusReason)
+                reach("refundPreview", "refundAmount")
+                keyClick("0")
+                settle()
+                compare([names(["refundAmount"]), orbit.describe(item("refundAmount")), item("refundCalculate").enabled], [[label], problem, false])
+                legible(shown("creditsPanel"), label, problem)
+                frame("refund-wrong", item("refundAmount"), language, darkTheme)
+                keyClick(Qt.Key_Backspace)
+                Array.from(typed).forEach(key => keyClick(key))
+                settle()
+                compare(item("refundAmount").text, typed)
+                reach("refundCalculate", "refundAmount")
+                answer(choice("4.20", projected(legs("1000", "0", "0", "1000")), projected(legs("1000", "0", "1000"), "1000")))
+                const expected = [...notice, label, calculate, full, ...said], stops = foot.map(shown), panel = shown("creditsPanel"), all = texts(panel), sizes = labels(panel).map(each => each.font.pixelSize)
+                compare(all.slice(-expected.length), expected)
+                verify(stops.every((stop, i) => orbit.inView(stop) && (!i || at(stop).y >= at(stops[i - 1]).bottom)), "the foot of the menu, one below the other")
+                for (const scale of [1, 1.5]) {
+                    labels(panel).forEach((each, i) => each.font.pixelSize = Math.round(sizes[i] * scale))
+                    legible(panel, ...all)
+                    compare(labels(panel).filter(each => orbit.nameOf(each.parent.contentItem === each ? each.parent : each) !== each.text), [])
+                    const spots = labels(panel).concat(item("refundAmount")).map(at)
+                    verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
+                    compare(view().contentWidth, view().width, "no scrolling sideways")
+                    frame("refund-preview-" + scale * 100, labels(panel).find(each => each.text === label), language, darkTheme)
+                    frame("refund-effects-" + scale * 100, labels(panel).find(each => each.text === said[0]), language, darkTheme)
+                }
+                labels(panel).forEach((each, i) => each.font.pixelSize = sizes[i])
+                item("menuServer").forceActiveFocus(Qt.TabFocusReason)
+                reach("creditsRefresh", "menuCredits")
+                answer(history(null))
+            }
+        }
+        item("menuServer").forceActiveFocus(Qt.TabFocusReason)
+        reach("refundClose", "menuCredits")
+        shown("refundHistory0")
+        compare(orbit.refundPreviews().length, 4)
     }
 }
