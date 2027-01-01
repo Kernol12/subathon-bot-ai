@@ -170,8 +170,8 @@ struct Env {
         QCoreApplication::processEvents();
         const bool pair = said == "fresh" || said == "replayed";
         require(seen.count == 1 && seen.said == said &&
-                    seen.publication + seen.revision ==
-                        (pair ? entry.id + entry.revision : std::string()),
+                    seen.publication == (pair ? entry.id : std::string()) &&
+                    seen.revision == (pair ? entry.revision : std::string()),
                 what + ", but " + (seen.count ? seen.said : std::string("nothing")) + " is seen");
         const bool fresh = said == "fresh", unknown = said == "unknown";
         require(seen.work.transaction == (fresh     ? Tx::committed
