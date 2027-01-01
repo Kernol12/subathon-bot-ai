@@ -40,6 +40,9 @@
 // reviewed_credit.hpp. No write. The Accept of a tip carries the owner's choices (credit::Settle).
 // Only a ready Accept preview with an explicit rate choice shows the conversion. The owner can ask
 // for the recorded rate or supply one decimal in either direction for this tip alone.
+// previews (#1677): one to five such previews by rising receipt, in one read. Each starts from the
+// state that the ready Accepts before it would leave, and no other row changes that state. One that
+// is not possible at all refuses them all. The last owner check is in the same read.
 // decide: the operation ID in lowercase hex is both the work key and the decision ref. Applied and
 // rejected also stand for the exact repeat, with the effects stored then. conflict: the consent is
 // stale, the operation belongs to another request, or another operation decided this exact pair and
@@ -300,6 +303,9 @@ class Service final {
                                          std::int64_t position);
     Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent,
                                     credit::Settle = {});
+    // The service sets the accounts of these requests.
+    Result<std::vector<credit::Preview>> previews(const SessionLookupRequest &,
+                                                  std::vector<credit::Request>);
     void decide(const Decide &, std::function<void(Result<Decided>)> done);
     Result<Resumed> resume(const SessionLookupRequest &, credit::Selector, const std::string &unit,
                            const std::string &operation_id);

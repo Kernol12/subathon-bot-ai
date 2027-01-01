@@ -284,6 +284,17 @@ Reply reply(const RefundHistory &past) {
     return whole(object({{"entry", past.entry ? encode(past.subject, *past.entry) : none},
                          {"resolution", encode(past.resolution)}}));
 }
+// #1677: the single replies by rising receipt, as the decoded request has them, all or none.
+Reply reply(const PreviewsRequest &request, const std::vector<credit::Preview> &views) {
+    std::string rows;
+    for (std::size_t i = 0; i < request.items.size(); ++i) {
+        const auto one = reply(request.items[i], views.at(i));
+        if (one.status != 200)
+            return one;
+        rows += (i ? "," : "") + one.body;
+    }
+    return whole(object({{"items", '[' + rows + ']'}}));
+}
 template <class T> Reply either(const Result<T> &result, auto encode) {
     const auto *why = std::get_if<Failure>(&result);
     return why ? reply(*why) : encode(std::get<T>(result));
@@ -301,6 +312,13 @@ Reply answer(const Call &call, std::function<RulePorts *()> rules) {
     if (const auto *r = std::get_if<PreviewRequest>(&call.request))
         return either(service.preview(call.session, r->subject, r->intent, r->settle),
                       [&](const credit::Preview &view) { return reply(*r, view); });
+    if (const auto *r = std::get_if<PreviewsRequest>(&call.request)) {
+        std::vector<credit::Request> asked;
+        for (const auto &one : r->items)
+            asked.push_back({{}, one.subject, one.intent, {}, one.settle});
+        return either(service.previews(call.session, std::move(asked)),
+                      [&](const std::vector<credit::Preview> &views) { return reply(*r, views); });
+    }
     if (const auto *r = std::get_if<ResumeRequest>(&call.request))
         return either(service.resume(call.session, r->subject, r->unit, r->operation_id),
                       [&](Resumed) { return reply(*r); });
