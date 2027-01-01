@@ -103,12 +103,15 @@ bool hasInvalidStringsOrDuplicateMember(const QByteArray &json) {
 }
 
 // A complete UTF-8 JSON object with no BOM, trailing data or duplicate member; never a
-// best-effort decoding (http-api-v1 §2, §4).
+// best-effort decoding (http-api-v1 §2, §4). Qt drops a U+FEFF at the start of a text unless it is
+// escaped, so it parses a copy. The strings are checked as they came.
 std::optional<QJsonObject> strictObject(const QByteArray &body) {
-    if (body.startsWith("\xEF\xBB\xBF"))
+    const QByteArray mark = "\xEF\xBB\xBF";
+    if (body.startsWith(mark))
         return std::nullopt;
     QJsonParseError error{};
-    const QJsonDocument document = QJsonDocument::fromJson(body, &error);
+    const QJsonDocument document =
+        QJsonDocument::fromJson(QByteArray(body).replace(mark, "\\ufeff"), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject() ||
         hasInvalidStringsOrDuplicateMember(body))
         return std::nullopt;

@@ -268,7 +268,7 @@ void CreditedModel::clear() {
 void CreditedModel::endHistory() {
     ++generation_;
     chosen_ = -1;
-    position_ = 0;
+    asked_ = position_ = 0;
     historyStatus_.clear();
     report_.clear();
     if (std::exchange(waiting_, false))
