@@ -54,35 +54,12 @@ inline Live one_rule(const QByteArray &start, qint64 revision, const std::string
     return out;
 }
 
-// Until #1944 has its members, the same request goes to the save before the Start, and the
-// settings are in force. That is the red of the tests commit.
-template <class P> View view_of(P &program) {
+inline View view_of(const Program &program) {
+    if (const auto *live = program.live_rules())
+        return {live->file.configuration_ref, live->file.file_ref,      live->context_ref,
+                live->file.rules_document,    live->file.file_document, live->revision};
     const auto *file = program.configuration();
-    if constexpr (requires { program.live_rules(); })
-        if (const auto *live = program.live_rules())
-            return {live->file.configuration_ref, live->file.file_ref,      live->context_ref,
-                    live->file.rules_document,    live->file.file_document, live->revision};
     return {file->configuration_ref, file->file_ref, {}, file->rules_document, file->file_document};
-}
-template <class P> auto no_next() {
-    if constexpr (requires { typename P::LiveRules; })
-        return std::unique_ptr<const typename P::LiveRules>();
-    else
-        return std::unique_ptr<const ServerFileConfiguration>();
-}
-template <class P>
-RulesSave stage(P &program, const SqliteWorkSession &session, const RulesChange &change,
-                const RulesCheck &check, auto &next) {
-    if constexpr (requires { program.stage_live_rules(session, change, check, next); })
-        return program.stage_live_rules(session, change, check, next);
-    else
-        return save_rules(session, "I", *program.configuration(), change, check, next);
-}
-template <class P> void publish(P &program, const SqliteWorkResult &work, auto next) {
-    if constexpr (requires { program.publish_live_rules(work, std::move(next)); })
-        program.publish_live_rules(work, std::move(next));
-    else
-        program.publish(work, std::move(next));
 }
 
 // One save by the owner A of `wanted`, from the version and revision that A saw.
@@ -105,16 +82,17 @@ inline RulesCandidate candidate(const QByteArray &file, const QByteArray &rules)
 inline QString named(RulesSave result) {
     return QStringList{"unavailable", "conflict", "refused", "staged"}[int(result)];
 }
-template <class P>
-std::shared_ptr<Save> queue_on(P &program, const Ask &ask, std::function<void()> completed) {
+inline std::shared_ptr<Save> queue(StartRig &r, const Ask &ask,
+                                   std::function<void()> completed = {}) {
+    auto &program = *r.program;
     auto save = std::make_shared<Save>();
-    auto next = std::make_shared<decltype(no_next<P>())>();
+    auto next = std::make_shared<std::unique_ptr<const LiveRules>>();
     auto result = std::make_shared<QString>("none");
     save->admitted = program.enqueue(
         [=, &program](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
-            *result = named(stage(
-                program, session, {ask.base, ask.revision, "A", 500},
+            *result = named(program.stage_live_rules(
+                session, {ask.base, ask.revision, "A", 500},
                 [&](RulesCandidate &out) {
                     ++save->checks;
                     if (ask.check)
@@ -131,7 +109,7 @@ std::shared_ptr<Save> queue_on(P &program, const Ask &ask, std::function<void()>
             return 1;
         },
         [=, &program](SqliteWorkResult work) {
-            publish(program, work, std::move(*next));
+            program.publish_live_rules(work, std::move(*next));
             save->end = *result + (work.transaction == Tx::committed     ? " committed"
                                    : work.transaction == Tx::rolled_back ? " rolled back"
                                                                          : " unknown");
@@ -139,10 +117,6 @@ std::shared_ptr<Save> queue_on(P &program, const Ask &ask, std::function<void()>
                 completed();
         });
     return save;
-}
-inline std::shared_ptr<Save> queue(StartRig &r, const Ask &ask,
-                                   std::function<void()> completed = {}) {
-    return queue_on(*r.program, ask, std::move(completed));
 }
 inline void ends(const std::shared_ptr<Save> &save, const QString &end, int checks) {
     require(save->admitted == StorageError::none &&

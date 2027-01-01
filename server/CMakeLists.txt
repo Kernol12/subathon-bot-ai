@@ -890,7 +890,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
         subathon_server_file_configuration subathon_sqlite_successor_advance
         subathon_sqlite_account_sessions subathon_reference_intake)
     target_sources(subathon_server_program PRIVATE src/program/startup.cpp src/overlay_grants.cpp
-        src/program/setup_sections.cpp
+        src/program/setup_sections.cpp src/program/live_rules.cpp
         src/program/backup_key.cpp src/program/backup_make.cpp src/program/backup_public_key.cpp
         src/program/backup_check.cpp src/program/backup_read.cpp src/program/backup_request.cpp
         src/program/restore_operation.cpp src/program/unfinished_copy.cpp

@@ -97,18 +97,19 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
                          {id}})
                 .size() != 1)
         return {};
-    // In the primary key every other name sorts before, between or after the five known ones.
+    // In the primary key every other name sorts before, between or after the six known ones.
     const auto unknown = session.execute(
         {"SELECT EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE installation_ref=? AND "
          "section<'backups') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
-         "installation_ref=? AND section>'backups' AND section<'milestones') OR EXISTS(SELECT 1 "
-         "FROM main.subathon_setup_sections WHERE "
+         "installation_ref=? AND section>'backups' AND section<'live_rules') OR EXISTS(SELECT 1 "
+         "FROM main.subathon_setup_sections WHERE installation_ref=? AND section>'live_rules' AND "
+         "section<'milestones') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
          "installation_ref=? AND section>'milestones' AND section<'rules') OR EXISTS(SELECT 1 FROM "
          "main.subathon_setup_sections WHERE installation_ref=? AND section>'rules' AND "
          "section<'streamelements') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
          "installation_ref=? AND section>'streamelements' AND section<'timer') OR EXISTS(SELECT 1 "
          "FROM main.subathon_setup_sections WHERE installation_ref=? AND section>'timer')",
-         {id, id, id, id, id, id}});
+         {id, id, id, id, id, id, id}});
     if (unknown.front().front().toLongLong() != 0)
         return {};
     auto timer = newest(session, id, "timer");
@@ -129,6 +130,16 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
         return {};
     return SavedSections{std::move(*timer), std::move(*rules), std::move(*milestones),
                          std::move(*streamelements), *backups};
+}
+
+std::optional<SavedSection> newest_live_rules(const SqliteWorkSession &session,
+                                              const std::string &installation) {
+    return newest(session, QByteArray::fromStdString(installation), "live_rules");
+}
+void append_live_rules(const SqliteWorkSession &session, const std::string &installation,
+                       std::int64_t revision, const QByteArray &document,
+                       const std::string &account_ref, std::int64_t utc_ms) {
+    append(session, installation, "live_rules", revision, document, account_ref, utc_ms);
 }
 
 std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &session,
