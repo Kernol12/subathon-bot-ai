@@ -1,4 +1,4 @@
-# Connector intake review holds — revision 1
+# Connector intake review holds — revision 2
 
 Task: API-882 ([#882](https://github.com/Kernol12/subathon-bot-ai/issues/882)). Tier A (writer and storage).
 Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor 369.3, 369.6, 369.25 (#369),
@@ -92,8 +92,10 @@ proof-guard demotion at `connector_intake_live.cpp:449–464`) skips H3 entirely
   Audit-only support keeps today's no-contribution result and gets no hold row (above).
 
 **H4 — overflow classification.** Steps 1–5 classify `AmountOverflow` and an `Item` with `facts.money`; their place among the other checks is
-list A of the [order file](connector-intake-holds-v1-order.md). No refusal writes. An `Item`'s arrival is `inputs.capture(item).arrival` (as
-`quarantine_live`, `connector_intake_live.cpp:887–889`; §2).
+list A of the [order file](connector-intake-holds-v1-order.md). No refusal writes. An `Item` takes the captured
+arrival. For a new live receipt attempt or a new overflow hold, whether from an `Item` or an `AmountOverflow`, the server binds the
+configuration and modifier context together on the writer to the rules then in force (§5 of `sqlite-setup-sections-v1.md`). The observed time
+and connection stay unchanged. Replay keeps the first arrival.
 
 1. More than 262144 bytes → `limit_exceeded`.
 2. Over 512 bytes only: the owner checks the exact-decimal-v1 l.46 grammar `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` over every byte →

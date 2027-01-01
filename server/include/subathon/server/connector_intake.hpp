@@ -222,6 +222,11 @@ struct OwnerInputs {
     // Asked only for an audit-only entry without a proof and without rule custody, with the entry's
     // normalized bytes. Every field of the returned item is compared. None: compare `item` itself.
     std::function<std::optional<Item>(const QByteArray &normalized, const Item &item)> recorded{};
+    // #1944: binds a captured arrival to the rules in force, in the transaction that stores it.
+    // Asked once for a new attempt of live support and for a new overflow hold, after every check
+    // for a repeat. It changes only the configuration and the modifier context, both together. Not
+    // for a history page. None: the captured arrival stands.
+    std::function<void(core::ReceiptArrival &)> bind_arrival{};
 };
 
 // One selected intake phase inside the caller's writer unit. It begins and ends its own

@@ -63,6 +63,10 @@ struct RecordedValue {
 [[nodiscard]] RecordedValue value_at(const core::EffectiveRateSnapshot &,
                                      const core::ReceiptMoney &, const std::string &currency);
 
+// #1944: the arrival takes the configuration and the context of the newest save of a running event.
+// Before the first one it stays as it is. For OwnerInputs::bind_arrival.
+void bind_arrival(const Program &, core::ReceiptArrival &);
+
 struct RuleEntry {
     chain_state::ChainRefusal status;
     // Present only after checking both retained documents and projecting this head.
