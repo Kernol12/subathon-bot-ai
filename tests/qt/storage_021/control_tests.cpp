@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// #738: three programs. Two run the rows of the private v23 rebuild, one of them with the v24
+// controls; both also write stopped v23 stores. With the domain list the file is the program of the
+// guarded advance on those stores (guard_cases.hpp).
 #include "owning_port_fixture.hpp"
 #ifdef SUBATHON_RATES_015_V24
 #include "../storage_035/v38_entry.hpp"
@@ -89,15 +92,12 @@ void reader_refusals(auto run) {
     });
 }
 
-void owning_port_controls(Fixture &f) {
-    seed_owning_ports(f);
-    commit_v23(f);
-    shutdown_writer(f.writer);
-    expect_v23_inspection(f.file, MigrationReason::none);
+// On a stopped store with capture A. `verify` proves the file after each exact revision.
+void port_controls(const DisposableFile &stopped, auto verify) {
     bool passed = true;
     const auto run = [&](const char *name, const char *stage, auto body, const DisposableFile *copy = nullptr) {
         try {
-            const auto &file = copy ? *copy : f.file;
+            const auto &file = copy ? *copy : stopped;
             const FileState before{main_digest(file.path()), wal_bytes(file.path())};
             SqliteWriter writer;
             require(writer.open(file.path(), setup_profile) == StorageError::none, "Normal v23 reopen");
@@ -122,23 +122,33 @@ void owning_port_controls(Fixture &f) {
         run(p.name, "legacy", [&](auto &w) { committed_work(w, [&](auto s) { p.read(s, 3, false); }); });
     reader_refusals([&](auto name, auto body) { run(name, "reader refusal", body); });
     DisposableFile reference_exact;
-    f.file.copy_to(reference_exact);
+    stopped.copy_to(reference_exact);
     install_exact(reference_exact, 1, true);
-    install_exact(f.file, 2, true);
-    verify_exact(f.file, "010");
+    install_exact(stopped, 2, true);
+    verify(stopped, "010");
     run("hold", "legacy before exact", [](auto &w) { committed_work(w, [](auto s) { hold_port(s, 1, false); }); });
     for (const auto &p : std::span(owning_ports).first(3))
         run(p.name, "mixed", [&](auto &w) { committed_work(w, [&](auto s) { p.read(s, 3, false); }); });
     run("plan", "exact-dependent complete history", check_exact_history);
     run("hold", "exact-dependent captured revision", check_exact_hold);
-    install_exact(f.file, 3, false);
-    verify_exact(f.file, "011");
+    install_exact(stopped, 3, false);
+    verify(stopped, "011");
     run("bundle", "exact-dependent current revision", check_exact_inputs);
-    verify_exact(reference_exact, "100");
+    verify(reference_exact, "100");
     run("plan", "legacy with exact anchor", [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); }, &reference_exact);
     run("reference capture", "exact-dependent initial revision", [&](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); }, &reference_exact);
     require(passed, "All v23 owning-port and reader controls");
 }
+
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+void owning_port_controls(Fixture &f) {
+    seed_owning_ports(f);
+    commit_v23(f);
+    shutdown_writer(f.writer);
+    expect_v23_inspection(f.file, MigrationReason::none);
+    port_controls(f.file, verify_exact);
+}
+#endif
 
 #ifdef SUBATHON_RATES_015_V24
 // RATES-015 (#872) tests stage, contract rate-sync-publication-v1.md r2: controls (1)-(3) and
@@ -166,6 +176,7 @@ namespace v38 = scene_publications_v38;
 namespace s35 = storage_035_fixture;
 using RecognitionCharge = std::array<qsizetype, 5>;
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
 // Closes a writer that the committed advance left open (a verify-only advance at v23).
 void release(SqliteWriter &writer) {
     if (writer.enqueue_work({}, {}) != StorageError::not_open)
@@ -533,17 +544,10 @@ void forged_head(Fixture &f) {
     refuse_v23_reopen(f.file, MigrationReason::catalog_mismatch);
 }
 
-// R4, R14 and control (3) on the upgraded store; none of them mutates it.
-void runner_entries(Fixture &f, bool via31) {
-    if (via31) {
-        seed_owning_ports(f);
-        commit_and_stop_v23(f, 131); // 128 donor revisions plus three revisions of plan P.
-        v38::upgrade(f.file);
-    } else
-        build_head24(f);
-    const auto before = f.file.seal();
-    SqliteWriter owner;
-    f.open(owner);
+#endif
+
+// R4: a caller cannot pass the versions 23 and 24.
+void refuse_caller_manifests(SqliteWriter &owner) {
     auto v1_v23 = compiled_successor();
     v1_v23.steps.append(s35::to_step(sqlite_v23_step_data()));
     v1_v23.supported_starting_versions.append(23);
@@ -561,6 +565,21 @@ void runner_entries(Fixture &f, bool via31) {
             expect_admission(
                 SqliteMigrationRunner::enqueue(owner, request(mode, manifest), [](auto) {}),
                 invalid);
+}
+
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+// R4, R14 and control (3) on the upgraded store; none of them mutates it.
+void runner_entries(Fixture &f, bool via31) {
+    if (via31) {
+        seed_owning_ports(f);
+        commit_and_stop_v23(f, 131); // 128 donor revisions plus three revisions of plan P.
+        v38::upgrade(f.file);
+    } else
+        build_head24(f);
+    const auto before = f.file.seal();
+    SqliteWriter owner;
+    f.open(owner);
+    refuse_caller_manifests(owner);
     const auto inspected = migrate(owner, request(MigrationMode::inspect, compiled_successor()));
     const auto advanced_v22 = migrate(owner, request(MigrationMode::advance, compiled_successor()));
     const auto host = reference_authority_repository_manifest();
@@ -628,14 +647,8 @@ void clock_and_private(Fixture &f, bool via31) {
 // anchor is recognized (sqlite_application_plans.cpp:473); the capture's exact initial
 // revision refuses. "011": the bundle returns its exact current revision. The capture's
 // legacy read runs before any exact row.
-void exact_ports(Fixture &f, bool via31) {
-    seed_owning_ports(f);
-    if (via31) {
-
-        commit_and_stop_v23(f, 131);
-        v38::upgrade(f.file);
-    } else
-        build_head24(f);
+#endif
+void exact_port_reads(const DisposableFile &stopped) {
     const auto tags = [](const DisposableFile &file, const char *expected) {
         expect_rows(read_stopped(file,
                                  "SELECT group_concat(valuation_format,'') FROM (SELECT "
@@ -657,18 +670,29 @@ void exact_ports(Fixture &f, bool via31) {
         if (failure)
             std::rethrow_exception(failure);
     };
-    read(f.file, [](auto &w) { committed_work(w, [](auto s) { capture_port(s, 1, false); }); });
+    read(stopped, [](auto &w) { committed_work(w, [](auto s) { capture_port(s, 1, false); }); });
     DisposableFile reference_exact;
-    f.file.copy_to(reference_exact);
+    stopped.copy_to(reference_exact);
     install_exact(reference_exact, 1, true);
-    install_exact(f.file, 2, true);
-    install_exact(f.file, 3, false);
-    tags(f.file, "011");
+    install_exact(stopped, 2, true);
+    install_exact(stopped, 3, false);
+    tags(stopped, "011");
     tags(reference_exact, "100");
-    read(f.file, check_exact_inputs);
+    read(stopped, check_exact_inputs);
     read(reference_exact,
          [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); });
     read(reference_exact, [](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); });
+}
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+void exact_ports(Fixture &f, bool via31) {
+    seed_owning_ports(f);
+    if (via31) {
+
+        commit_and_stop_v23(f, 131);
+        v38::upgrade(f.file);
+    } else
+        build_head24(f);
+    exact_port_reads(f.file);
     if (!via31)
         require_v24(f.file);
     else
@@ -726,12 +750,14 @@ void v24_controls(auto run) {
     run("v24 full-find budget", full_find_budget);
 }
 #endif
+#endif
 
 void require_frameless_wal(const QString &path) {
     const auto wal = wal_bytes(path);
     require(wal.isEmpty() || wal.size() == 32, "WAL is empty or contains only its header");
 }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
 void cancel_before_begin(Fixture &f, V23StoppedWriterLease lease, Ops02UpdateHold hold,
                          V23RebuildBudget budget = {}) {
     const auto path = f.file.path();
@@ -933,9 +959,11 @@ void scan_budget(Fixture &f, bool exact_fit) {
     require_restored_owner(f.writer, f.settings);
 }
 
+#endif
+
 enum class OrdinaryCase { advance, changed_starts, changed_prefix, caller_id, inspect };
 
-void ordinary_v23(Fixture &f, OrdinaryCase specimen) {
+void ordinary_v23(auto &f, OrdinaryCase specimen) {
     auto manifest = compiled_successor();
     // Supply a structurally valid caller manifest. The projected schema stays
     // identical and the only v23 SQL is a read-only statement.
@@ -982,6 +1010,7 @@ void ordinary_v23(Fixture &f, OrdinaryCase specimen) {
     f.require_unchanged(before);
 }
 
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
 void exclusion(Fixture &f) {
     const WriteBatch batch{{"SELECT 1", {}}};
     struct Observation {
@@ -1067,16 +1096,68 @@ void idle_owner_work_exclusion(Fixture &f) {
                 admitted.error == WorkError::none && bodies == 1,
             "Idle owner work runs and commits once after lease release");
 }
+
+// For server_storage_021_guard: writes a stopped v23 store to the new `path`.
+void export_v23(const QString &donor, const QString &kind, const QString &path) {
+    require(!QFileInfo::exists(path) && (kind == "bare" || kind == "owning" || kind == "rates"),
+            "A known kind of store and an unused path");
+    Fixture f(donor);
+    if (kind != "bare")
+        seed_owning_ports(f);
+#ifdef SUBATHON_RATES_015_V24
+    if (kind == "rates")
+        seed_rates(f.writer);
+#else
+    require(kind != "rates", "The program of the v24 controls makes this store");
+#endif
+    commit_and_stop_v23(f, kind == "bare" ? 128 : 131);
+    require(QFile::copy(f.file.path(), path), "Write the stopped store");
+}
+#endif
 } // namespace
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#include "guard_cases.hpp"
+#endif
 
 int main(int argc, char **argv) {
     QCoreApplication application(argc, argv);
     const auto args = application.arguments();
+    bool passed = true;
+    const auto row = [&passed](const QString &name, auto check) {
+        try {
+            check();
+            qInfo("%s: PASS", qPrintable(name));
+        } catch (const std::exception &failure) {
+            qCritical().noquote() << name << failure.what();
+            passed = false;
+        }
+    };
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    if (args.size() != 3) {
+        qCritical("Usage: server_storage_021_guard --storage-021|--storage-047|--rates-015 "
+                  "pinned-v22-1024.sqlite");
+        return 1;
+    }
+    pinned_donor = args[2];
+    if (args[1] == "--storage-021")
+        storage_021_cases(row);
+    else if (args[1] == "--storage-047")
+        storage_047_cases(row);
+#ifdef SUBATHON_RATES_015_V24
+    else if (args[1] == "--rates-015")
+        rates_015_cases(row);
+#endif
+    else
+        return 1;
+#else
+    if (args.size() == 5 && args[2] == "--export-v23") {
+        export_v23(args[1], args[3], args[4]); // a failure ends this process abnormally
+        return 0;
+    }
     if (args.size() != 2) {
         qCritical("Usage: server_storage_021_stage1_controls pinned-v22-1024.sqlite");
         return 1;
     }
-    bool passed = true;
     constexpr auto max_pages = std::numeric_limits<std::uint64_t>::max();
     if (estimate_v23_fixture_scan_pages(donor_pages, staged_extent) != exact_scan_pages) {
         qCritical("Scan calculator must count the donor and successor passes");
@@ -1091,13 +1172,10 @@ int main(int argc, char **argv) {
         passed = false;
     }
     const auto run = [&](const char *name, auto check, bool scan_control = false) {
-        try {
+        row(name, [&] {
             Fixture fixture(args[1], scan_control);
             check(fixture);
-        } catch (const std::exception &failure) {
-            qCritical().noquote() << name << failure.what();
-            passed = false;
-        }
+        });
     };
 
     run("both omitted", [](Fixture &f) {
@@ -1282,6 +1360,7 @@ int main(int argc, char **argv) {
     run("v23 port and reader controls", owning_port_controls);
 #ifdef SUBATHON_RATES_015_V24
     v24_controls(run);
+#endif
 #endif
     return passed ? 0 : 1;
 }
