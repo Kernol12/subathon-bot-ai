@@ -1,4 +1,4 @@
-# HTTP API — timer lifecycle v1, revision 3
+# HTTP API — timer lifecycle v1, revision 4
 
 CONTRACT-006n ([#988](https://github.com/Kernol12/subathon-bot-ai/issues/988)), class
 normal, narrowed under #1303 (S5) and advisor decision board.143; design decisions
@@ -44,6 +44,7 @@ first-Start check "is not Start" (timer-editorial-commands-api-v1 l.222).
 | Method and exact external path | Access and result |
 | --- | --- |
 | GET `/api/v1/timer` | Protected. The committed state of the installation's one timer (§2) |
+| GET `/api/v1/timer/with-debt` | Protected. Read the timer, correction revision and outstanding time debt together (§2.1) |
 | POST `/api/v1/timer/start` | Protected. The first Start of the configured timer (§3) |
 | POST `/api/v1/timer/manual-pause` | Protected. Sets or clears the Manual pause reason (§4) |
 
@@ -94,10 +95,33 @@ Observation, one coherent committed read on the authoritative Qt queue:
    A core exception → 503.
 
 The client animates locally from this snapshot and derives Running, Paused, Grace
-period and Finished (spec l.188, l.190); the server owns every transition. No
-revision, debt, cap or hard end is sent in this revision. The order of
+period and Finished (spec l.188, l.190); the server owns every transition.
+TimerLifecycleState contains no revision, debt, cap or hard end. The order of
 `pause_reasons` and the link between `lifecycle` and `phase` beyond the `ready`
 nulls are producer invariants the schema does not express.
+
+### 2.1. GET `/api/v1/timer/with-debt` · TimerDebtState
+
+Revision 4 (#2069) adds a separate read under `api.timer-debt.v1`. Advertise it only in ordinary
+service with the verified edge, `api.timer-lifecycle.v1` and `api.timer-adjustment.v1`. Do not
+install it during restore review. No change to either earlier GET, any command or an overlay.
+
+Apply the GET rules, account sessions, limits, failures and shipped listener limitations of
+[the correction read](http-api-timer-commands-v1.md) §1. Require `timer.state.read` on the
+configured timer at execution, without fresh authentication. No `timer.adjust` permission is
+needed. Advertising the capability grants no right.
+
+Return 200 with one closed object. Require `timer` and `revision` exactly as in
+TimerAdjustmentState, and `time_debt_ms`, a canonical nonnegative Signed64 decimal string in whole
+milliseconds. Take all three from one committed read. Use `"0"` for a confirmed empty Ready store
+and the head’s outstanding balance for Active and Finished. Apply a committed heartbeat to the timer
+and observation once as in §2. It never changes debt. Do not sample the clock or calculate debt from
+a receipt. If the state cannot be established, return 503 `unavailable` without values after
+authorization.
+
+New eligible time repays the debt before increasing Main. For example, removing 150 ms from 100 ms
+with Carry leaves `"50"`. Adding 17 ms leaves `"33"` and Main stays at zero. Read the balance on
+every observation, even with an unchanged revision. Absence on an older read means unknown.
 
 ## 3. POST `/api/v1/timer/start`
 

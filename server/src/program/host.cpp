@@ -79,9 +79,10 @@ constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
                         setup_time_index = 7, setup_rules_index = 8, details_index = 9,
                         setup_milestones_index = 10, backup_index = 11, backup_settings_index = 12,
-                        adjustment_state_index = 13, start_index = 14, pause_index = 15,
-                        trial_index = 16, twitch_enter_index = 17, twitch_complete_index = 19,
-                        token_enter_index = 20, token_check_index = 21, adjustment_index = 22;
+                        adjustment_state_index = 13, debt_state_index = 14, start_index = 15,
+                        pause_index = 16, trial_index = 17, twitch_enter_index = 18,
+                        twitch_complete_index = 20, token_enter_index = 21, token_check_index = 22,
+                        adjustment_index = 23;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -584,7 +585,7 @@ void TimerDispatcher::enter_token(ah::CommandHandle handle, protected_route::Com
         });
 }
 
-// #1588: the read and the correction of the remaining time. The port runs a complete command and
+// #1588: the reads and the correction of the remaining time. The port runs a complete command and
 // asks session and right itself. Any other request, and each one while the clock is not available,
 // gets one read-only unit, so that session and right always come first.
 void TimerDispatcher::adjust(ah::CommandHandle handle, protected_route::Command command,
@@ -620,9 +621,12 @@ void TimerDispatcher::adjust(ah::CommandHandle handle, protected_route::Command 
             auto session = context.begin();
             const auto now = clock->bind(context);
             const auto &lookup = op->command.lookup;
+            const auto selection = op->command.route == debt_state_index
+                                       ? http::Selection::with_debt
+                                       : http::Selection::adjustment;
             *answer = post ? http::refuse(session, lookup, fresh_scope(), *now,
                                           file().timer.timer_ref, amount, available)
-                           : http::read(session, lookup, fresh_scope(), *now, file());
+                           : http::read(session, lookup, fresh_scope(), *now, file(), selection);
             session.rollback(); // neither writes anything
             return 1;
         },
@@ -687,7 +691,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     }
     if (input && input->command.route == adjustment_index)
         return adjust(std::move(handle), std::move(input->command), input->body);
-    if (get && get->route == adjustment_state_index)
+    if (get && (get->route == adjustment_state_index || get->route == debt_state_index))
         return adjust(std::move(handle), std::move(*get), {});
     if (logout && logout->handles(view)) {
         // The service publishes once at startup. Check that same pin on Qt before forwarding.
@@ -1087,7 +1091,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    backup_routes::settings_capability,
                    backup_routes::now_capability,
                    adjustment_http::capability,
-                   review::credited_capability};
+                   review::credited_capability,
+                   adjustment_http::debt_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1124,7 +1129,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(setup_milestones::target), false},
                                      {std::string(backup_routes::status_target), false},
                                      {std::string(backup_routes::settings_target), false},
-                                     {std::string(adjustment_http::state_target), false}};
+                                     {std::string(adjustment_http::state_target), false},
+                                     {std::string(adjustment_http::debt_target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
