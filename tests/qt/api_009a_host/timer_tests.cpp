@@ -5,6 +5,7 @@
 // (ST) §2 and TL (http-api-timer-lifecycle-v1). One process per row. D09's 413 row is a
 // restricted test file of its own; D09's 405 half went to #1455 (1468.2 Q5).
 #include "adjustment_http_cases.hpp"
+#include "expected_capabilities.hpp"
 
 using namespace api009a3host;
 namespace {
@@ -13,12 +14,6 @@ std::string negotiate(std::string_view required) {
                              std::string(required) + "]}";
     return post("/api/v1/negotiate", body, false);
 }
-// H §6 registry order with the timer family enabled (1468.2 Q3).
-constexpr auto four =
-    R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-    R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
-    R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-    R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1","api.timer-debt.v1"]})"sv;
 const std::string invalid_primitive = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const std::string not_acceptable = failure("HTTP/1.1 406 Not Acceptable", "invalid_primitive");
 
@@ -41,20 +36,8 @@ class Api009a3TimerTests : public QObject {
         TimerStack r;
         r.launch_scripted(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
-        QCOMPARE(bytes_of(r.exchange(negotiate(""))), bytes_of(ok_reply(four)));
-        const std::vector<std::string> expected{
-            "api.milestone-progress.v1",  "api.timer-lifecycle.v1",
-            "api.owner-setup.v1",         "api.login.v1",
-            "api.setup-status.v1",        "api.setup-trial.v1",
-            "api.provider-status.v1",     "api.overlay-links.v1",
-            "api.twitch-setup.v1",        "api.streamelements-setup.v1",
-            "api.contribution-review.v1", "api.setup-time.v1",
-            "api.setup-rules.v1",         "api.milestone-details.v1",
-            "api.setup-milestones.v1",    "api.backup-status.v1",
-            "api.backup-settings.v1",     "api.backup-now.v1",
-            "api.timer-adjustment.v1",    "api.credited-support.v1",
-            "api.timer-debt.v1"};
-        QCOMPARE(r.serving->advertised(), expected);
+        QCOMPARE(bytes_of(r.exchange(negotiate(""))), bytes_of(ok_reply(expected_offer::body())));
+        QCOMPARE(r.serving->advertised(), expected_offer::capabilities());
     }
     // D06f (H §3): requiring the timer family with edge facts selects api.v1 (200, not 422).
     void D06f_required_timer_family_200() {
@@ -62,7 +45,7 @@ class Api009a3TimerTests : public QObject {
         r.launch_scripted(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
         QCOMPARE(bytes_of(r.exchange(negotiate(R"("api.timer-lifecycle.v1")"))),
-                 bytes_of(ok_reply(four)));
+                 bytes_of(ok_reply(expected_offer::body())));
     }
     // D08a (TL L01, §1): the owner's GET on a Ready store: 200 L01 with the H §4 headers.
     void D08a_get_ready_l01() {
@@ -278,19 +261,7 @@ class Api009a3TimerTests : public QObject {
         r.launch_scripted(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
         QVERIFY(r.owner());
-        const std::vector<std::string> expected{
-            "api.milestone-progress.v1",  "api.timer-lifecycle.v1",
-            "api.owner-setup.v1",         "api.login.v1",
-            "api.setup-status.v1",        "api.setup-trial.v1",
-            "api.provider-status.v1",     "api.overlay-links.v1",
-            "api.twitch-setup.v1",        "api.streamelements-setup.v1",
-            "api.contribution-review.v1", "api.setup-time.v1",
-            "api.setup-rules.v1",         "api.milestone-details.v1",
-            "api.setup-milestones.v1",    "api.backup-status.v1",
-            "api.backup-settings.v1",     "api.backup-now.v1",
-            "api.timer-adjustment.v1",    "api.credited-support.v1",
-            "api.timer-debt.v1"};
-        QCOMPARE(r.serving->advertised(), expected);
+        QCOMPARE(r.serving->advertised(), expected_offer::capabilities());
         const auto before = r.snapshot();
         for (const auto &text : TimerStack::family(r.auth()))
             QCOMPARE(bytes_of(r.exchange(text)), bytes_of(unavailable));

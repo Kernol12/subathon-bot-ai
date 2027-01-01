@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-overlay-reads-v1. E01 is the browser suite's C01–C03 and C08.
+#include "expected_capabilities.hpp"
 #include "overlay_read_fixture.hpp"
 #include <QTcpSocket>
 #include <algorithm>
@@ -382,13 +383,7 @@ class OverlayReadTests final : public QObject {
         const auto negotiate =
             post("/api/v1/negotiate",
                  R"({"supported_versions":["api.v1"],"required_capabilities":[]})", false);
-        QVERIFY(
-            r.exchange(negotiate) ==
-            ok_reply(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
-                R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1","api.setup-milestones.v1","api.backup-status.v1","api.backup-settings.v1","api.backup-now.v1","api.timer-adjustment.v1","api.credited-support.v1","api.timer-debt.v1"]})"));
+        QVERIFY(r.exchange(negotiate) == ok_reply(expected_offer::body()));
     }
 
     void E23() {

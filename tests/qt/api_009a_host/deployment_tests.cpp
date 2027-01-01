@@ -2,6 +2,7 @@
 // #1497 plan revision 2, decisions 1497.2 and 1497.4. Simulated operator mappings,
 // real executable and loopback. No edge process or claim of deployment admission.
 #include "../session_003/fixture.hpp"
+#include "expected_capabilities.hpp"
 
 #include <QCryptographicHash>
 #include <QNetworkProxy>
@@ -198,18 +199,9 @@ class DeploymentTests : public QObject {
         const auto body = QJsonDocument::fromJson(reply.mid(split + 4)).object();
         if (expected == 200) {
             QCOMPARE(body.value("selected_version").toString(), QString("api.v1"));
-            const QJsonArray capabilities{
-                "api.milestone-progress.v1",  "api.timer-lifecycle.v1",
-                "api.owner-setup.v1",         "api.login.v1",
-                "api.setup-status.v1",        "api.setup-trial.v1",
-                "api.provider-status.v1",     "api.overlay-links.v1",
-                "api.twitch-setup.v1",        "api.streamelements-setup.v1",
-                "api.contribution-review.v1", "api.setup-time.v1",
-                "api.setup-rules.v1",         "api.milestone-details.v1",
-                "api.setup-milestones.v1",    "api.backup-status.v1",
-                "api.backup-settings.v1",     "api.backup-now.v1",
-                "api.timer-adjustment.v1",    "api.credited-support.v1",
-                "api.timer-debt.v1"};
+            QJsonArray capabilities;
+            for (const auto &name : expected_offer::capabilities())
+                capabilities.append(QString::fromStdString(name));
             QCOMPARE(body.value("capabilities").toArray(), capabilities);
         } else {
             QCOMPARE(body.value("code").toString(), QString("not_authorized"));
