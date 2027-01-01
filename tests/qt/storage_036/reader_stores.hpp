@@ -34,8 +34,8 @@ namespace tp = subathon::server::terminal_partition;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 using Owned = std::unique_ptr<s3::DisposableFile>;
 
-// RATES-015 (#872) R7-R13: S24 is S23 advanced through SuccessorAdvanceAccess. Its cells expect
-// the routed S23 values, then the v24 history row (contract rate-sync-publication-v1.md r2).
+// RATES-015 (#872) R7-R13: derive() builds S24, the sealed v24, from S23. The routing suite (#738)
+// has the cells S22, S23 and S24 on the versions 1, 2 and 3 of the domain list (domain_stores.hpp).
 namespace st {
 enum Id { P, S22, S23, S24, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count };
 constexpr int routed = S24;

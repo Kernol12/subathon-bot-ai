@@ -1074,7 +1074,7 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
 endif()
 
 # RATES-015 (#872): the STORAGE-021 controls with the v24 controls (1)-(3), R1-R6 and R14
-# (SUBATHON_RATES_015_V24). The S24 reader cells (R7-R13) run in storage-036-readers and the
+# (SUBATHON_RATES_015_V24). The S24 reader cells (R7-R13) run in storage-036-readers-domain and the
 # 872.18 rows in storage-035, which compile the v24 rows unconditionally.
 option(SUBATHON_BUILD_RATES_015_STAGE1 "Build the RATES-015 v24 controls" OFF)
 if(SUBATHON_BUILD_RATES_015_STAGE1)
