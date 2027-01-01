@@ -19,8 +19,9 @@ for the corresponding domain, profile and publication checks.
 ## Consumer gates
 
 - R8 requires a shared layout compositing rule and conformance review before
-  renderer implementation. The proposed order for progress is track, fill or
-  unavailable paint, state text, then slots in array order. Draw support rows
+  renderer implementation. For progress, decision 1395.16 (#1395) approves this order:
+  track, fill or unavailable paint, state text, then slots in array order, a later one over
+  an earlier one. Support rows stay open until their own part; as proposed, draw support rows
   in supplied order and their slots in array order. Apply each text record's
   own opacity and local clipping to its text, then apply the node opacity and
   clip to the layout composite. Renderer conformance still needs independent
