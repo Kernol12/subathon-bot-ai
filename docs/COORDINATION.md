@@ -642,11 +642,11 @@ SQLite WAL under an inherited cap. The original
   slot limits. Keep concurrent tasks out of each other's owned files. The
   coordinator owns shared CMake, CI, acceptance map and checkpoint. The
   coordinator writes shared CI and checkpoint changes.
-- Run at most two local test runs at once (owner decision JJ, 31 December 2026), each
+- Local test runs have no fixed number (owner decision JZ, 1 January 2027). Each goes
   through the coordinator's lock script, from its own build folder and with its own
-  temporary folder. One session holds at most one place. Intended-red runs and time
-  measurements run alone. Repeat every other failed run alone, with the same command on
-  the same commit: only that result counts, and the record names both. Builds and
+  temporary folder. One session runs one test command at a time. Intended-red runs and
+  time measurements run alone. Repeat every other failed run alone, with the same command
+  on the same commit: only that result counts, and the record names both. Builds and
   reviews may overlap. At a provider limit, pause and retry the same provider
   on the next active turn, except as "Codex weekly limit" under "Standing
   owner rules" says.
