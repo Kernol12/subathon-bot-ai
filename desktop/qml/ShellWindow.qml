@@ -34,8 +34,10 @@ Window {
     readonly property var pages: restoring ? ["restore"] : [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
                                   "connections", review?.offered ? "review" : "", credits?.offered ? "credits" : "", overlayLinks?.offered ? "links" : "",
                                   timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
-    // The page picked in this session; until then, or when it is gone, the first one is open.
+    // The page picked in this session; until then the first one is open. When the picked one is gone, the page
+    // that opens in its place counts as picked, so that no page opens by itself when it is offered again.
     property string picked: ""
+    onPagesChanged: if (picked && !pages.includes(picked)) picked = pages[0]
     readonly property string page: !access.signedIn ? "" : pages.includes(picked) ? picked : pages[0]
     readonly property string statusLabel: access.statusLabel
     // What a Start without a healthy Twitch link means, for the pages Timer and Connections. Empty unless
