@@ -88,7 +88,7 @@ common visibility, animation and the optional common opacity attachment.
 | --- | --- |
 | Timer | One of Main, Grace, or selected modifier remaining, with duration formatting. |
 | Text | Literal, or a typed scalar from the registry with its permitted formatter. No row traversal or arbitrary template expansion. |
-| Progress bar | Exact track progress supplies fill geometry only when present. Layout chooses interval, no-origin, empty, or final completion, with optional deficit, remaining and target text slots. When the admitted interval fraction is unknown or undisclosed, use the unavailable fill state. |
+| Progress bar | Exact track progress supplies fill geometry only when present. Layout chooses interval, no-origin, empty, or final completion, with optional deficit, remaining and target text slots. When the admitted interval fraction is unknown or undisclosed, use the unavailable fill state. The `target` slot shows `track.nextTarget`, the first unfinished milestone’s current threshold, and when it is absent uses the slot’s literal `unavailableText` or omits the slot if none is supplied. |
 | Image | Intrinsic 011 asset/fit. The common opacity attachment, visibility and animation are its dynamic destinations. |
 | Shape/group | Intrinsic shape or group structure from 009. Common opacity affects the group's composed subtree as specified by 009. |
 | Recent support | Already-selected rows in supplied order. Row layout selects kind, display name, original money, gift count and Bits quantity slots. No receipt indexing, local reclassification or inferred quantity. |

@@ -56,6 +56,8 @@ const bindingsVersion = 'subathon.scene-bindings-conditions-timeline.v1';
 // The typed announcement binding and the feature that a scene with one must require (#831).
 const announcementVersion = 'subathon.scene-announcement-binding.v2';
 const announcementFeature = 'scene.announcement-binding-r2';
+// The slots of a progress layout with the operand that each one shows.
+const slotFields = new Map([['deficit', 'track.deficit'], ['remaining', 'track.remaining'], ['target', 'track.nextTarget']]);
 const states = { empty: 'empty', before_first: 'noOrigin', between_targets: 'interval', all_completed: 'final' } as const;
 
 // An authored decimal as an exact ratio.
@@ -110,11 +112,10 @@ function project({ content, bindings }: Scene, seen: Observation, { features, fo
   const bound = (operand: Operand, { format: ref, unavailableText = null }: { format: Ref; unavailableText?: string | null }) =>
     format(operand, resolve(ref, 'Formatting'), values, catalogs) ?? unavailableText;
 
-  // The state text, then the slots in array order (README of schemas/scene, 1395.16). What a
-  // `target` slot means is still open, so it is refused.
+  // The state text, then the slots in array order (README of schemas/scene, 1395.16), each at most once.
   const layoutTexts = ({ text, slots }: State) => {
-    index(slots, 2, ({ slot }) => (slot === 'deficit' || slot === 'remaining' ? slot : refuse('slot')));
-    const placed = slots.map((slot) => place(slot.slot, bound({ field: `track.${slot.slot}` }, slot), slot.box, slot.presentation));
+    index(slots, slotFields.size, ({ slot }) => slot);
+    const placed = slots.map((slot) => place(slot.slot, bound({ field: slotFields.get(slot.slot) ?? refuse('slot') }, slot), slot.box, slot.presentation));
     return text ? [place('text', text.text, text.box, text.presentation), ...placed] : placed;
   };
   const progressBar = (layout: Layout) => {
