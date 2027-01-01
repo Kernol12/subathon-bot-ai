@@ -105,7 +105,7 @@ Window {
     property Item stop: null
     // The Tab stop that has just lost the focus to nobody.
     property Item lost: null
-    // The outcome or refusal that the open page has last brought into view.
+    // What the open page has last brought into view as new, such as an outcome or refusal.
     property Item told: null
     // The layout as last drawn: its extent, where the Tab stop stood and whether one could see it.
     // Also `read`, whether `told` was in view, and `kept`, the same just before another language.
@@ -138,9 +138,10 @@ Window {
         for (let up = item; up !== view.contentItem; up = up.parent)
             told = up.problem ? up : told
     }
-    // Shows what is new on the page.
+    // Shows what is new on the page. One that is no longer open can still have something to say.
     function tell(item) {
-        told = item
+        if (within(item, scroll.contentItem.contentItem) && item.visible)
+            told = item
         reveal(item)
     }
 
@@ -175,8 +176,11 @@ Window {
     // Every layout is finished once a frame is about to be drawn. What it moved comes back into
     // the window if it could be seen before: the Tab stop.
     onAfterAnimating: {
-        if (drawn.kept)
-            reveal(told) // first, so that the Tab stop is in view in any case
+        if (drawn.kept) {
+            arrange()
+            if (!survey().read) // what is still in view stays where it is
+                reveal(told) // before the Tab stop, so that this is in view in any case
+        }
         const now = survey()
         if (drawn.seen && drawn.item === now.item
                 && ["room", "top", "size"].some(part => drawn[part] !== now[part]))
