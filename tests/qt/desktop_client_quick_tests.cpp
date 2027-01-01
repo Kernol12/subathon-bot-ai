@@ -1158,18 +1158,21 @@ class OrbitScenario final : public MilestoneScenario {
                                                  : test::unavailable());
     }
     // #2114: what every read of the credited support sent, and the answer to the one that waits or
-    // to the cancelled one. Status 0 is a transport failure.
+    // to the cancelled one. Status 0 is a transport failure. Of a denial the port gives the status
+    // alone.
     Q_INVOKABLE QString creditReads() const { return shell->server.creditReads.join(' '); }
     Q_INVOKABLE bool creditAnswer(int status, const QString &body, bool late = false) {
-        return shell->server.creditAnswer(status
-                                              ? TransportResult(test::reply(status, body.toUtf8()))
-                                              : TransportResult(TransportFailure{}),
-                                          late);
+        const bool denial = status == 401 || status == 403;
+        const auto reply = denial ? HttpReply{status, {}, {}} : test::reply(status, body.toUtf8());
+        return shell->server.creditAnswer(
+            status ? TransportResult(reply) : TransportResult(TransportFailure{}), late);
     }
     // #1599: what every read of the refunds of a tip sent. creditAnswer answers it too.
     Q_INVOKABLE QStringList refundReads() const { return shell->server.refundReads; }
     // Part 3A: the same for every preview of a refund.
     Q_INVOKABLE QStringList refundPreviews() const { return shell->server.refundPreviews; }
+    // Part 3B: the same for every recording.
+    Q_INVOKABLE QStringList refundRecords() const { return shell->server.refundRecords; }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
     Q_INVOKABLE QString fixLocale(bool fixed) {

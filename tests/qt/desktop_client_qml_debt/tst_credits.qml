@@ -308,6 +308,13 @@ OrbitCase {
         says("Earlier refund", "Close", ...spent, second[0], ...mine("Remove, keep the rest as time debt", mark), ...second.slice(5))
     }
 
+    // The choice has no effect on a tip without time, so its refund does not name it, whoever made it.
+    function untimed(heading) {
+        const all = texts(item("creditsPanel"))
+        compare([all.slice(-4), all.filter(text => ["Choice at recording", "Remove, stop at zero", "Remove, keep the rest as time debt"].includes(text))],
+                [[heading, "You recorded this refund. Reason", "checked", "This credit had no time component."], []])
+    }
+
     function test_R3_untimed_and_unknown() {
         const whole = "5039999999999999999", name = "StreamElements tip · Anyone can enter a name.", usd = more => Object.assign({currency: "USD", comparison_currency: "EUR"}, more)
         const about = (amount, comparison, ...last) => [name, "Amount", amount, "Name", "<b>A</b>", "Arrival time", arrival, "Provider reports payment complete. Refund coverage is unverified.", "Comparison", comparison, ...last]
@@ -316,7 +323,7 @@ OrbitCase {
         answer(page([tip(2, usd({amount: "5.039999999999999999", comparison_money: fraction(whole + "/1200000000000000000"), refunds: less}), {timed: false, actual: actual("0", "0", "0")})]))
         past(about("5.039999999999999999 USD", "4.199999… EUR", "This credit had no time component.", "Score change (points)", "0", "Refunds recorded: 1 · Refunded 5.039999… USD · Left 0 USD"),
              history(refund("2", {amount: whole + "e-18", currency: "USD", position: "1", refund_receipt_id: "2", asked: {time: null, units: []}, disposition: null, timer: null})))
-        compare(texts(item("creditsPanel")).slice(-6), [head(1, "5.039999… USD"), ...mine("Remove, keep the rest as time debt"), "This credit had no time component."])
+        untimed(head(1, "5.039999… USD"))
         press("refundClose")
         refresh(page([tip(0, usd({amount: "5.04", history: "unavailable", refunds: undefined}))]))
         past(about("5.04 USD", "4.2 EUR", ...effects(), "History", "Unknown"),
@@ -473,7 +480,7 @@ OrbitCase {
         answer(history(refund("1", {asked: without, disposition: null})))
         compare([texts(item("creditsPanel")).slice(0, 3), texts(item("creditsPanel")).includes(first[0])], [["Refresh from start", "Close", gone], false])
         refresh(history(refund("1", {asked: without, disposition: null, timer: null})))
-        compare(texts(item("creditsPanel")).slice(-6), [...first.slice(0, 5), "This credit had no time component."])
+        untimed(first[0])
     }
 
     function test_R10_whole() {
@@ -541,7 +548,7 @@ OrbitCase {
     function wants(main, points) { return ["Requested: remove " + main + " · restore time debt " + zero, "Points to remove " + points] }
     readonly property var small: [...quote("0.42 EUR"), ...wants("0:00:00.200", "0.25"), "Would apply", moved("0:00:00.200"), debt()]
     function plans(lines, card = paid(none), currency = "EUR") {
-        says("Close", "No refunds recorded.", ...card, "Preview only. No refund is recorded and no money is sent. Time and debt can still change.", "Amount (" + currency + ")", "Calculate", "Preview full remainder", ...lines)
+        says("Close", "No refunds recorded.", ...card, "Preview only. No refund is recorded and no money is sent. Time and debt can still change.", "Amount (" + currency + ")", "Reason (needed to record)", "Calculate", "Preview full remainder", ...lines)
     }
     function asks(...amounts) {
         const sorted = object => JSON.stringify(Object.entries(object).sort())
@@ -580,7 +587,7 @@ OrbitCase {
         usual()
         answer(tenth())
         plans(small)
-        compare(labels(item("creditsPanel")).filter(label => label.textFormat !== Text.PlainText && label.text !== "Amount (EUR)"), [])
+        compare(labels(item("creditsPanel")).filter(label => label.textFormat !== Text.PlainText && !["Amount (EUR)", "Reason (needed to record)"].includes(label.text)), [])
         type("0.4")
         plans([])
         asks(["0.42"])
@@ -756,10 +763,10 @@ OrbitCase {
     }
 
     function test_P9_whole() {
-        const words = {en: ["Amount (EUR)", "Calculate", "Preview full remainder", "4.20", "Enter an amount above zero, for example 4.20, without spaces or thousands separators.", "Preview refund",
+        const words = {en: ["Amount (EUR)", "Reason (needed to record)", "Calculate", "Preview full remainder", "4.20", "Enter an amount above zero, for example 4.20, without spaces or thousands separators.", "Preview refund",
                  ["Preview only. No refund is recorded and no money is sent. Time and debt can still change."], [...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), "Remove, stop at zero", "Would apply", moved("0:00:01", zero, zero, "0:00:01"), debt(),
                  "Remove, keep the rest as time debt", "Would apply", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")]],
-            de: ["Betrag (EUR)", "Berechnen", "Gesamten Restbetrag prüfen", "4,20", "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen.", "Rückerstattung prüfen",
+            de: ["Betrag (EUR)", "Begründung (nötig zum Erfassen)", "Berechnen", "Gesamten Restbetrag prüfen", "4,20", "Geben Sie einen Betrag über null ein, zum Beispiel 4,20, ohne Leerzeichen und Tausendertrennzeichen.", "Rückerstattung prüfen",
                  ["Nur Vorschau. Es wird keine Rückerstattung erfasst und kein Geld gesendet. Zeit und Zeitschuld können sich noch ändern."],
                  ["Erfasste Rückerstattungen: 0 · Erstattet 0 EUR · Übrig 4.2 EUR", "Wenn jetzt erfasst · 4.20 EUR", "Angefordert: 0:00:02 abziehen · 0:00:00 Zeitschuld wiederherstellen", "Abzuziehende Punkte 2.5", "Abziehen, bei null stoppen", "Würde angewendet",
                   "Abgezogen 0:00:01 · Zeitschuld wiederhergestellt 0:00:00 · Neue Zeitschuld 0:00:00 · Nicht abgezogen 0:00:01 · Nicht wiederhergestellt 0:00:00", "Offene Zeitschuld: 0:00:00.", "Abziehen, Rest als Zeitschuld behalten", "Würde angewendet",
@@ -779,7 +786,7 @@ OrbitCase {
         press("signOut")
         verify(orbit.signOutReply(503))
         past(paid(none), history(null))
-        for (const [language, [label, calculate, full, typed, problem, opener, notice, said]] of Object.entries(words)) {
+        for (const [language, [label, why, calculate, full, typed, problem, opener, notice, said]] of Object.entries(words)) {
             for (const darkTheme of [false, true]) {
                 choose(language, darkTheme)
                 shown("refundPreview")
@@ -797,7 +804,7 @@ OrbitCase {
                 compare(item("refundAmount").text, typed)
                 reach("refundCalculate", "refundAmount")
                 answer(choice("4.20", projected(legs("1000", "0", "0", "1000")), projected(legs("1000", "0", "1000"), "1000")))
-                const expected = [...notice, label, calculate, full, ...said], stops = foot.map(shown), panel = shown("creditsPanel"), all = texts(panel), sizes = labels(panel).map(each => each.font.pixelSize)
+                const expected = [...notice, label, why, calculate, full, ...said], stops = foot.map(shown), panel = shown("creditsPanel"), all = texts(panel), sizes = labels(panel).map(each => each.font.pixelSize)
                 compare(all.slice(-expected.length), expected)
                 verify(stops.every((stop, i) => orbit.inView(stop) && (!i || at(stop).y >= at(stops[i - 1]).bottom)), "the foot of the menu, one below the other")
                 for (const scale of [1, 1.5]) {
@@ -870,5 +877,430 @@ OrbitCase {
         keySequence(StandardKey.Undo)
         compare(state(), ["refundAmount", "", false], "Undo in the next preview")
         compare(orbit.refundPreviews().length, 0)
+    }
+
+    // #1599 part 3B: the recording of a refund. Rows B2-B11 are in the examples table of its pull request.
+    readonly property string pending: "The refund may already be recorded. Check the recorded refunds. Retrying can record it now."
+    readonly property string conflict: "This preview is out of date. Check the recorded refunds and calculate again."
+    readonly property string advanced: "More refunds have been recorded. Check them before continuing."
+    readonly property string rejected: "The server rejected the request or its values."
+    readonly property string tenthBack: "Refunds recorded: 1 · Refunded 0.42 EUR · Left 3.78 EUR"
+    readonly property var intent: ["Amount", "0.42 EUR", "Reason (needed to record)", "checked", "Choice at recording", "Remove, stop at zero", "Retry"]
+    function failure(code) { return JSON.stringify({code, correlation_id: null}) }
+    // All that a tenth has left, with this digit as its revision.
+    function rest(digit) {
+        return preview("378e-2", {position: "1", accepted_money: fraction("21/50"), remaining_money: fraction("189/50"), asked: wanted("1800", "2250000"), outcome: projected(legs("1800"))}).replace("0".repeat(64), digit.repeat(64))
+    }
+    function recorded(operation_id, position = "1", more = {}) { return JSON.stringify({operation_id, entry: refund(position, more)}) }
+
+    // Opens the editor of the first tip, whose latest refund is this.
+    function edit(list = page([tip()]), latest = history(null)) {
+        open(both)
+        answer(list)
+        press("refundHistory0")
+        answer(latest)
+        press("refundPreview")
+        shown("refundReason")
+    }
+    function explain(text) {
+        item("refundReason").text = text
+        settle()
+    }
+    // Asks for the amount of this answer, which with an exponent is all that is left.
+    function calculate(body) {
+        const {amount} = JSON.parse(body)
+        amount.includes("e") ? press("refundFull") : ask(amount)
+        answer(body)
+    }
+    function confirm(body, button = "refundStop") {
+        calculate(body)
+        explain("checked")
+        if (button)
+            press(button)
+        press("refundConfirm")
+        compare([texts(item("creditsPanel")).slice(0, 3), win.activeFocusItem.objectName], [["Refresh from start", "Close", "Please wait…"], "refundClose"])
+        usual()
+    }
+    // The ID of the newest command, if it is exactly this one and says it once.
+    function command(count, amount, policy, more = {}) {
+        const all = Array.from(orbit.refundRecords()), sent = JSON.parse(all[count - 1]), sorted = object => JSON.stringify(Object.entries(object).sort())
+        compare([all.length, /^[0-9a-f]{32}$/.test(sent.operation_id)], [count, true])
+        compare(sorted(sent), sorted(Object.assign({contribution_id: "0", receipt_id: "1", amount, currency: "EUR", position: "0", expected_revision: "0".repeat(64), operation_id: sent.operation_id, reason: "checked", policy}, more)))
+        compare(Object.keys(sent).filter(name => all[count - 1].split('"' + name + '":').length !== 2), [])
+        return sent.operation_id
+    }
+    // So many commands went out, each byte for byte the first one.
+    function repeated(count) { compare(Array.from(orbit.refundRecords()), Array(count).fill(orbit.refundRecords()[0])) }
+
+    function test_B2_choices() {
+        const stop = projected(legs("1000", "0", "0", "1000")), carry = projected(legs("1000", "0", "1000"), "1000"), full = choice("42e-1", stop, carry)
+        const state = name => hidden(name) ? "hidden" : !item(name).enabled ? "locked" : name !== "refundConfirm" && orbit.checkedOf(item(name)) ? "chosen" : "open", states = () => ["refundStop", "refundCarry", "refundConfirm"].map(state)
+        for (const [button, other, policy, word, timer, time_debt_ms, ...effects] of [["refundStop", "refundCarry", "stop_at_zero", "Remove, stop at zero", legs("500", "0", "0", "1500"), "0", moved("0:00:00.500", zero, zero, "0:00:01.500"), debt()],
+                ["refundCarry", "refundStop", "carry_time_debt", "Remove, keep the rest as time debt", legs("500", "0", "1500"), "1500", moved("0:00:00.500", zero, "0:00:01.500"), debt("0:00:01.500")]]) {
+            edit()
+            explain("checked")
+            for (const [body, ...expected] of [[choice("42e-1", stop, null), "open", "locked", "locked"], [choice("42e-1", null, null), "hidden", "hidden", "hidden"], [preview("42e-1"), "open", "open", "locked"],
+                                               [full.replace("0".repeat(64), "0".repeat(63)), "hidden", "hidden", "hidden"], [full, "open", "open", "locked"]]) {
+                calculate(body)
+                compare(states(), expected)
+                compare(texts(item("creditsPanel")).includes(failed), body.includes('"' + "0".repeat(63) + '"'))
+            }
+            const all = texts(item("creditsPanel"))
+            compare(all.slice(all.indexOf("Remove, stop at zero"), -4), ["Remove, stop at zero", "Would apply", moved("0:00:01", zero, zero, "0:00:01"), debt(), "Remove, keep the rest as time debt", "Would apply", moved("0:00:01", zero, "0:00:01"), debt("0:00:01")])
+            press(other)
+            press(button)
+            press(button)
+            compare([states(), orbit.refundRecords().length], [button === "refundStop" ? ["chosen", "open", "open"] : ["open", "chosen", "open"], 0])
+            press("refundConfirm")
+            answer(recorded(command(1, "42e-1", policy), "1", {amount: "42e-1", policy, asked: wanted("2000", "2500000"), timer, time_debt_ms}))
+            says("Close", ...paid(), head(1, "4.2 EUR"), ...mine(word), ...asked("0:00:02", "2.5"), "Applied", ...effects)
+            orbit.close()
+        }
+    }
+
+    function test_B3_conflict() {
+        const card = paid(tenthBack)
+        edit()
+        confirm(tenth())
+        const old = command(1, "0.42", "stop_at_zero")
+        answer(failure("conflict"), 409)
+        says("Close", conflict, ...paid())
+        reads(null)
+        refresh(page([tip(1)]))
+        reads(null, null)
+        past(card, history(refund("1", {actor: "another_owner"})))
+        press("refundPreview")
+        confirm(rest("1"))
+        asks(["0.42"], ["378e-2"])
+        pasts(["0", "1", "0"], ["0", "1", "0"])
+        const id = command(2, "378e-2", "stop_at_zero", {position: "1", expected_revision: "1".repeat(64)})
+        verify(id !== old)
+        answer(recorded(id, "2", {policy: "stop_at_zero"}))
+        says("Earlier refund", "Close", ...paid(), second[0], ...mine("Remove, stop at zero"), ...second.slice(5))
+        press("refundClose")
+        answer(page([tip(2)]))
+        says(...spent, "History")
+        reads(null, null, null)
+    }
+
+    // The server goes away with the answer and comes back. The page is read again by hand.
+    function lose(list) {
+        orbit.script("negotiate", 0)
+        answer("", 0)
+        says(gone)
+        orbit.serve(both)
+        orbit.nextAttempt()
+        settle()
+        says("Retry", gone)
+        press("creditsRetry")
+        answer(list)
+    }
+
+    function test_B4_recorded() {
+        const card = paid(tenthBack)
+        edit()
+        confirm(tenth())
+        command(1, "0.42", "stop_at_zero")
+        lose(page([tip(1)]))
+        past([...card, pending], history(refund("1")))
+        says("Close", "Preview refund", advanced, ...card, ...first)
+        repeated(1)
+        reads(null, null)
+    }
+
+    function test_B5_overtaken() {
+        const others = {actor: "another_owner"}, [heading, , ...lines] = first
+        edit()
+        confirm(tenth())
+        command(1, "0.42", "stop_at_zero")
+        lose(page([tip(1)]))
+        past([...paid(tenthBack), pending], history(refund("1", others)))
+        says("Close", "Preview refund", advanced, ...paid(tenthBack), heading, "Another owner recorded this refund. Reason", ...lines)
+        repeated(1)
+        orbit.close()
+        // More refunds than the server checks at once: the list and every command fail from now on.
+        const without = {time: null, units: []}, timeless = {timed: false, actual: actual("0", "0", "0")}, money = {position: "30", accepted_money: fraction("3/1"), remaining_money: fraction("6/5")}
+        const at = (position, amount) => refund("1", Object.assign({position, amount, refund_receipt_id: String(+position + 1), asked: without, disposition: null, timer: null}, others))
+        const card = [...paid().slice(0, 10), "This credit had no time component.", "Score change (points)", "0", "History", "Unknown"]
+        edit(page([tip(0, {refunds: refunds(0, Object.assign({time: null, units: [], timer: legs("0"), outcome: null, offer: "12e-1"}, money))}, timeless)]), history(at("30", "0.10")))
+        calculate(tenth(Object.assign({asked: without, outcome: null}, money)))
+        explain("checked")
+        verify(hidden("refundStop", "refundCarry"))
+        press("refundConfirm")
+        command(1, "0.42", "stop_at_zero", {position: "30"})
+        answer(failure("unavailable"), 503)
+        press("refundClose")
+        refresh(page([tip(0, {history: "unavailable", refunds: undefined}, timeless)]))
+        past([...card, pending], history(at("31", "0.42")))
+        says("Earlier refund", "Close", "Preview refund", advanced, ...card, head(31, "0.42 EUR"), "Another owner recorded this refund. Reason", "checked", "This credit had no time component.")
+        repeated(1)
+    }
+
+    function test_B6_unsure() {
+        const kept = [...paid(none), pending], other = tip(0, {}, {contribution_id: "2", receipt_id: "2"})
+        edit(page([tip(), other]))
+        confirm(tenth())
+        const id = command(1, "0.42", "stop_at_zero")
+        for (const [i, [status, body]] of [[503, failure("outcome_unknown")], [503, failure("unavailable")], [200, recorded("0".repeat(32))], [409, '{"code":"conflict"}']].entries()) {
+            answer(body, status)
+            says("Close", ...kept)
+            refresh("", 503)
+            says("Close", gone, ...kept)
+            press("refundClose")
+            says(...kept, "History", ...paid(none), "History")
+            press("refundHistory1")
+            answer(history(null))
+            says("Close", "No refunds recorded.", ...paid(none))
+            press("refundClose")
+            press("refundHistory0")
+            answer(history(null))
+            says("Close", "No refunds recorded.", ...kept, ...intent)
+            repeated(i + 1)
+            press("refundRetry")
+            says("Close", "Please wait…", ...paid(none))
+            usual()
+            repeated(i + 2)
+        }
+        answer(recorded(id))
+        says("Close", ...paid(), ...first)
+        pasts(["0", "1", "0"], ...Array(4).fill([["0", "1", "0"], ["2", "2", "0"], ["0", "1", "0"]]).reduce((all, each) => all.concat(each), []))
+        reads(null)
+    }
+
+    function test_B7_new_session() {
+        const all = page([tip(1)]), latest = history(refund("1"))
+        for (const name of ["u", "b", ""]) { // the same account, another one, and the program closed and opened again
+            edit(all, latest)
+            confirm(rest("0"))
+            const old = command(1, "378e-2", "stop_at_zero", {position: "1"})
+            if (name) {
+                press("signOut")
+                verify(orbit.signOutReply(200))
+                settle()
+                orbit.account(1)
+                item("username").text = name.repeat(8)
+                item("password").text = "p".repeat(8)
+                press("signIn")
+                press("menuCredits")
+            } else {
+                orbit.close()
+                open(both)
+            }
+            if (name === "b") {
+                answer(failure("not_authorized"), 403)
+                answer(recorded(old, "2", {policy: "stop_at_zero"}), 200, true)
+                says(denied)
+            } else { // whose server can be an older copy of itself
+                const card = paid(name ? none : tenthBack)
+                answer(name ? page([tip()]) : all)
+                if (name)
+                    answer(recorded(old, "2", {policy: "stop_at_zero"}), 200, true)
+                past(card, name ? history(null) : latest)
+                says("Close", "Preview refund", ...(name ? ["No refunds recorded.", ...card] : [...card, ...first]))
+                press("refundPreview")
+                compare([item("refundAmount").text, item("refundReason").text], ["", ""])
+                confirm(name ? tenth() : rest("0"))
+                verify((name ? command(2, "0.42", "stop_at_zero") : command(1, "378e-2", "stop_at_zero", {position: "1"})) !== old)
+            }
+            orbit.close()
+        }
+    }
+
+    function test_B8_left_and_refused() {
+        const list = page([tip()]), kept = [...paid(none), pending], denial = "", again = () => {
+            past(kept, history(null))
+            says("Close", "No refunds recorded.", ...kept, ...intent)
+            press("refundRetry")
+        }
+        for (const [status, body, said, next, ...after] of [[400, failure("invalid_primitive"), ["Close", rejected, ...paid(none)], history(null), "Close", "Preview refund", "No refunds recorded.", ...paid(none)], [403, denial, [denied], list, ...paid(none), "History"], [401, denial]]) {
+            edit()
+            confirm(tenth())
+            answer(body, status)
+            if (said) {
+                says(...said)
+                refresh(next)
+                says(...after)
+            } else {
+                verify(hidden("creditsPanel", "menuCredits") && shown("signIn"))
+            }
+            orbit.close()
+        }
+        edit()
+        confirm(tenth())
+        const id = command(1, "0.42", "stop_at_zero")
+        press("menuTimer")
+        press("menuCredits")
+        answer(list)
+        answer(recorded(id), 200, true)
+        again()
+        regain(offers) // the refunds alone are withdrawn, then the page
+        says("Retry", gone)
+        press("creditsRetry")
+        answer(list)
+        says(...paid(none))
+        for (const served of [everything.concat("api.support-refund.v1"), both])
+            regain(served)
+        answer(denial, 401, true)
+        compare([shown("pageTitle").text, hidden("creditsPanel"), hidden("menuCredits")], ["Timer", true, false])
+        reads(null, null, null)
+        repeated(2)
+        press("menuCredits")
+        answer(list)
+        again()
+        answer(denial, 403)
+        says(denied)
+        refresh(list)
+        again()
+        answer(failure("invalid_primitive"), 400)
+        says("Close", rejected, ...kept)
+        refresh(history(null))
+        press("refundRetry")
+        repeated(5)
+        answer(denial, 401)
+        verify(hidden("creditsPanel", "menuCredits") && shown("signIn"))
+    }
+
+    function test_B9_whole() {
+        const words = {en: [".", "Reason (needed to record)", "Record only a refund that you have already paid out elsewhere. This sends no money. Time and debt can still change until you record it.", pending, "Choose what happens if the timer has too little time left.",
+                            "Remove, stop at zero", "Remove, keep the rest as time debt", "Record refund"],
+                       de: [",", "Begründung (nötig zum Erfassen)", "Erfassen Sie nur eine Rückerstattung, die Sie bereits anderswo ausgezahlt haben. Dabei wird kein Geld gesendet. Zeit und Zeitschuld können sich bis zum Erfassen noch ändern.",
+                            "Die Rückerstattung ist möglicherweise schon erfasst. Prüfen Sie die erfassten Rückerstattungen. Ein erneuter Versuch kann sie jetzt erfassen.", "Wählen Sie, was geschieht, wenn der Timer zu wenig Restzeit hat.",
+                            "Abziehen, bei null stoppen", "Abziehen, Rest als Zeitschuld behalten", "Rückerstattung erfassen"]}
+        const controls = ["refundStop", "refundCarry", "refundConfirm"], foot = ["Server", "Time", "TimeState"].map(name => "menu" + name).concat("signOut", "signOutMessage", "appearanceSystem", "languageChoice")
+        const list = page([tip(), tip(0, {}, {contribution_id: "2", receipt_id: "2"})]), said = text => texts(shown("creditsPanel")).includes(text)
+        const state = () => [controls.filter(name => !hidden(name)).length, orbit.checkedOf(item("refundStop")), item("refundConfirm").enabled, said(small[small.length - 2])]
+        const reach = name => {
+            for (let i = 0; i < 12 && !item(name).activeFocus; ++i)
+                keyClick(Qt.Key_Tab)
+            verify(item(name).activeFocus && marked(item(name)), "reached by Tab, with its mark: " + name)
+            usual()
+        }
+        const empty = () => {
+            keySequence(StandardKey.SelectAll)
+            keyClick(Qt.Key_Delete)
+            compare(item("refundReason").text, "")
+        }
+        open(both.concat("api.overlay-links.v1", "api.setup-time.v1", "api.setup-rules.v1", "api.contribution-review.v1"))
+        answer(list)
+        press("signOut")
+        verify(orbit.signOutReply(503))
+        begin(0)
+        shown("refundReason")
+        // Undo brings back a deleted reason, but never in the next preview.
+        reach("refundReason")
+        Array.from("ab").forEach(key => keyClick(key))
+        empty()
+        keySequence(StandardKey.Undo)
+        compare(item("refundReason").text, "ab")
+        empty()
+        press("refundClose")
+        begin(1)
+        reach("refundReason")
+        keySequence(StandardKey.Undo)
+        compare(item("refundReason").text, "")
+        press("refundClose")
+        begin(0)
+        calculate(tenth())
+        compare(state(), [0, false, false, true])
+        for (const [reason, right, chosen] of [["checked", true, false], ["", false, true], ["checked", true, true], ["   ", false, true], ["é".repeat(128), true, true], ["é".repeat(129), false, true], ["verified", true, true]]) {
+            explain(reason)
+            compare([...state(), said("Check the reason or shorten it."), said(words.en[2])], [right ? 3 : 0, chosen, right && chosen, true, !right, right], reason)
+            if (!chosen)
+                press("refundStop")
+        }
+        asks(["0.42"])
+        type("0.4")
+        compare([state(), item("refundReason").text], [[0, false, false, false], "verified"])
+        calculate(tenth())
+        compare(state(), [3, false, false, true])
+        press("refundClose")
+        let count = 0
+        for (const [language, [sign, why, notice, unsure, ...last]] of Object.entries(words)) {
+            for (const darkTheme of [false, true]) {
+                choose(language, darkTheme)
+                begin(0)
+                ask("0" + sign + "42")
+                answer(tenth())
+                reach("refundReason")
+                Array.from("checked").forEach(key => keyClick(key))
+                reach("refundStop")
+                keyClick(Qt.Key_Space)
+                explain("verified")
+                compare(state().slice(0, 3), [3, true, true])
+                compare([names(["refundReason"].concat(controls)), controls.map(name => orbit.checkedOf(item(name)))], [[why, ...last.slice(1)], [true, false, false]])
+                const stops = foot.map(shown), panel = shown("creditsPanel"), all = texts(panel), sizes = labels(panel).map(each => each.font.pixelSize)
+                compare([all.slice(-4), all.includes(notice)], [last, true])
+                verify(stops.every((stop, i) => orbit.inView(stop) && (!i || at(stop).y >= at(stops[i - 1]).bottom)), "the foot of the menu, one below the other")
+                for (const scale of [1, 1.5]) {
+                    labels(panel).forEach((each, i) => each.font.pixelSize = Math.round(sizes[i] * scale))
+                    legible(panel, ...all)
+                    const spots = labels(panel).concat(item("refundAmount"), item("refundReason")).map(at)
+                    verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
+                    compare(view().contentWidth, view().width, "no scrolling sideways")
+                    compare(labels(panel).filter(each => orbit.nameOf(each.parent.contentItem === each ? each.parent : each) !== each.text), [])
+                    frame("refund-confirm-" + scale * 100, labels(panel).find(each => each.text === notice), language, darkTheme)
+                    view().contentY = 0
+                    settle()
+                    for (let i = 0; i < 6 && !orbit.inView(item("refundConfirm")); ++i) {
+                        keyClick(Qt.Key_PageDown)
+                        settle()
+                    }
+                    verify(orbit.inView(item("refundConfirm")), "the last button is reached by Page Down")
+                    frame("refund-record-" + scale * 100, null, language, darkTheme)
+                }
+                labels(panel).forEach((each, i) => each.font.pixelSize = sizes[i])
+                reach("refundConfirm")
+                keyClick(Qt.Key_Space)
+                settle()
+                compare(win.activeFocusItem.objectName, "refundClose")
+                const id = command(++count, "0.42", "stop_at_zero", {reason: "verified"})
+                answer(failure("unavailable"), 503)
+                refresh(history(null))
+                compare(labels(panel).filter(label => label.textFormat !== Text.PlainText), [])
+                legible(panel, ...texts(panel), unsure)
+                frame("refund-unsure", labels(panel).find(each => each.text === unsure), language, darkTheme)
+                reach("refundRetry")
+                keyClick(Qt.Key_Space)
+                settle()
+                compare([command(++count, "0.42", "stop_at_zero", {reason: "verified"}), win.activeFocusItem.objectName], [id, "refundClose"])
+                answer(recorded(id, "1", {reason: "verified"}))
+                legible(panel, ...texts(panel), "verified")
+                frame("refund-result", labels(panel).pop(), language, darkTheme)
+                press("refundClose")
+                answer(list)
+            }
+        }
+    }
+
+    // Another owner recorded a refund after the history was read and before the calculation.
+    function test_B10_outdated() {
+        const later = tenth({position: "1", accepted_money: fraction("21/50"), remaining_money: fraction("189/50")})
+        edit()
+        calculate(later)
+        usual()
+        choose("de", false)
+        verify(texts(item("creditsPanel")).includes("Diese Vorschau ist veraltet. Prüfen Sie die erfassten Rückerstattungen und berechnen Sie erneut."), "the warning in the other language")
+        choose("en", false)
+        says("Close", conflict, ...paid())
+        refresh(page([tip(1)]))
+        past(paid(tenthBack), history(refund("1", {actor: "another_owner"})))
+        press("refundPreview")
+        calculate(later)
+        explain("checked")
+        press("refundStop")
+        verify(shown("refundConfirm").enabled)
+        asks(["0.42"], ["0.42"])
+        reads(null, null)
+        pasts(["0", "1", "0"], ["0", "1", "0"])
+    }
+
+    function test_B11_parts() {
+        for (const timer of [legs("201"), legs("200", "1")]) { // more than was asked
+            edit()
+            confirm(tenth())
+            answer(recorded(command(1, "0.42", "stop_at_zero"), "1", {timer}))
+            says("Close", ...paid(none), pending)
+            orbit.close()
+        }
     }
 }

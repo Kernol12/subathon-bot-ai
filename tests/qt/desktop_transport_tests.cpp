@@ -755,6 +755,89 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #1599 B1: and so is its recording, once for two presses and with an operation of its own.
+    void CreditedB1_record() {
+        const auto machine = QLocale();
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        const auto restore = qScopeGuard([&machine] { QLocale::setDefault(machine); });
+        Peer peer;
+        QVERIFY(peer.start());
+        const QByteArray money = R"("contribution_id":"0","receipt_id":"1","currency":"EUR",)"
+                                 R"("amount":"0.420","asked":{"time":null,"units":[]},)";
+        peer.answers = {
+            negotiatedWith({"api.login.v1", "api.credited-support.v1", "api.support-refund.v1"}),
+            loginSuccess(),
+            reply(200, R"({"items":[{"contribution_id":"0","receipt_id":"1","kind":"tip",)"
+                       R"("amount":null,"arrival_utc_ms":"1000","supporter_name":null,)"
+                       R"("timed":false,"actual":{"main_added_ms":"0","debt_repaid_ms":"0",)"
+                       R"("cap_loss_ms":"0","micro_points":"0"},"tip":{"amount":"4.20",)"
+                       R"("currency":"EUR","settlement_reason":"unclassified",)"
+                       R"("comparison_currency":"EUR","comparison_money":{"numerator":"21",)"
+                       R"("denominator":"5"},"history":"unavailable"}}],)"
+                       R"("next_after_receipt_id":null})"),
+            reply(200, R"({"entry":null,"resolution":null})"),
+            reply(200, "{" + money +
+                           R"("position":"0","accepted_money":{"numerator":"0",)"
+                           R"("denominator":"1"},"remaining_money":{"numerator":"21",)"
+                           R"("denominator":"5"},"refusal":null,"status":"determined",)"
+                           R"("outcome":null,"stop":null,"carry":null,"expected_revision":")" +
+                           QByteArray(64, '0') + R"("})")};
+        const auto sent = [&] {
+            return QJsonDocument::fromJson(peer.requests.value(5).body).object();
+        };
+        peer.beforeAnswer = [&] {
+            const auto id = sent()["operation_id"].toString().toLatin1();
+            if (peer.requests.size() == 6)
+                peer.answers = {reply(200, R"({"operation_id":")" + id + R"(","entry":{)" + money +
+                                               R"("position":"1","refund_receipt_id":"2",)"
+                                               R"("recorded_utc_ms":"5000","reason":"checked",)"
+                                               R"("source":"owner_report","actor":"you",)"
+                                               R"("policy":"stop_at_zero","disposition":null,)"
+                                               R"("timer":null,"time_debt_ms":"0"}})")};
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *credits = desktop.property("credits").value<QObject *>();
+        QVERIFY(credits && QMetaObject::invokeMethod(credits, "enter"));
+        const auto shows = [&](const char *lines, int count) {
+            return QTest::qWaitFor(
+                [&] { return credits->property(lines).toList().size() == count; }, 2000);
+        };
+        QVERIFY(shows("rows", 1));
+        QVERIFY(QMetaObject::invokeMethod(credits, "history", Q_ARG(int, 0)));
+        const auto none = [&] { return credits->property("historyStatusId") == "refund.none"; };
+        QVERIFY(QTest::qWaitFor(none, 2000));
+        QVERIFY(QMetaObject::invokeMethod(credits, "beginPreview"));
+        QVERIFY(credits->setProperty("refundReason", "checked"));
+        QVERIFY(credits->setProperty("refundAmount", "0.420"));
+        QVERIFY(QMetaObject::invokeMethod(credits, "calculateRefund"));
+        QVERIFY(shows("previewLines", 3));
+        QCOMPARE(peer.requests.size(), 5);
+        for (int press = 0; press < 2; ++press)
+            QVERIFY(QMetaObject::invokeMethod(credits, "confirmRefund"));
+        QVERIFY(shows("report", 3));
+        QCOMPARE(peer.requests.size(), 6);
+        const auto &r = peer.requests.at(5);
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/support/refund HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+        auto command = sent();
+        const auto id = command.take("operation_id").toString();
+        QVERIFY(id.size() == 32 && isOperation(id));
+        const QJsonObject wanted{{"contribution_id", "0"}, {"receipt_id", "1"},
+                                 {"amount", "0.420"},      {"currency", "EUR"},
+                                 {"position", "0"},        {"expected_revision", QString(64, '0')},
+                                 {"reason", "checked"},    {"policy", "stop_at_zero"}};
+        QCOMPARE(command, wanted);
+        QCOMPARE(r.body.count(':'), 9); // no member twice
+        QStringList said;
+        for (const auto &each : credits->property("report").toList())
+            said << each.toMap()["caption"].toString() + each.toMap()["word"].toString();
+        QCOMPARE(said, QStringList({"refund.entry", "refund.you", "credit.untimed"}));
+    }
+
     // #416 X: a Resume between two reads.
     void ReviewX_resume() {
         Peer peer;
