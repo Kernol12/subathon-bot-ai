@@ -585,7 +585,9 @@ class ExactPlanStore final : public QObject {
             domain::build(file, 1);
             seed_donor_rows(file.path());
             seed(file.path());
-            {
+            SqliteWriter w;
+            open_writer(w, file.path());
+            { // As the writer has opened it, before the steps.
                 sql::ReceiptFixture raw(file.path());
                 require(raw.open(), "Observe version 1");
                 // Each receipt with its configuration, its context and the number of its plans.
@@ -600,6 +602,10 @@ class ExactPlanStore final : public QObject {
                     {{"0000000000000001 X'4B' X'01' X'43' X'01' X'4B' 128"},
                      {"0000000000000007 X'67' X'78' X'6D' X'78' NULL 0"}},
                     "Two receipts, each with its own configuration and context");
+                require(raw.count("subathon_receipts") == 2 &&
+                            raw.count("subathon_retained_configurations") == 2 &&
+                            raw.count("subathon_retained_contexts") == 2,
+                        "No other receipt, configuration or context");
                 require(raw.count("subathon_receipt_attempts") == 1 &&
                             raw.count("subathon_plan_revisions") == 128 &&
                             raw.scalar("SELECT count(*) FROM subathon_plan_revisions WHERE "
@@ -607,8 +613,6 @@ class ExactPlanStore final : public QObject {
                                     .toInt() == 128,
                         "One arrival and 128 revisions without a valuation");
             }
-            SqliteWriter w;
-            open_writer(w, file.path());
             domain::advance(w, file.path(), 1); // Every row keeps its bytes.
             file.copy_to(master);
         });
