@@ -1383,21 +1383,24 @@ PageCase {
     // #1854: an outcome or refusal that a page has brought into view stays there in another language. Each of these
     // brings one up and gives the item that says it; for a field that is the whole of it, with its label.
     readonly property var refusals: ({
-        Time: () => {
-            enterTime("G")
+        // `late`: the answer to a save on Milestones, which is no longer open, comes after the refusal.
+        Time: late => {
+            if (late) {
+                saveTarget(withTime)
+                orbit.time("G")
+                press("menuTimeSettings")
+            } else {
+                enterTime("G")
+            }
             press("timeEdit")
             type("timeDate", "2024-13-01")
             press("timeSave")
+            verify(!late || orbit.targetsSaveAnswer("true 1 62"))
+            settle()
             return item("timeDate").parent.parent
         },
         Milestones: () => {
-            enter({capabilities: everything.concat("api.setup-milestones.v1"), timer: "ready", setup: 0, progress: 503})
-            press("menuMilestones")
-            orbit.targets("61 0 6d31 100000000 " + "W ".repeat(50) + "W")
-            settle()
-            press("milestoneEdit")
-            orbit.setByTool(shown("milestoneName"), "A")
-            press("milestoneSave")
+            saveTarget(everything)
             verify(orbit.targetsSaveAnswer("false invalid_value name"))
             return item("milestoneName").parent.parent
         },
@@ -1424,17 +1427,40 @@ PageCase {
             press("setUp")
             return item("setupMessage")
         }})
+    function saveTarget(capabilities) {
+        enter({capabilities: capabilities.concat("api.setup-milestones.v1"), timer: "ready", setup: 0, progress: 503})
+        press("menuMilestones")
+        orbit.targets("61 0 6d31 100000000 " + "W ".repeat(50) + "W")
+        settle()
+        press("milestoneEdit")
+        orbit.setByTool(shown("milestoneName"), "A")
+        press("milestoneSave")
+    }
+    // What each of them says.
+    readonly property var refusalWords: ({
+        Time: {en: allWords("en").date, de: allWords("de").date},
+        Milestones: {en: "Invalid value.", de: "Ungültiger Wert."},
+        Rules: {en: "Save refused. Check the current rules and try your change again before saving.",
+                de: "Speichern abgelehnt. Prüfen Sie die aktuellen Regeln und testen Sie Ihre Änderung vor dem Speichern erneut."},
+        "Owner setup": {en: "Setup not possible: check the code, or issue a new one on the server console.",
+                        de: "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."}})
     // The Windows machine has no DejaVu Sans. Anywhere else a row fails when its font does not draw the text.
     function test_L1_kept_data() {
         const fonts = ["Noto Sans", "DejaVu Sans"].slice(0, Qt.platform.os === "windows" ? 1 : 2)
-        return [].concat(...Object.keys(refusals).map(page => fonts.map(font => ({tag: page + ", " + font, page, font}))))
+        return [].concat(...Object.keys(refusals).map(page => fonts.map(font => ({tag: page + ", " + font, page, font}))),
+                         {tag: "Time, a late answer of Milestones", page: "Time", font: fonts[0], late: true})
     }
     function test_L1_kept(row) {
-        const said = refusals[row.page](), flick = view(), top = () => said.mapToItem(flick, 0, 0).y
-        const whole = when => verify(top() >= 0 && top() + said.height <= flick.height, when + ": from " + top() + " to " + (top() + said.height))
+        const said = refusals[row.page](row.late), flick = view(), top = () => said.mapToItem(flick, 0, 0).y
+        const whole = (when, language) => {
+            const words = labels(said).find(label => label.text === refusalWords[row.page][language])
+            verify(!!words, when + ": it is said")
+            compare(orbit.drawnFaces(words)[0], row.font, when)
+            verify(top() >= 0 && top() + said.height <= flick.height, when + ": from " + top() + " to " + (top() + said.height))
+        }
         flick.parent.font.family = row.font
         settle()
-        compare([orbit.drawnFaces(labels(said)[0] ?? said)[0], win.width, win.height], [row.font, 940, 600])
+        compare([win.width, win.height], [940, 600])
         // Before the sign-in the choice scrolls with the page.
         if (!hidden("menuServer"))
             item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
@@ -1442,25 +1468,30 @@ PageCase {
         flick.contentY += top() + said.height + 4 - flick.height
         settle()
         verify(flick.contentY > 0 && flick.contentY <= flick.contentHeight - flick.height, "a place that one can scroll to")
-        whole("before")
+        whole("before", "en")
         for (const language of ["de", "en"]) {
             choose(language)
-            whole(language)
+            whole(language, language)
         }
     }
-    // Nothing was brought into view, or the owner has scrolled away from it.
-    function test_L2_still_data() { return [{tag: "nothing"}, {tag: "scrolled away", away: true}] }
+    // Nothing was brought into view, or the owner has scrolled away from it, or it stays in view anyway: the title of the
+    // rule that was chosen, a little below the upper edge.
+    function test_L2_still_data() { return [{tag: "nothing"}, {tag: "scrolled away", away: true}, {tag: "in view", chosen: true}] }
     function test_L2_still(row) {
         row.away ? refusals.Rules() : begin("G", "G")
         const flick = view()
+        if (row.chosen)
+            press("rule1")
+        const title = labels(item("rulesPanel")).find(label => label.font.pixelSize === 20)
+        const place = row.chosen ? title.mapToItem(flick.contentItem, 0, 0).y - 4 : 40
         item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
-        flick.contentY = 40
+        flick.contentY = place
         settle()
         for (const language of ["de", "en"]) {
             const extent = flick.contentHeight
             choose(language)
             verify(flick.contentHeight !== extent, "the texts have moved")
-            compare(flick.contentY, 40, language)
+            compare(flick.contentY, place, language)
         }
     }
 }
