@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 42,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 43,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3 to 4 (#2069), http-api-owner-setup-v1 revision 1 and
@@ -15,7 +15,8 @@ http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849),
 http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960),
 http-api-restore-v1 revision 1 (#1877),
 http-api-credited-support-v1 revision 1 (#2029),
-http-api-support-refund-v1 revision 1 (#2029)).
+http-api-support-refund-v1 revision 1 (#2029),
+http-api-rates-v1 revision 1 (#1927)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -219,6 +220,24 @@ _ENTRY = {**_REFUND, "position": "1", "refund_receipt_id": "2", "recorded_utc_ms
           "timer": _TENTH["timer"], "time_debt_ms": "0"}
 _UNTIMED_ENTRY = {**_ENTRY, "policy": "carry_time_debt", "asked": _UNTIMED_ASK, "disposition": None, "timer": None}
 _NO_ORIGIN = {**_ENTRY, "source": "unknown", "actor": None, "reason": None, "policy": None}
+# #1927: the exchange rates, as row R04 reads them after a wait of the source.
+_U64, _I64_LOW = "18446744073709551615", "-9223372036854775808"
+_REFRESH = {"operation_id": "03", "expected_revision": "5"}
+_ACCEPTED = {"operation_id": "03", "outcome": "accepted", "cause": None, "attempt": "2", "eligible_utc_ms": None, "replayed": False}
+_HELD = {**_ACCEPTED, "outcome": "held", "cause": "provider_wait", "attempt": None}
+_BASIS = {"rate_date": "2026-12-01", "date_warning": "clear", "fetched_utc_ms": "1796112000000"}
+_RATES = {"source": "frankfurter_ecb", "interval_ms": "43200000", "fetch_threshold_ms": "86400000", "publication_threshold_ms": "259200000",
+          "newest": None, "press": None, "next_slot_utc_ms": "1796155200000", "permitted_utc_ms": "1796119320000", "history": "succeeded",
+          "success_utc_ms": "1796112000000", "fetch_age_ms": "7200000", "fetch_warning": "clear", "result": "provider_wait",
+          "last_failure": {"attempt": "2", "utc_ms": "1796119200000"}, "basis": [_BASIS], "requests": "2", "uncertain": "0",
+          "waits": ["retry", "provider_wait"]}
+_WAITS = ["retry", "provider_wait", "unreadable_wait", "endless_wait", "unresolved_date"]
+def _rates(name, component, base, *cases):
+    yield from ((case.replace("credited.", "rates.", 1), *rest) for case, *rest in _credited(name, component, base, *cases))
+_COMMAND = (("longest", {"operation_id": "ff" * 256, "expected_revision": _U64}, True), ("operation_257", {"operation_id": "ff" * 257}, False),
+            ("operation_odd", {"operation_id": "012"}, False), ("operation_upper", {"operation_id": "0A"}, False),
+            ("revision_over", {"expected_revision": "18446744073709551616"}, False), ("revision_padded", {"expected_revision": "05"}, False),
+            ("revision_number", {"expected_revision": 5}, False), ("revision_null", {"expected_revision": None}, False))
 _STOP = {**_PAIR, "provider": "twitch", "reason": "paused"}
 _TIP_ROW = {**_ROW, "kind": "tip", "amount": None, "arrival_utc_ms": "1000", "supporter_name": "Viewer", "tip": _TIP}
 _AUTOMATIC = {**_ROW, "automatic": True, "needs_resume": True, "resume_unit": "U1"}
@@ -775,6 +794,35 @@ API_V1_CASES = (
                ("held", {"entry": {**_ENTRY, "disposition": "held"}}, True), ("resolved", {"entry": {**_ENTRY, "disposition": "held"}, "resolution": _TENTH}, True),
                ("resolved_held", {"entry": {**_ENTRY, "disposition": "held"}, "resolution": {**_TENTH, "disposition": "held"}}, False),
                ("applied_resolved", {"resolution": _TENTH}, False), ("empty_resolved", {"entry": None, "resolution": _TENTH}, False)),
+    *_rates("ask", "RateStatusRequest", {}),
+    *_rates("choice", "RateChoice", {**_REFRESH, "source": "frankfurter_ecb"}, *_COMMAND, ("other", {"source": "open_exchange_rates"}, False),
+            ("none", {"source": None}, False)),
+    *_rates("refresh", "RateRefresh", _REFRESH, *_COMMAND),
+    *_rates("receipt", "RateReceipt", _ACCEPTED, ("unchanged", {"outcome": "unchanged", "attempt": None, "replayed": True}, True), ("most", {"attempt": _U64}, True),
+            ("attempt_zero", {"attempt": "0"}, False), ("joined", {"outcome": "joined"}, True), ("joined_none", {"outcome": "joined", "attempt": None}, False),
+            ("rejected", {"outcome": "rejected"}, False), ("caused", {"cause": "busy"}, False), ("known_end", {"eligible_utc_ms": "1"}, False), ("held", _HELD, True),
+            ("held_end", {**_HELD, "eligible_utc_ms": _I64_LOW}, True), ("held_no_cause", {**_HELD, "cause": None}, False),
+            *((f"pending_{why}", {**_HELD, "outcome": "pending", "cause": why}, True) for why in ("busy", "retry", "clock_unknown", "denied")),
+            ("pending_other", {**_HELD, "outcome": "pending", "cause": "other"}, False), ("replay_null", {"replayed": None}, False)),
+    *_rates("basis", "RateBasis", _BASIS, ("unknown", {"rate_date": None, "date_warning": "unknown", "fetched_utc_ms": None}, True),
+            ("due", {"date_warning": "due"}, True), ("no_fetch", {"date_warning": "no_fetch"}, False), ("short_year", {"rate_date": "26-12-01"}, False),
+            ("time", {"rate_date": "2026-12-01\n"}, False), ("fetched_low", {"fetched_utc_ms": _I64_LOW}, True), ("fetched_number", {"fetched_utc_ms": 1}, False)),
+    *_rates("state", "RateState", _RATES,
+            ("fresh", {**dict.fromkeys(("next_slot_utc_ms", "permitted_utc_ms", "success_utc_ms", "fetch_age_ms", "result", "last_failure")), "history": "never_succeeded", "fetch_warning": "no_fetch", "basis": [], "requests": "0", "waits": []}, True),
+            ("unknown", {"history": "unknown", "fetch_warning": "unknown", "last_failure": {"attempt": _U64, "utc_ms": None}}, True),
+            ("other_source", {"source": "manual"}, False), ("no_interval", {"interval_ms": "0"}, False), ("no_threshold", {"fetch_threshold_ms": "0"}, True),
+            ("most", {"interval_ms": _MAXIMUM, "newest": _U64, "requests": _U64, "uncertain": _U64}, True), ("newest_zero", {"newest": "0"}, False),
+            ("age_negative", {"fetch_age_ms": "-1"}, False), ("requests_over", {"requests": "18446744073709551616"}, False),
+            *((f"press_{why}", {"press": why}, True) for why in ("busy", "provider_wait", "retry", "clock_unknown", "denied")),
+            ("press_other", {"press": "other"}, False), *((f"result_{why}", {"result": why}, True) for why in ("transient", "invalid_reply", "stale_binding")),
+            ("result_other", {"result": "timeout"}, False), ("history_null", {"history": None}, False), ("warning_due", {"fetch_warning": "due"}, True),
+            ("warning_other", {"fetch_warning": "old"}, False), ("failure_kind", {"last_failure": {**_RATES["last_failure"], "kind": "limited"}}, False),
+            ("failure_zero", {"last_failure": {"attempt": "0", "utc_ms": None}}, False), ("basis_16", {"basis": [_BASIS] * 16}, True),
+            ("basis_17", {"basis": [_BASIS] * 17}, False), ("waits_none", {"waits": []}, True), ("waits_all", {"waits": _WAITS}, True),
+            ("waits_other", {"waits": ["cadence"]}, False), ("waits_twice", {"waits": ["retry", "retry"]}, False)),
+    *_rates("status", "RateStatus", {"available": ["frankfurter_ecb"], "revision": "5", "state": _RATES}, ("none", {"revision": "0", "state": None}, True),
+            ("zero_state", {"revision": "0"}, False), ("chosen_null", {"state": None}, False), ("none_available", {"available": []}, False),
+            ("more", {"available": ["frankfurter_ecb", "manual"]}, False), ("most", {"revision": _U64}, True), ("number", {"revision": 5}, False)),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),
