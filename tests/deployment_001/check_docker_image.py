@@ -139,6 +139,19 @@ def check(image, case, archive, key, user, code, out="", err=""):
     print(f"{case}: ok, {time.monotonic() - start:.1f} s", flush=True)
 
 
+def clean_up(tag):
+    """Removes the container and the image, each also if the other removal fails, and returns what went wrong."""
+    failed = []
+    for kind, name in (("container", CONTAINER), ("image", tag)):
+        try:
+            done = run(f"{kind} clean-up", "docker", kind, "rm", "--force", name, code=None)
+            if done.returncode != 0 and f"no such {kind}".encode() not in done.stderr.lower():
+                failed.append(f"{kind} clean-up: exit {done.returncode}")
+        except SystemExit as error:
+            failed.append(str(error))
+    return failed
+
+
 def main():
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and platform.machine() == "x86_64" and platform.freedesktop_os_release().get("VERSION_ID") == "24.04"
@@ -163,9 +176,11 @@ def main():
             check(image, "other key", complete, other, user, 1, err="This backup may need another recovery key.\n")
             check(image, "other account", readable, own, stranger, 1, err="Check the recovery key file. "
                   "Only your account may have access to it (chmod 600).\n")
-        finally:
-            run("cleanup", "docker", "rm", "--force", CONTAINER, code=None)
-            run("cleanup", "docker", "image", "rm", "--force", tag, code=None)
+        except BaseException:
+            clean_up(tag)
+            raise  # The first error stays the reported one.
+        failed = clean_up(tag)
+        require(not failed, "; ".join(failed))
     print(f"total: {time.monotonic() - start:.1f} s")
 
 

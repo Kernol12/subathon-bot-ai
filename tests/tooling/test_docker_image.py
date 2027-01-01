@@ -19,7 +19,8 @@ TABLE = {
     "opt/subathon/bin": "subathon-server",
     "opt/subathon/lib": """libdrogon.so.1 libtrantor.so.1 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1
         libresolv.so.2 libgcc_s.so.1 libstdc++.so.6 libjsoncpp.so.25 libssl.so.3 libcrypto.so.3 libuuid.so.1 libz.so.1
-        libglib-2.0.so.0 libpcre2-8.so.0 libzstd.so.1 libbrotlidec.so.1 libbrotlienc.so.1 libbrotlicommon.so.1
+        libglib-2.0.so.0 libgthread-2.0.so.0 libpcre2-8.so.0 libzstd.so.1
+        libbrotlidec.so.1 libbrotlienc.so.1 libbrotlicommon.so.1
         libgssapi_krb5.so.2 libkrb5.so.3 libk5crypto.so.3 libcom_err.so.2 libkrb5support.so.0 libkeyutils.so.1""",
     "opt/subathon/qt": """libQt6Core.so.6 libQt6Sql.so.6 libQt6Network.so.6 libQt6WebSockets.so.6
         libicudata.so.73 libicui18n.so.73 libicuuc.so.73""",
@@ -37,7 +38,7 @@ MODES = {name: 0o755 if name.startswith(("lib64/", "opt/subathon/bin/")) else 0o
 
 
 def publishes(text):
-    return re.search(r"(?i)\b(push|upload)", text) is not None
+    return re.search(r"(?i)\b(push|upload)|type=registry", text) is not None
 
 
 class DockerImage(unittest.TestCase):
@@ -62,7 +63,7 @@ class DockerImage(unittest.TestCase):
 
     def test_p1_complete_source(self):
         self.assertEqual(stage.stage(self.source("flat"), self.output), EXPECTED)
-        self.assertEqual(len(EXPECTED), 59)
+        self.assertEqual(len(EXPECTED), 60)
         found = {str(path.relative_to(self.output)): path for path in [self.output, *self.output.rglob("*")]}
         self.assertEqual({name: path.lstat().st_mode for name, path in found.items()},
                          {**dict.fromkeys(FOLDERS, stat.S_IFDIR | 0o755),

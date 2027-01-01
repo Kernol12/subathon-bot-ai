@@ -20,7 +20,8 @@ PACKAGES = {
     "libc6": "libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2",
     "libgcc-s1": "libgcc_s.so.1", "libstdc++6": "libstdc++.so.6", "libjsoncpp25": "libjsoncpp.so.25",
     "libssl3t64": "libssl.so.3 libcrypto.so.3", "libuuid1": "libuuid.so.1", "zlib1g": "libz.so.1",
-    "libglib2.0-0t64": "libglib-2.0.so.0", "libpcre2-8-0": "libpcre2-8.so.0", "libzstd1": "libzstd.so.1",
+    "libglib2.0-0t64": "libglib-2.0.so.0 libgthread-2.0.so.0", "libpcre2-8-0": "libpcre2-8.so.0",
+    "libzstd1": "libzstd.so.1",
     "libbrotli1": "libbrotlidec.so.1 libbrotlienc.so.1 libbrotlicommon.so.1",
     "libgssapi-krb5-2": "libgssapi_krb5.so.2", "libkrb5-3": "libkrb5.so.3", "libk5crypto3": "libk5crypto.so.3",
     "libcom-err2": "libcom_err.so.2", "libkrb5support0": "libkrb5support.so.0", "libkeyutils1": "libkeyutils.so.1",
@@ -54,6 +55,7 @@ def collect(source):
 
 def stage(source, output):
     """Copies the listed files from the flat folder `source` to their places in the new `output`, the build context."""
+    source, output = Path(source), Path(output)  # lstat would follow a link whose path ends with a slash.
     require(stat.S_ISDIR(os.lstat(source).st_mode), "linked input")
     found = {entry.name: entry.stat(follow_symlinks=False) for entry in os.scandir(source)}
     names = {PurePosixPath(name).name for name in FILES}
@@ -61,7 +63,7 @@ def stage(source, output):
     require(found.keys() >= names, "missing input")
     require(all(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 for info in found.values()), "linked input")
     require(not os.path.lexists(output), "output exists")
-    Path(output).mkdir()
+    output.mkdir()
     for folder in sorted({folder for name in FILES for folder in PurePosixPath(name).parents}):
         Path(output, folder).mkdir(exist_ok=True)
         Path(output, folder).chmod(0o755)
