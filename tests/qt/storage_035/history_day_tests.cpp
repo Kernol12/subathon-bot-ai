@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1574 cases E-J, sqlite-historical-display-v1.md §§3-4. wire() composes the expected bytes from
 // the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v38_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
+#include "rate_stores.hpp"
 #include "sqlite_history_day.hpp"
-#include "successor_support.hpp"
-#include "w1_heads.hpp"
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 namespace {
@@ -142,27 +140,10 @@ struct Db {
     s3::DisposableFile file;
     std::optional<SqliteWriter> writer;
 
-    explicit Db(int predecessor = 0) {
-        if (predecessor) {
-            build_empty_v22(file);
-            rebuild_v23(file);
-            history_v33::build_v32(file);
-            if (predecessor >= 33)
-                rate_state_v34::build_v33(file, 32);
-            if (predecessor >= 34)
-                setup_sections_v35::build_v34(file, 33);
-            if (predecessor >= 35)
-                restore_review_v36::build_v35(file, 34);
-            if (predecessor >= 36)
-                timer_adjustments_v37::build_v36(file, 35);
-            if (predecessor == 37)
-                scene_publications_v38::build_v37(file, 36);
-        } else {
-            open();
-            s3::expect_commit(s3::collect_migration<MigrationResult>([&](auto done) {
-                                  return sd::enqueue_fresh_store(*writer, {}, std::move(done));
-                              }).work);
-        }
+    explicit Db(int version = 1) {
+        rate_stores::build(file, profile);
+        if (version == 2)
+            rate_stores::add_second(file);
         open();
         sql("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
     }
@@ -304,6 +285,9 @@ class HistoryDayTests final : public QObject {
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#endif
     void missing() {
         row([] { same(Db().find(one().key), "missing"); });
     }
@@ -396,15 +380,17 @@ class HistoryDayTests final : public QObject {
             s3::expect_rows(db.rows(), wanted, "The first success stays");
         });
     }
-    // #1616 B2, #1682, #1875, #1588 and #445. The rows of an older store keep their bytes, and v38
-    // reads and extends them.
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
+    // #1616 B2, #1682, #1875, #1588 and #445. The rows of an older store keep their bytes, and the
+    // last version reads and extends them. The tags are older than the domain list (#738).
     void upgraded_data() {
         QTest::addColumn<int>("start");
-        QTest::newRow("v33") << 33;
-        QTest::newRow("v34") << 34;
-        QTest::newRow("v35") << 35;
-        QTest::newRow("v36") << 36;
-        QTest::newRow("v37") << 37;
+        QTest::newRow("v33") << 1;
+        QTest::newRow("v36") << 2;
     }
     void upgraded() {
         QFETCH(int, start);
@@ -422,7 +408,7 @@ class HistoryDayTests final : public QObject {
             const auto before = others();
             require(before.size() == 2, "A reporting currency and a manual day");
             same(db.find(one().key), wire(one()));
-            s3::expect_current(advance(*db.writer), 38, 38 - start);
+            rate_stores::domain::advance(*db.writer, db.file.path(), start);
             db.open();
             s3::expect_rows(db.rows(), {row_of(one())}, "The advance keeps the batch");
             same(db.find(one().key), wire(one()));
@@ -435,6 +421,11 @@ class HistoryDayTests final : public QObject {
             s3::expect_rows(others(), before, "The other older rows stay unchanged");
         });
     }
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#else
+  private slots:
+#endif
     void refuses_data() { rows(refusals); }
     void refuses() {
         QFETCH(int, index);
@@ -488,17 +479,34 @@ class HistoryDayTests final : public QObject {
             require(db.rows()[0][4] == bytes, "The row stays as it is");
         });
     }
-    void unavailable_data() { rows({"installation", "v32"}); }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#else
+  private slots:
+#endif
+    // The other installation on a new store, and the right one on a real store of version 21.
+    void unavailable_data() { rate_stores::rows({"installation", "v32"}, 1); }
     void unavailable() {
         QFETCH(int, index);
         row([old = index == 1] {
-            Db db(old ? 32 : 0);
+            Db db;
             auto reply = one();
             reply.key.installation = old ? "I" : "J";
-            same(db.find(reply.key), "unavailable");
-            same(db.store(reply), "unavailable");
+            const auto refused = [&] {
+                same(db.find(reply.key), "unavailable");
+                same(db.store(reply), "unavailable");
+            };
+            if (old)
+                rate_stores::below(*db.writer, db.file.path(), "subathon_history_days", refused);
+            else
+                refused();
         });
     }
+#ifdef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+  private:
+#else
+  private slots:
+#endif
     // #1608. The length of the installation, 1-4096 bytes, comes before the bound installation.
     void installations_data() { rows({"empty", "long", "longest"}); }
     void installations() {
@@ -602,7 +610,7 @@ class HistoryDayTests final : public QObject {
 };
 } // namespace
 
-// suite_tests.cpp's main runs this class last.
+// rates_main.cpp runs this class last.
 int run_history_day_tests(int argc, char **argv) {
     HistoryDayTests tests;
     return QTest::qExec(&tests, argc, argv);

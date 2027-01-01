@@ -6,9 +6,8 @@
 // literal is copied from §6, re-derived by hand in the PR. Sources follow §8 (872.29-872.32):
 // manual rows by the shipped save, RSV1/ROB1 by the shipped encoders, literal INSERTs (constraints
 // on) only for the sync closure and refusal inputs.
-#include "../rates_015/v24_entry.hpp"
+#include "../storage_035/rate_stores.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
-#include "fake_ops02_update_hold.hpp"
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_rate_sync_codec.hpp"
 
@@ -241,47 +240,19 @@ inline Extra occurrence(QByteArray decision, QByteArray revision, QByteArray bod
     };
 }
 
-// The v23 and v24 bases: the STORAGE-021 v22 donor (STORAGE_035_DONOR) through the real v23
-// rebuild, then the sealed v24 head built with rates_015::build_v24 (776.100, K17: since
-// RULES-007's v25 the production advance no longer stops at 24) and verified at head 24 through the
-// shipped writer. Every row runs on a fresh copy of its base (§8).
+// The base of the linked list (rate_stores.hpp): release 1, version 21 without the relation of the
+// sync occurrences, or version 1 of the domain list. Every row runs on a fresh copy of it (§8).
 struct Bases {
-    s3::DisposableFile v23, v24;
-    void build() {
-        namespace sd = subathon::server::detail;
-        require(QFile::copy(qEnvironmentVariable("STORAGE_035_DONOR"), v23.path()),
-                "Copy the stopped STORAGE-021 v22 donor");
-        auto inspected = sd::inspect_v22_pre_open(v23.path(), s3::setup_profile);
-        require(std::holds_alternative<sd::V22PreOpenWitness>(inspected), "Authentic v22 donor");
-        {
-            SqliteWriter writer;
-            require(writer.open(v23.path(), s3::setup_profile) == StorageError::none, "Open donor");
-            s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
-                                   return sd::enqueue_v23_rebuild(
-                                       std::get<sd::V22PreOpenWitness>(inspected),
-                                       sd::testing::FakeOps02UpdateHoldIssuer::issue(),
-                                       sd::V23RebuildAccess::acquire(writer), {}, {},
-                                       std::move(done));
-                               }),
-                               23, 1);
-            s3::shutdown_writer(writer);
-        }
-        v23.copy_to(v24);
-        rates_015::build_v24(v24);
-        SqliteWriter writer;
-        require(writer.open(v24.path(), s3::setup_profile) == StorageError::none, "Open v24 base");
-        require(storage_035_fixture::head(writer) == 24, "The built v24 base is at head 24");
-        s3::shutdown_writer(writer);
-    }
-    std::unique_ptr<Store> fresh(bool on_v23 = false) const {
+    s3::DisposableFile base;
+    void build() { rate_stores::build(base); }
+    std::unique_ptr<Store> fresh() const {
         auto store = std::make_unique<Store>();
-        (on_v23 ? v23 : v24).copy_to(store->file);
+        base.copy_to(store->file);
         return store;
     }
-    // Store A, or A23 on the v23 base: the closure, then the writer (§6, I872C-14).
-    std::unique_ptr<Store> store_a(Closure c = {}, Extra pre = {}, Extra post = {},
-                                   bool on_v23 = false) const {
-        auto s = fresh(on_v23);
+    // Store A: the closure, then the writer (§6, I872C-14).
+    std::unique_ptr<Store> store_a(Closure c = {}, Extra pre = {}, Extra post = {}) const {
+        auto s = fresh();
         if (pre)
             pre(*s);
         insert_closure(*s, c);

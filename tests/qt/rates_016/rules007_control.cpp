@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// RATES-016 implementation, I016A-1 (K17, 872.18): rate_sync_relation at the RULES-007 head.
-// The v23 base reaches v25 (#1022), built since ACCT-012's v26 (1046.14) as the sealed v24 and
-// v25 steps on the stopped base (776.95), because the production advance now continues to v26.
-// There the sync relation still holds: the witness is true, store A's sync record reads, and an
+// RATES-016 implementation, I016A-1 (K17, 872.18): rate_sync_relation at a later head that keeps
+// the relation. Since #738 that is version 2 of the domain list; the names of the rows still say
+// v25, the RULES-007 head of format 1. The witness is true, store A's sync record reads, and an
 // X24-style sync occurrence on store B's manual decision refuses (rate-sync-codecs-v1.md §4, X24).
-#include "../acct_012/v26_entry.hpp"
 #include "fixture.hpp"
 
 namespace {
@@ -30,11 +28,11 @@ class Rates016Rules007Control final : public QObject {
     Q_OBJECT
 
     Bases b_;
-    s3::DisposableFile v25_;
+    s3::DisposableFile second_;
 
     std::unique_ptr<Store> fresh() {
         auto store = std::make_unique<Store>();
-        v25_.copy_to(store->file);
+        second_.copy_to(store->file);
         return store;
     }
 
@@ -42,13 +40,12 @@ class Rates016Rules007Control final : public QObject {
     void initTestCase() {
         row([this] {
             b_.build();
-            b_.v23.copy_to(v25_);
-            rates_015::build_v24(v25_);
-            acct_012_v26::build_v25(v25_);
+            b_.base.copy_to(second_);
+            rate_stores::add_second(second_);
             SqliteWriter writer;
-            require(writer.open(v25_.path(), s3::setup_profile) == StorageError::none &&
-                        storage_035_fixture::head(writer) == 25,
-                    "The built v25 copy opens at head 25");
+            require(writer.open(second_.path(), s3::setup_profile) == StorageError::none &&
+                        storage_035_fixture::head(writer) == 2,
+                    "The built copy opens at version 2");
             s3::shutdown_writer(writer);
         });
     }
@@ -58,10 +55,10 @@ class Rates016Rules007Control final : public QObject {
             auto s = fresh();
             s->open();
             require(call<bool>(*s, [](const auto &ss) { return detail::rate_sync_relation(ss); }),
-                    "rate_sync_relation holds at the RULES-007 head");
+                    "rate_sync_relation holds at version 2");
         });
     }
-    // Store A's closure on the v25 copy: head() returns the literal successor S1.
+    // Store A's closure on the version 2 copy: head() returns the literal successor S1.
     void sync_record_reads_at_v25() {
         row([this] {
             auto s = fresh();
@@ -71,7 +68,7 @@ class Rates016Rules007Control final : public QObject {
             const auto *snapshot = std::get_if<core::EffectiveRateSnapshot>(&result);
             require(snapshot &&
                         rate_fixture::snapshot_bytes(*snapshot) == rate_fixture::snapshot_bytes(s1),
-                    "Store A's sync record reads at v25, got " + seen(result));
+                    "Store A's sync record reads at version 2, got " + seen(result));
         });
     }
     // Store B plus an RSO1 row on the manual decision M2 (X24's first case): revision("B2").
@@ -87,7 +84,7 @@ class Rates016Rules007Control final : public QObject {
             const auto result = read(*s, std::string("B2"));
             const auto *why = std::get_if<Refusal>(&result);
             require(why && *why == Refusal::invalid_retained_data,
-                    "An X24-style sync occurrence on a manual decision refuses at v25, got " +
+                    "An X24-style sync occurrence on a manual decision refuses at version 2, got " +
                         seen(result));
         });
     }

@@ -58,7 +58,8 @@ subathon_link_plain_catalog(
     server_sqlite_migration_acceptance server_twitch_001_sqlite_store_old_store
     server_api_006_streamelements_hold_old_store server_api_882_overflow_old_store
     server_api_882_repeat_old_store server_api_006_policy_old_store
-    server_storage_036_readers server_storage_003_head_writers server_api_882_step_plain)
+    server_storage_036_readers server_storage_003_head_writers server_api_882_step_plain
+    server_storage_035_rates_plain server_rates_009_plan_store server_rates_016_codec_plain)
 # Its vector rows read the independent literals of v38_entry.hpp, which needs no library.
 if(TARGET server_sqlite_migration_acceptance)
     target_include_directories(server_sqlite_migration_acceptance PRIVATE

@@ -8,6 +8,9 @@
 #include "../support/application_port_fake.hpp"
 #include "../support/sqlite_typed_work_fixture.hpp"
 #include "sqlite_selected_record_read.hpp"
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#include "../storage_035/format2/domain_advance.hpp"
+#endif
 #include <QProcess>
 #include <subathon/core/exact_valuation.hpp>
 #include <subathon/core/refund_entitlement.hpp>
@@ -546,18 +549,31 @@ class ExactPlanStore final : public QObject {
     }
 
   private slots:
+    // #738: one program for each list. On the domain list P1-P8 and P10-P19 run on one store that
+    // took its receipt and references from release 1 to version 3, on the plain list all others.
     void initTestCase() {
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
         head::row([&] {
-            Fixture f(RATES_009_DONOR);
-            commit_and_stop_v23(f);
+            namespace domain = storage_035_domain;
+            DisposableFile file;
+            domain::build(file, 1);
+            seed(file.path());
             SqliteWriter w;
-            f.open(w);
-            const auto n = head::production().entries.back().version;
-            expect_current(head::advance(w), n, n - 23);
-            shutdown_writer(w);
-            seed(f.file.path());
-            f.file.copy_to(master);
+            open_writer(w, file.path());
+            // As in the donor, 128 plans that no row names. Every refusal has to keep them too.
+            for (int n = 1; n <= 128; ++n)
+                write_plan(w, revision(1), "other-" + std::to_string(n));
+            const auto before = domain::contents(file.path());
+            const auto count = [&](const char *table) { return before.at(table).size(); };
+            require(count("subathon_receipts") == 1 && count("subathon_receipt_attempts") == 1 &&
+                        count("subathon_retained_configurations") == 1 &&
+                        count("subathon_retained_contexts") == 1 &&
+                        count("subathon_plan_revisions") == 128,
+                    "The receipt with its references and the other plans");
+            domain::advance(w, file.path(), 1); // Every row keeps its bytes.
+            file.copy_to(master);
         });
+#else
         head::row([&] {
             for (bool owning : {false, true}) {
                 Fixture f(RATES_009_DONOR);
@@ -572,7 +588,11 @@ class ExactPlanStore final : public QObject {
                 f.file.copy_to(owning ? ports : w1);
             }
         });
+#endif
     }
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#endif
     void P1_inverse() {
         scenario([](auto &w, auto &raw, auto &db) {
             const History h{revision(1, quote()), revision(2, quote())};
@@ -747,6 +767,11 @@ class ExactPlanStore final : public QObject {
             }
         });
     }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#else
+  private slots:
+#endif
     void P9_oldSchemas() {
         for (bool plan4 : {true, false})
             head::row([&] {
@@ -789,6 +814,11 @@ class ExactPlanStore final : public QObject {
                 }
             });
     }
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private slots:
+#else
+  private:
+#endif
     void P10_corruptClosure() {
         // The baseline refuses even the undamaged row. Check the healthy
         // control separately so every corruption is exercised on its own.
@@ -1065,6 +1095,11 @@ class ExactPlanStore final : public QObject {
         });
     }
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+  private:
+#else
+  private slots:
+#endif
     void F_formatZeroCells_data() {
         QTest::addColumn<QString>("cell");
         QTest::addColumn<QByteArray>("value");
