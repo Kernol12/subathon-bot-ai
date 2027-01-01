@@ -12,8 +12,9 @@ namespace subathon::desktop {
 // One protected operation at a time, completed on the owning event loop.
 class TimerTransport {
   public:
-    // The last two only with api.timer-adjustment.v1, whose read then replaces the plain one.
-    enum class Kind { Read, Start, ManualPause, AdjustmentRead, Correction };
+    // AdjustmentRead and Correction only with api.timer-adjustment.v1, DebtRead only with
+    // api.timer-debt.v1. Of the three reads the one that says most replaces the others.
+    enum class Kind { Read, Start, ManualPause, AdjustmentRead, Correction, DebtRead };
     using Completion = std::function<void(TransportResult)>;
 
     virtual ~TimerTransport() = default;
@@ -29,6 +30,9 @@ class TimerViewModel final : public QObject {
     Q_PROPERTY(QString phaseId READ phaseId NOTIFY changed)
     Q_PROPERTY(QStringList reasonIds READ reasonIds NOTIFY changed)
     Q_PROPERTY(QString countdownText READ countdownText NOTIFY changed)
+    // The time debt that is left, from the reading whose time is shown: `duration`, `unknown` on a
+    // server that does not say it, and `finished`. Empty without a debt and before the Start.
+    Q_PROPERTY(QVariantMap debt READ debt NOTIFY changed)
     Q_PROPERTY(QString readErrorId READ readErrorId NOTIFY changed)
     Q_PROPERTY(QString commandMessageId READ commandMessageId NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -78,6 +82,7 @@ class TimerViewModel final : public QObject {
     QString phaseId() const;
     QStringList reasonIds() const;
     QString countdownText() const;
+    QVariantMap debt() const;
     // Main as its share of this maximum, in degrees of the dial's 270; -1 while either is unknown.
     Q_INVOKABLE int sweepOf(const QString &maximumMs) const;
     QString readErrorId() const;
@@ -131,7 +136,7 @@ class TimerViewModel final : public QObject {
     void update();
     void dispatch(Kind kind);
     void complete(Kind kind, const TransportResult &result);
-    void acceptRead(const HttpReply &reply, bool adjustment);
+    void acceptRead(const HttpReply &reply, Kind kind);
     bool fresh() const;
     bool current() const;
     std::optional<Intent> availableIntent() const;
@@ -160,7 +165,8 @@ class TimerViewModel final : public QObject {
     std::optional<Attempt> attempt_;
     QString readError_;
     QString commandMessage_;
-    QString revision_; // of the last good adjustment read
+    QString revision_;             // of the last good read, unless that was a plain one
+    std::optional<qint64> debtMs_; // of the last good read, if it says so
     quint64 correctionSession_ = 0;
     std::optional<Correction> correction_;
     CorrectionState correctionState_ = CorrectionState::None;

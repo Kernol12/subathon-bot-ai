@@ -624,8 +624,11 @@ void QtHttpTransport::request(Kind kind, const QByteArray &authorization, const 
     case Kind::Correction:
         path = QStringLiteral("/api/v1/timer/editorial-commands");
         break;
+    case Kind::DebtRead:
+        path = QStringLiteral("/api/v1/timer/with-debt");
+        break;
     }
-    const bool read = kind == Kind::Read || kind == Kind::AdjustmentRead;
+    const bool read = kind == Kind::Read || kind == Kind::AdjustmentRead || kind == Kind::DebtRead;
     if (timerReply_ || authorization.isEmpty() || (read && !body.isEmpty()))
         return completion(TransportFailure{});
     auto *reply = begin(read ? "GET" : "POST", path, {{"Authorization", authorization}}, body);

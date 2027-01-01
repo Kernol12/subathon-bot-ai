@@ -3785,7 +3785,7 @@
     </message>
     <message id="timer.correction.debt_first">
       <source>New time repays a time debt first.</source>
-      <extracomment>Below the two answers to the question before time is removed.</extracomment>
+      <extracomment>Below the two answers to the question before time is removed, and after the time debt that is left until the event is over.</extracomment>
       <translation>Neue Zeit tilgt zuerst die Zeitschuld.</translation>
     </message>
     <message id="timer.correction.duration">
@@ -3832,6 +3832,16 @@
       <source>No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change.</source>
       <extracomment>No clear answer to a change of the time arrived. A button that sends the same change again stands below.</extracomment>
       <translation>Noch keine Bestätigung. Hier erneut versuchen und die Änderung nicht noch einmal eingeben. Nach dem Schließen des Programms, dem Abmelden oder einer erneuten Passworteingabe ist der erneute Versuch nicht mehr möglich. Dann zuerst den Timer prüfen: Eine erneute Eingabe ist eine neue Änderung.</translation>
+    </message>
+    <message id="timer.debt.amount">
+      <source>Outstanding time debt: {duration}.</source>
+      <extracomment>Below the dial: the time debt that is left, formatted already.</extracomment>
+      <translation>Offene Zeitschuld: {duration}.</translation>
+    </message>
+    <message id="timer.debt.unknown">
+      <source>Time debt is unknown on this server.</source>
+      <extracomment>Below the dial after the Start when an older server does not say the time debt.</extracomment>
+      <translation>Die Zeitschuld ist auf diesem Server unbekannt.</translation>
     </message>
     <message id="timer.error.denied">
       <source>You do not have permission to view the timer.</source>

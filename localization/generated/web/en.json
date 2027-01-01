@@ -5380,6 +5380,22 @@
         "text": "No confirmation yet. Retry here and do not enter the change again. After you close the program, sign out or enter your password again, you can no longer retry. Then check the timer first: entering it again makes a new change."
       }
     },
+    "timer.debt.amount": {
+      "parameters": {
+        "duration": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Outstanding time debt: {duration}."
+      }
+    },
+    "timer.debt.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time debt is unknown on this server."
+      }
+    },
     "timer.error.denied": {
       "parameters": {},
       "plural": null,

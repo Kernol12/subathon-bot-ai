@@ -3,8 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The countdown on its dial, inside the card of the page Timer. Everything longer stands below:
-// pause reasons and start blockers before the actions, their outcome after them, and at the end the
-// form that adds or removes time by hand (#1600), if the server offers that.
+// the time debt that is left (#2069), pause reasons and start blockers before the actions, their outcome
+// after them, and at the end the form that adds or removes time by hand (#1600), if the server offers that.
 Column {
     id: panel
     objectName: "timerPanel"
@@ -249,6 +249,15 @@ Column {
                 Accessible.name: text
             }
         }
+    }
+    // Only words that differ change it, so a screen reader hears nothing of a read that says the same.
+    Line {
+        objectName: "timerDebt"
+        readonly property var owed: panel.model?.debt ?? ({})
+        visible: text.length > 0
+        text: owed.unknown ? qsTrId("timer.debt.unknown") : !owed.duration ? ""
+              : qsTrId("timer.debt.amount").replace("{duration}", owed.duration)
+                + (owed.finished ? "" : " " + qsTrId("timer.correction.debt_first"))
     }
     Notes {
         visible: (panel.model?.reasonIds.length ?? 0) + panel.blockerIds.length > 0

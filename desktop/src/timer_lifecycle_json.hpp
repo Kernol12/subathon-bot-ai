@@ -9,7 +9,8 @@ struct Observation {
     TimerSnapshot sample;
     std::optional<qint64> utcMs;
     QStringList reasons;
-    QString revision; // only of an adjustment read
+    QString revision;             // not of a plain read
+    std::optional<qint64> debtMs; // only of a read with the debt
 };
 
 // What a correction became. Unconfirmed unless the answer can be trusted.
@@ -19,8 +20,8 @@ struct Correction {
     qint64 main = 0, repaid = 0, added = 0, limited = 0, unapplied = 0;
 };
 
-// The adjustment read has the same observation next to its revision.
-std::optional<Observation> observation(const HttpReply &reply, bool adjustment);
+// Each of the three reads has its own closed shape around the same observation.
+std::optional<Observation> observation(const HttpReply &reply, TimerTransport::Kind kind);
 // `policy` is the one that a removal was sent with.
 Correction correction(const HttpReply &reply, qint64 requestedMs,
                       std::optional<TimerViewModel::RemovalPolicy> policy);
