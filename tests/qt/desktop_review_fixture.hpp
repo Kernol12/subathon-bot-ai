@@ -309,6 +309,15 @@ struct ReviewPeer : ReviewTransport {
         creditPending = std::move(completion);
     }
     void cancelCredited() override { creditLate = std::exchange(creditPending, {}); }
+    // #2108: and the exchange rates, with a request of their own beside it.
+    QStringList rateReads;
+    Completion ratePending, rateLate;
+    void readRates(const QByteArray &authorization, const QByteArray &body, Completion completion) {
+        rateReads << QString::fromUtf8(body);
+        reviewValid &= !ratePending && authorization == reviewBearer;
+        ratePending = std::move(completion);
+    }
+    void cancelRates() { rateLate = std::exchange(ratePending, {}); }
     void readReview(const QByteArray &authorization, const QByteArray &body,
                     Completion completion) override {
         holdReview(false, authorization, body, std::move(completion));
@@ -350,6 +359,9 @@ struct ReviewPeer : ReviewTransport {
     bool decisionAnswer(TransportResult result) { return deliverReview(decisionPending, result); }
     bool creditAnswer(TransportResult result, bool late) {
         return deliverReview(late ? creditLate : creditPending, result);
+    }
+    bool rateAnswer(TransportResult result, bool late) {
+        return deliverReview(late ? rateLate : ratePending, result);
     }
     bool deliverReview(Completion &to, TransportResult &result) {
         const auto pending = std::exchange(to, {});

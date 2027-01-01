@@ -838,6 +838,36 @@ class DesktopTransportTests : public QObject {
         QCOMPARE(said, QStringList({"refund.entry", "refund.you", "credit.untimed"}));
     }
 
+    // #2108 A1: the exchange rates are read by POST, and not before their page is entered.
+    void RatesA1_status() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const QStringList known{"api.login.v1", "api.rates.v1"};
+        peer.answers = {
+            negotiatedWith({known[0], "api.rates.v10", known[1]}), loginSuccess(),
+            reply(200, R"({"available":["frankfurter_ecb"],"revision":"0","state":null})")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.connection()->capabilities(), known);
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        auto *rates = desktop.property("rates").value<QObject *>();
+        QVERIFY(rates && QMetaObject::invokeMethod(rates, "enter"));
+        const auto empty = [&] {
+            const auto rows = rates->property("rows").toList();
+            return !rows.isEmpty() && rows[0].toMap()["word"] == "rates.empty";
+        };
+        QVERIFY(QTest::qWaitFor(empty, 2000));
+        QCOMPARE(peer.requests.size(), 3);
+        const auto &r = peer.requests.at(2);
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/rates/status HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        QCOMPARE(r.body, "{}");
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
     // #416 X: a Resume between two reads.
     void ReviewX_resume() {
         Peer peer;

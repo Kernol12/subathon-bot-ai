@@ -1162,10 +1162,17 @@ class OrbitScenario final : public MilestoneScenario {
     // alone.
     Q_INVOKABLE QString creditReads() const { return shell->server.creditReads.join(' '); }
     Q_INVOKABLE bool creditAnswer(int status, const QString &body, bool late = false) {
+        return shell->server.creditAnswer(ported(status, body), late);
+    }
+    static TransportResult ported(int status, const QString &body) {
         const bool denial = status == 401 || status == 403;
         const auto reply = denial ? HttpReply{status, {}, {}} : test::reply(status, body.toUtf8());
-        return shell->server.creditAnswer(
-            status ? TransportResult(reply) : TransportResult(TransportFailure{}), late);
+        return status ? TransportResult(reply) : TransportResult(TransportFailure{});
+    }
+    // #2108: the same for the exchange rates.
+    Q_INVOKABLE QStringList rateReads() const { return shell->server.rateReads; }
+    Q_INVOKABLE bool ratesAnswer(int status, const QString &body, bool late = false) {
+        return shell->server.rateAnswer(ported(status, body), late);
     }
     // #1599: what every read of the refunds of a tip sent. creditAnswer answers it too.
     Q_INVOKABLE QStringList refundReads() const { return shell->server.refundReads; }
