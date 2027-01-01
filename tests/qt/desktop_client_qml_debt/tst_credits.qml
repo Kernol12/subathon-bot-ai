@@ -599,7 +599,7 @@ OrbitCase {
             choose(language, false)
             compare([item("refundAmount").text, ...state(problem)], ["", false, false], "untouched")
             ask("0" + sign + "420")
-            answer(preview("0.420"))
+            answer(tenth({amount: "0.420"}))
             verify(texts(shown("creditsPanel")).includes(quoted))
             for (const typed of ["0", "-1", "", " ", "1 000", "4" + sign + "20 ", "1".repeat(257), "1e257", "1" + other + "5", grouped, "01", sign + "5"]) {
                 type(typed)
@@ -645,15 +645,16 @@ OrbitCase {
         answer(preview(whole + "e-18", {currency: "USD", remaining_money: left, asked: without, outcome: null}))
         plans([...quote(usd, usd, "0 USD"), "This credit had no time component."], card, "USD")
         press("refundClose")
-        refresh(page([tip()]))
+        const counted = wanted("2000", "2500000"), whole_count = {request_ordinal: "3", kind: "whole_count"}
+        refresh(page([tip(0, {refunds: refunds(0, {units: [...refunds(0).units, Object.assign({cumulative: "0", unused: "1"}, whole_count)]})})]))
         plan()
-        const kept = legs("0", "0", "0", "2000"), counted = wanted("2000", "2500000"), effects = [moved(zero, zero, zero, "0:00:02"), debt()]
-        counted.units.push({request_ordinal: "3", kind: "whole_count", units: "1"})
-        for (const [more, ...said] of [[{asked: counted, outcome: projected(kept, "0", "held")}, "Count to remove 1", "Time change pending.", ...effects], [{outcome: projected(kept, "0", "finished")}, "The timer has already finished.", ...effects],
+        const kept = legs("0", "0", "0", "2000"), effects = [moved(zero, zero, zero, "0:00:02"), debt()]
+        counted.units.push(Object.assign({units: "1"}, whole_count))
+        for (const [more, ...said] of [[{outcome: projected(kept, "0", "held")}, "Time change pending.", ...effects], [{outcome: projected(kept, "0", "finished")}, "The timer has already finished.", ...effects],
                                        [{status: "unavailable", outcome: null}, failed], [{status: "debt_overflow", outcome: null}, large]]) {
             ask("4.20")
-            answer(preview("4.20", more))
-            plans([...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), ...said])
+            answer(preview("4.20", Object.assign({asked: counted}, more)))
+            plans([...quote("4.20 EUR"), ...wants("0:00:02", "2.5"), "Count to remove 1", ...said])
         }
         asks([whole + "e-18", "USD"], ["4.20"], ["4.20"], ["4.20"], ["4.20"])
     }
@@ -679,7 +680,7 @@ OrbitCase {
         plan()
         type("0.42")
         for (const [tag, body] of Object.entries({pair: tenth({receipt_id: "2"}), spelling: tenth({amount: "0.420"}), balance: tenth({remaining_money: fraction("21/0")}), number: tenth({asked: wanted("200", 250000)}), leg: tenth({outcome: projected(short)}),
-                carry: choice("0.42", projected(legs("200")), projected(legs("0", "0", "0", "200"), "0", "held")), code: tenth({asked: null, refusal: "frozen", status: "unavailable", outcome: null})})) {
+                carry: tenth({status: "choice_required", outcome: null, stop: projected(legs("100", "0", "0", "100")), carry: projected(legs("100", "0", "100"), "100", "held")}), code: tenth({asked: null, refusal: "frozen", status: "unavailable", outcome: null})})) {
             press("refundCalculate")
             answer(body)
             compare(texts(item("creditsPanel")).slice(-2), ["Preview full remainder", failed], tag)
@@ -687,6 +688,12 @@ OrbitCase {
             answer(tenth())
             plans(small)
         }
+        // Nothing is left exactly when the refusal says so.
+        compare([tenth({position: "1", accepted_money: fraction("21/5"), remaining_money: fraction("0/1")}), tenth({asked: null, refusal: "exhausted", status: "unavailable", outcome: null})].map(body => {
+            press("refundCalculate")
+            answer(body)
+            return texts(item("creditsPanel")).slice(-2).join(" | ")
+        }), Array(2).fill("Preview full remainder | " + failed))
     }
 
     function test_P8_lost() {
@@ -801,7 +808,16 @@ OrbitCase {
                     verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
                     compare(view().contentWidth, view().width, "no scrolling sideways")
                     frame("refund-preview-" + scale * 100, labels(panel).find(each => each.text === label), language, darkTheme)
-                    frame("refund-effects-" + scale * 100, labels(panel).find(each => each.text === said[0]), language, darkTheme)
+                    const last = labels(panel).pop(), page = view()
+                    page.contentY = 0
+                    settle()
+                    compare([last.text, orbit.inView(last), item("refundAmount").activeFocus], [said[said.length - 1], false, true])
+                    for (let i = 0; i < 6 && !orbit.inView(last); ++i) {
+                        keyClick(Qt.Key_PageDown)
+                        settle()
+                    }
+                    verify(orbit.inView(last), "the last line is reached by Page Down")
+                    frame("refund-effects-" + scale * 100, null, language, darkTheme)
                 }
                 labels(panel).forEach((each, i) => each.font.pixelSize = sizes[i])
                 item("menuServer").forceActiveFocus(Qt.TabFocusReason)
@@ -813,5 +829,46 @@ OrbitCase {
         reach("refundClose", "menuCredits")
         shown("refundHistory0")
         compare(orbit.refundPreviews().length, 4)
+    }
+
+    // Undo brings back what was deleted in the same preview, but never an amount that was typed for one that ended.
+    function begin(row) {
+        press("refundHistory" + row)
+        answer(history(null))
+        press("refundPreview")
+    }
+    function test_P10_undo_data() {
+        return [{tag: "another tip", end: () => { press("refundClose"); begin(1) }}, {tag: "another language", end: () => choose("de", false)}, {tag: "another sign-in", end: list => {
+            press("signOut")
+            verify(orbit.signOutReply(200))
+            settle()
+            orbit.account(1)
+            item("username").text = item("password").text = "a".repeat(8)
+            press("signIn")
+            press("menuCredits")
+            answer(list)
+            begin(0)
+        }}]
+    }
+    function test_P10_undo(row) {
+        const list = page([tip(), tip(0, {}, {contribution_id: "2", receipt_id: "2"})]), state = () => [win.activeFocusItem.objectName, item("refundAmount").text, item("refundCalculate").enabled]
+        const empty = () => {
+            keySequence(StandardKey.SelectAll)
+            keyClick(Qt.Key_Delete)
+            compare(state(), ["refundAmount", "", false])
+        }
+        open(both)
+        answer(list)
+        begin(0)
+        Array.from("4.2").forEach(key => keyClick(key))
+        empty()
+        keySequence(StandardKey.Undo)
+        compare(state(), ["refundAmount", "4.2", true])
+        empty()
+        row.end(list)
+        compare(state(), ["refundAmount", "", false])
+        keySequence(StandardKey.Undo)
+        compare(state(), ["refundAmount", "", false], "Undo in the next preview")
+        compare(orbit.refundPreviews().length, 0)
     }
 }
