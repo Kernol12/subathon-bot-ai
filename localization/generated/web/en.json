@@ -2759,6 +2759,15 @@
         "text": "Yes"
       }
     },
+    "refund.amount": {
+      "parameters": {
+        "currency": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Amount ({currency})"
+      }
+    },
     "refund.asked": {
       "parameters": {
         "main": "text",
@@ -2776,6 +2785,13 @@
       "plural": null,
       "forms": {
         "text": "Count removed {units}"
+      }
+    },
+    "refund.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The currency does not match this tip."
       }
     },
     "refund.effects": {
@@ -2802,6 +2818,27 @@
         "text": "Refund {number} · {amount} · {when}"
       }
     },
+    "refund.excess": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The amount exceeds what is left."
+      }
+    },
+    "refund.exhausted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nothing is left to record."
+      }
+    },
+    "refund.full": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview full remainder"
+      }
+    },
     "refund.held": {
       "parameters": {},
       "plural": null,
@@ -2809,11 +2846,25 @@
         "text": "Time change pending."
       }
     },
+    "refund.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter an amount above zero, for example 4.20, without spaces or thousands separators."
+      }
+    },
     "refund.none": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "No refunds recorded."
+      }
+    },
+    "refund.notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview only. No refund is recorded and no money is sent. Time and debt can still change."
       }
     },
     "refund.other": {
@@ -2839,11 +2890,45 @@
         "text": "Choice at recording"
       }
     },
+    "refund.preview": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview refund"
+      }
+    },
+    "refund.preview_count": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Count to remove {units}"
+      }
+    },
+    "refund.preview_points": {
+      "parameters": {
+        "units": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Points to remove {units}"
+      }
+    },
     "refund.previous": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Earlier refund"
+      }
+    },
+    "refund.quote": {
+      "parameters": {
+        "amount": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "If recorded now · {amount}"
       }
     },
     "refund.resolved": {

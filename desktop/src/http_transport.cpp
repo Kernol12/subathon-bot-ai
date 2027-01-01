@@ -292,6 +292,11 @@ class ReviewHttp final : public ReviewTransport {
         post(credited_, "/api/v1/support/refund/history", authorization, body,
              std::move(completion));
     }
+    void previewRefund(const QByteArray &authorization, const QByteArray &body,
+                       Completion completion) override {
+        post(credited_, "/api/v1/support/refund/preview", authorization, body,
+             std::move(completion));
+    }
     void cancelCredited() override { cancelProtected(credited_); }
 
   private:

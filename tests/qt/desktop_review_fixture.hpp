@@ -295,7 +295,7 @@ struct ReviewPeer : ReviewTransport {
     // Part 3A: and a preview of one.
     QStringList refundPreviews;
     void previewRefund(const QByteArray &authorization, const QByteArray &body,
-                       Completion completion) {
+                       Completion completion) override {
         refundPreviews << QString::fromUtf8(body);
         reviewValid &= !creditPending && authorization == reviewBearer;
         creditPending = std::move(completion);
