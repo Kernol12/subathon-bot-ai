@@ -67,7 +67,8 @@ namespace rc = reviewed_credit;
 using Fields = QJsonObject;
 constexpr auto list_path = "/api/v1/review/list"sv, preview_path = "/api/v1/review/preview"sv,
                decision_path = "/api/v1/review/decision"sv, resume_path = "/api/v1/review/resume"sv,
-               credited_path = "/api/v1/support/credited"sv;
+               credited_path = "/api/v1/support/credited"sv,
+               previews_path = "/api/v1/review/previews"sv;
 const auto conflict = failure("HTTP/1.1 409 Conflict", "conflict");
 const auto invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const auto broken_json = failure("HTTP/1.1 400 Bad Request", "invalid_json");
@@ -114,6 +115,54 @@ std::string item(int contribution, const std::string &kind, const std::string &a
 }
 std::string page(const std::string &items, const std::string &next = "null") {
     return ok_reply(json("{'items':[" + items + "],'next_after_receipt_id':" + next + "}"));
+}
+// #1677: one item of several previews, and the expected rows. Two Cheers of 250 Bits earn the first
+// and then the next award, every later one the last. `?` is an opaque revision.
+Fields choice(int contribution, const char *intent = "accept", const Fields &more = {}) {
+    return with(with(pair(contribution, contribution + 1), {{"intent", intent}}), more);
+}
+std::string award(const char *added, const char *lost, const std::string &crossings) {
+    return std::string("{'main_added_ms':'") + added + "','debt_repaid_ms':'0','cap_loss_ms':'" +
+           lost + "','micro_points':'2500000','track_ref':'676f616c73','crossings':[" + crossings +
+           "]}";
+}
+const auto first_award = award("2000", "3000",
+                               "{'milestone_ref':'6d31','target_micro_points':'1000000'},"
+                               "{'milestone_ref':'6d32','target_micro_points':'2000000'}"),
+           next_award =
+               award("0", "5000", "{'milestone_ref':'6d33','target_micro_points':'4000000'}"),
+           last_award = award("0", "5000", "");
+std::string ready(int contribution, const std::string &expected, const char *intent = "accept") {
+    return about(intent,
+                 ",'status':'ready','blockers':[],'award':" + expected + ",'expected_revision':'?'",
+                 contribution);
+}
+std::string without_award(int contribution, const char *status) {
+    return about("accept",
+                 ",'status':'" + std::string(status) +
+                     "','blockers':null,'award':null,'expected_revision':null",
+                 contribution);
+}
+QStringList revisions(const std::string &reply) {
+    QStringList out;
+    const auto body = QJsonDocument::fromJson(bytes_of(payload({reply}))).object();
+    for (const auto &item : body["items"].toArray())
+        out << item.toObject()["expected_revision"].toString();
+    return out;
+}
+// The whole expected reply. A revision of another form than 64 hex characters leaves its `?`.
+std::string several(const std::string &reply, std::vector<std::string> rows) {
+    static const QRegularExpression form("\\A[0-9a-f]{64}\\z");
+    const auto shown = revisions(reply);
+    std::string items;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto at = rows[i].find('?');
+        const auto revision = shown.value(qsizetype(i));
+        if (at != std::string::npos && form.match(revision).hasMatch())
+            rows[i].replace(at, 1, revision.toStdString());
+        items += (i ? "," : "") + rows[i];
+    }
+    return ok_reply("{\"items\":[" + items + "]}");
 }
 
 struct ReviewRig : Consoles {
@@ -237,6 +286,17 @@ struct ReviewRig : Consoles {
                                   "rule_chain_attempts", "rule_chain_closures", "app_head"})
             all.append(image(QString("subathon_") + table));
         return all;
+    }
+    // That, the clock and the milestones. During a pause nothing else changes them.
+    QList<QList<QVariantList>> everything() {
+        auto all = written();
+        for (const char *table : {"clock_checkpoint", "milestone_prefix_heads",
+                                  "milestone_prefix_members", "milestone_groups"})
+            all.append(image(QString("subathon_") + table));
+        return all;
+    }
+    std::string previews(const QJsonArray &items, std::string_view who = {}) {
+        return ask(previews_path, {{"items", items}}, who);
     }
     qint64 claims() { return count("subathon_app_claims"); }
     qint64 decisions() { return count("subathon_review_entries WHERE decision_kind IS NOT NULL"); }
@@ -731,6 +791,118 @@ class Review1330 final : public QObject {
         SAME(r.post(family[1].first, body_of(with(record, {{"reason", QString(513, 'a')}}))),
              failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
         QVERIFY(r.written() == before);
+    }
+    // #1677: two Accepts from one preview, in receipt order. The second answer is lost.
+    void HR21() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer() && r.cheer());
+        const auto claims = r.claims();
+        const auto before = r.everything();
+        const auto reply = r.previews({choice(1), choice(0)});
+        SAME(reply, several(reply, {ready(0, first_award), ready(1, next_award)}));
+        QVERIFY(r.everything() == before);
+        const auto consent = revisions(reply);
+        QVERIFY(consent[0] != consent[1]);
+        SAME(r.decide("accept", "01", consent[0]), ok_reply(example("review-decision-applied")));
+        (void)r.decide("accept", "02", consent[1], pair(1, 2));
+        QCOMPARE(r.decisions(), 2);
+        QVERIFY(r.restart());
+        SAME(r.decide("accept", "02", consent[1], pair(1, 2)),
+             ok_reply(about("accept",
+                            ",'operation_id':'02','status':'applied','actual':{"
+                            "'main_added_ms':'0','debt_repaid_ms':'0','cap_loss_ms':'5000',"
+                            "'micro_points':'2500000'}",
+                            1)));
+        QCOMPARE(r.decisions(), 2);
+        QCOMPARE(r.claims(), claims + 2);
+        QCOMPARE(r.mainTime(true), 82000);
+        const auto progress =
+            QJsonDocument::fromJson(
+                bytes_of(payload(r.wire(request("GET", "/api/v1/milestones/progress", r.auth())))))
+                .object();
+        QCOMPARE(progress["score_micro_points"], QJsonValue("5000000"));
+        QCOMPARE(progress["completed_count"], QJsonValue("3"));
+        QCOMPARE(r.count("subathon_milestone_groups"), 3);
+    }
+    // A Reject shows what it suppresses and changes nothing for the rows after it.
+    void HR22() {
+        ReviewRig r;
+        QVERIFY(r.open());
+        for (int i = 0; i < 5; ++i)
+            QVERIFY(r.cheer());
+        const auto before = r.everything();
+        const QJsonArray asked{choice(4), choice(3), choice(2, "reject"), choice(1),
+                               choice(0, "reject")};
+        const auto reply = r.previews(asked);
+        SAME(reply, several(reply, {ready(0, first_award, "reject"), ready(1, first_award),
+                                    ready(2, next_award, "reject"), ready(3, next_award),
+                                    ready(4, last_award)}));
+        SAME(r.previews(asked), reply);
+        QVERIFY(r.everything() == before);
+    }
+    void HR23() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto before = r.everything();
+        const auto send = [&r](const QJsonArray &items) {
+            return r.post(previews_path, body_of({{"items", items}}));
+        };
+        QJsonArray six;
+        for (int i = 0; i < 6; ++i)
+            six.append(choice(i));
+        const std::vector<QJsonArray> wrong{
+            six,
+            {},
+            {choice(0), choice(0)},
+            {choice(0), with(pair(0, 2), {{"intent", "accept"}})},
+            {choice(0), with(pair(1, 1), {{"intent", "accept"}})},
+            {choice(0), choice(1, "accept", {{"other", "1"}})},
+            {choice(0), choice(1, "reject", {{"settle", QJsonArray{"paused"}}})}};
+        for (const auto &items : wrong)
+            SAME(send(items), invalid);
+        SAME(send({choice(0), choice(1, "accept", {{"manual_rate", QString(513, '1')}})}),
+             failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
+        const auto reply = r.previews({choice(0)});
+        SAME(reply, several(reply, {ready(0, first_award)}));
+        QVERIFY(r.everything() == before);
+    }
+    void HR24() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const std::string expired(64, 'd');
+        r.session(expired, r.image("subathon_account_sessions").at(0).at(1).toByteArray(),
+                  QDateTime::currentMSecsSinceEpoch() - 3600001);
+        const auto other = r.stranger();
+        const auto before = r.everything();
+        const QJsonArray real{choice(0)}, mixed{choice(8), choice(0)};
+        SAME(r.previews(mixed, expired), unauthorized);
+        SAME(r.previews(mixed, other), forbidden);
+        SAME(r.previews(mixed), unavailable);
+        const auto reply = r.previews(real);
+        SAME(reply, several(reply, {ready(0, first_award)}));
+        QVERIFY(r.everything() == before);
+        SAME(r.decide("accept", "01", revisions(reply)[0]),
+             ok_reply(example("review-decision-applied")));
+        SAME(r.previews(real), unavailable);
+    }
+    // Only a ready Accept changes the rows after it, and its revision needs that Accept first.
+    void HR25() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer() && r.cheer() && r.cheer());
+        const QByteArray root("rule-intake:1");
+        r.sql_unit("INSERT INTO main.subathon_rule_chain_attempts(installation_ref,root_ref,"
+                   "unit_ref,purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
+                   "VALUES(X'49',?,X'5531',0,?,?,?)",
+                   {root, root, be(1), root});
+        const auto before = r.everything();
+        auto reply = r.previews(
+            {choice(2), choice(1, "accept", {{"settle", QJsonArray{"paused"}}}), choice(0)});
+        SAME(reply, several(reply, {without_award(0, "needs_resume"),
+                                    without_award(1, "unsupported"), ready(2, first_award)}));
+        reply = r.previews({choice(2), choice(1)});
+        SAME(reply, several(reply, {ready(1, first_award), ready(2, next_award)}));
+        SAME(r.decide("accept", "01", revisions(reply)[1], pair(2, 3)), conflict);
+        QVERIFY(r.everything() == before);
     }
     // The size of the encoded reply, and the rows that no row over the store has.
     void HR19() {

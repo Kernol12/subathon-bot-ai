@@ -2790,6 +2790,27 @@ QJsonObject refundEntry(const QJsonObject &ask, const QJsonObject &asked, const 
 QJsonObject failed(const char *code) {
     return {{"code", code}, {"correlation_id", QJsonValue::Null}};
 }
+// #1677: an Accept among several previews, and its expected row. Without an award it is held for
+// its value. Of two tips of file M the first has the award suppressed(), the second this one.
+const std::string severalPreviews = "/api/v1/review/previews";
+QJsonObject accepting(const Pair &pair, const QJsonObject &choices = {}) {
+    return with(with(about(pair), {{"intent", "accept"}}), choices);
+}
+QJsonObject secondAward() {
+    return parsed(R"({"main_added_ms":"0","debt_repaid_ms":"0","cap_loss_ms":"5000",
+"micro_points":"2500000","track_ref":"747261636b","crossings":[
+{"milestone_ref":"6d33","target_micro_points":"4000000"}]})");
+}
+QJsonObject rowFor(const Pair &pair, const QJsonValue &award, const QJsonObject &shown = {}) {
+    const bool ready = award.isObject();
+    auto row = Reviewing::undecided(pair, accept, ready ? "ready" : "held",
+                                    names(ready ? "" : "valuation"));
+    row["award"] = award;
+    row["expected_revision"] = QJsonValue::Null;
+    if (!shown.isEmpty())
+        row["conversion"] = shown;
+    return row;
+}
 struct Posted {
     Reported &r;
     api_negotiation::Reply sends(const std::string &path, const QJsonObject &body) {
@@ -2827,6 +2848,30 @@ struct Posted {
     }
     void refuses(const std::string &path, const QJsonObject &body, int status, const char *code) {
         reads(path, body, failed(code), status);
+    }
+    // #1677: these whole rows, twice, where a ready one gets its opaque revision from the reply.
+    // Gives the revisions of the ready rows.
+    std::vector<QByteArray> previews(const QJsonArray &items, QJsonArray rows) {
+        static const QRegularExpression form("\\A[0-9a-f]{64}\\z");
+        const auto image = r.p.c.r.image();
+        const QJsonObject body{{"items", items}};
+        const auto reply = answers(severalPreviews, body);
+        const auto got = reply["items"].toArray();
+        require(got.size() == rows.size() && r.p.c.r.image() == image,
+                "one row for each, only a read");
+        std::vector<QByteArray> revisions;
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            auto row = rows[i].toObject();
+            if (row["status"] != "ready")
+                continue;
+            const auto revision = got[i].toObject()["expected_revision"].toString();
+            require(form.match(revision).hasMatch(), "a revision");
+            row["expected_revision"] = revision;
+            rows[i] = row;
+            revisions.push_back(revision.toLatin1());
+        }
+        reads(severalPreviews, body, {{"items", rows}});
+        return revisions;
     }
     // The first refund of a tip. `shown` has what differs from a refused one of EUR 4.20, and the
     // answer confirms it by operation 01.
@@ -5919,6 +5964,100 @@ class IntakeTests final : public QObject {
                 counted(c.p.c, 1, 1, false);
                 c.compared(eurTip, kept, RuleAnswer::selected);
             }
+        });
+    }
+    // #1677: several previews in one read.
+    void B42_several_rates() {
+        row([] {
+            Unvalued c;
+            QVERIFY(c.p.final(paid("two", "success", "USD", "5.04"), 2, Verdict::admitted));
+            waits(c.p.c, {Blocker::missing_rate}, 2);
+            Reported reported(c.p);
+            Posted posted{reported};
+            posted.previews(
+                {accepting(secondTip, {{"manual_inverse_rate", "1.2000"}}), accepting(firstTip)},
+                {rowFor(firstTip, QJsonValue::Null),
+                 rowFor(secondTip, suppressed(), byHand.shown())});
+            c.publish(tip_rates::F);
+            const QJsonObject recorded{{"settle", QJsonArray{"use_recorded_rate"}}};
+            const auto shown = conversion("5/6", "21/5");
+            posted.previews(
+                {accepting(secondTip, recorded), accepting(firstTip, recorded)},
+                {rowFor(firstTip, suppressed(), shown), rowFor(secondTip, secondAward(), shown)});
+            for (const int receipt : {1, 2})
+                waits(c.p.c, {Blocker::missing_rate}, receipt);
+            attempted(c.p.c, {});
+        });
+    }
+    void B43_several_or_nothing() {
+        const QJsonObject label{{"settle", QJsonArray{"accept_labelled_completion"}}};
+        row([&] {
+            Providers p(reviewFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            Reported reported(p);
+            Posted posted{reported};
+            const QJsonArray items{accepting(firstTip, label), accepting(secondTip, label)},
+                rows{rowFor(firstTip, suppressed()), rowFor(secondTip, secondAward())};
+            const auto revisions = posted.previews(items, rows);
+            // The entry, admission, authorization and disclosure of each row, and the end.
+            QCOMPARE(reported.list->checks, 1 + 2 * 3 + 1);
+            reported.list->expires = 8;
+            const auto image = p.c.r.image();
+            const auto reply = posted.sends(severalPreviews, {{"items", items}});
+            QCOMPARE(int(reply.status), 401);
+            QCOMPARE(parsed(reply.body), failed("not_authorized"));
+            QCOMPARE(reported.list->checks, 8);
+            QVERIFY(p.c.r.image() == image);
+            reported.list->expires = 0;
+            QVERIFY(posted.previews(items, rows) == revisions);
+        });
+        row([] {
+            Unvalued c({.blockers = {Blocker::valuation_unresolved},
+                        .reasons = "valuation_unresolved",
+                        .damaged = true});
+            QVERIFY(c.p.final(paid("two", "success", "USD", "5.04"), 2, Verdict::admitted));
+            Reported reported(c.p);
+            Posted posted{reported};
+            const auto first = accepting(firstTip, {{"manual_inverse_rate", "1.2000"}});
+            const QJsonObject recorded{{"settle", QJsonArray{"use_recorded_rate"}}};
+            posted.refuses(severalPreviews,
+                           {{"items", QJsonArray{first, accepting(secondTip, recorded)}}}, 503,
+                           "unavailable");
+            posted.previews({first}, {rowFor(firstTip, suppressed(), byHand.shown())});
+        });
+    }
+    // The time that runs between the preview and the decisions changes neither.
+    void B44_several_while_it_runs() {
+        row([] {
+            Providers p(
+                edit(reviewFile(), R"("maximum_main_ms": 82000)", R"("maximum_main_ms": null)"));
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            Reported reported(p);
+            Posted posted{reported};
+            const QJsonObject label{{"settle", QJsonArray{"accept_labelled_completion"}}},
+                whole{{"main_added_ms", "5000"}, {"cap_loss_ms", "0"}};
+            const auto revisions =
+                posted.previews({accepting(firstTip, label), accepting(secondTip, label)},
+                                {rowFor(firstTip, with(suppressed(), whole)),
+                                 rowFor(secondTip, with(secondAward(), whole))});
+            Reviewing review(p);
+            for (const int i : {0, 1}) {
+                p.now = 1000 * (i + 1);
+                p.c.r.now = {p.now, 1000 + p.now};
+                const auto consent =
+                    Consent{onlyLabel, i ? secondTip : firstTip, "accept", i ? "62" : "61"}.with(
+                        revisions.at(std::size_t(i)));
+                QCOMPARE(parsed(review.post(consent.decision())),
+                         consent.applied("5000 0 0 2500000"));
+                QVERIFY(p.c.follows(84000 + 4000 * i, 2500000 * (i + 1)));
+            }
+            reached(p.c, tipTargets, {{1, 2500000, 2}, {2, 5000000, 1}});
+            QCOMPARE(p.c.r.count("subathon_review_entries JOIN subathon_app_operations ON "
+                                 "operation_scope=application_scope AND "
+                                 "operation_ref=application_ref WHERE decision_kind=1"),
+                     2);
         });
     }
     // #1576: the owner accepts a tip at the recorded rate in force.
