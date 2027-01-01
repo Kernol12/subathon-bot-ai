@@ -1,6 +1,6 @@
 # The record of a published scene · revision 1
 
-#445 part A, decision board.425. These paragraphs describe the storage agreement for [scene document §6](scene-document-v1.md). Part B owns the writer. Nothing writes the table yet.
+Part A only. #445 part A, decision board.425. These paragraphs describe the storage agreement for [scene document §6](scene-document-v1.md). Part B owns the writer. Nothing writes the table yet.
 
 Append v38 scene-publications-v1 after v37. One row of subathon_scene_publications is an immutable live selection, its history entry, private audit, retained intent and result. The greatest ordinal for that installation and scene is live. A restore appends a new publication for the exact earlier pair. Neither operation edits a draft, rewrites history, resets a clock or replays an action. A refusal leaves no row.
 
@@ -14,7 +14,7 @@ In order make UNIQUE (installation_ref,scene_id,ordinal), (installation_ref,scen
 
 Within the same installation and scene use foreign keys to subathon_scene_revisions for revision_id and for (draft_id,revision_id), and to this table for expected_id and (source_id,revision_id). The two pair keys already cover the key of revision_id, so no single row can show it alone. P1 pins its text. Reject UPDATE, DELETE and any INSERT colliding on ordinal, publication or operation, including REPLACE by rowid, with three BEFORE triggers that raise ABORT.
 
-This step adds no publication writer, route, command, capability or automatic upgrade. Preserve earlier history, drafts and recorded bases exactly. A base may name a publication that no row holds. Part B owns current permission and head comparisons, compatibility, freeze, atomic append, uncertainty and checking the live base on fresh draft creation. A populated v37 store needs its matching older server.
+Part A only. This step adds no publication writer, route, command, capability or automatic upgrade. Preserve earlier history, drafts and recorded bases exactly. A base may name a publication that no row holds. Part B owns current permission and head comparisons, compatibility, freeze, atomic append, uncertainty and checking the live base on fresh draft creation. A populated v37 store needs its matching older server.
 
 Encrypted backups include all rows in the committed cut. Restore preserves them and adds no publication.
 
@@ -37,3 +37,9 @@ One installation and scene S unless named. Its draft D has the revisions A and t
 | P5. A revision that is absent or of another draft, an expected publication of another scene, or P with B as the source. An UPDATE, a DELETE, or an insert or REPLACE with a stored ordinal, publication or operation. | Each is refused and every stored byte stays. |
 | P6. The same operation of two accounts around another scene, with falling times, and a fresh row that is rolled back. | Each account finds its own pair. The ordinal decides, and the earlier publication is live again. The reads use their index without a sort. |
 | P7. A started store with one row goes through an encrypted backup and a restore. | Every byte of the row stays. The epoch is new and the copy waits for its review. |
+
+## Writer · revision 2
+
+Release 1 of format 2 retains the table. In one writer transaction the server checks the pinned policy, installation, current session and enrolled owner before protected reads and again before commit or replay disclosure. An identical authorized retry returns the stored pair before head checks. Different intent at the same installation, account, route and operation conflicts. A fresh publish selects exactly the saved draft head. A restore selects exactly a stored publication and revision. Both compare the expected live publication, recheck compatibility and dependencies, freeze with a fresh server publication ID and append one row with an explicit store-wide ordinal. The row commits the bytes, length, digest, projections, private audit and result together. A refusal changes neither head. Only a confirmed commit or confirmed replay returns success. Uncertainty permits no automatic retry.
+
+The initial internal browser profile covers a validated empty forest with no styles, required features, external references or media, browser alone and proved empty binding and asset closure. It retains the exact canvas and label and needs no projections. Missing evidence for the selected profile is unavailable. Known unsupported requirements are refused. Other outputs and content remain required before their use.

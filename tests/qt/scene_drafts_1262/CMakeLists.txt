@@ -13,6 +13,13 @@ foreach(part drafts bytes upgrade)
         LABELS "scene-drafts-1262;acceptance;qt;server" TIMEOUT 120)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
 endforeach()
+# #445: the rows of a publication start from the store of api_009a/start_fixture.hpp.
+target_compile_definitions(server_scene_drafts_1262_drafts PRIVATE
+    CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
+    SCENE_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+target_link_libraries(server_scene_drafts_1262_drafts PRIVATE subathon_server_timer_ports
+    subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_live_clock_store
+    $<TARGET_NAME_IF_EXISTS:subathon_server_scenes>)
 target_compile_definitions(server_scene_drafts_1262_upgrade PRIVATE
     CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
 target_include_directories(server_scene_drafts_1262_upgrade PRIVATE ../storage_021 ../storage_035)
