@@ -1115,6 +1115,94 @@ class SqliteMigrationTests final : public QObject {
         QCOMPARE(fixture_->snapshot(), before);
     }
 
+    // #738 (738.47): a run that reaches one limit of the writer undoes the steps that it applied.
+    // The limits are the exact cost of the run from an empty file and from version 1: statements,
+    // widest statement, bound bytes, rows and returned bytes, from a table of every statement,
+    // schema read, append and inspection, never from a run. One of them at a time is one short.
+    void sharedLimitRollback() {
+        using At = MigrationCheckpoint;
+        using Trace = QList<std::tuple<At, qint32, qsizetype>>;
+        using Limits = StorageLimits;
+        const std::tuple<qsizetype Limits::*, WorkError, int> dimensions[]{
+            {&Limits::statements_per_batch, WorkError::resource_limit, 1},
+            // Only the wide statement stops before the last append.
+            {&Limits::statement_utf8_bytes, WorkError::resource_limit, 2},
+            {&Limits::bound_value_bytes, WorkError::resource_limit, 1},
+            {&Limits::result_rows, WorkError::result_limit, 1},
+            {&Limits::result_value_bytes, WorkError::result_limit, 1}};
+        const QString added = "CREATE TABLE added(value INTEGER)";
+        auto input = request();
+        input.manifest.steps[1].sql = {added,
+                                       "INSERT INTO added VALUES (" + QString(512, ' ') + "20)"};
+        input.manifest.steps[1].expected_schema.append({"table", "added", "added", added});
+        Trace trace;
+        input.cancel = [&trace](const MigrationProgress &p) {
+            trace.append({p.checkpoint, p.version, p.statement});
+            return false;
+        };
+        for (int variant = 0; variant < 10; ++variant) {
+            const int start = variant / 5;
+            const auto &[field, error, missing] = dimensions[variant % 5];
+            reset_fixture();
+            QVERIFY(start == 0 || seed(1));
+            const auto before = fixture_->snapshot();
+            const auto backup = directory_->filePath("backup.sqlite");
+            QVERIFY(QFile::copy(path_, backup));
+            auto limits =
+                start == 0 ? Limits{64, 21, 541, 180, 21, 5186} : Limits{64, 16, 541, 66, 23, 5431};
+            Trace all{{At::before_begin, 0, 0}};
+            if (start == 0)
+                all += {{At::before_statement, 1, 1},
+                        {At::before_statement, 1, 2},
+                        {At::before_history, 1, 2}};
+            all += {{At::before_statement, 2, 1},
+                    {At::before_statement, 2, 2},
+                    {At::before_history, 2, 2},
+                    {At::before_commit, 2, 0}};
+            MigrationResult result;
+            for (const bool exact : {false, true}) {
+                limits.*field += exact ? 1 : -1;
+                trace.clear();
+                SqliteWriter writer;
+                QCOMPARE(writer.open(path_, limits), StorageError::none);
+                int completions = 0;
+                bool stopped = false;
+                const auto admission =
+                    SqliteMigrationRunner::enqueue(writer, input, [&](MigrationResult value) {
+                        result = std::move(value);
+                        ++completions;
+                    });
+                QCOMPARE(admission.error, StorageError::none);
+                QCOMPARE(admission.reason, MigrationReason::none);
+                QCOMPARE(writer.shutdown([&] { stopped = true; }), StorageError::none);
+                QTRY_VERIFY(stopped);
+                QCOMPARE(completions, 1);
+                QVERIFY(trace == all.first(all.size() - (exact ? 0 : missing)));
+                QVERIFY(fixture_->lock_released());
+                if (exact) {
+                    current(result, 2, 2 - start);
+                } else {
+                    failed(result, MigrationReason::resource_limit, error);
+                    CatalogFixture copy(backup);
+                    QVERIFY(copy.open());
+                    QVERIFY(fixture_->snapshot() == before && copy.snapshot() == before);
+                }
+            }
+            QCOMPARE(fixture_->rows("SELECT * FROM sample"), SqlRows({{1, 10}}));
+            QCOMPARE(fixture_->rows("SELECT * FROM added"), SqlRows({{20}}));
+            const SqlRows history{
+                {1, "create-sample", digest(1)},
+                {2, "add-second",
+                 QByteArray::fromHex(
+                     "f8f76de1643252ffa1b11f300e599ed2fd917c6a0db69907e02e088a83ad9ba1")}};
+            QCOMPARE(fixture_->rows("SELECT * FROM subathon_migration_history"), history);
+            SqliteWriter reopened;
+            QCOMPARE(reopened.open(path_, limits), StorageError::none);
+            RUN_MIGRATION(reopened, input, result);
+            current(result, 2, 0);
+        }
+    }
+
     void diagnosticShadowsAreRefusedWithoutRepair() {
         for (const auto &name : {QString("pragma_encoding"), QString("pragma_integrity_check"),
                                  QString("pragma_foreign_key_check")}) {
