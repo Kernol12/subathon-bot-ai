@@ -57,6 +57,8 @@ struct Populated {
         : db(CatalogFile::Empty{}) {
 #ifdef SUBATHON_SUCCESSOR_OLD_LIST
         constexpr int head = 38; // The temporary old list (#738).
+#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+        constexpr int head = 3; // Release 1 and the two steps of the domain list (#738).
 #else
         constexpr int head = 1; // Release 1 of catalog format 2 (#738).
 #endif

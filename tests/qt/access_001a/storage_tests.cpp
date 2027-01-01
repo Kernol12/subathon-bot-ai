@@ -2,13 +2,14 @@
 // ACCESS-001a (#1387, Part 1 under advisor 1387.1): the v27 migration rows A1-A8 of
 // docs/contracts/identity-storage-v1.md §9 on real SQL. Expected values come from the contract
 // (§3 DDL, §5 identity, §6 gates, §7 paths), never from a run. Stores: the production fresh-store
-// entry on an empty file (head N, 38 since #445) and v26, v27 and v28 heads built outside the
+// entry on an empty file, and for the old list v26, v27 and v28 heads built outside the
 // writer on an empty v23 store (776.95: build_v24, build_v25, build_v26, then api_882's build_v27
 // and #963's build_v28). SQL text, names and version tokens are compared as whole tokens; each
-// compared token has near-miss probes, one assertion each. K17 (882.11, #963): A1-A3 and A6-A8
-// follow the production head N.
+// compared token has near-miss probes, one assertion each. Three programs share the rows (#738):
+// A1 and A6 pin the heads of format 1 on the temporary old list, A2, A4 and A5 run on the shipped
+// release 1, and A3, A7 and A8 on the three versions of the domain list.
 #include "../api_882/v28_entry.hpp"
-#include "../storage_035/v38_entry.hpp"
+#include "../storage_035/format2/domain_advance.hpp"
 #include "v27_entry.hpp"
 #include "w1_heads.hpp"
 
@@ -36,6 +37,7 @@ namespace v36 = restore_review_v36;
 namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
 namespace rc = subathon::server::rule_chain_state;
+namespace domain = storage_035_domain;
 
 // A disposable store and its ordinary writer, closed before the file goes.
 struct Store {
@@ -112,13 +114,14 @@ class Raw final {
 };
 
 QString q(std::string_view value) { return rates_015::qtext(value); }
-QString lit(std::string_view value) { return "t:" + q(value); }
+[[maybe_unused]] QString lit(std::string_view value) { return "t:" + q(value); }
 
 // The schema rows (type, name, tbl_name, sql) of a stopped store, ordered by type and name.
-QList<QStringList> catalog(const QString &path) {
+[[maybe_unused]] QList<QStringList> catalog(const QString &path) {
     Raw raw(path);
     return raw.rows("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name");
 }
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
 QList<QStringList> without_v27(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return v27::v27_table(r[2].mid(2)); });
     return rows;
@@ -131,7 +134,8 @@ QList<QStringList> without_v29(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return v29::v29_table(r[2].mid(2)); });
     return rows;
 }
-QList<QStringList> only_v27(QList<QStringList> rows) {
+#endif
+[[maybe_unused]] QList<QStringList> only_v27(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return !v27::v27_table(r[2].mid(2)); });
     return rows;
 }
@@ -146,13 +150,14 @@ const QStringList autoindexes{"sqlite_autoindex_subathon_identity_directory_1",
 
 // The near-miss probes of a name: a suffix, upper case and empty. Each is one assertion that
 // the store holds no schema object of that exact name.
-void name_probes(Raw &raw, const QString &name) {
+[[maybe_unused]] void name_probes(Raw &raw, const QString &name) {
     for (const auto &miss : {name + "_x", name.toUpper(), QString()})
         require(raw.rows("SELECT count(*) FROM sqlite_schema WHERE name='" + miss + "'") ==
                     QList<QStringList>{{"i:0"}},
                 "Near miss '" + miss + "' of " + name + " is no schema object");
 }
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
 // Null RULES-007 ports (session_016/catalog_host_tests.cpp:181-207): start() reads none of them.
 class NoArrivals final : public rc::ArrivalPort {
   public:
@@ -188,12 +193,13 @@ rc::ChainRefusal host_start(SqliteWriter &writer) {
     rc::RuleChainHost host(writer, "I", {arrivals, actions, milestones});
     return host.start();
 }
+#endif
 
 // The exact-head gates of §6 on one owner-thread session.
 struct Gates {
     bool routed = false, rate_sync = false, carriers = false, v26 = false, v27 = false;
 };
-Gates gates(SqliteWriter &writer) {
+[[maybe_unused]] Gates gates(SqliteWriter &writer) {
     Gates g;
     in_session(writer, [&g](const auto &s) {
         g.routed = sd::routed_successor(s);
@@ -206,8 +212,8 @@ Gates gates(SqliteWriter &writer) {
 }
 
 // Readable synthetic SQL values for A5.
-QString b(const QString &text) { return "CAST('" + text + "' AS BLOB)"; }
-QString repeated(char c, int n) {
+[[maybe_unused]] QString b(const QString &text) { return "CAST('" + text + "' AS BLOB)"; }
+[[maybe_unused]] QString repeated(char c, int n) {
     return "CAST(replace(hex(zeroblob(" + QString::number(n) + ")),'00','" + QChar(c) +
            "') AS BLOB)";
 }
@@ -216,6 +222,7 @@ QString repeated(char c, int n) {
 class Access001aStorageTests final : public QObject {
     Q_OBJECT
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     s3::DisposableFile empty_v22_, empty_v23_, v26_, v27_, v28_;
 
     std::unique_ptr<Store> open_v26() {
@@ -238,8 +245,10 @@ class Access001aStorageTests final : public QObject {
         s->open();
         return s;
     }
+#endif
 
   private slots:
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     void initTestCase() {
         row([this] {
             build_empty_v22(empty_v22_);
@@ -341,7 +350,54 @@ class Access001aStorageTests final : public QObject {
                     "The 11 v27 objects equal the fresh store's");
         });
     }
+#elif !defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    // A2: the fresh store reaches release 1 with its history row and the §3/§5 schema objects.
+    void a2_fresh_store_at_27() {
+        row([] {
+            Store s;
+            const auto result = fresh(s);
+            s3::expect_current(result, 1, 1);
+            domain::require_version(s.path(), 1);
+            Raw raw(s.path());
+            for (std::size_t i = 0; i < 5; ++i) {
+                const auto name = q(v27::tables[i]);
+                require(raw.rows("SELECT type,tbl_name,sql FROM sqlite_schema WHERE name='" + name +
+                                 "'") ==
+                            QList<QStringList>{{"t:table", "t:" + name, lit(v27::statements[i])}},
+                        name + " is one table whose stored SQL is its §3 statement");
+                name_probes(raw, name);
+            }
+            QList<QStringList> indexes;
+            for (const auto &name : autoindexes)
+                indexes << QStringList{"t:" + name, "null"};
+            require(raw.rows("SELECT name,sql FROM sqlite_schema WHERE type='index' AND "
+                             "tbl_name LIKE 'subathon\\_identity\\_%' ESCAPE '\\' ORDER BY "
+                             "name") == indexes,
+                    "Exactly the six §5 autoindexes, each with NULL SQL");
+            for (const auto &name : autoindexes)
+                name_probes(raw, name);
+        });
+    }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    // A3: a store of release 1 advances once to version 3; it keeps every earlier object and row,
+    // and its v27 objects equal the fresh store's (A2).
+    void a3_v26_advances_to_27() {
+        row([] {
+            Store s, f;
+            domain::build(s.file, 1);
+            s.open();
+            const auto before = only_v27(catalog(s.path()));
+            domain::advance(s.writer, s.path(), 1);
+            const auto after = only_v27(catalog(s.path()));
+            s3::expect_current(fresh(f), 3, 3);
+            require(after == before && after == only_v27(catalog(f.path())) &&
+                        after.size() == v27::objects,
+                    "The 11 v27 objects equal the earlier and the fresh store's");
+        });
+    }
+#else
     // A4: columns, indexes and foreign keys of the five tables, as §3 declares them.
     void a4_table_shapes() {
         row([] {
@@ -648,7 +704,9 @@ class Access001aStorageTests final : public QObject {
                     "The record is closed and holds no code");
         });
     }
+#endif
 
+#ifdef SUBATHON_SUCCESSOR_OLD_LIST
     // A6: the exact-head gates hold at N (38 since #445), at a built 28, at a built 27 and at a
     // built 26; each witness holds only at its head.
     void a6_exact_head_gates() {
@@ -748,6 +806,49 @@ class Access001aStorageTests final : public QObject {
                             .arg(charge[i]));
         });
     }
+#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+    // A7: the RULES-007 host starts only on the last version of the list: an authentic version 1 is
+    // unsupported_version, the fresh version 3 starts (W3).
+    void a7_rule_chain_host_head() {
+        row([] {
+            Store first, s;
+            domain::build(first.file, 1);
+            domain::require_release(first.path(), 1, false);
+            s3::expect_current(fresh(s), 3, 3);
+            domain::require_version(s.path(), 3);
+        });
+    }
+
+    // A8: recognition at each version within the unchanged caps. Each version is its own release
+    // identity, the gates of §6 are open there, and no witness of format 1 holds.
+    void a8_recognition_charge() {
+        row([] {
+            domain::require_seals(domain::sealed, domain::fresh);
+            for (const auto &want :
+                 {sd::release_v1_identity, sd::SuccessorIdentity{2, domain::id_2, domain::digest_2},
+                  sd::SuccessorIdentity{3, domain::id_3, domain::digest_3}}) {
+                Store s;
+                if (want.version == 3)
+                    (void)fresh(s);
+                else
+                    domain::build(s.file, want.version);
+                s.open();
+                require(head(s.writer) == want.version, "The store is at its version");
+                domain::require_recognition(s.writer, want.version);
+                const auto g = gates(s.writer);
+                require(g.routed && g.rate_sync && g.carriers && !g.v26 && !g.v27,
+                        QString("The gates at version %1").arg(want.version));
+                in_session(s.writer, [&want](const auto &session) {
+                    const auto *own = sd::CatalogWriterAccess::verified_release(session);
+                    require(own && own->version == want.version && own->id == want.id &&
+                                own->step_sha256_hex == want.step_sha256_hex,
+                            "The matching identity alone");
+                });
+                s3::shutdown_writer(s.writer);
+            }
+        });
+    }
+#endif
 };
 
 QTEST_GUILESS_MAIN(Access001aStorageTests)

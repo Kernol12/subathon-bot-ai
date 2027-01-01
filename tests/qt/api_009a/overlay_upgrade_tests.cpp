@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "../session_016/v26_entry.hpp"
-#include "../storage_035/v38_entry.hpp"
+#include "../storage_035/format2/domain_advance.hpp"
 #include "../storage_035/w1_heads.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "overlay_grants.hpp"
@@ -12,6 +11,7 @@ namespace {
 using namespace storage_035_fixture;
 namespace ov = subathon::server::overlay;
 namespace sql = account_sessions_fixture;
+namespace domain = storage_035_domain;
 namespace v29 = twitch_963_v29;
 namespace v30 = rule_intake_v30;
 struct Database {
@@ -106,6 +106,47 @@ struct Database {
 class Upgrade final : public QObject {
     Q_OBJECT
   private slots:
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    void M03_data() {
+        QTest::addColumn<int>("start");
+        QTest::newRow("custody") << 1;
+        QTest::newRow("restore-review") << 2;
+    }
+    void M03() {
+        QFETCH(int, start);
+        row([start] {
+            Database old, copy;
+            const auto &f = old.file;
+            domain::build(f, start);
+            old.open(start);
+            old.populate();
+            refuse(f.path(),
+                   {StorageError::invalid_options, MigrationReason::feature_not_implemented},
+                   [&](auto done) { return sd::enqueue_fresh_store(old.writer, {}, done); });
+            s3::shutdown_writer(old.writer);
+            const auto stopped = f.seal();
+            f.copy_to(copy.file);
+            copy.open(start);
+            domain::advance(copy.writer, copy.file.path(), start);
+            require(f.seal() == stopped, "The stopped donor is unchanged");
+            sql::Observer b(copy.file.path());
+            copy.open(3);
+            (void)s3::owner_pragmas(copy.writer, {{ "PRAGMA foreign_keys", {} }});
+            for (auto table : scene_v32::tables)
+                require(b.rows("SELECT * FROM " + rates_015::qtext(table)).empty(),
+                        "Empty scene tables");
+            for (auto table : history_v33::tables)
+                require(b.rows("SELECT * FROM " + rates_015::qtext(table)).empty(),
+                        "Empty past-day tables");
+            require(b.rows("SELECT * FROM subathon_rate_sync_state").empty(), "No rate state");
+            require(b.rows("SELECT * FROM subathon_setup_sections").empty(), "No saved section");
+            require(b.rows("SELECT * FROM subathon_timer_adjustments").empty(), "No correction");
+            require(b.rows("SELECT * FROM subathon_scene_publications").empty(), "No publication");
+            copy.issue();
+            copy.retainedReaders();
+        });
+    }
+#else
     void M03_data() {
         QTest::addColumn<int>("start");
         QTest::newRow("custody") << 30;
@@ -211,6 +252,7 @@ class Upgrade final : public QObject {
             }
         });
     }
+#endif
 };
 } // namespace
 QTEST_GUILESS_MAIN(Upgrade)

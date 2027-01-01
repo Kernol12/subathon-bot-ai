@@ -255,4 +255,6 @@ if(SUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS)
     target_link_libraries(server_overlay_484_upgrade PRIVATE subathon_sqlite_v23_rebuild
         subathon_sqlite_v23_rebuild_support subathon_rule_chain_state subathon_sqlite_contributions
         subathon_rate_credentials subathon_sqlite_permission_graph)
+    # #738: M03 takes the versions 1 and 2 of the domain list through the real advance.
+    subathon_add_domain_suite(server_overlay_484_upgrade overlay-grants-484-upgrade)
 endif()

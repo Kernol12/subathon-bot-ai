@@ -2,13 +2,13 @@
 #include "../api_006/intake_fixture.hpp"
 #include "../api_882/fixture.hpp"
 #include "../rules_007/fakes.hpp"
-#include "../storage_035/successor_support.hpp"
-#include <QSqlDatabase>
-#include <QSqlQuery>
+#include "../storage_035/format2/domain_advance.hpp"
 #include "clock_head_move_p.hpp"
 #include "clock_start_checkpoint.hpp"
 #include "connector_intake_owner_p.hpp"
 #include "sqlite_successor_catalog.hpp"
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/rule_action_owner.hpp>
 #include <subathon/server/rule_intake_handover.hpp>
@@ -22,6 +22,7 @@ namespace rs = rule_chain_state;
 namespace sd = subathon::server::detail;
 namespace tw = twitch_intake;
 namespace es = twitch_eventsub;
+namespace domain = storage_035_domain;
 using Status = intake::IntakeStatus;
 constexpr StorageLimits limits{64, 4096, 65536, 33554432, 8192, 33554432};
 
@@ -409,6 +410,7 @@ class Handover final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void deniedAfterRestart() {
         check([] {
             Recovery r(1, 2);
@@ -569,6 +571,89 @@ class Handover final : public QObject {
                     "C10 no second credit");
         });
     }
+#endif
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    void M05_upgrade_and_resume_data() {
+        QTest::addColumn<int>("start");
+        QTest::newRow("custody") << 1;
+        QTest::newRow("restore-review") << 2;
+    }
+    void M05_upgrade_and_resume() {
+        QFETCH(int, start);
+        check([start] {
+            const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
+                // Prepare a stopped predecessor by removing exactly the empty additive delta.
+                storage_003_fixture::shutdown_writer(db.writer());
+                {
+                    domain::Observer q(db.path());
+                    QStringList steps{"BEGIN", "DROP TABLE fixture_domain_c",
+                                      "DROP TABLE fixture_domain_b"};
+                    if (start == 1)
+                        steps << "DROP TABLE fixture_domain_a";
+                    for (const auto &sql :
+                         steps << QString("DELETE FROM subathon_migration_history WHERE version>%1")
+                                      .arg(start)
+                               << "COMMIT")
+                        (void)q.rows(sql);
+                }
+                domain::require_version(db.path(), start);
+                db.reopen(profile);
+                require(storage_035_fixture::head(db.writer()) == start,
+                        "Authenticated custody head");
+                prepare();
+                domain::advance(db.writer(), db.path(), start);
+                db.reopen(profile);
+            };
+            Rig r;
+            auto &db = r.f.store.db;
+            upgrade(db, limits, [&] {
+                r.ready();
+                require(r.phase(2), "Capture pending on predecessor");
+            });
+            r.restart();
+            db.write([&](const auto &s) {
+                const auto page = r.arrivals.pending(s);
+                const auto old = r.arrivals.resolve(s, {1});
+                require(page.size() == 1 && page[0].receipt.value == 1 &&
+                            r.arrivals.page_after(s, {1}).empty() &&
+                            old.status == rs::Resolution::resolved && old.capture &&
+                            old.capture->authors == std::vector<std::string>{"author"} &&
+                            encode_rule_configuration(old.capture->configuration) ==
+                                encode_rule_configuration(config()),
+                        "Durable page and capture");
+            });
+            r.credit("Resume one credit after upgrade");
+            require(r.credited() && r.receive() == Status::exact_replay, "Replay preserves credit");
+            r.ready(2);
+            db.write([&](const auto &s) {
+                const auto page = r.arrivals.pending(s);
+                require(page.size() == 1 && page.front().receipt.value == 2 &&
+                            r.arrivals.resolve(s, {2}).status == rs::Resolution::resolved,
+                        "Fresh capture on the upgraded writer");
+            });
+
+            // Repeat API-882 E12 after upgrade, including the first-connect cut.
+            api_882::Holds f(api_882::M::review, false);
+            upgrade(f.store.db, work_profile, []{});
+            auto request = api_882::open_catch_up(f);
+            const auto reference = api_882::pay("tx-1");
+            auto history = api_882::support("H", "H", reference);
+            history.position = "13";
+            request.items = {api_882::support("kA", "A", reference), history};
+            require(f.send(request).status == Status::committed, "History page committed");
+            const auto a = f.receipt("A"), h = f.receipt("H");
+            using api_882::operator==;
+            require(!a.isEmpty(), "A has a receipt");
+            require(!h.isEmpty(), "H has a receipt");
+            require(a != h, "A and H have distinct receipts");
+            require(f.holds() == SqlRows{api_882::hold0("H", h)}, "One hold row for H");
+            require(f.keys() == SqlRows{api_882::key_receipt("tx-1", a)},
+                    "One registry row naming A");
+            require(f.inspect("H").hold == api_882::HR::repeated_payment_reference,
+                    "Inspect of H reports the repeated payment reference");
+        });
+    }
+#else
     void M05_upgrade_and_resume_data() {
         QTest::addColumn<int>("start");
         QTest::newRow("custody") << 30;
@@ -879,6 +964,7 @@ class Handover final : public QObject {
                     "C12-C reconcile without second pass");
         });
     }
+#endif
 };
 } // namespace
 QTEST_GUILESS_MAIN(Handover)

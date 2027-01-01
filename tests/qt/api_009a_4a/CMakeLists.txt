@@ -10,3 +10,5 @@ subathon_add_qt_suite(server_api_009a_4a
     LABELS "api-009a-4a;acceptance;qt;server" TIMEOUT 540)
 target_include_directories(server_api_009a_4a PRIVATE "${PROJECT_SOURCE_DIR}/server/src"
     "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
+# #738: M05 takes the versions 1 and 2 of the domain list through the real advance.
+subathon_add_domain_suite(server_api_009a_4a api-009a-4a)
