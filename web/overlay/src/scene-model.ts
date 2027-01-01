@@ -8,7 +8,7 @@
 // direct reference index that agrees with the exact transitive closure; authored ratio literals in
 // lowest terms; one coherent admitted observation; checked features, resources, rights and fonts,
 // each loaded face under a family name of its own.
-import { difference, evaluate, format, observe, read, refuse } from './scene-values';
+import { difference, evaluate, format, observe, radixes, read, refuse } from './scene-values';
 import type { Catalogs, Expression, Formatting, Observation, Operand, Ratio } from './scene-values';
 
 // The supported records of schemas/scene/v1. Where several kinds share a type here, a record has
@@ -86,6 +86,9 @@ function project({ content, bindings }: Scene, seen: Observation, { features, fo
   const nodes = index(content.nodes, 4096, (node) => node.nodeId);
   const styles = index(content.styles, 4096, (style) => style.styleId);
   const definitions = index(bindings.definitions, 32768, key);
+  // One supported locale for all formatters, also where nothing is drawn (scene-formatter-locale-v1 §1).
+  const locales = new Set(bindings.definitions.filter(({ kind }) => kind === 'Formatting').map(({ localeId }) => localeId));
+  if (locales.size > 1 || ![...locales].every((localeId) => radixes.has(localeId))) refuse('locale');
   const values = observe(seen);
 
   // Each condition is evaluated once, however many nodes use it.
