@@ -179,6 +179,15 @@ Budget request_budget(const SessionLifecycleLimits &l, const SessionLifecycleCom
                 if (v.after_session_ref)
                     b.ref(*v.after_session_ref);
                 b.add(8);
+            } else if constexpr (std::is_same_v<T, RevokeOwnSession>) {
+                actor_budget(b, v.actor);
+                b.ref(v.target_session_ref);
+            } else if constexpr (std::is_same_v<T, InspectOwnSessions>) {
+                actor_budget(b, v.actor);
+                b.add(1);
+                if (v.after_session_ref)
+                    b.ref(*v.after_session_ref);
+                b.add(8);
             } else {
                 actor_budget(b, v.actor);
             }
@@ -206,6 +215,12 @@ bool request_shape(const SessionLifecycleLimits &l, const SessionLifecycleComman
                        !any_empty({v.target_account_ref, v.target_session_ref});
             } else if constexpr (std::is_same_v<T, InspectAccountSessions>) {
                 return actor_shape(v.actor) && !v.target_account_ref.empty() &&
+                       (!v.after_session_ref || !v.after_session_ref->empty()) && v.page_size > 0 &&
+                       v.page_size <= l.page_rows;
+            } else if constexpr (std::is_same_v<T, RevokeOwnSession>) {
+                return actor_shape(v.actor) && !v.target_session_ref.empty();
+            } else if constexpr (std::is_same_v<T, InspectOwnSessions>) {
+                return actor_shape(v.actor) &&
                        (!v.after_session_ref || !v.after_session_ref->empty()) && v.page_size > 0 &&
                        v.page_size <= l.page_rows;
             } else {
@@ -608,17 +623,25 @@ class Execution final {
     std::shared_ptr<Staged> operation(const RevokeAccountSession &c) {
         const auto loaded = actor(c.actor);
         self_only(loaded, c.target_account_ref);
+        return revoke_selected(loaded, c.target_session_ref);
+    }
+    std::shared_ptr<Staged> operation(const RevokeOwnSession &c) {
+        return revoke_selected(actor(c.actor), c.target_session_ref);
+    }
+    // The selected session of the actor's own account, in the actor's installation.
+    std::shared_ptr<Staged> revoke_selected(const LifecycleCurrentSession &loaded,
+                                            const std::string &target_session) {
         const auto &installation = loaded.current.session.installation_ref;
-        auto selected =
-            take(unit_.load_selected(installation, c.target_account_ref, c.target_session_ref),
-                 {Source::missing}, F::selected_target_missing);
+        const auto &account = loaded.current.session.account_ref;
+        auto selected = take(unit_.load_selected(installation, account, target_session),
+                             {Source::missing}, F::selected_target_missing);
         Budget b{st_.limits};
         b.add(1);
         b.complete(selected);
         if (!b.fits(st_.limits.source_bytes))
             refuse(F::resource_limit);
-        if (!linked(selected, installation, c.target_account_ref) ||
-            selected.session.session_ref != c.target_session_ref)
+        if (!linked(selected, installation, account) ||
+            selected.session.session_ref != target_session)
             refuse(F::invalid_stored_data);
         return revoke(selected.session);
     }
@@ -626,11 +649,20 @@ class Execution final {
     std::shared_ptr<Staged> operation(const InspectAccountSessions &c) {
         const auto loaded = actor(c.actor);
         self_only(loaded, c.target_account_ref);
+        return inspect(loaded, c.after_session_ref, c.page_size);
+    }
+    std::shared_ptr<Staged> operation(const InspectOwnSessions &c) {
+        return inspect(actor(c.actor), c.after_session_ref, c.page_size);
+    }
+    // One page of the actor's own account, in the actor's installation.
+    std::shared_ptr<Staged> inspect(const LifecycleCurrentSession &loaded,
+                                    const std::optional<std::string> &after,
+                                    std::uint64_t page_size) {
         const auto &self = loaded.current.session;
         const auto &installation = self.installation_ref;
-        auto page = take(
-            unit_.load_page(installation, c.target_account_ref, c.after_session_ref, c.page_size),
-            {Source::missing}, F::selected_target_missing);
+        const auto &account = self.account_ref;
+        auto page = take(unit_.load_page(installation, account, after, page_size),
+                         {Source::missing}, F::selected_target_missing);
         Budget b{st_.limits};
         b.add(1);
         b.account(page.account);
@@ -641,28 +673,27 @@ class Execution final {
         if (!b.fits(st_.limits.source_bytes))
             refuse(F::resource_limit);
         // Validate the complete page, probe included, before classifying any row (LC §6).
-        if (page.sessions.size() > c.page_size + 1 ||
+        if (page.sessions.size() > page_size + 1 ||
             any_empty({page.account.installation_ref, page.account.account_ref,
                        page.account.session_epoch_ref, page.installation.installation_ref,
                        page.installation.session_epoch_ref, page.snapshot_ref}) ||
-            page.account.installation_ref != installation ||
-            page.account.account_ref != c.target_account_ref ||
+            page.account.installation_ref != installation || page.account.account_ref != account ||
             page.installation.installation_ref != installation)
             refuse(F::invalid_stored_data);
-        const std::string *previous = c.after_session_ref ? &*c.after_session_ref : nullptr;
+        const std::string *previous = after ? &*after : nullptr;
         for (const auto &r : page.sessions) {
             if (any_empty({r.installation_ref, r.account_ref, r.session_ref,
                            r.installation_epoch_ref, r.account_epoch_ref, r.record_revision_ref}) ||
                 !valid_state(r.state) || !ordered_times(r) || r.installation_ref != installation ||
-                r.account_ref != c.target_account_ref || (previous && !(*previous < r.session_ref)))
+                r.account_ref != account || (previous && !(*previous < r.session_ref)))
                 refuse(F::invalid_stored_data);
             previous = &r.session_ref;
         }
-        const auto shown = std::min<std::size_t>(page.sessions.size(), c.page_size);
-        const bool more = page.sessions.size() > c.page_size;
+        const auto shown = std::min<std::size_t>(page.sessions.size(), page_size);
+        const bool more = page.sessions.size() > page_size;
         Budget reply{st_.limits};
         reply.add(1);
-        reply.refs({installation, c.target_account_ref, page.snapshot_ref});
+        reply.refs({installation, account, page.snapshot_ref});
         reply.add(8);
         for (std::size_t i = 0; i < shown; ++i) {
             reply.refs({page.sessions[i].session_ref, page.sessions[i].record_revision_ref});
@@ -673,8 +704,7 @@ class Execution final {
             reply.ref(page.sessions[shown - 1].session_ref);
         project(reply);
         const auto now = st_.executed_utc_ms;
-        SessionInspectionPage out{
-            installation, c.target_account_ref, page.snapshot_ref, now, {}, {}};
+        SessionInspectionPage out{installation, account, page.snapshot_ref, now, {}, {}};
         out.sessions.reserve(shown);
         for (std::size_t i = 0; i < shown; ++i) {
             const auto &r = page.sessions[i];
@@ -766,10 +796,12 @@ std::shared_ptr<const Staged> matching(const State &st, const std::optional<QVar
     const bool kind = std::visit(
         [&](const auto &c) {
             using T = std::decay_t<decltype(c)>;
-            if constexpr (std::is_same_v<T, InspectAccountSessions>)
+            if constexpr (std::is_same_v<T, InspectAccountSessions> ||
+                          std::is_same_v<T, InspectOwnSessions>)
                 return std::holds_alternative<SessionInspectionPage>(reply);
             else if constexpr (std::is_same_v<T, LogoutAccountSession> ||
-                               std::is_same_v<T, RevokeAccountSession>)
+                               std::is_same_v<T, RevokeAccountSession> ||
+                               std::is_same_v<T, RevokeOwnSession>)
                 return std::holds_alternative<SessionRevocationMetadata>(reply);
             else
                 return std::holds_alternative<SessionCredentialMetadata>(reply);

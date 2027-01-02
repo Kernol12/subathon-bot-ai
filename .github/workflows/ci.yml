@@ -3176,14 +3176,14 @@ jobs:
           count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
           run_deployment_ctest --no-tests=error --output-on-failure
-          # API-009a final assembly (#1306), F01–F15.
+          # API-009a final assembly (#1306), F01–F21.
           run_assembly_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-final-host$' "$@"
           }
           count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 15 || { echo "Expected exactly 15 API-009a final Host tests, found $count"; exit 1; }
+          test "$count" = 21 || { echo "Expected exactly 21 API-009a final Host tests, found $count"; exit 1; }
           run_assembly_ctest --no-tests=error --output-on-failure
           # Milestone progress (#1331).
           run_milestone_ctest() {
@@ -3286,7 +3286,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 125 || { echo "Expected 125 Twitch setup tests, found $count"; exit 1; }
+          test "$count" = 126 || { echo "Expected 126 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run owner contribution review (#1330)
         if: github.event_name != 'pull_request'

@@ -214,7 +214,8 @@ std::optional<auth_body::BodyCause> check_guided(std::span<const std::byte> body
     return guided_body(body, sample);
 }
 
-// Timer, milestones, setup, providers, trials, provider setups, review and self-logout. Others,
+// Timer, milestones, setup, providers, trials, provider setups, review, self-logout and own
+// sign-ins. Others,
 // including internal POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One
 // timer command: a forwarded unit resolves the session again and checks the route's permission in
 // its own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
@@ -244,6 +245,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     sp::Policy *policy = nullptr;
     sp::Pin pin;
     std::optional<logout_route::Dispatcher> logout;
+    std::optional<logout_route::Dispatcher> own_sessions; // #976, ordinary service only
     std::optional<overlay_links::Dispatcher> link_routes;
     std::optional<setup_time::Dispatcher> time_route;
     std::optional<setup_rules::Dispatcher> rules_route;
@@ -764,6 +766,13 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             checker->revoke(input->command.lookup.digest);
         return logout->execute(std::move(handle), view);
     }
+    // Unlike a logout, neither of these two ends a check before its work is complete.
+    if (own_sessions && own_sessions->handles(view)) {
+        if (!policy || !policy->is_current(pin))
+            return (void)handle.finish(ah::OwnedReply{
+                protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
+        return own_sessions->execute(std::move(handle), view);
+    }
     if (link_routes && link_routes->handles(view))
         return link_routes->execute(std::move(handle), view);
     if (time_route && time_route->handles(view))
@@ -1168,7 +1177,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    rates::capability,
                    review::previews_capability,
                    setup_rules::live_capability,
-                   kinds_capability};
+                   kinds_capability,
+                   logout_route::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1251,6 +1261,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             {std::string(backup_routes::now_target), false, backup_routes::check_now});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
         std::ranges::copy(rates::routes(), std::back_inserter(composition.posts));
+        const auto own_index =
+            static_cast<std::uint32_t>(composition.base.commands.size() + composition.posts.size());
+        std::ranges::copy(logout_route::own_routes(), std::back_inserter(composition.posts));
         if (restricted) {
             composition.base.commands = {{std::string(restore_routes::review_target), false}};
             composition.posts = {
@@ -1261,7 +1274,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
-        access.publish = [&i, logout_index, link_routes, time_routes, rules_routes,
+        access.publish = [&i, logout_index, own_index, link_routes, time_routes, rules_routes,
                           milestones_routes,
                           backups_routes](session_ingress::Binding &b, const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
@@ -1285,6 +1298,15 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                         [&i] { i.restart_once(); });
                     return pin;
                 }
+                i.timer->own_sessions.emplace(
+                    own_index,
+                    logout_route::Ports{i.installation, pin->reference, SessionLifecycleLimits{},
+                                        i.clock.get(), session_store, current,
+                                        [&i](const AccountSessionDigest &digest) {
+                                            if (i.checker)
+                                                i.checker->revoke(digest);
+                                        }},
+                    true);
                 const auto owner_at = [&i, pin](CurrentSessionClock &now,
                                                 const SqliteWorkSession &session,
                                                 const SessionLookupRequest &lookup,
