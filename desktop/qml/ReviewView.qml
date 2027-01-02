@@ -15,6 +15,8 @@ Column {
     id: panel
     objectName: "reviewPanel"
     required property var model
+    // The Tab stop of the window, which it also keeps while another window is in front, or null.
+    property Item stop: null
     // Why every other write waits for the retry of an unclear decision, or empty.
     readonly property string unsure: panel.model?.unconfirmed ? qsTrId(panel.model.result[0].word) : ""
     // A button went away or is locked and had the focus.
@@ -40,15 +42,8 @@ Column {
     Connections {
         target: panel.model
         enabled: panel.visible
-        // A card of the report that has the focus stays in sight, also while another window is in front.
-        function onChanged() {
-            for (let i = 0; i < steps.count; ++i) {
-                const step = steps.itemAt(i)
-                if (step?.focus && (step.activeFocus || !step.Window.active))
-                    return
-            }
-            panel.turned()
-        }
+        // The page starts at its top again, unless that stop is a card of the report, which stays in sight.
+        function onChanged() { if (!panel.stop || steps.itemAt(panel.stop.index ?? -1) !== panel.stop) panel.turned() }
     }
     component Line: Label {
         textFormat: Text.PlainText
