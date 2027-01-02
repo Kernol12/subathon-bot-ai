@@ -199,7 +199,7 @@ ContainerSite container_site() {
     ContainerSite site;
     const auto add = [&](const char *path, mode_t mode, uid_t owner, bool mount, bool writable) {
         site[path] = {mode,  owner,     owner,    1,    {1, site.size() + 1},
-                      mount, !writable, writable, false};
+                      mount, !writable, writable, true, false};
     };
     for (const auto *path : {"/opt", "/opt/subathon", "/etc", "/etc/subathon", "/var", "/var/lib"})
         add(path, S_IFDIR | 0755, 0, false, false);
@@ -899,6 +899,15 @@ class ProgramTests final : public QObject {
         add("M7-foreign-runtime", "runtime",
             [](auto &site) { site.at("/run/subathon-server").uid = 1002; });
         add("M8-root", "identity", [](auto &) {}, 0);
+        add("M9-emptied-store", "store", // Its backups are still there.
+            [](auto &site) { site.at("/var/lib/subathon/state/store.sqlite").empty = true; });
+        add("M10-new-store-and-lock", "", [](auto &site) { // An interrupted first start.
+            auto &store = site.at("/var/lib/subathon/state/store.sqlite");
+            store.empty = site.at("/var/lib/subathon/state/backups").empty = true;
+            site["/var/lib/subathon/state/store.sqlite.lock"] = store;
+        });
+        add("M11-unreadable-configuration", "configuration",
+            [](auto &site) { site.at("/etc/subathon/server/server.json").readable = false; });
     }
     void M_containerSite() {
         QFETCH(ContainerChange, change);
@@ -915,6 +924,16 @@ class ProgramTests final : public QObject {
         QCOMPARE(QByteArray::fromStdString(refused), category);
         if (uid == 0)
             QCOMPARE(looks, 0);
+    }
+    // Real folders: the data folder holds the keys or the configuration, or neither.
+    void M12_inputBelowData() {
+        const QTemporaryDir site;
+        const auto at = [&](const char *name) { return site.filePath(name).toStdString(); };
+        for (const auto *name : {"server", "keys", "data/state/input"})
+            QVERIFY(QDir(site.path()).mkpath(name));
+        QVERIFY(!container::below(at("data"), at("server"), at("keys")));
+        QVERIFY(container::below(at("data"), at("server"), at("data/state/input")));
+        QVERIFY(container::below(at("data"), at("data/state/input"), at("keys")));
     }
 
     void A11_drain() {

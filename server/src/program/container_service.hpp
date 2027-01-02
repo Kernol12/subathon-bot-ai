@@ -33,8 +33,9 @@ struct Entry {
     std::pair<std::uint64_t, std::uint64_t> file; // Device and inode.
     bool mount = false;                           // The top of a mount of its own.
     bool read_only = false;                       // Its file system.
-    bool writable = false;                        // For this process, which can also read it.
-    bool empty = false;                           // A folder without an entry.
+    bool writable = false;                        // For this process.
+    bool readable = false;                        // The same. A folder can also be entered.
+    bool empty = false;                           // A folder without an entry, a file of 0 bytes.
 };
 using Look = std::function<std::optional<Entry>(const std::string &path)>;
 
@@ -100,9 +101,15 @@ inline const std::string configuration = "/etc/subathon/server/server.json",
                  (info.stx_attributes & STATX_ATTR_MOUNT_ROOT) != 0,
                  (system.f_flag & ST_RDONLY) != 0,
                  ::faccessat(AT_FDCWD, path.c_str(), R_OK | W_OK, AT_EACCESS) == 0,
+                 true, // Inert.
                  S_ISDIR(info.stx_mode) && QDir(QString::fromStdString(path))
                                                .isEmpty(QDir::AllEntries | QDir::Hidden |
                                                         QDir::System | QDir::NoDotAndDotDot)};
+}
+
+// Inert: whether `server` or `keys` lies below `data`.
+[[nodiscard]] inline bool below(const std::string &, const std::string &, const std::string &) {
+    return false;
 }
 
 // The same for this process, and both keys can be used. The key is dropped again. From here on
