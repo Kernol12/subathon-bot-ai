@@ -3,12 +3,14 @@
 // RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774) and
 // RS03–RS16 of one change that is saved (#1761). S1 is the milestone name (#1793) and MS01–MS16 are
 // the milestones that the owner saves (#1834, http-api-setup-milestones-v1). RA01–RA03 leave out
-// the target of an action (#1837).
+// the target of an action (#1837). LR01–LR13 try and save rules while the event runs (#1944).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "expected_capabilities.hpp"
 #include "program/setup_rules.hpp"
 #include "program/setup_trial.hpp"
+#include "program/timer_ports.hpp"
+#include <QTcpSocket>
 #include <subathon/server/arrival_rule_configuration.hpp>
 
 using namespace assembly;
@@ -457,6 +459,44 @@ std::string wrongGoal(const std::string &code, const std::string &place) {
     return ok_reply(R"({"accepted":false,"code":")" + code + R"(","place":")" + place + "\"}");
 }
 
+// #1944, contract §§6–7. The same request for the running event.
+QByteArray live(const QByteArray &body) { return R"({"scope":"live",)" + body.sliced(1); }
+// One change from the rules of `file` with the revision `seen`. `last` as in draft().
+struct Change {
+    QByteArray file, kind, index, last = "", seen = "0", id = "01";
+};
+// The trial of a change that starts from this revision. An empty tag is null.
+std::string previewed(const Try &run, const QByteArray &revision = "0",
+                      const QByteArray &tag = "setup/1/0") {
+    return ok_reply((R"({"accepted":true,"revision":)" + quoted(revision) + R"(,"version_ref":)" +
+                     (tag.isEmpty() ? QByteArray("null") : quoted(tag.toHex())) + R"(,"trial":)" +
+                     run.body() + '}')
+                        .toStdString());
+}
+// The reply of the setup trial, which has the totals of the same run.
+std::string guided(const Try &run) {
+    return ok_reply((R"({"simulated":true,"bits":)" + quoted(run.bits) + ',' +
+                     text(run.totals, true).sliced(1).chopped(1) +
+                     R"(,"not_covered":["other_events","live_state","permissions","milestones",)" +
+                     R"("providers"]})")
+                        .toStdString());
+}
+// The sample as it is, and with `shorter` or another time in place of its only rule.
+const Try startRun{sample, ran("sub", got("add", "60000", "60000")), sums("1", "60000", "3660000")};
+struct Timed {
+    QByteArray rule;
+    After next;
+    Try run;
+};
+Timed timed(const QByteArray &ms, const QByteArray &file = sample,
+            const QByteArray &tag = "setup/1/0") {
+    const auto rule = edit(sub, "60000", ms);
+    const auto next = after(file, {fresh(rule, tag)});
+    return {rule, next,
+            Try{next.file, ran("sub", got("add", ms, ms)),
+                sums("1", ms, QByteArray::number(3600000 + ms.toInt()))}};
+}
+
 struct RulesRig : AssemblyRig {
     std::string draftRequest(const QByteArray &body) {
         return post_json(draftPath, body.toStdString(), auth());
@@ -633,6 +673,57 @@ struct RulesRig : AssemblyRig {
         return admitted == StorageError::none &&
                QTest::qWaitFor([done] { return done->has_value(); }, 10000) && **done;
     }
+    // #1944: one change of the running event, tried and then saved. Both replies show.
+    std::string tryLive(const Change &c) {
+        return wire(draftRequest(live(draft(c.file, c.kind, c.index, c.last)))).bytes;
+    }
+    std::string saveLive(const Change &c) {
+        return save(live(keep(c.file, c.kind, c.index, c.last, c.seen, c.id)));
+    }
+    bool changes(const Change &c, const std::string &trial, const std::string &stored) {
+        const bool first = same("live trial", tryLive(c), trial);
+        return same("live save", saveLive(c), stored) && first;
+    }
+    // The newest live row with its time and its account, which is the only one, and the read.
+    bool inForce(const After &next, const QByteArray &revision, const QByteArray &utc) {
+        const auto row =
+            value("SELECT revision||' '||saved_utc_ms||' '||hex(account_ref)||' '||document FROM "
+                  "subathon_setup_sections WHERE section='live_rules' ORDER BY revision DESC "
+                  "LIMIT 1");
+        const auto owner = value("SELECT hex(account_ref) FROM subathon_accounts").toByteArray();
+        const bool stored =
+            same("live row", row.toString().toStdString(),
+                 (revision + ' ' + utc + ' ' + owner + ' ' + next.section).toStdString());
+        return same("read", rules(), ok_reply(next.shown.toStdString())) && stored;
+    }
+    // The dry run and the setup trial of 100 Bits.
+    bool trials(const Try &run) {
+        const bool one = runs("dry run", run.body());
+        return same("setup trial", wire(post_json("/api/v1/setup/trial", hundred, auth())).bytes,
+                    guided(run)) &&
+               one;
+    }
+    // The setup status of the sample after the Start, with this number of rules.
+    bool started(const QByteArray &number) {
+        auto body = readFile(SETUP_EXAMPLES "/setup-status-after.json");
+        body = body.replace(" ", "").replace("\n", "");
+        body = edit(body, R"("rule_count":"1")", R"("rule_count":)" + quoted(number));
+        if (number == "0")
+            body = edit(body, R"("rules","state":"done")", R"("rules","state":"open")");
+        return same("status", wire(request("GET", "/api/v1/setup/status", auth())).bytes,
+                    ok_reply(body.toStdString()));
+    }
+    // The time and the milestones, which no change of the rules touches.
+    std::string others() { return time() + goals(); }
+    // Every table that a save during the event leaves alone, and the file of the Start.
+    auto beside() {
+        std::map<QString, QList<QVariantList>> all;
+        for (const auto &row : image("sqlite_schema WHERE type='table'"))
+            if (const auto name = row[1].toString();
+                name != "subathon_setup_sections" && !name.startsWith("subathon_retained_con"))
+                all[name] = image(name);
+        return std::tuple(all, readFile(file), program->configuration()->file_document);
+    }
     void open() {
         launch_scripted(deployment(true));
         require(ready() && owner(), "signed-in owner");
@@ -696,6 +787,33 @@ void readsTwice(bool pending) {
     for (int i = 0; i < 2; ++i)
         RULES(r.goals(), wanted);
     QVERIFY(r.kept() == before);
+}
+
+// LR03 and LR04. The Main time has run out, and the Grace period goes on or is paused.
+void savesInGrace(bool paused) {
+    RulesRig r;
+    r.openFile(sample);
+    QVERIFY(r.startTimer() && r.wake);
+    r.now = {3602000, 3603000};
+    std::exchange(r.wake, {})();
+    QVERIFY(QTest::qWaitFor(
+        [&] { return r.count("subathon_clock_checkpoint WHERE main_ms=0 AND grace_ms=118000"); },
+        10000));
+    QVERIFY(!paused || r.manual(true, "02"));
+    const auto grace =
+        ok_reply(std::string(R"({"lifecycle":"active","phase":"grace","main_ms":"0",)"
+                             R"("grace_ms":"118000","awaiting_confirmation":false,)") +
+                 R"("pause_reasons":[)" + (paused ? "\"manual\"" : "") +
+                 R"(],"observed_utc_ms":"3603000"})");
+    REPLY(r.exchange(RulesRig::get(r.auth())), grace);
+    const auto brief = timed("1500");
+    const auto beside = r.beside();
+    bool good = r.changes({sample, "replace", "0", brief.rule}, previewed(brief.run),
+                          saved(brief.next.file, "1", "setup/1/0"));
+    good &= r.inForce(brief.next, "1", "3603000") && r.trials(brief.run);
+    QVERIFY(good);
+    QVERIFY(r.beside() == beside);
+    REPLY(r.exchange(RulesRig::get(r.auth())), grace);
 }
 
 class SetupRulesTests final : public QObject {
@@ -2469,6 +2587,321 @@ class SetupRulesTests final : public QObject {
                  next.stored());
         QCOMPARE(r.program->configuration()->file_document, sample);
         REPLY(r.goals(), unavailable);
+    }
+
+    // #1944. A trial before the Start, both requests for the running event too early, and a save
+    // that the Start overtakes. Then the same change during the event, which is in force at once.
+    void LR01() {
+        RulesRig r;
+        r.openFile(sample);
+        const auto brief = timed("1500");
+        const Change change{sample, "replace", "0", brief.rule};
+        bool good = r.drafts({{"before the Start", draft(sample, "replace", "0", brief.rule),
+                               previewed(brief.run)}});
+        good &= r.changes(change, conflict, conflict);
+        QVERIFY(r.startTimer());
+        good &= same("crossing save", r.save(keep(sample, "replace", "0", brief.rule)), conflict);
+        good &= r.trials(startRun);
+        const auto others = r.others();
+        const auto beside = r.beside();
+        good &= r.changes(change, previewed(brief.run), saved(brief.next.file, "1", "setup/1/0"));
+        good &= r.inForce(brief.next, "1", "1000") && r.trials(brief.run);
+        QVERIFY(good);
+        QVERIFY(r.others() == others && r.beside() == beside);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+    }
+    // The last rule goes while the timer is paused. The saved rules of the Start stay as they are.
+    void LR02() {
+        RulesRig r;
+        r.openFile(sample);
+        const auto brief = timed("1500");
+        QVERIFY(r.keeps(keep(sample, "replace", "0", brief.rule), brief.next));
+        QVERIFY(r.startTimer());
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        const QString ordinary = "subathon_setup_sections WHERE section='rules'";
+        const auto row = r.image(ordinary);
+        const auto others = r.others();
+        const auto beside = r.beside();
+        const auto none = after(brief.next.file, {});
+        const Try run{none.file, "", sums("0", "0", "3600000")};
+        bool good = r.started("1");
+        good &= r.changes({brief.next.file, "remove", "0", "", "1"}, previewed(run, "1", ""),
+                          saved(none.file, "2", ""));
+        good &= r.inForce(none, "2", "3000") && r.trials(run) && r.started("0");
+        QVERIFY(good);
+        QVERIFY(r.others() == others && r.beside() == beside && r.image(ordinary) == row);
+        REPLY(r.exchange(RulesRig::get(r.auth())), ok_reply(l04));
+    }
+    void LR03() { savesInGrace(false); }
+    void LR04() { savesInGrace(true); }
+    // The Grace period has run out, but nothing has stored that yet.
+    void LR05() {
+        RulesRig r;
+        r.openFile(sample);
+        QVERIFY(r.startTimer());
+        r.now = {3720000, 3721000};
+        const auto before = r.kept();
+        const auto beside = r.beside();
+        bool good = r.changes({sample, "remove", "9"}, conflict, conflict);
+        good &= same("read", r.rules(), ok_reply(example.toStdString())) && r.runs("dry run");
+        QVERIFY(good);
+        QVERIFY(r.wake && r.kept() == before && r.beside() == beside);
+    }
+    // A recovery review waits in ordinary service.
+    void LR06() {
+        RulesRig r;
+        pending_store(r.db);
+        r.open();
+        const auto before = r.kept();
+        bool good = r.changes({sample, "remove", "0"}, unavailable, unavailable);
+        good &= same("read", r.rules(), ok_reply(example.toStdString())) && r.runs("dry run");
+        good &= same("status", r.wire(request("GET", "/api/v1/setup/status", r.auth())).bytes,
+                     unavailable);
+        QVERIFY(good);
+        QVERIFY(!r.program->providers().is_open() && r.kept() == before);
+    }
+    // The clock goes back. The first trial finds that, and no later request can use the clock.
+    void LR07() {
+        RulesRig r;
+        r.openFile(sample);
+        QVERIFY(r.startTimer());
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        r.now = {1000, 3000};
+        const auto before = r.kept();
+        const auto beside = r.beside();
+        const Change change{sample, "replace", "0", timed("1500").rule};
+        QVERIFY(!r.program->unavailable());
+        bool good = same("live trial", r.tryLive(change), unavailable);
+        good &= r.program->unavailable().has_value();
+        good &= same("live save", r.saveLive(change), unavailable);
+        good &= same("read", r.rules(), ok_reply(example.toStdString())) && r.runs("dry run");
+        QVERIFY(good);
+        QVERIFY(r.kept() == before && r.beside() == beside);
+    }
+    // Who may not change the rules, and a `scope` that no request can have.
+    void LR08() {
+        RulesRig r;
+        r.open();
+        QVERIFY(r.startTimer());
+        // A second signed-in account B, as in Y09.
+        const std::string token(64, 'b');
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(token));
+        const auto hex = QByteArray(reinterpret_cast<const char *>(digest.data()), 32).toHex();
+        r.exec("INSERT INTO subathon_accounts VALUES(X'49',X'42',1,X'45',X'52')");
+        r.exec("INSERT INTO subathon_account_sessions SELECT installation_ref,X'42',X'5342',"
+               "installation_epoch_ref,X'45',X'52',digest_format,X'" +
+               hex +
+               "',state,retention,lifetime_started_utc_ms,authenticated_utc_ms,expires_utc_ms "
+               "FROM subathon_account_sessions LIMIT 1");
+        const auto before = r.kept();
+        const auto primitive = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
+        const auto trial = live(draft(sample, "remove", "0")),
+                   save = live(keep(sample, "remove", "0"));
+        bool good = true;
+        for (const auto &[path, body] : {std::pair{draftPath, trial}, {savePath, save}}) {
+            const auto send = [&](const QByteArray &text, std::string_view lines) {
+                return r.wire(RulesRig::post_json(path, text.toStdString(), lines)).bytes;
+            };
+            good &= same("no session", send(body, ""), unauthorized);
+            good &= same("another account", send(body, bearer(token)), forbidden);
+            good &= same("an origin", send(body, r.auth() + origin_line), forbidden);
+            for (const std::string &lines : {r.auth(), std::string()}) { // before the credentials
+                for (const auto *scope : {"\"other\"", "null", "true"})
+                    good &= same(scope, send(edit(body, "\"live\"", scope), lines), primitive);
+                good &= same("a long scope",
+                             send(edit(body, "\"live\"", quoted(QByteArray(513, 'l'))), lines),
+                             failure("HTTP/1.1 413 Payload Too Large", "resource_limit"));
+            }
+        }
+        for (const auto path : {tryPath, "/api/v1/setup/trial"sv}) // They have no such member.
+            good &= same(
+                "only Bits",
+                r.wire(RulesRig::post_json(path, live(bytes_of(hundred)).toStdString(), r.auth()))
+                    .bytes,
+                primitive);
+        QVERIFY(good);
+        QVERIFY(r.kept() == before);
+    }
+    // Only the credits of a new and of a replaced rule need the rights, also if the rule is off.
+    void LR09() {
+        const auto p = plain("p", "0", action("s", "1", true)),
+                   b = plain("b", "0", action("t", "1", true)),
+                   file = withRules('[' + sub + ',' + p + ']');
+        const auto time = ran("sub", got("add", "60000", "60000")),
+                   score = ran("p", points("s", "1"));
+        bool good = true;
+        {
+            RulesRig r;
+            r.openFile(file);
+            QVERIFY(r.startTimer());
+            const auto refused = [&](const Change &change, const char *code) {
+                const auto before = r.kept();
+                const auto why = refusal(code, in(change.index.toInt(), ".actions[0].delta"));
+                return r.changes(change, why, why) && r.kept() == before;
+            };
+            QVERIFY(r.revoke("rule.delta.micro_points", false));
+            good &= refused({file, "new", "1", off(b)}, "author_use");
+            QVERIFY(r.revoke("rule.delta.milliseconds", true));
+            good &= refused({file, "replace", "0", shorter}, "author_grant");
+            const auto beside = r.beside();
+            const auto both = after(file, {as(moved(p)), as(sub)}),
+                       one = after(both.file, {as(sub)});
+            good &= r.changes({file, "move", "1", "0"},
+                              previewed({both.file, score + ',' + time,
+                                         sums("2", "60000", "3660000", false, "1")}),
+                              saved(both.file, "1", "setup/1/0"));
+            good &= r.inForce(both, "1", "1000");
+            good &= r.changes({both.file, "remove", "0", "", "1"},
+                              previewed({one.file, time, sums("1", "60000", "3660000")}, "1", ""),
+                              saved(one.file, "2", ""));
+            good &= r.inForce(one, "2", "1000") && r.beside() == beside;
+        }
+        // With both rights, on a server of its own.
+        RulesRig r;
+        r.first(file);
+        QVERIFY(r.startTimer());
+        const auto more = after(file, {as(sub), fresh(b), as(p)});
+        good &=
+            r.changes({file, "new", "1", b},
+                      previewed({more.file, time + ',' + ran("b", points("t", "1")) + ',' + score,
+                                 sums("3", "60000", "3660000", false, "2")}),
+                      saved(more.file, "1", "setup/1/0"));
+        const auto wrong = refusal("invalid_value", "index");
+        good &= r.changes({more.file, "remove", "9", "", "1"}, wrong, wrong);
+        good &= same("read", r.rules(), ok_reply(more.shown.toStdString()));
+        QVERIFY(good);
+    }
+    // Two saves from the same rules, both sent before any answer. One wins, and it does not matter
+    // which. Nothing but the version and the revision now in force lets another save through.
+    void LR10() {
+        RulesRig r;
+        r.openFile(sample);
+        QVERIFY(r.startTimer());
+        const std::array asked{timed("1500"), timed("1700")};
+        const std::array<QByteArray, 2> ids{"0a", "0b"};
+        std::array<QTcpSocket, 2> clients;
+        for (std::size_t i = 0; i < clients.size(); ++i) {
+            clients[i].setProxy(QNetworkProxy::NoProxy);
+            clients[i].connectToHost(QHostAddress::LocalHost, r.port());
+            QVERIFY(clients[i].waitForConnected(5000));
+        }
+        for (std::size_t i = 0; i < clients.size(); ++i) {
+            const auto body = live(keep(sample, "replace", "0", asked[i].rule, "0", ids[i]));
+            const auto text = bytes_of(RulesRig::post_json(savePath, body.toStdString(), r.auth()));
+            QCOMPARE(clients[i].write(text), text.size());
+            clients[i].flush();
+        }
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                return std::ranges::all_of(clients, [](const auto &client) {
+                    return client.state() == QAbstractSocket::UnconnectedState;
+                });
+            },
+            10000));
+        const std::array replies{clients[0].readAll(), clients[1].readAll()};
+        const std::size_t first = replies[0].startsWith("HTTP/1.1 200 ") ? 0 : 1;
+        const auto &won = asked[first];
+        REPLY(replies[first].toStdString(), saved(won.next.file, "1", "setup/1/0"));
+        REPLY(replies[1 - first].toStdString(), conflict);
+        QVERIFY(r.inForce(won.next, "1", "1000") && r.trials(won.run));
+        const auto &id = ids[first];
+        bool good =
+            same("repeat", r.saveLive({sample, "replace", "0", won.rule, "0", id}), conflict);
+        good &= same("old revision", r.saveLive({won.next.file, "replace", "0", won.rule, "0", id}),
+                     conflict);
+        good &=
+            same("old version", r.saveLive({sample, "replace", "0", won.rule, "1", id}), conflict);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+        const auto again = timed("1800", won.next.file, "setup/2/0");
+        good &= r.changes({won.next.file, "replace", "0", again.rule, "1", id},
+                          previewed(again.run, "1", "setup/2/0"),
+                          saved(again.next.file, "2", "setup/2/0"));
+        good &= r.inForce(again.next, "2", "1000") && r.trials(again.run);
+        QVERIFY(good);
+        QCOMPARE(r.count("subathon_setup_sections"), 2);
+    }
+    // A full queue, then a lost acknowledgement: the row is there and nothing shows it. After a
+    // restart of the shipped server a live save is in force over the unchanged file.
+    void LR11() {
+        const auto brief = timed("1500");
+        const Change change{sample, "replace", "0", brief.rule};
+        {
+            RulesRig r;
+            r.open();
+            QVERIFY(r.startTimer());
+            const auto run = [&] {
+                const auto body = live(keep(sample, "replace", "0", brief.rule));
+                return r.ending(RulesRig::post_json(savePath, body.toStdString(), r.auth()));
+            };
+            Filler queue(*r.program);
+            QVERIFY(queue.fill() > 0);
+            QCOMPARE(run(), refused_at_once);
+            QVERIFY(queue.drain());
+            QCOMPARE(r.count("subathon_setup_sections"), 0);
+            r.lose_next_commit();
+            QCOMPARE(run(), closed_at_once);
+            const auto rows = r.image("subathon_setup_sections");
+            QCOMPARE(rows.size(), 1);
+            QCOMPARE(rows[0][1].toString(), "live_rules");
+            QCOMPARE(rows[0][3].toString().toUtf8(), brief.next.section);
+            QVERIFY(!r.program->live_rules());
+            REPLY(r.rules(), unavailable);
+            REPLY(r.saveLive(change), unavailable);
+            QCOMPARE(r.count("subathon_setup_sections"), 1);
+        }
+        RulesRig r;
+        r.first(sample);
+        QVERIFY(r.startTimer());
+        REPLY(r.saveLive(change), saved(brief.next.file, "1", "setup/1/0"));
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile(sample));
+        const auto again = timed("1700", brief.next.file, "setup/2/0");
+        bool good = same("read", r.rules(), ok_reply(brief.next.shown.toStdString()));
+        good &= same("live trial", r.tryLive({brief.next.file, "replace", "0", again.rule}),
+                     previewed(again.run, "1", "setup/2/0"));
+        QVERIFY(good);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+        QVERIFY(r.shutdown());
+    }
+    // The newest live row is damaged. Nothing falls back to the Start, and the setup trial keeps
+    // the rules that are in force.
+    void LR12() {
+        RulesRig r;
+        r.first(sample);
+        QVERIFY(r.startTimer());
+        const auto brief = timed("1500");
+        bool good = same("live save", r.saveLive({sample, "replace", "0", brief.rule}),
+                         saved(brief.next.file, "1", "setup/1/0"));
+        r.exec("UPDATE subathon_setup_sections SET document='{}' WHERE section='live_rules'");
+        const auto rows = r.image("subathon_setup_sections");
+        good &= same("read", r.rules(), unavailable);
+        good &= same("dry run", r.run(), unavailable);
+        good &= r.changes({brief.next.file, "remove", "0", "", "1"}, unavailable, unavailable);
+        good &= same("setup trial",
+                     r.wire(RulesRig::post_json("/api/v1/setup/trial", hundred, r.auth())).bytes,
+                     guided(brief.run));
+        QVERIFY(good);
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(r.image("subathon_setup_sections") == rows);
+    }
+    // No revision is left after the largest one.
+    void LR13() {
+        const QByteArray largest = "9223372036854775807";
+        RulesRig r;
+        r.openFile(compactFile);
+        r.saveRules(compactRules, largest.toLongLong());
+        QVERIFY(r.startTimer());
+        const auto before = r.kept();
+        const auto beside = r.beside();
+        bool good = r.changes({compactFile, "remove", "9", "", largest}, unavailable, unavailable);
+        good &= same("stale save", r.saveLive({compactFile, "remove", "9"}), conflict);
+        good &= same("read", r.rules(), ok_reply(compactReply.toStdString()));
+        good &= r.runs("dry run", edit(tried, version(sample), version(compactFile)));
+        QVERIFY(good);
+        QVERIFY(r.kept() == before && r.beside() == beside);
     }
 };
 QTEST_GUILESS_MAIN(SetupRulesTests)
