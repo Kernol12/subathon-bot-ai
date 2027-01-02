@@ -35,6 +35,9 @@ CONTAINER = "subathon-check"
 MOUNTS = (("server", "/etc/subathon/server", False), ("keys", "/etc/subathon/keys", False),
           ("data", "/var/lib/subathon", True))
 RUNTIME = "/run/subathon-server"
+# Every line that the loader of glibc writes: a library that it found, the virtual one, itself or a missing one.
+FOUND = re.compile(rb"\t(?:[\w.+-]+ => /[\w./+-]+|linux-vdso\.so\.1|/lib64/ld-linux-x86-64\.so\.2) \(0x[0-9a-f]+\)")
+MISSING = re.compile(rb"\t([\w.+-]+) => not found")
 # What `docker container inspect` must confirm before a service starts.
 SETTINGS = {"image": ".Image", "program": ".Path", "arguments": ".Args", "user": ".Config.User",
             "read-only root": ".HostConfig.ReadonlyRootfs", "network": ".HostConfig.NetworkMode",
@@ -159,17 +162,21 @@ def contain(step, user, *arguments):
 
 def check_libraries(image, user):
     """The loader of the image finds every library of the program and the plugins. The log gets only missing names."""
-    start, missing, failed = time.monotonic(), set(), []
+    start, missing, unknown, failed = time.monotonic(), set(), [], []
     for file in ("bin/subathon-server", "plugins/sqldrivers/libqsqlite.so", "plugins/tls/libqopensslbackend.so"):
         # As ldd asks. With --list the loader stops at the first missing library.
         done = contain("libraries", user, "--env=LD_TRACE_LOADED_OBJECTS=1", "--entrypoint=/lib64/ld-linux-x86-64.so.2",
                        image, f"/opt/subathon/{file}")
-        for name in re.findall(rb"(?m)^(.*) not found", done.stdout):
-            match = re.fullmatch(rb"\s*([\w.+-]+) =>", name)
-            missing.add(match[1].decode() if match else "unreadable name")
-        if done.returncode != 0 or not re.search(rb"(?m)^\s*libc\.so\.6 => /", done.stdout):
+        lines = [line for line in done.stdout.split(b"\n") if line]
+        absent = [match[1].decode() for match in map(MISSING.fullmatch, lines) if match]
+        found = [line for line in lines if FOUND.fullmatch(line)]
+        missing.update(absent)
+        if len(absent) + len(found) != len(lines):
+            unknown.append(file)
+        if done.returncode != 0 or not any(line.startswith(b"\tlibc.so.6 => /") for line in found):
             failed.append(f"{file} exit {done.returncode}")
     require(not missing, f"libraries: the loader does not find {', '.join(sorted(missing))}")
+    require(not unknown, f"libraries: unknown line for {', '.join(unknown)}")
     require(not failed, f"libraries: no complete answer for {', '.join(failed)}")
     print(f"libraries: ok, {time.monotonic() - start:.1f} s", flush=True)
 
