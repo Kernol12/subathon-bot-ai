@@ -60,9 +60,12 @@ class PagedArrivals : public rules::ArrivalPort {
 
 class Arrivals final : public PagedArrivals {
   public:
-    // Borrow the current configuration for child admissions only. One page (1–64)
-    // of phase 2 in receipt order. Continue strictly after the last receipt via
+    // `current` gives the configuration for child admissions only, asked at each one (#1944). One
+    // page (1–64) of phase 2 in receipt order. Continue strictly after the last receipt via
     // page_after, including past held work. A listing failure must not imply idle.
+    using Current = std::function<rules::RootCapture()>;
+    Arrivals(std::string installation, Current current, std::size_t page_size);
+    // The same with one fixed configuration, which the caller keeps.
     Arrivals(std::string installation, const rules::RootCapture &current, std::size_t page_size);
     std::vector<rules::Arrival> pending(const SqliteWorkSession &) override;
     [[nodiscard]] std::vector<rules::Arrival> page_after(const SqliteWorkSession &,
@@ -104,7 +107,7 @@ class Arrivals final : public PagedArrivals {
     [[nodiscard]] Paused original(const SqliteWorkSession &, std::string_view installation,
                                   core::ContributionId, core::ReceiptId, bool automatic) const;
     QByteArray installation_;
-    const rules::RootCapture &current_;
+    Current current_;
     std::size_t page_size_;
 };
 } // namespace subathon::server::rule_intake
