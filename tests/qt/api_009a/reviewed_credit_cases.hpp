@@ -420,11 +420,12 @@ inline void freshness(QByteArray tag) {
         timeAward(review.award(), 5000, 5000, 0, 0);
     else if (tag == "N_paused")
         capped(review);
-    else {
+    else if (tag == "E_capped") { // #2123: the time that fits now, by the first consent
+        capped(review, 3000);
+        require(review.q.previous == before.basis, "the same consent");
+    } else {
         review.expect(S::stale);
         review.q.previous.reset();
-        if (tag == "E_capped")
-            capped(review, 3000);
         if (tag == "F_score")
             capped(review, 2000, {{"m2", 2000000}});
     }
