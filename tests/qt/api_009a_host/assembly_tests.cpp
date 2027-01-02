@@ -25,21 +25,28 @@ qint64 kernel(clockid_t id) {
 } // namespace
 // Before libc's own in this program. Without a StoppableTime it only asks the kernel.
 extern "C" int clock_gettime(clockid_t id, timespec *out) noexcept {
-    if (!utc_offset || (id != CLOCK_REALTIME && id != CLOCK_BOOTTIME))
+    // Each value once: another thread may still ask while a StoppableTime ends.
+    const qint64 offset = utc_offset, stopped = stopped_at;
+    if (!offset || (id != CLOCK_REALTIME && id != CLOCK_BOOTTIME))
         return int(::syscall(SYS_clock_gettime, id, out));
-    const qint64 at = (stopped_at ? stopped_at.load() : kernel(CLOCK_BOOTTIME)) +
-                      (id == CLOCK_REALTIME ? utc_offset.load() : 0);
+    const qint64 at =
+        (stopped ? stopped : kernel(CLOCK_BOOTTIME)) + (id == CLOCK_REALTIME ? offset : 0);
     *out = {at / second, at % second};
     return 0;
 }
 namespace {
 struct StoppableTime {
     StoppableTime() { utc_offset = kernel(CLOCK_REALTIME) - kernel(CLOCK_BOOTTIME); }
-    ~StoppableTime() { stopped_at = utc_offset = 0; }
+    ~StoppableTime() {
+        stopped_at = 0;
+        utc_offset = 0;
+    }
     // Stops both clocks `ms` after the last stop, or after now. The UTC milliseconds from then on.
     qint64 stop(qint64 ms = 0) {
-        stopped_at = (stopped_at ? stopped_at.load() : kernel(CLOCK_BOOTTIME)) + ms * 1000000;
-        return (stopped_at + utc_offset) / 1000000;
+        const qint64 stopped = stopped_at;
+        const qint64 at = (stopped ? stopped : kernel(CLOCK_BOOTTIME)) + ms * 1000000;
+        stopped_at = at;
+        return (at + utc_offset) / 1000000;
     }
 };
 
