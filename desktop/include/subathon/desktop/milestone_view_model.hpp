@@ -45,6 +45,14 @@ struct MilestoneDisplay {
     bool operator==(const MilestoneDisplay &) const = default;
 };
 
+// With what its points are made from, so that another format can write them anew.
+struct MilestoneSample {
+    MilestoneDisplay display{};
+    qint64 score = 0;
+    QList<qint64> targets{};
+    QLocale usual{}; // that of the system at the reply
+};
+
 // Stable shell object. Detach before replacing any borrowed session or read port.
 class MilestoneViewModel final : public QObject {
     Q_OBJECT
@@ -58,7 +66,7 @@ class MilestoneViewModel final : public QObject {
     MilestoneViewModel(Clock &wake, std::function<Time()> now,
                        std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~MilestoneViewModel() override;
-    // The dates follow the format of the preferences file, else the language. The points follow
+    // The dates follow the chosen format, else the language. The points follow
     // that format, else the system as it is at each reply.
     void setLanguageModel(LanguageModel &language);
     void bind(ConnectionModel &connection, LoginModel &login, MilestoneTransport &transport);
@@ -93,7 +101,7 @@ class MilestoneViewModel final : public QObject {
     Time nextPoll_{0};
     Time expires_{0};
     QString status_;
-    std::optional<MilestoneDisplay> sample_;
+    std::optional<MilestoneSample> sample_;
 };
 
 } // namespace subathon::desktop

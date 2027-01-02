@@ -12,7 +12,9 @@ QString signedPoints(qint64 value, const QLocale &locale);
 // Validate an entire committed observation before supplying any display fields. With `details` it
 // is the answer of that route, whose entries also have a name and a time.
 std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale,
-                                       bool details = false);
+                                       bool details = false, MilestoneSample *sample = nullptr);
+// Writes the points of its display in this format.
+void write(MilestoneSample &sample, const QLocale &locale);
 
 // The settings (http-api-setup-milestones-v1), whole or not at all.
 struct Saved {

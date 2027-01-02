@@ -255,7 +255,7 @@ QString read(const QString &tag, const QJsonObject &from, Line &out) {
     }
     if (money) {
         const auto currency = from["currency"].toString();
-        out.parts << Part{Part::Plain, text} << Part{Part::Plain, currency};
+        out.parts << Part{Part::Money, text} << Part{Part::Plain, currency};
         return isDecimal(text) && !currency.isEmpty() ? QString() : kMalformed;
     }
     if (tag == u"count") {
@@ -810,17 +810,22 @@ Amount typedAmount(bool time, const QString &text) {
     return {(minus ? "-" : "") + QString::number(all), {}};
 }
 
-QVariantList display(const QList<Line> &condition, const QLocale &locale) {
+QVariantList display(const QList<Line> &condition, const QLocale &locale,
+                     const std::optional<QLocale> &format) {
     QVariantList shown;
     for (const auto &line : condition) {
         QVariantList parts;
         for (const auto &[kind, value] : line.parts) {
-            const bool amount = kind == Part::Time || kind == Part::Points;
-            parts << QVariantMap{
-                {kind == Part::Word   ? "id"
-                 : kind == Part::Text ? "text"
-                                      : "value",
-                 amount ? signedAmount(kind == Part::Time, value.toLongLong(), locale) : value}};
+            auto said = value;
+            if (kind == Part::Time || kind == Part::Points)
+                said =
+                    signedAmount(kind == Part::Time, value.toLongLong(), format.value_or(locale));
+            else if (kind == Part::Money && format)
+                said.replace('.', format->decimalPoint());
+            parts << QVariantMap{{kind == Part::Word   ? "id"
+                                  : kind == Part::Text ? "text"
+                                                       : "value",
+                                  said}};
         }
         shown << QVariantMap{{"path", line.path}, {"person", line.person}, {"parts", parts}};
     }
@@ -1484,7 +1489,7 @@ Attempt trySaved(const HttpReply &reply, const Rules &rules, const Edit &edit,
 }
 
 QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool done,
-                    const QLocale &locale) {
+                    const QLocale &locale, const std::optional<QLocale> &format) {
     QVariantList trees;
     for (int tree = -1; tree < rule.triggers.size(); ++tree) {
         const auto can = [&](int node, bool add) {
@@ -1492,7 +1497,7 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
         };
         const auto &lines = linesOf(rule, tree);
         const bool arrange = !one && !fieldsOf(rule, tree).isEmpty();
-        auto shown = display(lines, locale);
+        auto shown = display(lines, locale, format);
         for (int i = 0; i < lines.size(); ++i) {
             auto line = shown[i].toMap();
             const int node = lines[i].node;
@@ -1546,7 +1551,9 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
     }
     // The moment of an arrival, or its number if the inputs cannot show it.
     const bool arrives = field == kArrival && !value.isEmpty(), plain = parts["date"].isEmpty();
-    const auto moment = !arrives ? QString() : plain ? value : inWords(value, zone, locale);
+    const auto moment = !arrives ? QString()
+                        : plain  ? value
+                                 : inWords(value, zone, format.value_or(locale));
     const auto fields = gone.isEmpty() ? fieldsOf(rule, tree) : QStringList();
     QVariantList offered;
     for (const auto &[word, target, kindId, to] : ways)
@@ -1561,7 +1568,7 @@ QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool 
                                                           : "rules.change_condition"},
                            {"tree", tree + 1},
                            {"path", path},
-                           {"removed", display(gone, locale)},
+                           {"removed", display(gone, locale, format)},
                            {"fields", listed(fields, field)},
                            {"comparisons", listed(ordersOf(field), op)},
                            {"values", values},

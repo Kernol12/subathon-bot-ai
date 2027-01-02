@@ -18,7 +18,7 @@ void GuidedSetupModel::setLanguageModel(LanguageModel &language) {
         locale_ = language.formatLocale().value_or(QLocale(language.language()));
         emit changed();
     };
-    languageConnection_ = connect(&language, &LanguageModel::languageChanged, this, refresh);
+    languageConnection_ = connect(&language, &LanguageModel::displayChanged, this, refresh);
     refresh();
 }
 

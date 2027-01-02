@@ -429,6 +429,34 @@
         "text": "Save the channel shown by StreamElements?"
       }
     },
+    "format.de": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "German (Germany)"
+      }
+    },
+    "format.default": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Default"
+      }
+    },
+    "format.label": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Numbers and dates"
+      }
+    },
+    "format.us": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "English (US)"
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,

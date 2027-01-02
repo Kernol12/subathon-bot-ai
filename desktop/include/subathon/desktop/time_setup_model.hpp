@@ -119,6 +119,7 @@ class TimeSetupModel final : public QObject {
     std::function<Time()> now_;
     std::function<QTimeZone()> askZone_;
     QLocale locale_{QLocale::English};
+    QString sign_{"."}; // of the durations in display(); facts_ and the inputs have a point
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     TimeSetupTransport *transport_ = nullptr;

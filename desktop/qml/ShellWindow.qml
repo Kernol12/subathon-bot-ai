@@ -359,37 +359,60 @@ Window {
                         appearance: window.appearance
                         room: access.signedIn ? menu.room : 0
                     }
-                    ComboBox {
-                        id: languages
-                        objectName: "languageChoice"
-                        readonly property var codes: ["en", "de"]
-                        visible: !!window.language
-                        width: access.signedIn ? menu.room : implicitWidth
+                    // One of two lists that share a row. Its arrow is moved to the edge, so that the longest word fits.
+                    component Choice: ComboBox {
+                        id: list
+                        required property var names
+                        width: access.signedIn ? Math.floor((menu.room - lists.spacing) / 2) : implicitWidth
                         height: 38
+                        leftPadding: -4
+                        rightPadding: 22
+                        indicator.x: width - 31
+                        popup.width: Math.max(width, 24 + Math.ceil(Math.max(...names.map(name => metrics.advanceWidth(name)))))
                         font.pixelSize: 14
-                        Accessible.name: qsTrId("language.label")
-                        model: ["English", "Deutsch"]
-                        currentIndex: window.language?.language === "de" ? 1 : 0
-                        onActivated: window.language.setLanguage(codes[currentIndex])
+                        FontMetrics { id: metrics; font: list.font }
                         background: Rectangle {
                             implicitWidth: 120
                             radius: 6
                             color: palette.alternateBase
-                            border.width: languages.visualFocus ? 2 : 1
-                            border.color: languages.visualFocus ? palette.highlight
-                                        : languages.hovered ? palette.windowText : palette.mid
+                            border.width: list.visualFocus ? 2 : 1
+                            border.color: list.visualFocus ? palette.highlight
+                                        : list.hovered ? palette.windowText : palette.mid
                         }
                         delegate: ItemDelegate {
                             id: entry
-                            required property string modelData
                             required property int index
                             width: ListView.view.width
-                            text: modelData
-                            font: languages.font
-                            highlighted: languages.highlightedIndex === index
+                            text: list.names[index]
+                            font: list.font
+                            highlighted: list.highlightedIndex === index
                             background: Rectangle {
                                 color: entry.highlighted ? palette.highlight : palette.alternateBase
                             }
+                        }
+                    }
+                    Row {
+                        id: lists
+                        visible: !!window.language
+                        spacing: 6
+                        Choice {
+                            objectName: "formatChoice"
+                            names: [qsTrId("format.default"), qsTrId("format.us"), qsTrId("format.de")]
+                            // Not the names: with them another language would go back to the first entry.
+                            model: ["", "en_US", "de_DE"]
+                            currentIndex: model.indexOf(window.language?.formatChoice ?? "")
+                            displayText: [names[0], "1.5", "1,5"][currentIndex]
+                            Accessible.name: qsTrId("format.label")
+                            Accessible.description: names[currentIndex]
+                            onActivated: window.language.formatChoice = model[currentIndex]
+                        }
+                        Choice {
+                            objectName: "languageChoice"
+                            names: ["English", "Deutsch"]
+                            model: names
+                            currentIndex: window.language?.language === "de" ? 1 : 0
+                            Accessible.name: qsTrId("language.label")
+                            onActivated: window.language.setLanguage(["en", "de"][currentIndex])
                         }
                     }
                 }
