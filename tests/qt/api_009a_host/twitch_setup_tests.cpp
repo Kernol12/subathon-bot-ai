@@ -3955,6 +3955,42 @@ class TwitchSetup final : public QObject {
         sink(ws978::Text{id, R"({"type":"welcome"})"});
         QCOMPARE(checking.count<ws978::Send>(), 0);
     }
+    // As H103, for the end of a sign-in by its reference (#976), whichever sign-in asks for it.
+    // The end of another one leaves the check alone.
+    void H143() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e'), third(64, 'd');
+        r.session(second, r.owner_account(), utc_now());
+        r.session(third, r.owner_account(), utc_now());
+        const auto end = [&](const QByteArray &ref) {
+            const auto body = "{\"session_ref\":\"" + ref.toHex().toStdString() + "\"}";
+            return r.wire(SetupRig::post_json("/api/v1/sessions/end", body, r.auth())).bytes;
+        };
+        const auto own =
+            r.value("SELECT session_ref FROM subathon_account_sessions "
+                    "WHERE session_ref NOT IN (CAST('eeeeeeee' AS BLOB),CAST('dddddddd' AS BLOB))")
+                .toByteArray();
+        QCOMPARE(own.size(), 32);
+        // The check goes with the sign-in that began it, and the next one need not wait.
+        QCOMPARE(r.begin(sample_token, third), "pending");
+        QCOMPARE(bytes_of(end("dddddddd")), bytes_of(ok_reply("{}")));
+        QCOMPARE(checking.count<ws978::Close>(), 1);
+        QCOMPARE(checking.alive, 0);
+        QCOMPARE(r.begin(), "pending");
+        QCOMPARE(bytes_of(end("eeeeeeee")), bytes_of(ok_reply("{}")));
+        QVERIFY(r.poll(r.check, second) == unauthorized);
+        QCOMPARE(r.polled(), SetupRig::running(r.check));
+        const auto sink = checking.sink;
+        const auto id = checking.last<ws978::Open>()->id;
+        QCOMPARE(bytes_of(end(own)), bytes_of(ok_reply("{}")));
+        QCOMPARE(checking.count<ws978::Close>(), 2);
+        QCOMPARE(checking.alive, 0);
+        QVERIFY(r.poll(r.check) == unauthorized);
+        sink(ws978::Opened{id});
+        sink(ws978::Text{id, R"({"type":"welcome"})"});
+        QCOMPARE(checking.count<ws978::Send>(), 0);
+    }
     // After the Start the check of a replacement never touches the connection that is in use.
     void H104() {
         SetupRig r(false);

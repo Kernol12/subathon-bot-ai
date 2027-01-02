@@ -6,6 +6,8 @@
 // l.165-166): the unit resolves the request's original digest again in its own transaction and
 // revokes exactly that session. Self-logout needs no permission and no freshness (LG l.79-81).
 // #1306/#1429 compose it. Server-private.
+// #976: the same works for an account's own sign-ins (http-api-own-sessions-v1): a list of the
+// active ones, and the end of one of them with its audit row in the same transaction.
 #include "protected_post.hpp"
 
 #include <cstdint>
@@ -24,10 +26,15 @@ class HostClock;
 namespace subathon::server::logout_route {
 
 inline constexpr std::string_view target = "/api/v1/logout";
+inline constexpr std::string_view capability = "api.own-sessions.v1",
+                                  list_target = "/api/v1/sessions/list",
+                                  end_target = "/api/v1/sessions/end";
 
 // The route entry for protected_post::Composition::posts: no freshness, body exactly `{}`
 // (auth_body::check_logout_body).
 protected_post::PostRoute route();
+// The list, then the end: two routes that follow each other, each with its closed body check.
+std::vector<protected_post::PostRoute> own_routes();
 
 // What composition gives the logout command.
 struct Ports {
@@ -40,12 +47,18 @@ struct Ports {
     std::function<std::unique_ptr<SqliteAccountSessionUnit>(const SqliteWorkSession &,
                                                             AccountSessionReadScope)>
         store;
+    // Own sign-ins only. Any thread: whether the published policy is still in force.
+    std::function<bool()> current{};
+    // Qt owner: the sign-in with this digest, whichever one asked for it, has just ended, or its
+    // end has an unknown outcome.
+    std::function<void(const AccountSessionDigest &)> ended{};
 };
 
-// The Host dispatcher's part for the logout command route `route` (its Command::route).
+// The Host dispatcher's part for the logout command route `route` (its Command::route), or with
+// `own` for the two own_routes() from `route` on.
 class Dispatcher final {
   public:
-    Dispatcher(std::uint32_t route, Ports);
+    Dispatcher(std::uint32_t route, Ports, bool own = false);
     ~Dispatcher();
     Dispatcher(const Dispatcher &) = delete;
     Dispatcher &operator=(const Dispatcher &) = delete;
@@ -55,7 +68,8 @@ class Dispatcher final {
     // Qt owner, one command: forwards one logout unit and finishes with the reply. 200 `{}`
     // (K1) only after a committed revocation; 401 not_authorized with the challenge when the
     // session is no longer current; 503 unavailable for every other known outcome; no reply
-    // where the Host withholds it (an unknown commit outcome, api_host.hpp CommandHandle).
+    // where the Host withholds it (an unknown commit outcome, api_host.hpp CommandHandle). The end
+    // of a sign-in that is not one of the account gives 403, like one that does not exist.
     void execute(api_host::CommandHandle, api_host::CommandView);
 
   private:

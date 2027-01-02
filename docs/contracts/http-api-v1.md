@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 46
+# HTTP API — v1, revision 47
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
@@ -25,6 +25,7 @@ Revision 43 adds the owner’s exchange-rate source, status and manual refresh (
 Revision 44 adds a preview of several held contributions (#1677).
 Revision 45 adds changes of the rules while the event runs (#1944).
 Revision 46 adds four more sample events to the setup trial (#1680).
+Revision 47 adds the list and the end of one’s own sign-ins (#976).
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -132,7 +133,7 @@ Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per
 | 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
 | 413, 431 | ResourceLimitFailure | resource_limit | Body, JSON or header bounds |
 | 422 | UnsupportedCapabilityFailure | unsupported_capability | Required capability unknown or not enabled |
-| 503 (negotiate, reads, owner setup, login, logout, re-authentication) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability; every owner setup refusal (974.1 Q2); a cut login, logout or re-authentication part (#973) |
+| 503 (negotiate, reads, owner setup, login, logout, the end of an own sign-in, re-authentication) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability; every owner setup refusal (974.1 Q2); a cut login, logout or re-authentication part (#973) |
 | 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known. [Twitch setup](http-api-twitch-setup-v1.md) §2 and [StreamElements setup](http-api-streamelements-setup-v1.md) §3 send only unavailable and have no `operation_id`. Continue after restore takes no operation ID, stores no retry and closes without a reply on an unknown commit. Its sole decision is safe to repeat under [http-api-restore-v1](http-api-restore-v1.md). |
 
 No failure body carries a message, request echo, path, credential, supporter field
@@ -235,6 +236,9 @@ host. This schema implies no idempotency, durability or authority.
 - Continue after restore takes no operation ID, stores no retry and closes without a reply on an
   unknown commit. Its sole decision is safe to repeat under
   [http-api-restore-v1](http-api-restore-v1.md).
+- Logout and the end of an own sign-in take no operation ID and no expected revision, and store no
+  retry. On an unknown commit both close without a reply. Ending the same sign-in again is safe
+  under [http-api-own-sessions-v1](http-api-own-sessions-v1.md).
 
 ## 6. Capability registry and supported combinations
 
@@ -274,6 +278,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.review-previews.v1` | [Several contribution previews](http-api-contribution-review-v1.md) | Only in ordinary service with the verified edge |
 | `api.live-rules.v1` | [Rules of a running event](http-api-setup-rules-v1.md) §§6–7 | Only in ordinary service with the verified edge, together with `api.setup-rules.v1` |
 | `api.setup-trial-kinds.v1` | [Further sample events of the setup trial](http-api-setup-trial-v1.md) §1 | Only in ordinary service with the verified edge, together with `api.setup-trial.v1` |
+| `api.own-sessions.v1` | [Own sign-ins](http-api-own-sessions-v1.md) | Only in ordinary service with the verified edge, together with `api.login.v1` |
 
 Supported combinations:
 
@@ -341,7 +346,7 @@ and imports §§1–6 unchanged.
 | Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973), [http-api-login-v1](http-api-login-v1.md) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md); partly: browser cookie sign-in and logout and fresh re-authentication are not part of the MVP (cut under #1303 l.44–45 and decision 973.1, to #973's follow-up) | mvp |
 | Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974), [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md), [identity-enrollment](identity-enrollment-v1.md); partly: invitations and registration are not part of the MVP (cut under #1303 S2 and decision 974.1, to #1406) | mvp |
 | Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | after-mvp |
-| Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | after-mvp |
+| Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976), [http-api-own-sessions-v1](http-api-own-sessions-v1.md) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md); partly: only one’s own sign-ins. The sign-ins of others, roles, delegation and the history remain open | after-mvp |
 | Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977), [#1573](https://github.com/Kernol12/subathon-bot-ai/issues/1573), [#1657](https://github.com/Kernol12/subathon-bot-ai/issues/1657), [http-api-twitch-setup-v1](http-api-twitch-setup-v1.md) | [Twitch authorization](twitch-authorization-state-v1.md); partly: a callback route, the bot account and disconnecting remain open | mvp |
 | Twitch and StreamElements status | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), [http-api-provider-status-v1](http-api-provider-status-v1.md) | [Setup access](http-api-setup-status-v1.md). Twitch credential entry and linking are in [Twitch setup](http-api-twitch-setup-v1.md). Token entry is in [StreamElements setup](http-api-streamelements-setup-v1.md) ([#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652)). Removal and recovery reset over HTTP remain open | mvp |
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |

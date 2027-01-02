@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 46 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927, #1677, #1944, #1680); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 47 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927, #1677, #1944, #1680, #976); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, own sign-ins, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -3098,6 +3098,80 @@
         }
       }
     },
+    "/api/v1/sessions/list": {
+      "post": {
+        "operationId": "listOwnSessions",
+        "summary": "Read the active sign-ins of the requesting account",
+        "description": "Capability api.own-sessions.v1, every signed-in account for itself, no permission and no fresh authentication. A read by POST. One answer covers 64 stored sign-ins and may be empty although more follow. See docs/contracts/http-api-own-sessions-v1.md.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OwnSessionsRequest"}}}},
+        "responses": {
+          "200": {
+            "description": "The active ones in reference order, and where to read on.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OwnSessionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/sessions/end": {
+      "post": {
+        "operationId": "endOwnSession",
+        "summary": "End one sign-in of the requesting account",
+        "description": "Capability api.own-sessions.v1, every signed-in account for itself, no permission and no fresh authentication. No operation_id. An unknown or a foreign reference gets the same 403. An unknown write never acknowledges the end. See docs/contracts/http-api-own-sessions-v1.md.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EndOwnSession"}}}},
+        "responses": {
+          "200": {
+            "description": "The sign-in has ended, now or before. Empty JSON object.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LogoutResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
     "/api/v1/logout": {
       "post": {
         "operationId": "logout",
@@ -5546,8 +5620,36 @@
       },
       "LogoutResult": {
         "type": "object",
-        "description": "Empty object acknowledging committed revocation of the requesting session (http-api-login-v1 section 3).",
+        "description": "Empty object acknowledging that the sign-in which the operation ends is revoked, the requesting one for a logout (http-api-login-v1 section 3, http-api-own-sessions-v1 section 3).",
         "additionalProperties": false
+      },
+      "OwnSessionsRequest": {
+        "type": "object", "additionalProperties": false, "required": ["after_session_ref"],
+        "description": "Null reads from the start, a reference reads strictly after it. It needs not exist.",
+        "properties": {"after_session_ref": {"anyOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]}}
+      },
+      "OwnSessionPage": {
+        "type": "object", "additionalProperties": false, "required": ["observed_utc_ms", "sessions", "next_after_session_ref"],
+        "description": "Only active sign-ins. next_after_session_ref is the last stored one that was read if more follow, also when it is not shown.",
+        "properties": {
+          "observed_utc_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+          "sessions": {"type": "array", "maxItems": 64, "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["session_ref", "lifetime_started_utc_ms", "authenticated_utc_ms", "expires_utc_ms", "is_requesting_session"],
+            "properties": {
+              "session_ref": {"$ref": "#/components/schemas/TimerReference"},
+              "lifetime_started_utc_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              "authenticated_utc_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              "expires_utc_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              "is_requesting_session": {"type": "boolean"}
+            }
+          }},
+          "next_after_session_ref": {"anyOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]}
+        }
+      },
+      "EndOwnSession": {
+        "type": "object", "additionalProperties": false, "required": ["session_ref"],
+        "properties": {"session_ref": {"$ref": "#/components/schemas/TimerReference"}}
       }
     },
     "parameters": {
@@ -5790,7 +5892,7 @@
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
       },
       "AccountForbidden": {
-        "description": "403 on a protected route: Origin or CSRF marker refused, or the current permission result is outcome deny or error facts_unavailable (http-api-v1 section 4.1; an unknown fact never permits). No reason is distinguished.",
+        "description": "403 on a protected route: Origin or CSRF marker refused, the current permission result is outcome deny or error facts_unavailable (http-api-v1 section 4.1; an unknown fact never permits), or the selected sign-in is unknown or not one of the account (http-api-own-sessions-v1 section 4). No reason is distinguished.",
         "headers": {
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}

@@ -169,7 +169,8 @@ endif()
 # #1306. One native lifetime per selector. Only F07 links the simulated F5 answer.
 if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
-        F06_unavailable F08_unqualified F09_public)
+        F06_unavailable F08_unqualified F09_public F16_list F17_other F18_current F19_pages
+        F20_scope F21_guard)
     set(assembly_credit_rows F02_simulated_providers F10_drain F11_overlay_links
         F12_saved_maximum F13_saved_rule F14_saved_points F15_saved_milestone)
     set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
@@ -254,7 +255,7 @@ if(SUBATHON_BUILD_API_1573_HOST_TESTS)
             H80 H82 H84 H86 H87 H88 H89 H90 H91 H92 H93 H94 H95 H96 H97 H98 H99 H100 H101 H102 H103
             H104 H105 H106 H107 H108 H109 H110 H111 H112 H113 H114 H115 H116 H117 H118
             H119 H120 H121 H122 H123 H124 H125 H126 H127 H128 H129 H130 H131 H132 H133 H134 H135 H136
-            H137 H138 H139 H140 H141 H142)
+            H137 H138 H139 H140 H141 H142 H143)
         add_test(NAME api-1573-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1573-host.${row} PROPERTIES
             LABELS "api-1573-host;acceptance;qt;server;loopback" TIMEOUT 240

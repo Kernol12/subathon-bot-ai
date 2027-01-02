@@ -938,6 +938,7 @@ class SetupTimeTests final : public QObject {
                    previews = offer(R"("api.review-previews.v1")"),
                    live = offer(R"("api.live-rules.v1")"),
                    kinds = offer(R"("api.setup-trial-kinds.v1")"),
+                   own = offer(R"("api.own-sessions.v1")"),
                    full = offer(R"("api.timer-editorial.v1")");
         const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                                      "X-Subathon-Upgrade: compatible-client-or-server\r\n");
@@ -955,13 +956,14 @@ class SetupTimeTests final : public QObject {
             REPLY(r.wire(previews).bytes, refused);
             REPLY(r.wire(live).bytes, refused);
             REPLY(r.wire(kinds).bytes, refused);
+            REPLY(r.wire(own).bytes, refused);
             REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
         r.open();
         for (const auto &text :
-             {kinds, old, required, credited, debt, refund, rates, previews, live})
+             {own, kinds, old, required, credited, debt, refund, rates, previews, live})
             r.same(capability, r.exchange(text), ok_reply(expected_offer::body()));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
@@ -1455,9 +1457,10 @@ class SetupTimeTests final : public QObject {
         REPLY(r.wire(offer(R"("api.review-previews.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
-        REPLY(r.wire(offer(R"("api.setup-trial-kinds.v1")")).bytes,
-              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
-                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        for (const auto name : {R"("api.setup-trial-kinds.v1")", R"("api.own-sessions.v1")"})
+            REPLY(r.wire(offer(name)).bytes,
+                  failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                          "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         const correction::Ask one{"1", std::string(66, '0')};
         const auto excluded = [&](std::string_view lines) {
             for (const auto path :

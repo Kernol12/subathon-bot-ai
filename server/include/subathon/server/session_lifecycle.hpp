@@ -82,10 +82,22 @@ struct InspectAccountSessions {
     std::optional<std::string> after_session_ref;
     std::uint64_t page_size = 64;
 };
+// #976: the same two on the requesting account itself, which the work takes from the resolved
+// actor. So no caller names an account.
+struct RevokeOwnSession {
+    LifecycleActor actor;
+    std::string target_session_ref;
+};
+struct InspectOwnSessions {
+    LifecycleActor actor;
+    std::optional<std::string> after_session_ref;
+    std::uint64_t page_size = 64;
+};
 // The trusted route selects the operation. A missing trusted binding fails unavailable.
 using SessionLifecycleCommand =
     std::variant<IssueAccountSession, RotateAccountSession, ReauthenticateAccountSession,
-                 LogoutAccountSession, RevokeAccountSession, InspectAccountSessions>;
+                 LogoutAccountSession, RevokeAccountSession, InspectAccountSessions,
+                 RevokeOwnSession, InspectOwnSessions>;
 
 // Preflight complete values and nested profiles under §3 before copying.
 struct SessionLifecycleLimits {
