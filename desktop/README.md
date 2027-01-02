@@ -120,7 +120,12 @@ What follows after six decimals, or below 1 after six digits, is cut off and mar
 If the server offers `api.review-previews.v1`, Preview several lets up to five items of the page be selected, each
 for acceptance or rejection with its own choices (#1677). Preview selection asks about all of them at once. The
 server calculates them in the order of their arrival, each after the acceptances before it, and the page shows the
-result on each card, with exact fractions for a rate. Nothing can be decided there. Every change removes the results.
+result on each card, with exact fractions for a rate. Every change removes the results. Confirm ready items then
+decides all that are ready and skips the rest, with one reason for the acceptances and one for the rejections. The
+decisions are sent one after the other in the same order, and a report says of each what became of it. The first
+result that is not as previewed stops the rest, which needs another preview. Only the time added and the time lost
+to the cap may differ. A decision without a clear answer stops the rest too, and only Retry sends that one again.
+The lock on other decisions then ends only with a clear answer or a new sign-in.
 Exchange rates shows what the server says about its rate source: the last successful fetch, its age, waits, failures,
 the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
 back. The age is that of the last successful fetch, as it was at this read. Use Frankfurter/ECB chooses the only

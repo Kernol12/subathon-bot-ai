@@ -3442,6 +3442,13 @@
         "text": "Unterstützung angenommen"
       }
     },
+    "review.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie die übrigen Einträge erneut, bevor Sie entscheiden."
+      }
+    },
     "review.author_grant": {
       "parameters": {},
       "plural": null,
@@ -3482,6 +3489,13 @@
       "plural": null,
       "forms": {
         "text": "Eine Servergrenze wurde erreicht."
+      }
+    },
+    "review.confirm_ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bereite Einträge bestätigen"
       }
     },
     "review.conflict": {
@@ -3761,6 +3775,13 @@
         "text": "Geben Sie eine positive Zahl mit höchstens 256 Ziffern ein, bei Bedarf mit Dezimalkomma und ohne Tausendertrennzeichen."
       }
     },
+    "review.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bereit zur Bestätigung"
+      }
+    },
     "review.reason": {
       "parameters": {},
       "plural": null,
@@ -3929,6 +3950,13 @@
         "text": "Die Zahlung muss geprüft werden."
       }
     },
+    "review.skip": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Eintrag wird übersprungen."
+      }
+    },
     "review.smaller": {
       "parameters": {},
       "plural": null,
@@ -3983,6 +4011,13 @@
       "plural": null,
       "forms": {
         "text": "Aus Auswahl entfernen"
+      }
+    },
+    "review.unsent": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht gesendet. Der Vorgang wurde vorher angehalten."
       }
     },
     "review.unsupported": {

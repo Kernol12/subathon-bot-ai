@@ -815,6 +815,7 @@ Window {
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.review
+                stop: window.stop
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
                 onTurned: scroll.contentItem.contentY = 0
             }

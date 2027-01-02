@@ -495,8 +495,10 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, co
 }
 
 // What the answer to this decision says for certain: what was credited or that it was rejected, why
-// neither was done, or that another decision or state came first. None if that remains unclear.
-QVariantList linesOfDecision(const HttpReply &reply, const QJsonObject &asked) {
+// neither was done, or that another decision or state came first. None if that remains unclear. If
+// it was made, also what it credited, which is empty for a Reject.
+QVariantList linesOfDecision(const HttpReply &reply, const QJsonObject &asked,
+                             std::optional<QJsonObject> &made) {
     if (reply.status == 409)
         return failureOf(reply) == u"conflict"
                    ? QVariantList{line({}, isReject(asked) ? "review.reject_conflict"
@@ -514,14 +516,17 @@ QVariantList linesOfDecision(const HttpReply &reply, const QJsonObject &asked) {
             return {};
     if (!decided)
         return linesOfRefusal(body["status"].toString(), body["blockers"], asked);
-    if (isReject(asked))
-        return body["status"] == "rejected" && body["actual"].isNull()
-                   ? QVariantList{line({}, "review.rejected")}
-                   : QVariantList{};
+    if (isReject(asked)) {
+        if (body["status"] != "rejected" || !body["actual"].isNull())
+            return {};
+        made.emplace();
+        return {line({}, "review.rejected")};
+    }
     const auto actual = body["actual"].toObject();
     const auto totals = linesOfTotals(actual);
     if (body["status"] != "applied" || actual.size() != 4 || totals.isEmpty())
         return {};
+    made = actual;
     return QVariantList{line({}, "review.accepted")} + totals;
 }
 
@@ -529,6 +534,9 @@ QVariantList linesOfDecision(const HttpReply &reply, const QJsonObject &asked) {
 bool isRefused(const HttpReply &reply) {
     return http_json::requestRefused(reply) || (QList{405, 406, 415}.contains(reply.status) &&
                                                 failureOf(reply) == u"invalid_primitive");
+}
+QString whyRefused(const HttpReply &reply) {
+    return reply.status == 413 || reply.status == 431 ? "review.capacity" : "time.invalid";
 }
 } // namespace
 
@@ -575,6 +583,28 @@ void ReviewModel::forget() {
     kept_.clear();
     support_.clear();
     result_.clear();
+    joint_ = false;
+    dropReport();
+}
+
+void ReviewModel::dropReport() {
+    steps_.clear();
+    step_ = -1;
+    running_ = false;
+}
+
+// Gives up the rest of a confirmation at once. Its decision that is on its way, also in a retry,
+// stays unclear.
+void ReviewModel::halt() {
+    running_ = false;
+    for (auto &step : steps_)
+        step.request = {};
+    if (!joint_ || !sent_.contains("reason"))
+        return;
+    ++generation_; // as in clear()
+    sent_ = {};
+    status_.clear();
+    transport_->cancelReview();
 }
 
 void ReviewModel::sessionChanged() {
@@ -583,10 +613,21 @@ void ReviewModel::sessionChanged() {
     const bool renewed = std::exchange(session_, session) != session;
     const bool stays = std::exchange(connected_, connected) && connected && !renewed;
     const bool several = severalOffered();
-    if (std::exchange(several_, several) != several && stays)
-        many_ ? closePreview() : emit cardChanged();
-    if (stays)
+    if (stays) {
+        const bool other = std::exchange(several_, several) != several;
+        // A retry needs only the ordinary review, but no decision is out during a sign-out.
+        if ((running_ && !several) || (joint_ && sent_.contains("reason") && signingOut())) {
+            halt();
+            emit changed();
+        } else if (other && many_) {
+            closePreview();
+        } else if (other || joint_) { // A retry waits for the end of a sign-out.
+            emit cardChanged();
+        }
         return;
+    }
+    several_ = several;
+    halt();
     // Without the server the page stays as long as the same session can come back.
     const bool offered =
         connected || (offered_ && signedIn() &&
@@ -625,6 +666,7 @@ void ReviewModel::leave() {
         return;
     outcome_ = Outcome::None;
     result_.clear();
+    dropReport();
     clear();
     emit changed();
 }
@@ -634,6 +676,8 @@ void ReviewModel::refresh() {
         return;
     outcome_ = Outcome::None;
     result_.clear();
+    if (kept_.isEmpty())
+        dropReport();
     request();
 }
 
@@ -642,6 +686,8 @@ void ReviewModel::next() {
         return;
     outcome_ = Outcome::None;
     result_.clear();
+    if (kept_.isEmpty())
+        dropReport();
     request(next_);
 }
 
@@ -682,6 +728,7 @@ void ReviewModel::confirm() {
     body["operation_id"] = newOperation();
     outcome_ = Outcome::None;
     result_.clear();
+    dropReport();
     send(body);
 }
 
@@ -745,12 +792,17 @@ void ReviewModel::closePreview() {
     emit cardChanged();
 }
 
-// What was calculated without a change says nothing any more. The reason stays with the card.
+// What was calculated without a change says nothing any more. The reason stays with the card, but
+// those of a selection go too.
 void ReviewModel::withdraw() {
     detail_.clear();
     ready_ = {};
-    for (auto &draft : drafts_)
+    for (auto &reason : reasons_)
+        reason.clear();
+    for (auto &draft : drafts_) {
         draft.detail.clear();
+        draft.ready = draft.award = {};
+    }
 }
 
 // One rate replaces another, and what was typed belongs to its direction alone.
@@ -815,8 +867,7 @@ QJsonObject ReviewModel::requestOf(int row) const {
 bool ReviewModel::severalOffered() const {
     return connected_ && signedIn() && session_ == login_->session() &&
            connection_->hasCapability("api.contribution-review.v1") &&
-           connection_->hasCapability("api.review-previews.v1") &&
-           login_->signOutId() != u"overlay.running";
+           connection_->hasCapability("api.review-previews.v1") && !signingOut();
 }
 
 void ReviewModel::startMany() {
@@ -848,7 +899,7 @@ QVariantList ReviewModel::picks() const {
         picks << QVariantMap{{"open", canPick(row)},    {"side", side},
                              {"choices", choices(row)}, {"manual", draft.isManual()},
                              {"rate", draft.rate},      {"badRate", draft.isWrong()},
-                             {"detail", draft.detail}};
+                             {"detail", draft.detail},  {"ready", !draft.ready.isEmpty()}};
     }
     return picks;
 }
@@ -885,6 +936,7 @@ void ReviewModel::previewMany() {
     for (const int row : drafts_.keys())
         items << requestOf(row);
     outcome_ = Outcome::None;
+    dropReport();
     withdraw();
     send({{"items", items}});
 }
@@ -902,39 +954,131 @@ QVariantList ReviewModel::linesFor(int row, const HttpReply &reply, const QJsonO
 }
 
 // Shows the answers about all selected rows, each checked like one of its own, or none of them.
+// Only then can the ready ones be confirmed.
 void ReviewModel::takeMany(const HttpReply &reply, const QJsonArray &asked) {
     const auto items = http_json::successObject(reply, {"items"})["items"].toArray();
     const auto offers = offers_;
     const auto rows = drafts_.keys();
-    bool whole = items.size() == rows.size() && reply.body.size() <= 65536, accepts = false;
+    bool whole = items.size() == rows.size() && reply.body.size() <= 65536;
     for (qsizetype at = 0; whole && at < rows.size(); ++at) {
         const auto answer = items[at].toObject();
         auto &draft = drafts_[rows[at]];
         QString revision;
-        draft.detail = linesFor(rows[at], {200, reply.headers, QJsonDocument(answer).toJson()},
-                                asked[at].toObject(), revision);
+        const auto request = asked[at].toObject();
+        const auto lines = linesFor(rows[at], {200, reply.headers, QJsonDocument(answer).toJson()},
+                                    request, revision);
         QStringList sources; // each only once
         for (const auto &source : answer["conversion"]["sources"].toArray())
             sources << QString::fromUtf8(QJsonDocument(source.toObject()).toJson());
-        whole = !draft.detail.isEmpty() && sources.removeDuplicates() == 0;
-        if (!revision.isEmpty() && draft.rejects)
+        whole = !lines.isEmpty() && sources.removeDuplicates() == 0;
+        draft.detail << line({}, revision.isEmpty() ? "review.skip" : "review.ready") << lines;
+        if (revision.isEmpty())
+            continue;
+        draft.ready = request;
+        draft.ready["expected_revision"] = revision;
+        if (draft.rejects)
             draft.detail << line({}, "review.reject_warning");
-        accepts |= !revision.isEmpty() && !draft.rejects;
+        else
+            draft.award = answer["award"].toObject();
     }
     if (whole) {
-        detail_ = accepts ? QVariantList{line({}, "review.time_notice")} : QVariantList{};
+        detail_ = asksReason(false) ? QVariantList{line({}, "review.time_notice")} : QVariantList{};
         return;
     }
     withdraw();
     offers_ = offers;
-    detail_ = {line({}, !http_json::requestRefused(reply) ? "review.no_preview"
-                        : reply.status == 400             ? "time.invalid"
-                                                          : "review.capacity")};
+    detail_ = {line({}, http_json::requestRefused(reply) ? whyRefused(reply)
+                                                         : QString("review.no_preview"))};
+}
+
+// Whether one of this side is ready.
+bool ReviewModel::asksReason(bool rejects) const {
+    return many_ && std::ranges::any_of(drafts_, [rejects](const Draft &draft) {
+               return draft.rejects == rejects && !draft.ready.isEmpty();
+           });
+}
+
+QVariantList ReviewModel::reasons() const {
+    QVariantList reasons;
+    for (const bool rejects : {false, true})
+        reasons << QVariantMap{
+            {"asks", asksReason(rejects)},
+            {"bad", !reasons_[rejects].isEmpty() && !isReason(reasons_[rejects])}};
+    return reasons;
+}
+
+void ReviewModel::setReason(const QString &reason, bool rejects) {
+    if (!canRefresh() || !asksReason(rejects) || reason == reasons_[rejects])
+        return;
+    reasons_[rejects] = reason;
+    emit reasonChanged();
+}
+
+bool ReviewModel::canConfirmMany() const {
+    const bool accepts = asksReason(false), rejects = asksReason(true);
+    return (accepts || rejects) && canRefresh() && severalOffered() && kept_.isEmpty() &&
+           (!accepts || isReason(reasons_[0])) && (!rejects || isReason(reasons_[1]));
+}
+
+// Takes over what is shown before anyone hears of it, so that a second press finds nothing.
+void ReviewModel::confirmMany() {
+    if (!canConfirmMany())
+        return;
+    dropReport();
+    for (const int row : drafts_.keys()) {
+        const auto &draft = drafts_[row];
+        Step step{rows_[row].toList().first(4), draft.rejects, draft.ready, draft.award, {}};
+        if (draft.ready.isEmpty())
+            step.lines = draft.detail.sliced(1); // without the word that it is skipped
+        else
+            step.request["reason"] = reasons_[draft.rejects];
+        steps_ << step;
+    }
+    outcome_ = Outcome::None;
+    result_.clear();
+    joint_ = running_ = true;
+    sendNext();
+}
+
+// Sends the next ready decision, or none if there is no other or it may not be sent now.
+bool ReviewModel::sendNext() {
+    int next = step_ + 1;
+    while (next < steps_.size() && steps_[next].request.isEmpty())
+        ++next;
+    if (next == steps_.size() || !open_ || !severalOffered())
+        return false;
+    step_ = next;
+    support_ = steps_[next].support;
+    auto body = std::exchange(steps_[next].request, {});
+    body["operation_id"] = newOperation();
+    send(body);
+    return true;
+}
+
+// What is not answered waits for its answer or its turn, is unclear or was never sent.
+QVariantList ReviewModel::report() const {
+    QVariantList report;
+    for (int at = 0; at < steps_.size(); ++at) {
+        const auto &step = steps_[at];
+        const QString word = at == step_ && sent_.contains("reason") ? "overlay.running"
+                             : at == step_ && !kept_.isEmpty()       ? "twitch.link_unsure"
+                             : running_                              ? "review.ready"
+                                                                     : "review.unsent";
+        const auto lines = step.lines.isEmpty() ? QVariantList{line({}, word)} : step.lines;
+        report << QVariantMap{{"side", step.rejects ? "reject" : "accept"},
+                              {"lines", step.support + lines}};
+    }
+    return report;
+}
+
+bool ReviewModel::previewAgain() const {
+    return !running_ && kept_.isEmpty() &&
+           std::ranges::any_of(steps_, [](const Step &step) { return step.lines.isEmpty(); });
 }
 
 // The rule of the server: 1 to 256 bytes, and nothing is changed.
-bool ReviewModel::isReason() const {
-    return !reason_.isEmpty() && reason_.isValidUtf16() && reason_.toUtf8().size() <= 256;
+bool ReviewModel::isReason(const QString &reason) {
+    return !reason.isEmpty() && reason.isValidUtf16() && reason.toUtf8().size() <= 256;
 }
 
 void ReviewModel::setReason(const QString &reason) {
@@ -961,6 +1105,8 @@ void ReviewModel::decide() {
     support_ = rows_[previewed_].toList().first(4); // its kind, amount, name and arrival
     outcome_ = Outcome::None;
     result_.clear();
+    joint_ = false;
+    dropReport();
     send(body);
 }
 
@@ -973,7 +1119,10 @@ bool ReviewModel::keepsReject() const { return isReject(QJsonDocument::fromJson(
 
 QVariantList ReviewModel::result() const {
     const auto *unsure = keepsReject() ? "review.reject_unsure" : "review.accept_unsure";
-    return unconfirmed() ? QVariantList{line({}, unsure)} + support_ : result_;
+    if (!unconfirmed())
+        return result_;
+    return QVariantList{line({}, unsure)} +
+           (step_ == -1 ? support_ : QVariantList{}); // or a report
 }
 
 void ReviewModel::request(const QString &after) {
@@ -981,9 +1130,10 @@ void ReviewModel::request(const QString &after) {
 }
 
 // Sends a decision, a Resume or a read of the list, until whose answer the page shows nothing else,
-// or a preview, which leaves the list as it is.
+// or a preview, which leaves the list as it is. A report says itself what it waits for.
 void ReviewModel::send(const QJsonObject &body) {
     const bool preview = isPreview(body), decision = body.contains("reason");
+    const bool further = running_ && rows_.isEmpty(); // after the first, so the page stays
     if (!preview)
         clear();
     const auto authorization = login_->authorizationValue();
@@ -993,11 +1143,11 @@ void ReviewModel::send(const QJsonObject &body) {
     sent_ = body;
     if (preview)
         detail_ = {line({}, "overlay.running")};
-    else
+    else if (!decision || step_ == -1)
         status_ = "overlay.running";
     const QPointer self(this);
     const auto generation = ++generation_;
-    preview ? emit cardChanged() : emit changed();
+    preview || further ? emit cardChanged() : emit changed();
     if (!self || generation != generation_)
         return;
     const auto post = decision                 ? &ReviewTransport::decideReview
@@ -1046,10 +1196,23 @@ void ReviewModel::complete(const TransportResult &result) {
     } else if (sent.contains("reason")) {
         status_.clear();
         const bool refused = isRefused(*reply);
-        result_ = refused ? QVariantList{line({}, refusalOf(sent))} : linesOfDecision(*reply, sent);
-        if (!result_.isEmpty())
+        std::optional<QJsonObject> made;
+        auto lines =
+            refused ? QVariantList{line({}, refusalOf(sent))} : linesOfDecision(*reply, sent, made);
+        if (refused && joint_) // The first answer to a retried one was unclear and stays so.
+            lines = running_ ? lines << line({}, whyRefused(*reply)) : QVariantList{};
+        if (!lines.isEmpty())
             kept_.clear();
-        if (!result_.isEmpty() && !refused) {
+        (step_ == -1 ? result_ : steps_[step_].lines) = lines;
+        // The time that fits under the cap can differ from the preview, but not these two.
+        const auto expected = [&](const char *name) {
+            return made->value(name) == steps_[step_].award.value(name);
+        };
+        if (running_ && made && expected("debt_repaid_ms") && expected("micro_points") &&
+            sendNext())
+            return;
+        halt();
+        if (!lines.isEmpty() && (!refused || joint_)) {
             returned_ = true; // as after a Resume
             return request();
         }

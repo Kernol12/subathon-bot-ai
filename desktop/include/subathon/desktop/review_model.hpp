@@ -58,7 +58,11 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 // and nothing else can be decided or ended meanwhile. Detach before replacing a borrowed session or
 // port.
 // Instead of one card up to five can be selected, each for one side, and previewed in one read.
-// Nothing is decided there. It ends with any other read, the session or the start of a sign-out.
+// It ends with any other read, the session or the start of a sign-out. What is ready there can be
+// confirmed at once, with one reason for each side. Then one decision follows the other, each as it
+// was previewed, and the first result that is not as expected ends this. Nothing that was not sent
+// by then is ever sent, and an unclear one is kept as above, where not even a refused retry settles
+// it.
 class ReviewModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -98,6 +102,14 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(bool many READ many NOTIFY cardChanged)
     Q_PROPERTY(QVariantList picks READ picks NOTIFY cardChanged)
     Q_PROPERTY(bool canPreviewMany READ canPreviewMany NOTIFY cardChanged)
+    // For the acceptances and then for the rejections: whether one is ready and "asks" for a
+    // reason, and whether that is "bad". setReason() takes them.
+    Q_PROPERTY(QVariantList reasons READ reasons NOTIFY reasonChanged)
+    Q_PROPERTY(bool canConfirmMany READ canConfirmMany NOTIFY reasonChanged)
+    // Each row of the last confirmation with its "side" and its "lines", which end with what became
+    // of it, and whether the rest needs another preview.
+    Q_PROPERTY(QVariantList report READ report NOTIFY cardChanged)
+    Q_PROPERTY(bool previewAgain READ previewAgain NOTIFY cardChanged)
     // What became of the last decision, as the lines of a row, and whether that is not known.
     Q_PROPERTY(QVariantList result READ result NOTIFY changed)
     Q_PROPERTY(bool unconfirmed READ unconfirmed NOTIFY changed)
@@ -117,7 +129,7 @@ class ReviewModel final : public QObject {
     bool offered() const { return offered_; }
     QString statusId() const { return status_; }
     QVariantList rows() const { return rows_; }
-    bool canRefresh() const { return open_ && connected_ && sent_.isEmpty(); }
+    bool canRefresh() const { return open_ && connected_ && sent_.isEmpty() && !running_; }
     bool canNext() const { return !next_.isEmpty(); }
     QString noticeId() const;                              // what became of the last Resume
     QList<int> resumable() const { return units_.keys(); } // the rows of an automatic credit
@@ -137,7 +149,7 @@ class ReviewModel final : public QObject {
     bool canReason() const { return !ready_.isEmpty(); }
     QString reason() const { return reason_; }
     void setReason(const QString &reason); // as it is typed, which sends nothing
-    bool badReason() const { return !reason_.isEmpty() && !isReason(); }
+    bool badReason() const { return !reason_.isEmpty() && !isReason(reason_); }
     // Each decision takes only its own ready preview.
     bool canAccept() const { return canCalculate() && canDecide("accept"); }
     bool rejecting() const { return drafts_.value(previewed_).rejects; }
@@ -146,9 +158,13 @@ class ReviewModel final : public QObject {
     bool many() const { return many_; }
     QVariantList picks() const;
     bool canPreviewMany() const;
+    QVariantList reasons() const;
+    bool canConfirmMany() const;
+    QVariantList report() const;
+    bool previewAgain() const;
     QVariantList result() const;
     bool unconfirmed() const { return open_ && !kept_.isEmpty() && !sent_.contains("reason"); }
-    bool canRetry() const { return unconfirmed() && canRefresh(); }
+    bool canRetry() const { return unconfirmed() && canRefresh() && !(joint_ && signingOut()); }
     QString retryId() const {
         return keepsReject() ? "review.retry_reject" : "review.retry_accept";
     }
@@ -179,6 +195,8 @@ class ReviewModel final : public QObject {
     Q_INVOKABLE void choose(const QString &word, int row);
     Q_INVOKABLE void setRate(const QString &rate, int row);
     Q_INVOKABLE void previewMany();
+    Q_INVOKABLE void setReason(const QString &reason, bool rejects);
+    Q_INVOKABLE void confirmMany(); // every row that is ready, once
 
   signals:
     void changed();
@@ -194,9 +212,9 @@ class ReviewModel final : public QObject {
     void endPreview();
     void withdraw();
     void forget();
-    bool isReason() const;
+    static bool isReason(const QString &reason);
     bool canDecide(const QString &intent) const {
-        return ready_["intent"] == intent && kept_.isEmpty() && isReason();
+        return ready_["intent"] == intent && kept_.isEmpty() && isReason(reason_);
     }
     void decide();
     bool keepsReject() const;
@@ -205,12 +223,17 @@ class ReviewModel final : public QObject {
         return canRefresh() && drafts_.contains(row) && !drafts_[row].rejects &&
                !offers_[row].interrupted;
     }
+    bool signingOut() const { return login_->signOutId() == u"overlay.running"; }
     bool severalOffered() const;
     bool canPick(int row) const;
     QJsonObject requestOf(int row) const;
     QVariantList linesFor(int row, const HttpReply &reply, const QJsonObject &asked,
                           QString &revision);
     void takeMany(const HttpReply &reply, const QJsonArray &asked);
+    bool asksReason(bool rejects) const;
+    bool sendNext();
+    void halt();
+    void dropReport();
     void askAbout(const QMap<int, QJsonObject> &attempts, int row);
     void request(const QString &after = {});
     void send(const QJsonObject &body);
@@ -247,6 +270,8 @@ class ReviewModel final : public QObject {
         QStringList chosen;
         QString rate, spelled; // as it was typed, and as the contract spells it or empty if wrong
         QVariantList detail;   // of a selected row
+        QJsonObject ready;     // as ready_, while that row can be confirmed
+        QJsonObject award;     // what its acceptance would credit then
         bool isManual() const;
         bool isWrong() const { return !rate.isEmpty() && spelled.isEmpty(); }
         bool isComplete() const { return !isManual() || !spelled.isEmpty(); }
@@ -255,9 +280,20 @@ class ReviewModel final : public QObject {
     bool several_ = false, many_ = false; // whether several were offered, and are selected
     QVariantList detail_;                 // of the open card, or above a selection
     QJsonObject ready_; // the previewed request with its revision, while it can be decided
-    QString reason_;
+    QString reason_, reasons_[2]; // of the open card, and of each side of a selection
     QByteArray kept_; // the decision that was sent and has no clear answer yet, or empty
     QVariantList support_, result_; // the support of that one, and the last clear answer
+    bool joint_ = false;            // whether it was confirmed together with others
+    struct Step {
+        QVariantList support;
+        bool rejects = false;
+        QJsonObject request; // as in its draft, with the reason, until it is sent or given up
+        QJsonObject award;   // as in its draft
+        QVariantList lines;  // why it is skipped or what became of it, or none yet
+    };
+    QList<Step> steps_;    // the rows of the last confirmation
+    int step_ = -1;        // the last of them that was to be sent
+    bool running_ = false; // until the last one is answered or the rest is given up
 };
 
 } // namespace subathon::desktop

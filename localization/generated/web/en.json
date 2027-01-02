@@ -3442,6 +3442,13 @@
         "text": "Support accepted"
       }
     },
+    "review.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview the remaining items again before deciding."
+      }
+    },
     "review.author_grant": {
       "parameters": {},
       "plural": null,
@@ -3482,6 +3489,13 @@
       "plural": null,
       "forms": {
         "text": "A server limit was reached."
+      }
+    },
+    "review.confirm_ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Confirm ready items"
       }
     },
     "review.conflict": {
@@ -3761,6 +3775,13 @@
         "text": "Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators."
       }
     },
+    "review.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ready to confirm"
+      }
+    },
     "review.reason": {
       "parameters": {},
       "plural": null,
@@ -3929,6 +3950,13 @@
         "text": "Payment needs review."
       }
     },
+    "review.skip": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This item will be skipped."
+      }
+    },
     "review.smaller": {
       "parameters": {},
       "plural": null,
@@ -3983,6 +4011,13 @@
       "plural": null,
       "forms": {
         "text": "Remove from selection"
+      }
+    },
+    "review.unsent": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Not sent. The sequence stopped earlier."
       }
     },
     "review.unsupported": {
