@@ -200,7 +200,7 @@ OrbitCase {
             shown("reviewRate").forceActiveFocus(Qt.TabFocusReason)
             tryVerify(() => item("reviewRate").activeFocus && orbit.checkedOf(item(direction)))
             keySequence(StandardKey.Undo)
-            settle()
+            verify(waitForPolish(win))
             compare(item("reviewRate").text, "", "nothing to undo after " + direction)
             type("reviewRate", "1.2500")
             type("reviewRate", "")
