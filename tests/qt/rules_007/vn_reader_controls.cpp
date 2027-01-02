@@ -2,9 +2,8 @@
 #include "vn_reader_controls.hpp"
 
 #include "../storage_036/reader_stores.hpp"
-#ifdef SUBATHON_RULES_007_RELEASES
+
 #include "../storage_036/domain_stores.hpp"
-#endif
 #include "fakes.hpp"
 
 namespace {
@@ -25,22 +24,13 @@ void advance_to_vn(const s3::DisposableFile &file) {
     require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
             "Open S23 for the vN advance");
     require(rules_007::picture(file.path()) == before, "The open changes nothing");
-#ifdef SUBATHON_RULES_007_RELEASES
     rules_007::expect_head(file.path(), 1);
-#endif
     rules_007::FakeSuccessorCatalog successor;
     require(successor.advance(writer, {}) == rules_007::ChainRefusal::none,
             "S23 advances to fixture vN through the #943 admission");
-#ifdef SUBATHON_RULES_007_RELEASES
     require(successor.applied == 2, "Both later steps");
     rules_007::expect_advanced(file.path(), before.tables);
-#else
-    s3::expect_rows(
-        s3::read_stopped(file, "SELECT max(version) FROM subathon_migration_history", 1),
-        {{s3::integer(25)}}, "The populated store is at fixture vN (v25, K19)");
-#endif
 }
-#ifdef SUBATHON_RULES_007_RELEASES
 // #738: the stopped v21 store P of a family, and in the place of its S23 the version 1 with every
 // row of it. The comparison with P names the four plan columns of v23 and the new empty tables.
 Stores derive_release(Owned p) {
@@ -49,15 +39,12 @@ Stores derive_release(Owned p) {
     out[st::P] = std::move(p);
     return out;
 }
-#endif
 
 // Each base's populated stores (STORAGE-036) and its S23 store advanced to fixture vN.
 struct VnStores : ReaderStores {
     std::array<Owned, base_count> vn;
     VnStores() {
-#ifdef SUBATHON_RULES_007_RELEASES
         derived = derive_release;
-#endif
         build_a();
         build_g();
         build_e();

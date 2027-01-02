@@ -5,15 +5,8 @@
 // reset), the restore owner (marker), and the application owners (actions).
 #include "../storage_035/successor_support.hpp"
 #include "../support/sqlite_test_support.hpp"
-#include "sqlite_successor_catalog.hpp"
-#ifdef SUBATHON_RULES_007_RELEASES // #738: the five programs on domain/, and no other user
 #include "domain_stores.hpp"
-#else
-// The rows on the old list compare the files of a store alone.
-namespace rules_007 {
-inline int picture(const QString &) { return 0; }
-} // namespace rules_007
-#endif
+#include "sqlite_successor_catalog.hpp"
 
 #include <QSet>
 #include <QSqlDatabase>
@@ -55,19 +48,15 @@ inline MigrationResult migrate(SqliteWriter &writer, MigrationMode mode,
     return std::move(**state);
 }
 
-// #943 stand-in. Revised baseline (776.56: "776.45 superseded by #943 L2"): vN is no longer
-// placed here at v22 on v21. The rules_007 fixture successor list
-// (successor/successor_fixture_entries.inc, K18) holds fixture vN (RULES-007's intended schema
-// plus the synthetic owner tables) at v25 on the rates copy (K19, 776.79), and advance() runs
-// the real successor admission from the v23 base. The host's `vn` is not read: the drift gate
-// (successor/README.md) binds the production statements to the list's.
+// #943 stand-in: the host's `vn` is not read. advance() runs the real successor admission over the
+// list of domain/ (#738), release 1 and the two steps with the synthetic owner tables.
 class FakeSuccessorCatalog final : public SuccessorCatalogPort {
   public:
     // The last caller manifest the shipped runner accepts (v21); C15's "old" inspection.
     static MigrationManifest predecessor() {
         return milestone_slot_interruption_repository_manifest();
     }
-    // The compiled fixture list (v1-v23, the rates copy and vN) with step N replaced by `vn`.
+    // The compiled list with its last step replaced by `vn`.
     static MigrationManifest manifest(const MigrationStep &vn) {
         const auto &compiled = sqlite_detail::compiled_successor_catalog();
         require(std::holds_alternative<sqlite_detail::CompiledSuccessorCatalog>(compiled),

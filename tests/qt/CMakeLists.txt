@@ -1220,15 +1220,6 @@ if(SUBATHON_BUILD_RATES_016_STAGE1)
     add_subdirectory(rates_016)
 endif()
 
-# SESSION-016 (#730) tests stage PR1: v26 catalog and RULES-007 host rows (default OFF, not in CI).
-option(SUBATHON_BUILD_SESSION_016_STAGE1 "Build the SESSION-016 v26 tests (intentional red)" OFF)
-if(SUBATHON_BUILD_SESSION_016_STAGE1)
-    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
-        message(FATAL_ERROR "SESSION-016 requires the STORAGE-021 and STORAGE-035 stage options")
-    endif()
-    add_subdirectory(session_016)
-endif()
-
 # ACCESS-001a (#1387, default OFF; the CI qt job turns it on): the v27 migration rows A1-A8.
 option(SUBATHON_BUILD_ACCESS_001A_TESTS "Build the ACCESS-001a v27 migration suite" OFF)
 if(SUBATHON_BUILD_ACCESS_001A_TESTS)

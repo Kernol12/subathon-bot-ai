@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// RULES-007 scenario fixture: a disposable real SQLite store at the shipped v23 base,
-// advanced to fixture vN (v25 on the rates copy, K19) by the test body through RULES-007's own
-// entry. Restart closes the host and the writer and reopens both on the same file.
+// RULES-007 scenario fixture: a disposable real SQLite store at release 1, advanced to the last
+// version of domain/ (#738) by the test body. Restart closes the host and the writer and reopens
+// both on the same file.
 #include "../storage_021/fake_ops02_update_hold.hpp"
 #include "../storage_021/owner_checks.hpp"
 #include "../support/restart_store_copy.hpp"
@@ -21,37 +21,21 @@
 namespace rules_007 {
 using subathon::server::rule_chain_state::testing::Corruption;
 
-// The stopped v23 base, built once per process from a blank file by the shipped W1 v22 advance
-// and the private v23 rebuild, as storage_036's advance_v22/advance_v23 do. Scenarios copy it.
-// 1026.7: at exactly v22 it also stages W1's initial clock checkpoint and application head
-// through the shipped owner (stage_clock_checkpoint_initial, as storage_035's E12 store), so
-// every rule-chain unit operation can advance the head (route (a), 1026.3 Q2). The rebuild
-// keeps them; each unit stage then appends one clock evidence row. build_v23_base builds one such
-// base with `head` as W1's head; its token must be "A", which s3::seed_root echoes.
-// #738: on the releases of format 2 the base is release 1, with the same W1 and no rebuild.
+// The stopped base, release 1, built once per process. Scenarios copy it. 1026.7: W1's initial
+// clock checkpoint and application head are staged through the shipped owner
+// (stage_clock_checkpoint_initial), so every rule-chain unit operation can advance the head
+// (route (a), 1026.3 Q2); each unit stage then appends one clock evidence row. build_v23_base
+// builds one such base with `head` as W1's head; its token must be "A", which s3::seed_root echoes.
 inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
                            const ApplicationStateSnapshot &head) {
     namespace s3 = storage_003_fixture;
     {
-#ifdef SUBATHON_RULES_007_RELEASES
         make_donor(file.path(), head);
         domain::write_first(file.path());
-#else
-        file.create_blank();
-        {
-            const auto witness =
-                s3::candidate(file, {0, sqlite_detail::ClockPredecessor::blank, {}, {}});
-            SqliteWriter writer;
-            require(writer.open(file.path(), s3::profile(s3::blank_advance)) == StorageError::none,
-                    "Open the blank base");
-            s3::expect_guarded_v22_advance(writer, s3::compiled_successor(), witness);
-            s3::shutdown_writer(writer);
-        }
-#endif
         {
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
-                    "Open v22 for the clock checkpoint");
+                    "Open the base for the clock checkpoint");
             std::optional<std::variant<SqliteBundleInitialDisposition, WorkError>> staged;
             s3::expect_commit(writer.run_idle_owner_work([&staged, &head](auto context) {
                 const auto session = context.begin();
@@ -65,29 +49,13 @@ inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
             require(staged && std::get_if<SqliteBundleInitialDisposition>(&*staged) &&
                         std::get<SqliteBundleInitialDisposition>(*staged) ==
                             SqliteBundleInitialDisposition::inserted,
-                    "W1 stages the clock checkpoint and head at v22");
+                    "W1 stages the clock checkpoint and head");
             s3::shutdown_writer(writer);
         }
-#ifndef SUBATHON_RULES_007_RELEASES
-        auto inspected = sqlite_detail::inspect_v22_pre_open(file.path(), s3::setup_profile);
-        require(std::holds_alternative<sqlite_detail::V22PreOpenWitness>(inspected),
-                "Authentic v22 base");
-        SqliteWriter writer;
-        require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open v22");
-        s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
-                               return sqlite_detail::enqueue_v23_rebuild(
-                                   std::get<sqlite_detail::V22PreOpenWitness>(inspected),
-                                   sqlite_detail::testing::FakeOps02UpdateHoldIssuer::issue(),
-                                   sqlite_detail::V23RebuildAccess::acquire(writer), {}, {},
-                                   std::move(done));
-                           }),
-                           23, 1);
-        s3::shutdown_writer(writer);
-#endif
         {
             SqliteWriter check;
             require(check.open(file.path(), s3::setup_profile) == StorageError::none,
-                    "Open v23 to check the clock checkpoint");
+                    "Open the base to check the clock checkpoint");
             qint64 checkpoints = 0, heads = 0;
             s3::expect_commit(check.run_idle_owner_work([&](auto context) {
                 const auto session = context.begin();
@@ -103,8 +71,7 @@ inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
                 session.commit();
                 return 1;
             }));
-            require(checkpoints == 1 && heads == 1,
-                    "The v23 base keeps the clock checkpoint and head");
+            require(checkpoints == 1 && heads == 1, "The base keeps the clock checkpoint and head");
             s3::shutdown_writer(check);
         }
     }
@@ -142,14 +109,6 @@ inline const QString &v23_credit_base() {
     static_cast<void>(built);
     static const QString path = file.path();
     return path;
-}
-// A literal of a row that runs on both lists: on the releases of format 2, and on the old list.
-template <class T> constexpr T per_list(T domain, T old) {
-#ifdef SUBATHON_RULES_007_RELEASES
-    return static_cast<void>(old), domain;
-#else
-    return static_cast<void>(domain), old;
-#endif
 }
 namespace faults = subathon::server::testing;
 using Kind = core::RuleTriggerKind;
@@ -238,7 +197,7 @@ class Scenario {
 
     explicit Scenario(ChainStoreLimits l = {}, const QString &base = v23_base()) : limits(l) {
         require(dir_.isValid(), "Disposable store directory");
-        require(QFile::copy(base, path()), "Copy the stopped v23 base");
+        require(QFile::copy(base, path()), "Copy the stopped base");
         open();
         // Receipts need retained documents (FKs, sqlite_receipts.cpp:41-44). RCF1 and a
         // receipt-bound MCA1 do not exist before #944, so arrivals reference one opaque,
@@ -281,9 +240,7 @@ class Scenario {
                 return QVariant(1);
             },
             10000));
-#ifdef SUBATHON_RULES_007_RELEASES
         expect_before_steps(path(), base);
-#endif
     }
     QString path() const { return path_; }
     chain::ChainKey key(const std::string &root) const { return {"I", root}; }
@@ -293,28 +250,18 @@ class Scenario {
         make();
         successor.asked.clear();
         successor.reopened = 0;
-#ifdef SUBATHON_RULES_007_RELEASES
         // The host knows no step of this list, so the real port runs without it. Every row that
         // the case wrote before the advance stays, and the owner has reopened its writer.
         const auto before = domain::contents(path());
         const auto advanced = successor.advance(*writer, {});
         require(successor.applied == 2 && successor.reopened == 1, "Two steps and one reopen");
         expect_advanced(path(), before);
-#else
-        const auto advanced = host->advance(successor);
-        require(successor.asked.size() == 1 && successor.reopened == 1 &&
-                    migration_content_sha256(successor.asked.front()).toHex() ==
-                        "23025f12ccc2e148a47949a1e8e76710aabf5d4900f721d56450b7d5c8b2bbf6",
-                "The host delegates once, with exactly fixture vN, and the owner reopens once");
-#endif
         return advanced == ChainRefusal::none ? host->start() : advanced;
     }
-    // #738, on the releases of format 2 alone: right before the step, after the arrival of "R", the
-    // v23 store of this head, receipt 2 with its attempt, the allocator at 2, and nothing else. The
-    // same without that store: both receipts and attempts as literals, and the fixed digest of the
-    // start once the second of each is taken away in memory. A row in any other table changes it.
+    // #738: right before the step, after the arrival of "R": both receipts and attempts and the
+    // allocator at 2 as literals, and the fixed digest of the start once the second of each is
+    // taken away in memory. A row in any other table changes it.
     void expect_arrival() const {
-#ifdef SUBATHON_RULES_007_RELEASES
         // The type and the bytes; I is the ID of receipt `id`.
         const auto row = [](const QByteArray &cells, char id = 2) {
             frozen_v38::Row out;
@@ -345,20 +292,6 @@ class Scenario {
         start.at("subathon_receipt_attempts").pop_back();
         start.at("subathon_receipt_allocator") = {row("i1 i1 I", 1)};
         domain::expect_digest(path(), start, donors().at(v23_base()).digest);
-        auto expected = donors().at(v23_base()).tables;
-        expected.at("subathon_receipts")
-            .push_back(row("i2 I btwitch baccount bevent bid-R bcheer i1 n n n n n n n n n i1000 "
-                           "bconnection barrival-cfg bctx"));
-        expected.at("subathon_receipt_attempts")
-            .push_back(row("i2 I i1 bcheer i1 n n n n n n n n n i1000 bconnection barrival-cfg "
-                           "bctx i0"));
-        expected.at("subathon_receipt_allocator") = {row("i1 i1 I")};
-        QStringList wrong;
-        for (const auto &[table, rows] : actual) // those of the release alone are empty
-            wrong += frozen_v38::compare_rows(QString(table) + " row ", rows, expected[table]);
-        require(wrong.isEmpty() && actual == expected,
-                "The arrival adds its receipt and attempt alone: " + wrong.join(", "));
-#endif
     }
     ChainRefusal restart(std::optional<ChainStoreLimits> l = {}) {
         host.reset();

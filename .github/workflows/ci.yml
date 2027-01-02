@@ -1670,11 +1670,11 @@ jobs:
             --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rules-007.xml"
           python3 - "$RUNNER_TEMP/rules-007.xml" <<'PYTHON'
           import hashlib, re, sys, xml.etree.ElementTree as ET
-          # #738: every suite on the old list and on the releases of format 2, each with the same named rows once:
-          # their number with both Qt hooks, and the digest of the sorted names.
+          # #738: every suite on the releases of format 2, each with its named rows once: their number with both
+          # Qt hooks, and the digest of the sorted names.
           expected = {"upgrade": ("39", "6c8c31523bc9796c"), "chain": ("59", "2ffe854a4121a071"),
                       "recovery": ("43", "042f4f6e5be940bf"), "successor-fixture": ("12", "2773fe3f6b05ed94")}
-          expected = {f"rules-007-{part}{end}.suite": rows for part, rows in expected.items() for end in ("", "-domain")}
+          expected = {f"rules-007-{part}-domain.suite": rows for part, rows in expected.items()}
           cases = [case for case in ET.parse(sys.argv[1]).getroot().findall("testcase") if case.get("name").startswith("rules-007-")]
           if sorted(case.get("name") for case in cases) != sorted(expected):
               raise SystemExit(f"RULES-007 ran {sorted(case.get('name') for case in cases)}, expected {sorted(expected)}")

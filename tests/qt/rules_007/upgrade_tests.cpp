@@ -8,26 +8,22 @@ namespace {
 // The store is still `whole`: beside its writer, after the regular shutdown and after the restart.
 // The shutdown moves what this writer `wrote` from the WAL to the main file; the rest stays equal,
 // the lasting settings of the file included.
-bool still(Scenario &s, decltype(picture({})) whole, [[maybe_unused]] bool wrote = false) {
+bool still(Scenario &s, Picture whole, bool wrote = false) {
     const bool open = picture(s.path()) == whole;
-#ifdef SUBATHON_RULES_007_RELEASES
     const auto settings = [&s] {
         return Observer(s.path()).rows(
             "SELECT * FROM pragma_user_version,pragma_application_id,pragma_page_size");
     };
     const auto set = settings();
-#endif
     s.host.reset();
     storage_003_fixture::shutdown_writer(*s.writer);
     QCoreApplication::processEvents();
     s.writer.reset();
     const auto now = picture(s.path());
-#ifdef SUBATHON_RULES_007_RELEASES
     if (settings() != set)
         return false;
     if (wrote && now.files[1].isEmpty())
         whole.files = now.files;
-#endif
     const bool stopped = now == whole;
     return s.restart() == ChainRefusal::none && open && stopped && picture(s.path()) == whole;
 }
@@ -41,8 +37,7 @@ class RulesChainState : public QObject {
         const auto whole = picture(s.path());
         const auto old =
             migrate(*s.writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
-        QVERIFY(old.reason == per_list(MigrationReason::unsupported_catalog_format,
-                                       MigrationReason::unsupported_version));
+        QVERIFY(old.reason == MigrationReason::unsupported_catalog_format);
         QVERIFY(!old.report);
         // R1: a changed vN digest at vN's L2 position, presented to successor recognition on a
         // stopped copy (776.65; the runner refuses manifests past v22, sqlite_migrations.cpp:620).
@@ -99,25 +94,12 @@ class RulesChainState : public QObject {
 
 // B3 witness (K18, V776F-1). It is defined here, after every frozen case, so no frozen line
 // moves. This executable links the real leaf under SUBATHON_SUCCESSOR_FIXTURE_CATALOG, so the
-// selected list is the rules_007 fixture list (K19): the rates copy at v24 and fixture vN at
-// v25. The production list fails it.
+// selected list is the rules_007 list of domain/ (K23). The production list fails it.
 #include "sqlite_successor_catalog.hpp"
 #include "successor/rule_chain_vn_ddl.hpp"
 
 namespace {
-void RulesChainState::b3SelectsTheRules007FixtureList() {
-    namespace sd = subathon::server::detail;
-#ifdef SUBATHON_RULES_007_RELEASES
-    expect_rules_list();
-#else
-    const auto &list = sd::sqlite_successor_catalog();
-    QCOMPARE(list.entries.size(), std::size_t{2});
-    QVERIFY(list.entries.front().id == rules_007_successor::rates_copy_id);
-    QCOMPARE(list.entries.front().version, sd::sqlite_v23_step_data().version + 1);
-    QCOMPARE(list.entries.back().version, sd::sqlite_v23_step_data().version + 2);
-    QVERIFY(list.entries.back().id == rules_007_successor::vn_id);
-#endif
-}
+void RulesChainState::b3SelectsTheRules007FixtureList() { expect_rules_list(); }
 } // namespace
 
 #include "../storage_035/w1_heads.hpp"
@@ -150,8 +132,7 @@ void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     Scenario s;
     CHAIN_OK(s.vn());
     s.host.reset();
-    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"),
-             per_list<qint64>(3, 25));
+    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(3));
     bool v22 = true, v23 = true;
     (void)qt_test_support::run_work(
         *s.writer,
@@ -169,18 +150,18 @@ void RulesChainState::c15UpgradeR1WriterRecognizesVn() {
     QVERIFY(s.writer->enqueue({{"INSERT INTO main.subathon_migration_history(version,migration_id,"
                                 "content_sha256) VALUES (?,'fixture-rule-chain-above-v1',"
                                 "zeroblob(32))",
-                                {per_list<qint64>(4, 26)}}},
+                                {qint64(4)}}},
                               [](auto) {}) == StorageError::invalid_batch);
     QVERIFY(picture(s.path()) == whole);
-    QCOMPARE(s.scalar("SELECT count(*) FROM subathon_migration_history WHERE version>?",
-                      {per_list<qint64>(3, 25)}),
-             qint64(0));
+    QCOMPARE(
+        s.scalar("SELECT count(*) FROM subathon_migration_history WHERE version>?", {qint64(3)}),
+        qint64(0));
     QVERIFY(still(s, whole, true));
     QVERIFY(refused_unchanged(
         stopped_copy(s, ".forged",
                      QString("UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
                              "WHERE version=%1")
-                         .arg(per_list(3, 25))),
+                         .arg(3)),
         {StorageError::invalid_options, MigrationReason::catalog_mismatch}));
 }
 // 776.66b, after #943 E11: a history row vN + 1 beyond the fixture list. The successor
@@ -194,7 +175,7 @@ void RulesChainState::c15UpgradeAboveVnRefusedBySuccessorAdmission() {
             s, ".above",
             QString("INSERT INTO subathon_migration_history(version,migration_id,content_sha256) "
                     "VALUES (%1,'fixture-rule-chain-above-v1',zeroblob(32))")
-                .arg(per_list(4, 26))),
+                .arg(4)),
         {StorageError::invalid_options, MigrationReason::unsupported_version}));
 }
 // #941 R2: W1's clock initial staging (sqlite_application_bundle.cpp:124) needs verified_v22,
@@ -232,19 +213,14 @@ void RulesChainState::c15UpgradeR2ClockStagingRefused() {
     QCOMPARE(rows(), before);
     QVERIFY(still(s, whole));
 }
-// #941 R4: caller v1-v23 and v1-vN manifests are refused at admission with
+// #941 R4: every caller manifest of the last versions is refused at admission with
 // {invalid_options, invalid_manifest} and no completion, in both modes. The
 // canonical v22 inspect completes unsupported_version; the canonical v22 advance takes the
 // dequeue refusal unsupported_version (sqlite_migrations.cpp:253-255). Nothing mutates.
-// #738: on format 2 the callers bring the whole list, release 1 alone and the two long lists of
-// format 1, and the inspect with v22 meets another format.
+// #738: the callers bring the whole list, release 1 alone and the two long lists of format 1 with
+// 23 and 25 steps, and the inspect with v22 meets another format.
 void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
     Scenario s;
-#ifndef SUBATHON_RULES_007_RELEASES
-    // A real store of version 23 is one version past v22.
-    const auto at_23 = migrate(*s.writer, MigrationMode::inspect, s3::compiled_successor());
-    QVERIFY(at_23.reason == MigrationReason::unsupported_version && !at_23.report);
-#endif
     CHAIN_OK(s.vn());
     s.host.reset();
     const auto before = store_bytes(s.path());
@@ -252,14 +228,13 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
     auto to_vn = FakeSuccessorCatalog::manifest(std::get<sqlite_detail::CompiledSuccessorCatalog>(
                                                     sqlite_detail::compiled_successor_catalog())
                                                     .manifest.steps.back());
-    QCOMPARE(to_vn.steps.size(), per_list<qsizetype>(3, 25));
-    auto to_v23 = to_vn; // v1-v23: without the rates copy and vN (K19)
+    QCOMPARE(to_vn.steps.size(), qsizetype{3});
+    auto first = to_vn; // release 1 alone
     for (int i = 0; i < 2; ++i) {
-        to_v23.steps.removeLast();
-        to_v23.supported_starting_versions.removeLast();
+        first.steps.removeLast();
+        first.supported_starting_versions.removeLast();
     }
-    std::vector<MigrationManifest> manifests{to_vn, to_v23};
-#ifdef SUBATHON_RULES_007_RELEASES
+    std::vector<MigrationManifest> manifests{to_vn, first};
     auto longer = s3::compiled_successor();
     for (int version = 23; version <= 25; ++version) {
         auto step = longer.steps.back();
@@ -273,7 +248,6 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
         if (version != 24)
             manifests.push_back(longer);
     }
-#endif
     const auto completions = std::make_shared<int>(0);
     for (const auto mode : {MigrationMode::inspect, MigrationMode::advance}) {
         for (const auto &manifest : manifests) {
@@ -286,10 +260,8 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
         QCoreApplication::processEvents();
         QCOMPARE(*completions, 0);
         QVERIFY(migrate(*s.writer, mode, s3::compiled_successor()).reason ==
-                (mode == MigrationMode::inspect
-                     ? per_list(MigrationReason::unsupported_catalog_format,
-                                MigrationReason::unsupported_version)
-                     : MigrationReason::unsupported_version));
+                (mode == MigrationMode::inspect ? MigrationReason::unsupported_catalog_format
+                                                : MigrationReason::unsupported_version));
     }
     // The canonical v22 advance is admitted, and its one completion refuses.
     const auto dequeued = std::make_shared<std::vector<MigrationReason>>();
@@ -305,7 +277,7 @@ void RulesChainState::c15UpgradeR4CallerManifestsRefused() {
     QVERIFY(still(s, whole));
 }
 // #941 R5: the clock pre-open probe (v21 manifest, sqlite_clock_checkpoint.cpp:165-172) and the
-// guarded clock advance (compiled v22 manifest) both refuse unsupported_version, unmutated; the
+// guarded clock advance (compiled v22 manifest) both refuse another catalog format, unmutated; the
 // advance refuses before changed_basis (storage_021/control_tests.cpp:1033-1043 precedent).
 void RulesChainState::c15UpgradeR5ClockPredecessorReadersRefuse() {
     Scenario s;
@@ -316,27 +288,8 @@ void RulesChainState::c15UpgradeR5ClockPredecessorReadersRefuse() {
     const auto whole = picture(copy), open = picture(s.path());
     const auto probe = sqlite_detail::probe_clock_checkpoint_predecessor(copy, s3::setup_profile);
     QVERIFY(probe.disposition == sqlite_detail::ClockPreOpenResult::Disposition::unavailable &&
-            probe.reason == per_list(MigrationReason::unsupported_catalog_format,
-                                     MigrationReason::unsupported_version) &&
-            !probe.witness);
+            probe.reason == MigrationReason::unsupported_catalog_format && !probe.witness);
     QVERIFY(store_bytes(copy) == stopped && picture(copy) == whole);
-#ifndef SUBATHON_RULES_007_RELEASES
-    // #738: a real store of version 22 is one version past v21, for the probe and for the runner.
-    const s3::DisposableFile v22;
-    storage_035_fixture::build_empty_v22(v22);
-    const auto seal = v22.seal();
-    const auto past =
-        sqlite_detail::probe_clock_checkpoint_predecessor(v22.path(), s3::setup_profile);
-    QVERIFY(past.disposition == sqlite_detail::ClockPreOpenResult::Disposition::unavailable &&
-            past.reason == MigrationReason::unsupported_version && !past.witness &&
-            v22.seal() == seal);
-    SqliteWriter writer;
-    QVERIFY(writer.open(v22.path(), s3::setup_profile) == StorageError::none);
-    const auto at_22 = migrate(writer, MigrationMode::inspect, FakeSuccessorCatalog::predecessor());
-    QVERIFY(at_22.reason == MigrationReason::unsupported_version && !at_22.report);
-    s3::shutdown_writer(writer);
-    QVERIFY(v22.seal() == seal);
-#endif
     const auto before = store_bytes(s.path());
     auto result = std::make_shared<std::optional<sqlite_detail::ClockAdvanceResult>>();
     const auto admitted = sqlite_detail::enqueue_clock_checkpoint_advance(
@@ -346,13 +299,12 @@ void RulesChainState::c15UpgradeR5ClockPredecessorReadersRefuse() {
         [result](sqlite_detail::ClockAdvanceResult r) { *result = std::move(r); });
     QVERIFY(admitted.error == StorageError::none && admitted.reason == MigrationReason::none);
     QVERIFY(QTest::qWaitFor([result] { return result->has_value(); }, 10000));
-    QVERIFY((*result)->migration.reason == per_list(MigrationReason::unsupported_catalog_format,
-                                                    MigrationReason::unsupported_version) &&
+    QVERIFY((*result)->migration.reason == MigrationReason::unsupported_catalog_format &&
             (*result)->refusal == sqlite_detail::ClockAdvanceRefusal::none);
     QVERIFY(store_bytes(s.path()) == before);
     QVERIFY(still(s, open));
 }
-// #941 R6: inspect_v22_pre_open and the v23 inspection fixture refuse unsupported_version; the
+// #941 R6: inspect_v22_pre_open and the v23 inspection fixture refuse another format; the
 // production inspect_v23_pre_open keeps resource_limit (sqlite_v23_rebuild.cpp:603-607).
 void RulesChainState::c15UpgradeR6PreOpenInspectionsRefuse() {
     Scenario s;
@@ -361,8 +313,7 @@ void RulesChainState::c15UpgradeR6PreOpenInspectionsRefuse() {
     const auto copy = stopped_copy(s, ".stopped");
     const auto before = store_bytes(copy);
     const auto whole = picture(copy);
-    const auto other_format =
-        per_list(MigrationReason::unsupported_catalog_format, MigrationReason::unsupported_version);
+    const auto other_format = MigrationReason::unsupported_catalog_format;
     const auto reason = [](const auto &v) {
         return std::holds_alternative<MigrationReason>(v) ? std::get<MigrationReason>(v)
                                                           : MigrationReason::none;
@@ -372,7 +323,6 @@ void RulesChainState::c15UpgradeR6PreOpenInspectionsRefuse() {
     QVERIFY(reason(sqlite_detail::inspect_v23_pre_open(copy, StorageLimits{})) ==
             MigrationReason::resource_limit);
     QVERIFY(store_bytes(copy) == before && picture(copy) == whole);
-#ifdef SUBATHON_RULES_007_RELEASES
     // #738: the public entries refuse before they look at a file or a writer, and the admission
     // refuses a stopped store one version past the list.
     QVERIFY(reason(sqlite_detail::inspect_v23_pre_open(copy + ".absent", StorageLimits{})) ==
@@ -390,7 +340,6 @@ void RulesChainState::c15UpgradeR6PreOpenInspectionsRefuse() {
                                        "INSERT INTO subathon_migration_history VALUES "
                                        "(4,'unknown-future-head',zeroblob(32))"),
                           {StorageError::invalid_options, MigrationReason::unsupported_version}));
-#endif
 }
 
 // C21 per §3.3 (a), one case per write path: receipt_intake.cpp:5 (C21a),
@@ -621,68 +570,43 @@ void RulesChainState::c15UpgradeR3R7ToR13Readers() {
 }
 } // namespace
 
-// K19 control (776.79, 776.83): verified_v24 binds the sealed rates identity, so it is false at
-// the list's fixture-rates-v24 head (24) and at the RULES-007 head (25). At 24 the reader
-// routing also stays false, since verified_rules007 binds only the RULES-007 entry.
-#include "../rates_015/v24_statement.hpp"
+// K19 control (776.79, 776.83) on the releases: version 2 governs and is no release, so the reader
+// routing is false there, and true at the last version.
 #include "sqlite_successor_readers.hpp"
 
 namespace {
-// verified_v24 and routed_successor in one session on `writer`, after requiring that the writer
-// is governing at an authenticated catalog head (V776T-2); a non-governing session reports
-// {true, true}, which fails every caller.
-std::pair<bool, bool> witnesses(SqliteWriter &writer) {
-    std::pair<bool, bool> out{true, true};
+// routed_successor in one session on `writer`, which must govern at an authenticated catalog head
+// (V776T-2).
+bool routed(SqliteWriter &writer) {
+    bool governing = false, out = false;
     (void)qt_test_support::run_work(
         writer,
         [&](SqliteWorkContext ctx) {
             const auto session = ctx.begin();
-            if (sqlite_detail::CatalogWriterAccess::governing(session))
-                out = {sqlite_detail::CatalogWriterAccess::verified_v24(session),
-                       sqlite_detail::routed_successor(session)};
+            governing = sqlite_detail::CatalogWriterAccess::governing(session);
+            out = sqlite_detail::routed_successor(session);
             return QVariant(1);
         },
         10000);
+    require(governing, "The writer governs at an authenticated head");
     return out;
 }
 void RulesChainState::k19VerifiedV24FalseAtFixtureHeads() {
-    Scenario s; // the v23 base
-#ifdef SUBATHON_RULES_007_RELEASES
+    Scenario s;
     // #738: version 2 of the releases governs and is no release, so nothing routes there.
     const s3::DisposableFile staged;
     const auto v24 = staged.path();
     s.copy_store(s.path(), v24);
     add_effects(staged);
     expect_head(v24, 2);
-#else
-    const auto v24 = s.path() + ".v24";
-    s.copy_store(s.path(), v24);
-    {
-        auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_k19_v24");
-        db.setDatabaseName(v24);
-        QSqlQuery query(db);
-        const auto &copy = sqlite_detail::sqlite_successor_catalog().entries.front();
-        require(db.open() && query.exec(QString::fromUtf8(rates_015::statement.data(),
-                                                          qsizetype(rates_015::statement.size()))),
-                "Apply the rates copy's statement");
-        query.prepare("INSERT INTO subathon_migration_history(version,migration_id,"
-                      "content_sha256) VALUES (24,?,?)");
-        query.addBindValue(QString::fromUtf8(copy.id.data(), qsizetype(copy.id.size())));
-        query.addBindValue(QByteArray::fromHex(QByteArray(copy.step_sha256_hex.data(), 64)));
-        require(query.exec(), "Append the rates copy's history row");
-    }
-    QSqlDatabase::removeDatabase("rules007_k19_v24");
-#endif
     {
         SqliteWriter writer;
         QVERIFY(writer.open(v24, {}) == StorageError::none);
-        QVERIFY(witnesses(writer) == std::pair(false, false));
+        QVERIFY(!routed(writer));
     }
-    CHAIN_OK(s.vn()); // the host's advance (I776T-3)
-    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"),
-             per_list<qint64>(3, 25));
-    QVERIFY(!witnesses(*s.writer).first);
-    QVERIFY(witnesses(*s.writer).second);
+    CHAIN_OK(s.vn());
+    QCOMPARE(s.scalar("SELECT max(version) FROM subathon_migration_history"), qint64(3));
+    QVERIFY(routed(*s.writer));
 }
 } // namespace
 
