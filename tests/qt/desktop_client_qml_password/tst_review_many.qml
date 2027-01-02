@@ -188,6 +188,23 @@ OrbitCase {
         choosing([], [other], picked())
         verify(!item("reviewSelection").enabled, "nothing is selected")
         asks(3, pair(other, "reject"))
+        // 1677.13: a deleted rate does not come back in the same card opened alone, nor there after a change of direction.
+        press("reviewPickAccept0")
+        press("reviewDirect0")
+        type("reviewRate0", "1.2500")
+        type("reviewRate0", "")
+        press("reviewManyClose")
+        press("reviewPreview0")
+        for (const direction of ["reviewInverse", "reviewDirect"]) {
+            press(direction)
+            shown("reviewRate").forceActiveFocus(Qt.TabFocusReason)
+            tryVerify(() => item("reviewRate").activeFocus && orbit.checkedOf(item(direction)))
+            keySequence(StandardKey.Undo)
+            settle()
+            compare(item("reviewRate").text, "", "nothing to undo after " + direction)
+            type("reviewRate", "1.2500")
+            type("reviewRate", "")
+        }
     }
 
     function test_A4_damaged() {
