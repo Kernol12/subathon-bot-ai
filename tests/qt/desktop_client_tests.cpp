@@ -575,6 +575,81 @@ const QByteArray kMinute = effect("616464", "milliseconds", "60000", "60000");
 const QString kCopied =
     QStringLiteral("offered | [Alpha] | Beta / rules.duplicate 2. Alpha off [Alpha] "
                    "[<b>A</b>\ne\u0301] #1 Alpha #2 Alpha #3 Beta / 100");
+// #1944: the rules changed while the event runs. Rows LM1-LM6 are M1-M6 of the brief's table.
+const QString kLive = "api.live-rules.v1", kClock = "api.timer-lifecycle.v1";
+// The last argument says how the timer stands. Without it the page is bound as before.
+template <class Model> void bindLive(Model &model, DraftRig &r) {
+    RulesSetupTransport &port = r;
+    if constexpr (requires {
+                      model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
+                  })
+        model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
+    else
+        model.bind(r.connection, r.login, port, &r.time, &r.guide);
+}
+struct LiveRig : DraftRig {
+    SignOutPeer leaving;
+    explicit LiveRig(const QStringList &offers = {kTime, kClock, kLive}) : DraftRig(offers) {
+        login.bindSignOut(leaving);
+        bindLive(model, *this);
+    }
+    // Answers the next read of the timer, which starts at the latest one second later.
+    bool clock(const TransportResult &sample) {
+        if (!wire.pending)
+            wake.advance(ms(1000));
+        return wire.read(sample);
+    }
+    // Negotiates anew with these names, at once.
+    void offer(const QStringList &names) {
+        server.replies = {negotiatedWith(QStringList{"api.login.v1", kTime, kClock} + names)};
+        connection.transportLost();
+    }
+    // Opens the page while the event runs as in `sample`. Says why there are no rules, or nothing.
+    QString open(const HttpReply &sample = active(), const HttpReply &rules = rulesReply("G")) {
+        return begin() == kRulesOpen && clock(sample) && rulesAnswer(rules) ? QString()
+                                                                            : "no rules";
+    }
+};
+QJsonObject liveOf(QJsonObject change) {
+    change["scope"] = "live";
+    return change;
+}
+QJsonObject liveOfG() { return liveOf(draftIn(draftOfG())); }
+// Switches the rule of G off and tries that for the running event. Says what went wrong, or
+// nothing.
+QString liveTry(LiveRig &r, int all = 1, int tries = 0) {
+    if (!r.model.canSwitch())
+        return "no switch";
+    r.model.switchRule();
+    if (const auto why = sendDraft(r, all, tries); !why.isEmpty())
+        return why;
+    return draftIn(r.drafts.last()) == liveOfG() && r.drafts.last().count(R"("scope")") == 1
+               ? QString()
+               : "another request";
+}
+QString liveDraft(LiveRig &r) {
+    const auto why = r.open();
+    return why.isEmpty() ? liveTry(r) : why;
+}
+// The same accepted from `revision` on, and its save: the ID, or what went wrong.
+QString liveSave(LiveRig &r, int all = 1, const QByteArray &revision = "0") {
+    const auto body =
+        changed(draftReply("G off").body, R"("revision":"0")", R"("revision":")" + revision + '"');
+    if (!r.draftAnswer(reply(200, body)))
+        return "no answer";
+    if (const auto why = sendSave(r, all); !why.isEmpty())
+        return why;
+    const auto id = ruleSaveId(r.saves.last(), liveOfG(), revision);
+    return id.isEmpty() ? "another save" : id;
+}
+// What is said of a trial or a save that was refused: the code with the place, or the notice.
+QString refusedAt(const LiveRig &r, const QString &notice) {
+    const auto refusal = r.model.trial()["refusal"].toMap();
+    return refusal.isEmpty()
+               ? notice
+               : refusal["nameId"].toString() +
+                     QString(" %1.%2").arg(refusal["rule"].toInt()).arg(refusal["action"].toInt());
+}
 // The name, the description, the state and the number of changes of the rule at `index`, as the
 // list gives them. A field that is not there is "none" or -1.
 QVariantList listedAt(const DraftRig &r, int index) {
@@ -6789,6 +6864,488 @@ class DesktopClientTests : public QObject {
         QVERIFY(r.saves.isEmpty() && r.timeAnswer(timeReply("G")) && r.rulesAnswer(rules));
         QCOMPARE(orderAt(r), "offered | rules.empty / rules.insert 1. X off [X] [] #1 X / 100 /  "
                              "/  // ");
+    }
+
+    void RulesLM1_running() {
+        LanguageModel language("en_US", std::nullopt);
+        // The new name alone gives no page. Without it nothing of the page changes.
+        LiveRig alone;
+        alone.offer({kLive});
+        QCOMPARE(alone.begin(), "in, 0, absent / 0, absent");
+        LiveRig older({kTime, kClock, "api.live-rules.v10"});
+        QCOMPARE(older.open(), "");
+        QVERIFY(older.timeAnswer(timeReply("G locked")));
+        older.model.switchRule();
+        older.model.beginChange("rules.insert");
+        QVERIFY(!older.model.canInsert() && older.model.draft().isEmpty());
+        QCOMPARE(attempt(older), "");
+        QVERIFY(older.tryAnswer(triedReply("Z")));
+        QCOMPARE(tryAt(older), kTriedG);
+        // Before the Start every request is the one of today.
+        LiveRig ahead;
+        QCOMPARE(ahead.open(test::ready()), "");
+        QVERIFY(ahead.timeAnswer(timeReply("G")) && ahead.model.canSwitch());
+        ahead.model.switchRule();
+        QCOMPARE(sendDraft(ahead), "");
+        QCOMPARE(draftIn(ahead.drafts.first()), draftIn(draftOfG()));
+        QVERIFY(ahead.draftAnswer(draftReply("G off")));
+        QCOMPARE(sendSave(ahead), "");
+        QVERIFY(!ruleSaveId(ahead.saves.first(), draftIn(draftOfG()), "0").isEmpty());
+
+        const QJsonObject held{{"pause_reasons", QJsonArray{"manual"}}};
+        const QJsonObject grace{{"phase", "grace"}, {"main_ms", "0"}};
+        auto both = grace;
+        both["pause_reasons"] = QJsonArray{"manual"};
+        for (const auto &sample : {active(), active(held), active(grace), active(both)}) {
+            LiveRig r;
+            QCOMPARE(r.open(sample), "");
+            QVERIFY(r.model.canSwitch() && r.model.canInsert());
+            QCOMPARE(attempt(r), "");
+            QVERIFY(r.tryAnswer(triedReply("Z")));
+            QCOMPARE(tryAt(r), kTriedG);
+            QCOMPARE(liveTry(r, 1, 1), "");
+            QVERIFY(r.draftAnswer(draftReply("G off")));
+            QCOMPARE(saveAt(r), kTriedOff + " // [Save]");
+            QCOMPARE(sendSave(r), "");
+            r.model.save();
+            QCOMPARE(r.saves.size(), 1);
+            QVERIFY(!ruleSaveId(r.saves.first(), liveOfG(), "0").isEmpty());
+            QVERIFY(r.saveAnswer(saveReply("saved 7273")));
+            QCOMPARE(saveAt(r), "offered | time.loading / saved / 100 /  /  // time.saved");
+            QVERIFY(r.rulesAnswer(rulesReply("G saved")));
+            QCOMPARE(saveAt(r), kSavedG + " / 100 /  /  // time.saved");
+            QVERIFY(r.model.canSwitch());
+        }
+
+        // A new rule in an empty list, one moved and one removed.
+        LiveRig fresh;
+        const auto empty = rulesReply("E0"), pair = rulesReply("T");
+        QCOMPARE(fresh.open(active(both), empty), "");
+        QCOMPARE(begun(fresh, "rules.insert"), "");
+        fresh.model.editText(0, "X");
+        auto change = liveOf(orderOf(empty, "new", 0, newRule("X")));
+        QCOMPARE(triedAs(fresh, change, idle("81", kNewOff)), "");
+        QCOMPARE(stored(fresh, change, "81", {newRule("X")}), "offered | [X]" + kStored);
+        LiveRig moving;
+        QCOMPARE(moving.open(active(), pair), "");
+        QCOMPARE(begun(moving, "rules.move_up", 1), "");
+        change = liveOf(orderOf(pair, "move", 1));
+        change["to"] = "0";
+        QCOMPARE(triedAs(moving, change, orderReply("Beta first 85").body), "");
+        const auto two = listOf(pair);
+        QCOMPARE(stored(moving, change, "85", {stamped(two[1].toObject(), false), two[0]}),
+                 "offered | [Beta] | Alpha" + kStored);
+        LiveRig removing;
+        QCOMPARE(removing.open(active(grace), pair), "");
+        QCOMPARE(begun(removing, "rules.remove"), "");
+        change = liveOf(orderOf(pair, "remove", 0));
+        QCOMPARE(triedAs(removing, change, orderReply("Alone 8c").body), "");
+        QCOMPARE(stored(removing, change, "8c", {two[1]}), "offered | [Beta]" + kStored);
+    }
+
+    // Only a current word that the event runs lets the owner change, try or save anything.
+    void RulesLM2_blocked() {
+        const auto off = draftReply("G off");
+        for (const QString how : {"finished", "503", "403", "expired"}) {
+            LiveRig r;
+            QCOMPARE(liveDraft(r), "");
+            QVERIFY(r.draftAnswer(off) && r.model.canSave());
+            if (how == u"expired") {
+                r.wake.advance(ms(1000));
+                r.wake.advance(ms(2000));
+                QVERIFY(r.model.canSave());
+                r.wake.advance(ms(1));
+            } else {
+                QVERIFY(r.clock(how == u"finished" ? finished()
+                                : how == u"503"    ? unavailable()
+                                                   : reply(403, {})));
+            }
+            const auto shown = how == u"finished"
+                                   ? kOffG + " frozen / 100 / timer.status.finished /  // "
+                                   : kOffG + " waiting / 100 / rules.live_wait /  // ";
+            QCOMPARE(saveAt(r), shown);
+            r.model.edit("5");
+            r.model.submit();
+            r.model.save();
+            QCOMPARE(saveAt(r), shown);
+            QCOMPARE(r.next(rulesReply("G")), kShownG); // the reads go on
+            QCOMPARE(r.drafts.size() + r.saves.size(), 1);
+            if (how == u"finished") {
+                r.model.discard();
+                r.model.switchRule();
+                QVERIFY(!r.model.canInsert() && r.model.draft().isEmpty());
+                QCOMPARE(attempt(r), "");
+                continue;
+            }
+            // Back again, the change is there and has to be tried anew.
+            QVERIFY(r.clock(active()));
+            QCOMPARE(saveAt(r), kOffG + " / 100 /  /  // ");
+            QCOMPARE(sendDraft(r, 2), "");
+            QVERIFY(r.clock(unavailable()));
+            QCOMPARE(r.draftsLate.size(), 1);
+            r.draftsLate.first()(off);
+            QVERIFY(r.clock(active()));
+            QCOMPARE(saveAt(r), kOffG + " / 100 /  /  // ");
+        }
+
+        // The Start is known from the page Time, but nothing of the timer yet.
+        LiveRig unknown;
+        QVERIFY(unknown.begin() == kRulesOpen && unknown.timeAnswer(timeReply("G locked")) &&
+                unknown.rulesAnswer(rulesReply("G")));
+        unknown.model.switchRule();
+        QVERIFY(!unknown.model.canInsert() && unknown.model.draft().isEmpty());
+        QVERIFY(unknown.clock(active()) && unknown.model.canSwitch());
+
+        // It ends while the page is told of the save, before anything is sent.
+        LiveRig ending;
+        QCOMPARE(liveDraft(ending), "");
+        QVERIFY(ending.draftAnswer(off));
+        bool told = false;
+        connect(
+            &ending.model, &RulesSetupModel::changed, &ending.model,
+            [&] { told = ending.clock(finished()); }, Qt::SingleShotConnection);
+        ending.model.save();
+        QVERIFY(told && ending.saves.isEmpty());
+        QCOMPARE(saveAt(ending), kOffG + " frozen / 100 / timer.status.finished /  // ");
+
+        // The server knows it before this page does.
+        LiveRig late;
+        QCOMPARE(liveDraft(late), "");
+        const int reads = late.rulesReads;
+        QVERIFY(late.draftAnswer(draftReply("409 conflict")));
+        QCOMPARE(saveAt(late), "offered | time.loading / saved / 100 / rules.live_conflict /  // ");
+        QCOMPARE(late.rulesReads, reads + 1);
+        QVERIFY(late.rulesAnswer(rulesReply("G")));
+        QCOMPARE(saveAt(late), kOffG + " / 100 / rules.live_conflict /  // ");
+        QCOMPARE(sendDraft(late, 2), "");
+        QVERIFY(late.draftAnswer(draftReply("503 unavailable")));
+        QCOMPARE(saveAt(late), kOffG + " / 100 / guided.trial_unavailable /  // ");
+    }
+
+    // Whoever says first that the event has started ends all that was read and tried before. Only
+    // a save that was sent still gets its own answer.
+    void RulesLM3_started() {
+        const auto g = rulesReply("G");
+        const auto crossed = [&](const QString &source, const QString &open) -> QString {
+            const bool guided = source == u"guided", sent = open.contains(' ');
+            LiveRig r(guided ? QStringList{"api.setup-status.v1", kClock, kLive}
+                             : QStringList{kTime, kClock, kLive});
+            const auto start = [&r, source, guided] {
+                if (source == u"timer")
+                    return r.clock(active());
+                (guided ? r.statusPoll : r.timePoll).advance(ms(1000));
+                return guided ? r.get.deliver(setupSample(true))
+                              : r.timeAnswer(timeReply("G locked"));
+            };
+            if (!r.open(test::ready(), g).isEmpty() || !r.notStarted() || !r.model.canSwitch())
+                return "no rules";
+            const bool bits = open == u"/try" || open == u"read";
+            if (!bits)
+                r.model.switchRule();
+            if (const auto why = bits ? attempt(r) : sendDraft(r); !why.isEmpty())
+                return why;
+            if ((open == u"read" && !r.tryAnswer(triedReply("Z"))) ||
+                (!bits && open != u"/draft" && !r.draftAnswer(draftReply("G off"))))
+                return "no answer";
+            r.poll.advance(ms(1000)); // the old read is out
+            const int reads = r.rulesReads;
+            bool told = true;
+            if (open == u"unsent") {
+                connect(
+                    &r.model, &RulesSetupModel::changed, &r.model, [&] { told = start(); },
+                    Qt::SingleShotConnection);
+                r.model.save();
+            } else {
+                if (const auto why = sent ? sendSave(r) : QString(); !why.isEmpty())
+                    return why;
+                told = start();
+            }
+            if (!told)
+                return "no Start";
+            if (sent ? r.rulesReads != reads || !r.savePending : r.rulesReads != reads + 1)
+                return "no new read";
+            for (const auto &[answers, good] : {std::pair(r.rulesLate, rulesReply("Pair")),
+                                                {r.triesLate, triedReply("Z")},
+                                                {r.draftsLate, draftReply("G off")}})
+                for (const auto &done : answers) {
+                    done(good);
+                    done(reply(401, {}));
+                }
+            if (r.rulesLate.size() != 1 || r.triesLate.size() != (open == u"/try") ||
+                r.draftsLate.size() != (open == u"/draft"))
+                return "not cancelled";
+            const QString loading = "offered | time.loading / saved /  /  /  // ";
+            if (saveAt(r) != loading + (sent ? "time.saving" : ""))
+                return saveAt(r);
+            if (sent) { // its answer counts, and only then the rules are read
+                const auto said = open == u"409 conflict" ? "rules.save_conflict" : "time.saved";
+                if (!r.saveAnswer(saveReply(open)) || saveAt(r) != loading + said ||
+                    r.rulesReads != reads + 1)
+                    return "not settled: " + saveAt(r);
+            }
+            const bool stored = open == u"saved 7273", kept = !bits && !stored;
+            const auto shown = kept ? kOffG + " frozen /  / rules.live_start /  // " +
+                                          (sent ? "rules.save_conflict" : "")
+                                    : kSavedG + " /  /  /  // " + (stored ? "time.saved" : "");
+            if (!r.rulesAnswer(stored ? rulesReply("G saved") : g) || saveAt(r) != shown)
+                return "then " + saveAt(r);
+            r.model.edit("100");
+            r.model.submit(); // without a draft the Bits alone
+            r.model.save();
+            if (r.drafts.size() != !bits || r.saves.size() != sent || bool(r.tryPending) == kept)
+                return "sent again";
+            if (r.tryPending && !r.tryAnswer(triedReply("503")))
+                return "no answer";
+            r.model.discard();
+            if (source != u"timer" && !r.clock(active()))
+                return "no timer";
+            if (stored)
+                return r.model.canSwitch() ? "" : "no change after it";
+            const auto why = liveTry(r, kept ? 2 : 1, int(r.tries.size()));
+            return !why.isEmpty() || liveSave(r, sent ? 2 : 1).size() == 32 ? why : "no live save";
+        };
+        for (const QString source : {"time", "guided", "timer"})
+            for (const QString open :
+                 {"accepted", "read", "/try", "/draft", "unsent", "saved 7273", "409 conflict"})
+                QCOMPARE(source + ", " + open + ": " + crossed(source, open),
+                         source + ", " + open + ": ");
+    }
+
+    void RulesLM4_refused() {
+        const QString use = "author_use rules.definitions[0].actions[0].delta",
+                      grant = "author_grant rules.definitions[0].actions[0].delta";
+        LiveRig tries;
+        QCOMPARE(liveDraft(tries), "");
+        QVERIFY(tries.draftAnswer(draftReply("G off")) && tries.model.canSave());
+        int all = 1;
+        for (const auto &[answer, said] : {std::pair(use, QString("rules.author_use 0.1")),
+                                           {grant, "rules.author_grant 0.1"},
+                                           {"400 invalid_primitive", "time.invalid"},
+                                           {"413 resource_limit", "time.large"},
+                                           {"200", "guided.trial_invalid"}}) {
+            QCOMPARE(sendDraft(tries, ++all), "");
+            QVERIFY(tries.draftAnswer(draftReply(answer)));
+            QCOMPARE(refusedAt(tries, tries.model.trialId()), said);
+            QCOMPARE(draftAt(tries).section(" / ", 0, 2), kOffG + " / 100");
+            QVERIFY(!tries.model.trial().contains("totals") && !tries.model.canSave());
+        }
+        for (const auto &[answer, said] : {std::pair(use, QString("rules.author_use 0.1")),
+                                           {grant, "rules.author_grant 0.1"},
+                                           {"400 invalid_primitive", "time.invalid"},
+                                           {"413 resource_limit", "time.large"},
+                                           {"200", "time.unsure"}}) {
+            LiveRig r;
+            QCOMPARE(liveDraft(r), "");
+            QCOMPARE(liveSave(r).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(answer)) && r.rulesAnswer(rulesReply("G")));
+            QCOMPARE(refusedAt(r, r.model.saveId()), said);
+            QCOMPARE(draftAt(r).section(" / ", 0, 2), kOffG + " / 100");
+            QVERIFY(!r.model.trial().contains("totals") && !r.model.canSave());
+        }
+
+        // A reason instead of figures prevents no save.
+        LiveRig reason;
+        const auto rules = switched(rulesReply("missing_fact"), 0, false, "6d67");
+        QCOMPARE(reason.open(active(), rules), "");
+        reason.model.switchRule();
+        QCOMPARE(sendDraft(reason), "");
+        QVERIFY(reason.draftAnswer(reply(200, acceptedBody(triedBody("missing_fact")))));
+        QCOMPARE(reason.model.trialId(), "guided.missing_fact");
+        QCOMPARE(sendSave(reason), "");
+
+        // As O16: the scope takes 15 of the 4096 bytes, so that this save has 4097 again.
+        LiveRig r;
+        const auto empty = rulesReply("E0");
+        const auto change = [&empty](const QString &about = {}) {
+            auto rule = newRule("X");
+            rule["description"] = about;
+            return liveOf(orderOf(empty, "new", 0, rule));
+        };
+        QCOMPARE(r.open(active(), empty), "");
+        QCOMPARE(begun(r, "rules.insert"), "");
+        r.model.editText(0, "X");
+        QCOMPARE(triedAs(r, change(), idle("81", kNewOff)), "");
+        const auto id = savedOf(r, change());
+        QCOMPARE(id.size(), 32);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")) && r.rulesAnswer(empty));
+        const QString about(3436 - timerAuthorization().size(), 'x');
+        r.model.editText(1, about);
+        QCOMPARE(triedAs(r, change(about), idle("82", kNewOff), 2), "");
+        r.model.save();
+        QCOMPARE(r.model.saveId(), "time.large");
+        QCOMPARE(r.saves.size(), 1);
+        r.model.editText(1, "");
+        QCOMPARE(r.model.saveId(), "time.unsure");
+        QCOMPARE(triedAs(r, change(), idle("81", kNewOff), 3), "");
+        QCOMPARE(savedOf(r, change(), 2), id);
+        QCOMPARE(r.saves[1], r.saves[0]);
+    }
+
+    // Without a clear answer only the owner goes on, from the same rules and after a new trial.
+    void RulesLM5_unsure() {
+        LiveRig r;
+        QCOMPARE(liveDraft(r), "");
+        const auto id = liveSave(r);
+        QCOMPARE(id.size(), 32);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")));
+        QCOMPARE(saveAt(r), "offered | time.loading / saved / 100 /  /  // time.unsure");
+        QVERIFY(r.rulesAnswer(rulesReply("G")));
+        const auto unsure = kOffG + " / 100 /  /  // time.unsure";
+        QCOMPARE(saveAt(r), unsure);
+        r.model.save();
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        QCOMPARE(r.saves.size() + r.drafts.size(), 2); // nothing by itself
+        QCOMPARE(sendDraft(r, 2), "");
+        QCOMPARE(liveSave(r, 2), id);
+        QCOMPARE(r.saves[1], r.saves[0]);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")) && r.rulesAnswer(rulesReply("G")));
+        // Another revision of the same bytes is another save.
+        QCOMPARE(sendDraft(r, 3), "");
+        const auto other = liveSave(r, 3, "1");
+        QVERIFY(other.size() == 32 && other != id);
+        QVERIFY(r.saveAnswer(saveReply("409 conflict")));
+        QCOMPARE(saveAt(r), "offered | time.loading / saved / 100 /  /  // rules.live_conflict");
+        // Once others are in force, this change is never sent again, also when they go back.
+        QVERIFY(r.rulesAnswer(rulesReply("Pair")));
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        QCOMPARE(saveAt(r), kOffG + " frozen / 100 / rules.draft_stale /  // rules.live_conflict");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(r.saves.size() + r.drafts.size(), 6);
+        r.model.discard();
+        QCOMPARE(liveTry(r, 4), "");
+        const auto next = liveSave(r, 4);
+        QVERIFY(next.size() == 32 && next != other && next != id);
+
+        // What the page can say after other ends: the rules that the trial named, or others.
+        for (const auto &[answer, rules, shown] :
+             {std::tuple(
+                  QString("no reply"), QString("G saved"),
+                  kShownG + " / 1. Subscription or cheer off frozen / 100 /  /  // rules.in_force"),
+              {"saved 7273 2", "Pair",
+               kShownPair + " / 1. Subscription or cheer off frozen / 100 / rules.draft_stale /  "
+                            "// time.unsure"},
+              {"saved 7273 2", "G", unsure}}) {
+            LiveRig one;
+            QCOMPARE(liveDraft(one), "");
+            QCOMPARE(liveSave(one).size(), 32);
+            const bool lost = answer == u"no reply";
+            QVERIFY(one.saveAnswer(lost ? TransportResult(TransportFailure{}) : saveReply(answer)));
+            QVERIFY(!lost || one.clock(active()));
+            QVERIFY(one.rulesAnswer(rulesReply(rules)));
+            QCOMPARE(saveAt(one), shown);
+            one.model.save();
+            QCOMPARE(one.saves.size(), 1);
+        }
+    }
+
+    // A trial or a save is out when the page, the connection, the offer or the sign-in ends.
+    void RulesLM6_session() {
+        const auto ended = [](const QString &how, bool save) -> QString {
+            LiveRig r;
+            if (const auto why = liveDraft(r); !why.isEmpty())
+                return why;
+            const auto id = save ? liveSave(r) : QString();
+            if (save && id.size() != 32)
+                return id;
+            // Each cancelled answer comes late, and then a denial of the former sign-in.
+            const auto late = [&] {
+                const auto &waiting = save ? r.savesLate : r.draftsLate;
+                if (waiting.size() != 1)
+                    return false;
+                waiting.first()(save ? saveReply("saved 7273") : draftReply("G off"));
+                waiting.first()(reply(401, {}));
+                return true;
+            };
+            const auto signIn = [&](auto &&again) {
+                r.server.loginReplies = {loginAgain()};
+                r.rulesBearer = r.timeBearer = r.wire.bearer = bearerAgain();
+                again();
+            };
+            const QString unsure = save ? "time.unsure" : "", empty = " /  /  /  // ";
+            const auto g = rulesReply("G");
+            if (how == u"401" || how == u"403") {
+                const auto bare = reply(how.toInt(), {});
+                if (!(save ? r.saveAnswer(bare) : r.draftAnswer(bare)))
+                    return "no answer";
+                const QString denied = save ? "time.forbidden" : "guided.trial_denied";
+                const auto said = how == u"401"
+                                      ? "absent / saved" + empty
+                                      : "offered | " + denied + " / saved / 100 /  /  // ";
+                return saveAt(r) == said && r.model.draft().isEmpty() ? "" : saveAt(r);
+            }
+            if (how == u"left") {
+                r.model.leave();
+                if (!late() || saveAt(r) != "offered / saved" + empty)
+                    return saveAt(r);
+                r.model.enter();
+                return r.rulesAnswer(g) && saveAt(r) == kSavedG + empty ? "" : saveAt(r);
+            }
+            if (how == u"lost") {
+                const auto offer = std::exchange(r.server.replies, {});
+                r.connection.transportLost();
+                if (!late() ||
+                    saveAt(r) != "offered | time.unavailable / saved / 100 /  /  // " + unsure)
+                    return saveAt(r);
+                r.server.replies = offer;
+                r.reconnect.advance(ms(2000));
+                if (!r.rulesAnswer(g) ||
+                    saveAt(r) != kOffG + " waiting / 100 / rules.live_wait /  // " + unsure ||
+                    !r.clock(active()) || saveAt(r) != kOffG + " / 100 /  /  // " + unsure)
+                    return "back: " + saveAt(r);
+                r.model.save();
+                if (r.drafts.size() != 1 || r.saves.size() != save)
+                    return "sent by itself";
+                if (const auto why = sendDraft(r, 2); !why.isEmpty())
+                    return why;
+                const auto again = liveSave(r, save ? 2 : 1);
+                return again.size() == 32 && (!save || r.saves[0] == r.saves[1]) ? "" : again;
+            }
+            if (how == u"withdrawn") {
+                r.offer({kRules});
+                if (!late() || !r.clock(active()) || !r.rulesAnswer(g) ||
+                    saveAt(r) != kOffG + " frozen / 100 / time.locked /  // " + unsure)
+                    return saveAt(r);
+                r.offer({kRules, kLive});
+                if (!r.clock(active()) || !r.rulesAnswer(g) ||
+                    saveAt(r) != kOffG + " frozen / 100 / rules.draft_stale /  // " + unsure)
+                    return "offered again: " + saveAt(r);
+                r.model.submit();
+                r.model.discard();
+                if (const auto why = liveTry(r, 2); !why.isEmpty())
+                    return why;
+                const auto other = liveSave(r, save ? 2 : 1);
+                return other.size() == 32 && other != id ? "" : "the former save";
+            }
+            if (how == u"renewed") {
+                signIn([&r] { r.login.renew(QString(8, 'p')); });
+                if (!late() || saveAt(r) != kSavedG + empty || r.model.canSwitch())
+                    return saveAt(r);
+                return r.clock(active()) && r.model.canSwitch() ? "" : "no change after it";
+            }
+            // The sign-out is on its way: a save that is out still says what became of it.
+            r.login.signOut();
+            if (r.model.canInsert() || r.model.canSave() || (!save && !late()) ||
+                (save && (!r.saveAnswer(saveReply("503 unavailable")) || !r.rulesAnswer(g))) ||
+                saveAt(r) != kOffG + " waiting / 100 / rules.live_wait /  // " + unsure)
+                return "signing out: " + saveAt(r);
+            r.leaving.answerSignOut(
+                SignOutPeer::signOutReply(how == u"not signed out" ? 503 : 200));
+            if (how == u"not signed out")
+                return saveAt(r) == kOffG + " / 100 /  /  // " + unsure ? "" : saveAt(r);
+            if (saveAt(r) != "absent / saved" + empty)
+                return saveAt(r);
+            signIn([&r] { r.signIn(); });
+            r.model.enter();
+            return r.clock(active()) && r.rulesAnswer(g) && saveAt(r) == kSavedG + empty &&
+                           r.model.canSwitch() && r.drafts.size() == 1 && r.saves.size() == save
+                       ? ""
+                       : "another sign-in: " + saveAt(r);
+        };
+        for (const bool save : {false, true})
+            for (const QString how : {"lost", "left", "withdrawn", "renewed", "not signed out",
+                                      "signed out", "401", "403"})
+                QCOMPARE(how + ": " + ended(how, save), how + ": ");
     }
 
     // #1839: the priority, the group and the exclusions of one rule changed, tried and saved. Rows

@@ -953,6 +953,8 @@ class OrbitScenario final : public MilestoneScenario {
             trigger("milestone_completion", {leaf("text", "milestone_ref", "equal", "m1")});
         peer.rulesAlways = name == u"milestone m1"
                                ? rulesOf("61", {ruleWhen("61", "Alpha", {}, {m1})})
+                           : name == u"live G" // #1944: in force with the settings of targetsReply
+                               ? rulesOf("61", listOf(rulesReply("G")))
                                : rulesReply(name);
         if (peer.rulesPending)
             peer.rulesAnswer(*peer.rulesAlways);
