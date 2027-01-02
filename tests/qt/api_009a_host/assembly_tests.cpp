@@ -390,7 +390,7 @@ class AssemblyTests final : public QObject {
         session(r, secondToken, "h2", now - 1000, now + 1000);
         auto stored = sessions(r);
         const auto history = r.history();
-        QVERIFY(stored.size() == 2 && stored[1][2] == "h2" && !history.isEmpty());
+        QVERIFY(stored.size() == 2 && stored[1][2] == QByteArray("h2") && !history.isEmpty());
         // The client sees none of this first answer and asks again.
         QVERIFY2(own(r, endPath, ending("h2"), bearer(helperToken)) == ended,
                  "expected the end of another own sign-in without any grant");
@@ -402,9 +402,10 @@ class AssemblyTests final : public QObject {
         QVERIFY2(changed == stored, "expected one new state and revision and no other change");
         QVERIFY(entered.size() == history.size() + 1 && entered.first(history.size()) == history);
         const auto &row = entered.last();
-        QVERIFY(row[0] == "I" && row[1].toLongLong() == history.last()[1].toLongLong() + 1 &&
-                row[2] == "own_session_revoked" && row[4] == "B" && row[5] == "B" &&
-                row[6].isNull() && row[7].toLongLong() == now);
+        QVERIFY(row[0] == QByteArray("I") &&
+                row[1].toLongLong() == history.last()[1].toLongLong() + 1 &&
+                row[2] == "own_session_revoked" && row[4] == QByteArray("B") &&
+                row[5] == QByteArray("B") && row[6].isNull() && row[7].toLongLong() == now);
         const auto operation = row[3].toByteArray();
         QVERIFY(!operation.isEmpty() && operation != "h2" && operation != revision);
         QVERIFY(own(r, endPath, ending("h2"), bearer(helperToken)) == ended);
