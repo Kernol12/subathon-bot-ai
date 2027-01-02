@@ -9,9 +9,9 @@ Identity `subathon.http-api.setup-trial.v1` in the [api.v1 package](../../schema
 ## 1. Request and access
 
 POST `/api/v1/setup/trial` uses [HTTP API v1](http-api-v1.md) §§1–6 and the
-protected POST envelope. Append `api.setup-trial.v1` last in registry order.
-Advertise it only with the verified edge and the family enabled. Append
-`api.setup-trial-kinds.v1` after `api.live-rules.v1`. Ordinary service with the
+protected POST envelope. `api.setup-trial.v1` keeps its seventh place in registry
+order. Advertise it only with the verified edge and the family enabled. Append
+`api.setup-trial-kinds.v1` last, after `api.live-rules.v1`. Ordinary service with the
 verified edge offers it together with `api.setup-trial.v1`. A client that sends a
 `kind` requires both names. Bits need only the first. As for
 [setup status](http-api-setup-status-v1.md), the shipped listener has limits
@@ -34,7 +34,9 @@ members, all of them case-sensitive strings.
 ([exact decimal](exact-decimal-v1.md)) accepts and whose value is above zero. It
 has at most 512 bytes, 256 digits before and after the point together, and an
 exponent of at most 256 in absolute value, whose leading zeros do not count.
-Longer texts exceed the limits of the JSON scan and give 413 `resource_limit`.
+Within the limits of the JSON scan, more digits or a larger exponent give 400
+`invalid_primitive`. Only an amount over those limits, 512 decoded bytes or 1024
+raw bytes with its quotes, gives 413 `resource_limit`.
 There is no currency member. A tip in another currency waits for real rates
 ([#1162](https://github.com/Kernol12/subathon-bot-ai/issues/1162)). The trials of
 the [setup rules](http-api-setup-rules-v1.md) §§5–7 take `bits` only.

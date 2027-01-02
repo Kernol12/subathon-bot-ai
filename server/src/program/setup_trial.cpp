@@ -80,14 +80,15 @@ sim::Scenario scenario(const ServerFileTimer &timer, const RuleConfiguration &ru
     // Conditions see exactly the facts in the capture below.
     const std::string provider = source.money ? "streamelements" : "twitch";
     source.facts.push_back(RuleText{RuleTextField::provider, provider});
-    rule_chain::RootBinding root{{{"trial", "sample"}, "sample", {}, "capture", {}}, "event"};
+    // Every kind has the name of the Bits: its length counts in `trial_limits`.
+    rule_chain::RootBinding root{{{"trial", "cheer"}, "cheer", {}, "capture", {}}, "event"};
     input.roots.push_back({root, rule_chain::VerifiedNew{"admission"}});
-    PlanEvent event{"sample",
+    PlanEvent event{"cheer",
                     {},
-                    "sample",
+                    "cheer",
                     ReceiptId{1},
-                    {{provider, "trial"}, "synthetic", "sample"},
-                    {"sample", 1, {}, {}, {}, source.money, {}, {}},
+                    {{provider, "trial"}, "synthetic", "cheer"},
+                    {"cheer", 1, {}, {}, {}, source.money, {}, {}},
                     {0, "trial", rules.data().configuration_ref, "empty"},
                     ContributionId{1}};
     ContributionState confirmed{PaymentEvidence::confirmed,
