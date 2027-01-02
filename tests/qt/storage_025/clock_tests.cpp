@@ -152,13 +152,15 @@ QString seed_again(const DisposableFile &file, const Edit &edit = {},
 
 const QString occupied = "error:" + QString::number(int(WorkError::invalid_statement));
 // Writes one stored cell exactly as bound, CHECKs ignored, beside the open writer.
-// With `type`, the stored class of the slot's pending_revision is asserted after it.
+// With `type`, the stored class of the slot's pending_revision is asserted after it. An invalid
+// `value`, which only the healthy row of L1 passes, writes nothing, so its class is the one that
+// stands there since the open.
 Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &value,
              const QString &type = {}) {
     return [&file, sql, value, type] {
         storage_025::Side side(file.path());
         require(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
-                    side.exec(sql, {value}),
+                    (!value.isValid() || side.exec(sql, {value})),
                 "Side edit beside the open writer");
         require(type.isEmpty() || side.rows("SELECT typeof(pending_revision) FROM "
                                             "main.subathon_clock_checkpoint") == SqlRows{{type}},
@@ -225,7 +227,6 @@ class Storage025ClockTests final : public QObject {
         check([&] {
             DisposableFile file;
             seed(file);
-            // The healthy row writes the stored NULL once more, so its class is observed too.
             QCOMPARE(seed_again(file, corrupt(file, slot_cell.arg("pending_revision"),
                                               text ? QVariant(QString("x")) : QVariant(),
                                               text ? "text" : "null")),

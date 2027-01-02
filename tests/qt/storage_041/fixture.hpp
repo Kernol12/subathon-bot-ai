@@ -346,12 +346,12 @@ class Store final {
                     "W1 stages head o, the slot S(1, 1) and root (1, 0)");
         });
         set_slot(spec.slot);
-        expect_seeded();
+        s3::expect_added(file_, seeded_rows());
     }
 
     // What W1 and set_slot stored, before the first operation of a row: the reviewed literals of W1
     // with the fields of the spec. The encoders give these literals for the plain head, slot, root.
-    void expect_seeded() const {
+    s3::Added seeded_rows() const {
         using s3::blob, s3::integer;
         const auto &[h, s, scope, op] = spec_;
         HeadSpec plain; // Active, in Main
@@ -382,7 +382,7 @@ class Store final {
         for (const auto &b : h.balances)
             added["subathon_app_balances"].append(
                 SqlRow{token, integer(b.kind), blob(b.target), integer(b.units)});
-        s3::expect_added(file_, added);
+        return added;
     }
 
     // A byte-for-byte copy of the stopped `source` store (an "old closure" kept aside).
