@@ -1482,6 +1482,62 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #1944: the offer by its exact name, then a rule tried and saved while the event runs. Only
+    // the body differs from that before the Start.
+    void RulesLX1_live() {
+        const QStringList names{kTime, "api.timer-lifecycle.v1", "api.live-rules.v10",
+                                "api.live-rules.v1"};
+        Peer peer;
+        QVERIFY(peer.start());
+        CountedRules port(peer.origin());
+        DraftRig r(names);
+        QCOMPARE(r.connection.capabilities(),
+                 (QStringList{"api.login.v1", kRules, names[0], names[1], names[3]}));
+        r.model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
+        peer.answers = {rulesReply("G"), draftReply("G off"), saveReply("saved 7273"),
+                        rulesReply("G saved")};
+        r.signIn();
+        QVERIFY(r.wire.read(active()));
+        r.model.enter();
+        QTRY_VERIFY_WITH_TIMEOUT(r.model.canSwitch(), 2000);
+        r.model.switchRule();
+        r.model.edit("100");
+        r.model.submit();
+        r.model.submit();
+        QTRY_VERIFY_WITH_TIMEOUT(r.model.canSave(), 2000);
+        r.model.save();
+        r.model.save();
+        QTRY_VERIFY_WITH_TIMEOUT(!r.model.rules().isEmpty() && r.model.saveId() == u"time.saved",
+                                 2000);
+        QCOMPARE(r.model.rules()[0].toMap()["enabled"], false);
+        QCOMPARE(QList<int>({port.drafts, port.saves, int(peer.requests.size())}),
+                 QList<int>({1, 1, 4}));
+        auto change = draftIn(draftOfG());
+        change["scope"] = "live";
+        QVERIFY(draftIn(peer.requests[1].body) == change);
+        QVERIFY(!ruleSaveId(peer.requests[2].body, change, "0").isEmpty());
+        const QByteArrayList routes{"GET /api/v1/setup/rules", "POST /api/v1/setup/rules/draft",
+                                    "POST /api/v1/setup/rules/save", "GET /api/v1/setup/rules"};
+        // Every field of a request, each once: what reference HTTP counts, and nothing else.
+        const QByteArrayList read{"accept",        "accept-encoding", "accept-language",
+                                  "authorization", "connection",      "host",
+                                  "user-agent"};
+        auto written = read;
+        written << "content-length" << "content-type";
+        std::ranges::sort(written);
+        for (int i = 0; i < routes.size(); ++i) {
+            auto request = peer.requests[i];
+            QCOMPARE(request.fields.keys(), routes[i].startsWith("GET") ? read : written);
+            if (routes[i].startsWith("GET")) {
+                QVERIFY(request.body.isEmpty() && !request.fields.contains("content-type"));
+                request.fields.insert("content-type", "application/json"); // the rest as for a POST
+            }
+            QVERIFY(protectedEnvelope(request, routes[i] + " HTTP/1.1", peer.serverPort()));
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!request.fields.contains(key));
+        }
+    }
+
     // The largest save, which is larger than the trial of the same rule, and one byte more.
     void RulesWX2_size() {
         Peer peer;

@@ -209,8 +209,8 @@ QString newGroup(const Rules &rules);
 // rule that is no longer there has the index -1.
 Rules proposed(Rules rules, const Edit &edit);
 
-// The request that tries `rules` with this change, or the catalog ID that says why it cannot be
-// sent. `authorization` and `host` only count for its size.
+// The request that tries `rules` with this change, `live` for the running event, or the catalog ID
+// that says why it cannot be sent. `authorization` and `host` only count for its size.
 struct Request {
     QByteArray body;
     QString problem;
@@ -219,7 +219,8 @@ struct Request {
 Request sized(const QJsonObject &request, QByteArrayView path, const QByteArray &authorization,
               const QByteArray &host);
 Request switchRequest(const Rules &rules, const Edit &edit, const QString &bits,
-                      const QByteArray &authorization, const QByteArray &host = {});
+                      const QByteArray &authorization, const QByteArray &host = {},
+                      bool live = false);
 // The same as tryOut for the answer to it.
 Attempt trySwitched(const HttpReply &reply, const Rules &rules, const Edit &edit,
                     const QString &bits);
@@ -227,7 +228,7 @@ Attempt trySwitched(const HttpReply &reply, const Rules &rules, const Edit &edit
 // The request that saves the change of which `accepted` is the trial (§7.1), as switchRequest.
 Request saveRequest(const Rules &rules, const Edit &edit, const Trial &accepted,
                     const QString &operation, const QByteArray &authorization,
-                    const QByteArray &host = {});
+                    const QByteArray &host = {}, bool live = false);
 // What the answer to it says: why the server did not save it as the trial, or only a catalog ID,
 // which is "time.saved" for nothing but the whole answer that this trial lets expect.
 Attempt trySaved(const HttpReply &reply, const Rules &rules, const Edit &edit,

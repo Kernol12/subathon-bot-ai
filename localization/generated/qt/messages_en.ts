@@ -3312,6 +3312,31 @@
       <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
       <translation>less than</translation>
     </message>
+    <message id="rules.live_conflict">
+      <source>The server refused the change. Check the current rules and the timer before trying again.</source>
+      <extracomment>The server refused to try or save a change of a rule while the event runs and does not say why.</extracomment>
+      <translation>The server refused the change. Check the current rules and the timer before trying again.</translation>
+    </message>
+    <message id="rules.live_notice">
+      <source>After you save, the new rules apply only to support the server records from then on. Earlier support keeps its rules, even while on hold.</source>
+      <extracomment>Above the button that saves a change of a rule while the event runs, and its description.</extracomment>
+      <translation>After you save, the new rules apply only to support the server records from then on. Earlier support keeps its rules, even while on hold.</translation>
+    </message>
+    <message id="rules.live_start">
+      <source>The event has started. Discard this draft and try your change again with the current rules.</source>
+      <extracomment>A change of a rule was begun before the event started. It can only be discarded.</extracomment>
+      <translation>The event has started. Discard this draft and try your change again with the current rules.</translation>
+    </message>
+    <message id="rules.live_trial">
+      <source>The server checks your change and tries one test cheer with the initial time and zero points. The test skips milestones and other events. Nothing is saved or sent to Twitch or chat.</source>
+      <extracomment>What the trial of a change of a rule does and does not do while the event runs.</extracomment>
+      <translation>The server checks your change and tries one test cheer with the initial time and zero points. The test skips milestones and other events. Nothing is saved or sent to Twitch or chat.</translation>
+    </message>
+    <message id="rules.live_wait">
+      <source>You can’t change the rules right now. Check the timer.</source>
+      <extracomment>While the event runs there is no current word of the timer, so that no rule can be changed.</extracomment>
+      <translation>You can’t change the rules right now. Check the timer.</translation>
+    </message>
     <message id="rules.main_expired">
       <source>Main expired</source>
       <extracomment>What a rule compares with: a change of the timer.</extracomment>

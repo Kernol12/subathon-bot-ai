@@ -23,7 +23,7 @@ inline const std::vector<std::string> &capabilities() {
         "api.timer-adjustment.v1",    "api.credited-support.v1",
         "api.timer-debt.v1",          "api.support-refund.v1",
         "api.rates.v1",               "api.review-previews.v1",
-        "api.live-rules.v1"};
+        "api.live-rules.v1",          "api.setup-trial-kinds.v1"};
     return names;
 }
 // The JSON body of the 200 reply to a negotiation, compact as on the wire (http-api-v1 §3).

@@ -959,6 +959,30 @@ class Review1330 final : public QObject {
                 .object();
         };
         const QJsonValue base = rules()["configuration_ref"];
+        // #2164: the reference that the save has to give, from the bytes of the file with these
+        // rules.
+        const auto file = read978(r.file);
+        const auto at = file.indexOf("\"rules\": ") + 9;
+        const auto after = file.lastIndexOf('}', file.lastIndexOf('}') - 1) + 1;
+        const auto edited =
+            file.first(at) +
+            QByteArray::fromStdString(json(
+                "{'maximum_chain_depth':32,'maximum_generated_events':256,'definitions':["
+                "{'rule_ref':'sub','name':'Subscription or cheer',"
+                "'description':'One minute per qualifying event','enabled':true,'priority':0,"
+                "'exclusive_group_ref':null,'excluded_rule_refs':[],'common_condition':[],"
+                "'triggers':[{'kind':'subscription','condition':[{'text':{"
+                "'field':'subscription_tier','op':'equal','value':'1000'}}]},{'kind':'cheer',"
+                "'condition':[{'count':{'field':'bits','op':'at_least','value':100}}]}],'actions':["
+                "{'action_ref':'add','delta':{'unit':'milliseconds','target_ref':'main',"
+                "'fixed':'1000'},'version_ref':'setup/1/0'},{'action_ref':'points','delta':{"
+                "'unit':'micro_points','target_ref':'goals','fixed':'1000000'},"
+                "'version_ref':'setup/1/0'}],'version_ref':'setup/1/0'}]}")) +
+            file.sliced(after);
+        const auto expected = QString::fromLatin1(
+            ("server-file/2/" +
+             QCryptographicHash::hash(edited, QCryptographicHash::Sha256).toHex())
+                .toHex());
         const auto change = json(
             "{'rule_ref':'737562','name':'Subscription or cheer',"
             "'description':'One minute per qualifying event','enabled':true,'priority':'0',"
@@ -979,8 +1003,9 @@ class Review1330 final : public QObject {
                                                {"expected_revision", "0"}});
         const auto live = rules();
         QVERIFY(live["configuration_ref"] != base);
+        QCOMPARE(live["configuration_ref"].toString(), expected);
         SAME(reply, ok_reply(json("{'accepted':true,'revision':'1','configuration_ref':'" +
-                                  live["configuration_ref"].toString().toStdString() +
+                                  expected.toStdString() +
                                   "','version_ref':'73657475702f312f30'}"))); // setup/1/0
         QStringList fixed;
         for (const QJsonValue action : live["definitions"].toArray().first()["actions"].toArray())

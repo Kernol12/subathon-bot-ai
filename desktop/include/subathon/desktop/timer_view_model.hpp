@@ -79,6 +79,8 @@ class TimerViewModel final : public QObject {
     TimerStatusView view() const;
     bool visible() const;
     QString statusId() const;
+    // What the last read under this sign-in says, only as long as a command could be based on it.
+    std::optional<TimerLifecycle> lifecycleOf(quint64 session) const;
     QString phaseId() const;
     QStringList reasonIds() const;
     QString countdownText() const;
@@ -113,6 +115,9 @@ class TimerViewModel final : public QObject {
 
   signals:
     void changed();
+    // Only if lifecycleOf() says something else, or the same under another sign-in, and never for a
+    // frame. Also if a read ran out before the next one came.
+    void observed();
 
   private:
     using Kind = TimerTransport::Kind;
@@ -134,6 +139,7 @@ class TimerViewModel final : public QObject {
     void sessionChanged();
     void cancel();
     void update();
+    void observe();
     void dispatch(Kind kind);
     void complete(Kind kind, const TransportResult &result);
     void acceptRead(const HttpReply &reply, Kind kind);
@@ -161,6 +167,9 @@ class TimerViewModel final : public QObject {
     bool needsRead_ = false;
     quint64 generation_ = 0;
     quint64 session_ = 0; // the one the last request was sent with
+    // That of the last good read.
+    quint64 goodSession_ = 0;
+    std::optional<std::pair<TimerLifecycle, quint64>> observation_; // as observed() last told it
     std::optional<Kind> pending_;
     std::optional<Attempt> attempt_;
     QString readError_;

@@ -12,6 +12,7 @@
 
 namespace subathon::desktop {
 class GuidedSetupModel;
+class TimerViewModel;
 class TimeSetupModel;
 
 namespace rules_json {
@@ -53,6 +54,9 @@ class RulesSetupTransport {
 // with the page or the session. Detach before replacing a borrowed session or port.
 // #1911 adds one more such change: one condition of a rule, added or with other entries, or since
 // #1912 removed.
+// Since #1944 all of this is also there while the event runs, paused or not, if the server offers
+// api.live-rules.v1 and a current read of the timer says that it does. The Start parts both: what
+// was read, tried or typed before it never counts after it.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -83,7 +87,11 @@ class RulesSetupModel final : public QObject {
     // more, target (an index, for a removed rule its old one) and targetName. All indices are those
     // of the draft's names, if it has them.
     Q_PROPERTY(QVariantMap trial READ trial NOTIFY changed)
-    // A rule can be inserted, since the event is known not to have started.
+    // The event has started, and this server takes changes for it. Then why there can be none now,
+    // a catalog ID, or empty.
+    Q_PROPERTY(bool live READ live NOTIFY changed)
+    Q_PROPERTY(QString waitId READ waitId NOTIFY changed)
+    // A rule can be inserted, since the event is known not to have started or to run.
     Q_PROPERTY(bool canInsert READ canInsert NOTIFY changed)
     // And there is a selected one, which can be changed in every other way.
     Q_PROPERTY(bool canSwitch READ canSwitch NOTIFY changed)
@@ -121,6 +129,7 @@ class RulesSetupModel final : public QObject {
     // removed. It has ways, what can be done (word, nameId, path and kindId of the group that it
     // moves into, to, the new place) and limitId, why another way is not there, or instead of both
     // way, the chosen one.
+    // And live: it is for the running event, and frozen also once that ended.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
@@ -133,9 +142,11 @@ class RulesSetupModel final : public QObject {
                     std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~RulesSetupModel() override;
     void setLanguageModel(LanguageModel &language);
-    // `time` and `guided` say whether the event has started. Without them no rule can be switched.
+    // `time` and `guided` say whether the event has started. Without them no rule can be switched
+    // before that, and without `timer` none after it.
     void bind(ConnectionModel &connection, LoginModel &login, RulesSetupTransport &transport,
-              TimeSetupModel *time = nullptr, GuidedSetupModel *guided = nullptr);
+              TimeSetupModel *time = nullptr, GuidedSetupModel *guided = nullptr,
+              TimerViewModel *timer = nullptr);
     void detach();
     bool offered() const { return offered_; }
     QString statusId() const;
@@ -147,6 +158,8 @@ class RulesSetupModel final : public QObject {
     bool trying() const { return trying_; }
     QString trialId() const;
     QVariantMap trial() const;
+    bool live() const;
+    QString waitId() const;
     bool canInsert() const;
     bool canSwitch() const;
     QVariantMap draft() const;
@@ -209,19 +222,25 @@ class RulesSetupModel final : public QObject {
     void offeredChanged();
 
   private:
+    // Who can change what: nobody, the owner before the Start or while the event runs, or nobody
+    // during it, because the timer is not known or because it is over.
+    enum class Phase { Unknown, Before, Live, Waiting, Finished };
     bool available() const;
-    bool fresh() const; // there are rules, and they are young enough to be shown
-    int place() const;  // of the selected rule, or -1
-    // The server says that the event has not started, as far as is known now. The page shows what
-    // tell() recorded of it, and every action asks again when it runs.
-    bool unstarted() const;
+    bool offersLive() const;
+    bool fresh() const;     // there are rules, and they are young enough to be shown
+    int place() const;      // of the selected rule, or -1
+    bool unstarted() const; // the server says so, as far as is known now
+    // As far as is known now. The page shows what tell() recorded of it, and every action asks
+    // again when it runs.
+    Phase phase() const;
     bool ready() const;    // the draft can be tried, as the page was told
     bool readyNow() const; // and it still can
-    // The way to tell the page of all but a format: records what is known of the Start first, since
-    // the page reads everything during it. Without that the trial of the draft ends first, and an
+    // The way to tell the page of all but a format: records the phase first, since the page reads
+    // everything during it. In another one than its own the trial of the draft ends first, and an
     // outcome from before does not come back.
     void tell();
     void startChanged();
+    void cross(); // the event has started, on a server that takes changes for it
     void sessionChanged();
     // Ends the requests and the wake, and forgets all but whether the page is offered and open.
     // With `keep` the draft and what was typed stay until the same session is back.
@@ -277,9 +296,10 @@ class RulesSetupModel final : public QObject {
 
     QPointer<TimeSetupModel> time_;
     QPointer<GuidedSetupModel> guided_;
-    bool started_ = false; // seen once, it stays so for the session
-    bool noStart_ = false; // unstarted() when the page was last told
-    struct Draft;          // the settings it was begun with, the change, what is typed and its save
+    QPointer<TimerViewModel> timer_;
+    bool started_ = false, crossed_ = false; // seen once, it stays so for the session
+    Phase told_ = Phase::Unknown;            // phase() when the page was last told
+    struct Draft; // the settings it was begun with, the change, what is typed and its save
     std::unique_ptr<Draft> draft_;
     quint64 saveGeneration_ = 0;
     QString saveId_, saved_; // the latter: the settings that the confirmed save made

@@ -41,8 +41,32 @@ bool map_targets(RuleConfigurationInput &copy, const ServerFileConfiguration &fi
     return true;
 }
 
-sim::Scenario cheer(const ServerFileTimer &timer, const RuleConfiguration &rules,
-                    std::uint32_t bits) {
+// What the rules see of a sample beside its provider: only what such an event has for certain.
+struct Event {
+    RuleTriggerKind trigger;
+    std::vector<RuleCapturedFact> facts;
+    std::optional<ReceiptMoney> money{};
+};
+Event event_of(const Sample &sample, const std::string &currency) {
+    using enum Sample::Kind;
+    const RuleText tier{RuleTextField::subscription_tier, sample.tier};
+    if (sample.kind == cheer)
+        return {RuleTriggerKind::cheer, {RuleCount{RuleCountField::bits, sample.count}}};
+    if (sample.kind == gift_bundle)
+        return {RuleTriggerKind::gift_bundle,
+                {tier, RuleCount{RuleCountField::gift_count, sample.count}}};
+    if (sample.kind != tip)
+        return {RuleTriggerKind::subscription,
+                {tier, RuleText{RuleTextField::subscription_classification,
+                                sample.kind == new_subscription ? "new" : "resub"}}};
+    const ReceiptMoney money{sample.amount, currency};
+    return {RuleTriggerKind::payment_received,
+            {RuleText{RuleTextField::payment_kind, "tip"}, PaymentEvidence::confirmed,
+             RuleMoney{RuleMoneyField::source_amount, money}},
+            money};
+}
+
+sim::Scenario scenario(const ServerFileTimer &timer, const RuleConfiguration &rules, Event source) {
     sim::ScenarioInputs input{};
     auto &state = input.initial;
     state.timer_config = timer.config;
@@ -53,15 +77,18 @@ sim::Scenario cheer(const ServerFileTimer &timer, const RuleConfiguration &rules
     state.state_revision = "initial";
 
     // Synthetic receipt and author references identify simulator records only.
-    // Conditions see exactly the two facts in the capture below.
+    // Conditions see exactly the facts in the capture below.
+    const std::string provider = source.money ? "streamelements" : "twitch";
+    source.facts.push_back(RuleText{RuleTextField::provider, provider});
+    // Every kind has the name of the Bits: its length counts in `trial_limits`.
     rule_chain::RootBinding root{{{"trial", "cheer"}, "cheer", {}, "capture", {}}, "event"};
     input.roots.push_back({root, rule_chain::VerifiedNew{"admission"}});
     PlanEvent event{"cheer",
                     {},
                     "cheer",
                     ReceiptId{1},
-                    {{"twitch", "trial"}, "synthetic", "cheer"},
-                    {"cheer", 1, {}, {}, {}, {}, {}, {}},
+                    {{provider, "trial"}, "synthetic", "cheer"},
+                    {"cheer", 1, {}, {}, {}, source.money, {}, {}},
                     {0, "trial", rules.data().configuration_ref, "empty"},
                     ContributionId{1}};
     ContributionState confirmed{PaymentEvidence::confirmed,
@@ -73,19 +100,29 @@ sim::Scenario cheer(const ServerFileTimer &timer, const RuleConfiguration &rules
                                  SettlementGate::clear,
                                  {}}};
     input.captures.push_back(
+        // No rates, modifiers or quote times.
         {root.event,
          rules,
-         RuleTriggerKind::cheer,
+         source.trigger,
          std::move(event),
          std::move(confirmed),
          {PlanValuationState::not_applicable, {}, {}},
-         {RuleCount{RuleCountField::bits, bits}, RuleText{RuleTextField::provider, "twitch"}},
+         std::move(source.facts),
          std::vector<std::string>(rules.data().rules.size(), "trial"),
          {},
          {},
          {},
          {},
          {}});
+    if (const auto &money = source.money) {
+        // It is in the currency of the file already, so it converts to itself.
+        auto &capture = input.captures.back();
+        capture.eligibility.conditions.valuation = {true, money, "trial", false};
+        capture.valuation = {
+            PlanValuationState::resolved,
+            HistoricalValuation{"trial", *money, money->currency, "1", {}, "trial", {}, {}, {}, {}},
+            {}};
+    }
     input.turns.push_back(
         {"turn", {}, sim::EventTurn{root.event, RuleCompletion::committed, {}, {}, {}, {}}});
     return {"trial", 1, sim::Hypothetical{"capture", std::move(input)}};
@@ -134,7 +171,7 @@ Reply project(const sim::SimulationResult &run, std::int64_t initial, const View
     return view(&run, nullptr, body);
 }
 
-Reply simulate(const ServerFileConfiguration &file, std::uint32_t bits, const sim::Limits &limits,
+Reply simulate(const ServerFileConfiguration &file, const Sample &sample, const sim::Limits &limits,
                const View &view) {
     const auto refusal = [&](const char *reason) { return view(nullptr, reason, {}); };
     auto failure = public_reply::failure(503, "unavailable");
@@ -142,8 +179,9 @@ Reply simulate(const ServerFileConfiguration &file, std::uint32_t bits, const si
         auto copy = file.rules.data();
         if (!map_targets(copy, file))
             return refusal("unsupported_rule");
-        auto scenario = cheer(file.timer, validate_rule_configuration(copy), bits);
-        return project(rule_simulator::inspect_simulation(scenario, limits),
+        auto input = scenario(file.timer, validate_rule_configuration(copy),
+                              event_of(sample, file.currency));
+        return project(rule_simulator::inspect_simulation(input, limits),
                        file.timer.initial_main_ms, view);
     } catch (const RuleDefinitionFailure &error) {
         return refusal(error.code() == RuleDefinitionError::resource_limit ? "limit_reached"
@@ -151,6 +189,23 @@ Reply simulate(const ServerFileConfiguration &file, std::uint32_t bits, const si
     } catch (...) {
         return failure;
     }
+}
+
+// The members of the request, before the totals. None needs an escape.
+std::string echo(const Sample &sample, const std::string &currency) {
+    using enum Sample::Kind;
+    const auto count = std::to_string(sample.count);
+    if (sample.kind == cheer)
+        return R"("bits":")" + count + R"(",)";
+    if (sample.kind == tip)
+        return R"("kind":"tip","amount":")" + sample.amount + R"(","reporting_currency":")" +
+               currency + R"(",)";
+    const auto tier = R"("tier":")" + sample.tier + R"(",)";
+    if (sample.kind == gift_bundle)
+        return R"("kind":"gift_bundle",)" + tier + R"("gift_count":")" + count + R"(",)";
+    return (sample.kind == new_subscription ? R"("kind":"new_subscription",)"
+                                            : R"("kind":"reported_resub",)") +
+           tier;
 }
 
 std::string opaque(const std::string &ref) {
@@ -223,18 +278,23 @@ std::string encode(const std::vector<RuleDefinition> &rules, const sim::TurnTrac
 
 api_negotiation::Reply trial(const ServerFileConfiguration &file, std::uint32_t bits,
                              const rule_simulator::Limits &limits) {
-    return simulate(file, bits, limits, [&](auto, const char *reason, const auto &totals) {
+    return trial(file, Sample{.count = bits}, limits);
+}
+
+api_negotiation::Reply trial(const ServerFileConfiguration &file, const Sample &sample,
+                             const rule_simulator::Limits &limits) {
+    return simulate(file, sample, limits, [&](auto, const char *reason, const auto &totals) {
         if (reason)
             return ok(R"({"simulated":true,"disposition":"not_simulated","reason":")" +
                       std::string(reason) + R"("})");
-        return ok(R"({"simulated":true,"bits":")" + std::to_string(bits) + R"(",)" + totals +
-                  not_covered);
+        return ok(R"({"simulated":true,)" + echo(sample, file.currency) + totals + not_covered);
     });
 }
 
 api_negotiation::Reply try_rules(const ServerFileConfiguration &file, std::uint32_t bits,
                                  const rule_simulator::Limits &limits) {
-    return simulate(file, bits, limits, [&](auto run, const char *reason, const auto &totals) {
+    const Sample sample{.count = bits};
+    return simulate(file, sample, limits, [&](auto run, const char *reason, const auto &totals) {
         const bool selected = run && !run->trace.empty() && run->trace.front().selection;
         auto body = R"({"simulated":true,"bits":")" + std::to_string(bits) +
                     R"(","configuration_ref":)" + opaque(file.configuration_ref) + R"(,"reason":)" +

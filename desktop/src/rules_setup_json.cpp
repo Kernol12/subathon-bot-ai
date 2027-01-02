@@ -1355,13 +1355,15 @@ Rules proposed(Rules rules, const Edit &edit) {
 }
 
 // The members that the trial and the save of a change have in common, or nothing.
-static QJsonObject changeOf(const Rules &rules, const Edit &edit) {
+static QJsonObject changeOf(const Rules &rules, const Edit &edit, bool live) {
     static const QStringList kinds{"replace", "replace", "new", "move", "remove"};
     if (rules.configuration.size() > 512 || !isReference(rules.configuration))
         return {};
     QJsonObject change{{"configuration_ref", rules.configuration},
                        {"kind", kinds[edit.kind]},
                        {"index", QString::number(edit.index)}};
+    if (live)
+        change["scope"] = "live";
     if (edit.kind == Edit::Move)
         change["to"] = QString::number(edit.to);
     if (edit.kind == Edit::Move || edit.kind == Edit::Remove)
@@ -1404,8 +1406,8 @@ Request sized(const QJsonObject &request, QByteArrayView path, const QByteArray 
 }
 
 Request switchRequest(const Rules &rules, const Edit &edit, const QString &bits,
-                      const QByteArray &authorization, const QByteArray &host) {
-    auto request = changeOf(rules, edit);
+                      const QByteArray &authorization, const QByteArray &host, bool live) {
+    auto request = changeOf(rules, edit, live);
     request["bits"] = bits;
     return sized(request, "/api/v1/setup/rules/draft", authorization, host);
 }
@@ -1455,8 +1457,8 @@ Attempt trySwitched(const HttpReply &reply, const Rules &rules, const Edit &edit
 
 Request saveRequest(const Rules &rules, const Edit &edit, const Trial &accepted,
                     const QString &operation, const QByteArray &authorization,
-                    const QByteArray &host) {
-    auto request = changeOf(rules, edit);
+                    const QByteArray &host, bool live) {
+    auto request = changeOf(rules, edit, live);
     request["operation_id"] = operation;
     request["expected_revision"] = accepted.revision;
     return sized(request, "/api/v1/setup/rules/save", authorization, host);

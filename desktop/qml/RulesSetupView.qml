@@ -6,7 +6,8 @@ import QtQuick.Controls.Basic
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
 // The page has a Trial of them below, also with one rule switched on or off, with other amounts,
 // one change of its actions, its triggers or its conditions or other texts, inserted, copied,
-// removed or moved, or with another priority, group or exclusions, which it can then save.
+// removed or moved, or with another priority, group or exclusions, which it can then save: before
+// the Start, and since #1944 also while the event runs.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -54,11 +55,15 @@ Row {
         model.select(index)
         announced(heading)
     }
-    // Gives the focus to the selected rule, if there is one.
+    // Gives the focus to the selected rule, if there is one. While the event runs it waits for the
+    // next rules at the text instead of them, until the Trial takes it.
+    readonly property bool held: status.activeFocus
     function takeFocus() {
         if (rule)
             choices.itemAt(selected - first).forceActiveFocus(Qt.TabFocusReason)
-        return !!rule
+        else if (model?.live && status.visible)
+            status.forceActiveFocus(Qt.TabFocusReason)
+        return !!rule || held
     }
     // As in the menu: hiding alone leaves `control` the focus and the keys.
     function release(control) {
@@ -505,7 +510,7 @@ Row {
     }
 
     // All the rules tried with a number of Bits, and what the server says came of it. Before the
-    // Start this can be done with one change of them, and that be saved.
+    // Start and while the event runs this can be done with one change of them, and that be saved.
     component Trial: OrbitCard {
         id: card
         objectName: "rulesTrial"
@@ -585,7 +590,12 @@ Row {
         }
         onSaveNoticeChanged: tell()
         // The list comes back after a save, above what is said of it.
-        onReadyChanged: if (ready && saveNotice) tell()
+        onReadyChanged: {
+            if (ready && saveNotice)
+                tell()
+            if (ready)
+                Qt.callLater(resume)
+        }
         // A refusal is only there with the list, also when it came before it. It stays in view in
         // another language, which can move it. Another format makes the lines anew with the same text.
         readonly property string refused: outcome.refusal ? lines.map(line => line.text).join("\n") : ""
@@ -669,6 +679,11 @@ Row {
             next.focusInput()
             panel.announced(next)
         }
+        // The focus that has waited for the rules, if it still does, goes on at what can be done here.
+        function resume() {
+            if (panel.held && ready)
+                (start.enabled ? start : discard.enabled ? discard : bits.input).forceActiveFocus(Qt.TabFocusReason)
+        }
         // Without `control`, as during the trial, the field has the focus instead.
         function handOver(control) {
             if (control.focus && ready && !control.enabled)
@@ -694,8 +709,10 @@ Row {
             }
             TimeSetupView.Line { text: card.switched ? panel.stateOf(card.draft) : ""; font.weight: Font.Bold }
             TimeSetupView.Line { text: card.draft.changeId === "rules.insert" ? qsTrId("rules.new_hint") : "" }
-            TimeSetupView.Line { text: card.switched ? qsTrId("rules.draft_intro") : qsTrId("time.trial") }
+            TimeSetupView.Line { text: card.switched ? qsTrId(card.draft.live ? "rules.live_trial" : "rules.draft_intro") : qsTrId("time.trial") }
             TimeSetupView.Line { text: card.switched ? "" : qsTrId("guided.excludes") }
+            // A change says it below, as all that is said of it.
+            TimeSetupView.Line { text: !card.switched && card.model?.waitId ? qsTrId(card.model.waitId) : ""; font.weight: Font.Bold }
             // These give way to the one that discards; the field has the focus in between.
             Flow {
                 visible: !!card.model?.canInsert
@@ -1044,12 +1061,14 @@ Row {
                     }
                 }
             }
+            TimeSetupView.Line { id: effect; text: save.enabled && card.draft.live ? qsTrId("rules.live_notice") : "" }
             OrbitButton {
                 id: save
                 objectName: "rulesSave"
                 visible: enabled
                 enabled: !!card.model?.canSave
                 text: qsTrId("common.action.save")
+                Accessible.description: effect.text
                 onClicked: card.model.save()
                 onEnabledChanged: card.handOver(save)
             }
@@ -1110,7 +1129,25 @@ Row {
         width: panel.width - (list.visible ? list.width + panel.spacing : 0)
         side: 24
         rim: 24
-        TimeSetupView.Line { visible: !panel.rule; text: panel.model?.statusId ? qsTrId(panel.model.statusId) : "" }
+        TimeSetupView.Line {
+            id: status
+            visible: !panel.rule && text.length > 0
+            text: panel.model?.statusId ? qsTrId(panel.model.statusId) : ""
+            activeFocusOnTab: activeFocus
+            Accessible.name: text
+            // The page is gone, as after a sign-out.
+            onVisibleChanged: {
+                if (visible || panel.rule || !activeFocus)
+                    return
+                focus = false
+                panel.abandoned()
+            }
+            Rectangle {
+                anchors { fill: parent; margins: -4 }
+                color: "transparent"
+                border { width: status.activeFocus ? 2 : 0; color: palette.highlight }
+            }
+        }
         Column {
             visible: !!panel.rule
             width: parent.width
