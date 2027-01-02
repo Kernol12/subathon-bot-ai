@@ -81,7 +81,7 @@ OrbitCase {
         verify(texts(shown("ratesPanel")).includes("Please wait…") && !item("ratesCheck").enabled)
         for (let read = 1; read < 3; ++read) {
             answer(none)
-            const all = texts(shown("ratesPanel"))
+            const all = wording(whole())
             verify(["No rate source selected.", about].every(text => all.includes(text)) && !all.includes("Please wait…"))
             reads(read)
             if (read === 1)
@@ -99,10 +99,10 @@ OrbitCase {
             refresh(status(facts(Object.assign({success_utc_ms: success, fetch_age_ms: age, fetch_warning: fetch, basis: [day("1970-01-01", date, success)]}, open_))))
             says(words(Object.assign({last: ["Last successful fetch", at(clock, 4)], age: said, days: [["1 January 1970 · " + {clear: "Within limit", due: "Too old"}[date], at(clock, 4)]]}, unsaid)), fetch + "/" + date)
         }
-        const before = orbit.timerAnswers(), shownNow = texts(item("ratesPanel"))
+        const before = orbit.timerAnswers(), shownNow = wording(whole())
         tryVerify(() => orbit.timerAnswers() > before) // time has passed
         settle()
-        compare(texts(item("ratesPanel")), shownNow)
+        compare(wording(whole()), shownNow)
         reads(5)
         refresh(status(facts(Object.assign({success_utc_ms: "1000"}, open_))))
         says(words(Object.assign({last: ["Last successful fetch", at("05:45:01", 1)]}, unsaid)))
@@ -130,7 +130,7 @@ OrbitCase {
         for (const [tag, more, said] of rows) {
             refresh(status(facts(more)))
             says(words(said), tag)
-            compare(texts(item("ratesPanel")).filter(text => text.includes("9")), [], tag + ": no number of an attempt")
+            compare(wording(whole()).filter(text => text.includes("9")), [], tag + ": no number of an attempt")
         }
     }
 
@@ -204,7 +204,7 @@ OrbitCase {
             says(words(), "after " + code)
         }
         refresh("", 401)
-        verify(hidden("ratesPanel", "menuRates") && shown("signIn"))
+        verify(hidden("ratesPanel", "ratesCommands", "menuRates") && shown("signIn"))
         orbit.account(1)
         item("username").text = item("password").text = "a".repeat(8)
         press("signIn")
