@@ -1,12 +1,16 @@
-"""Offline examples for deploy/docker/stage.py (#1498). All files are synthetic."""
+"""Offline examples for deploy/docker/stage.py and the loader check of the image (#1498). All input is synthetic."""
 
+import contextlib
+import io
 import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "deploy/docker"))
@@ -120,3 +124,34 @@ class DockerImage(unittest.TestCase):
                      "docker buildx build --output=type=registry .", "docker buildx build -o type=registry ."]:
             with self.subTest(line):
                 self.assertTrue(publishes(line), line)
+
+    def test_p7_loader_answers(self):
+        """The hosted check of the libraries with prepared answers in place of its containers."""
+        sys.path.insert(0, str(REPO / "tests/deployment_001"))
+        import check_docker_image as hosted  # It imports this module too.
+        files = server, sql, tls = ("bin/subathon-server", "plugins/sqldrivers/libqsqlite.so",
+                                    "plugins/tls/libqopensslbackend.so")
+        virtual, loader = "\tlinux-vdso.so.1 (0x00007f01)\n", "\t/lib64/ld-linux-x86-64.so.2 (0x00007f02)\n"
+        libc = "\tlibc.so.6 => /opt/subathon/lib/libc.so.6 (0x00007f03)\n"
+        good = virtual + libc + loader
+        for name, answers, message in [
+            ("good", [(0, good)] * 3, None),
+            ("no libc", [(0, virtual + loader), (0, good), (0, good)], f"no complete answer for {server} exit 0"),
+            ("exit status", [(0, good), (1, good), (0, good)], f"no complete answer for {sql} exit 1"),
+            ("missing names", [(0, good + f"\t{missing} => not found\n")
+                               for missing in ("libb.so.1", "liba.so.2", "libb.so.1")],
+             "the loader does not find liba.so.2, libb.so.1"),
+            ("unknown line", [(0, good), (0, good), (0, good + "\tinert unknown line\n")], f"unknown line for {tls}"),
+            ("tab before not found", [(0, good + "\tliba.so.2 =>\tnot found\n"), (0, good), (0, good)],
+             f"unknown line for {server}"),
+        ]:
+            replies = [subprocess.CompletedProcess([], code, out.encode(), b"inert private") for code, out in answers]
+            with (self.subTest(name), mock.patch.object(hosted, "contain", side_effect=replies) as contain,
+                  contextlib.redirect_stdout(io.StringIO())):
+                with contextlib.nullcontext() if message is None else self.assertRaises(SystemExit) as refused:
+                    hosted.check_libraries("image", "1:1")
+                if message is not None:
+                    self.assertEqual(str(refused.exception), f"libraries: {message}")
+                self.assertEqual([call.args[-1] for call in contain.call_args_list],
+                                 [f"/opt/subathon/{file}" for file in files])
+                self.assertNotIn("--mount", str(contain.call_args_list))
