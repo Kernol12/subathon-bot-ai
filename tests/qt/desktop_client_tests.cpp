@@ -89,6 +89,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QMetaProperty>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -182,6 +183,15 @@ QByteArray formatSeed(const QByteArray &language, const QByteArray &format) {
 }
 QString timeEndAs(const QString &moment) {
     return "offered | 1:00 | 2027-03-15 | 19:00 | " + moment + " | true | 0:02 | false | true";
+}
+
+// #501, M1-M6: chooses a format by its name, as the window does. Says whether a property of the
+// model that tells of changes has it now.
+bool chooseFormat(LanguageModel &language, const QString &name) {
+    const auto *meta = language.metaObject();
+    const auto choice = meta->property(meta->indexOfProperty("formatChoice"));
+    return language.setProperty("formatChoice", name) && choice.hasNotifySignal() &&
+           choice.read(&language) == name;
 }
 
 // #1762: a first read on its way, and what TimeRig::at says for the contract's examples G and N.
@@ -2822,6 +2832,190 @@ class DesktopClientTests : public QObject {
         QCOMPARE(savedKeys(path), QByteArrayList({"de", "dark", "keep"}));
         QCOMPARE(savedValue(fileBytes(path), "formatLocale"), QByteArray("de_BAD"));
         QVERIFY(r.timeValid && r.timeReads == 1 && r.timeSaves.isEmpty());
+    }
+
+    // M1 (#501): another format at once in the guided setup and its trial, whatever the language.
+    void formatChosenInGuidedSetup() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        QVERIFY(seedFile(path, formatSeed("en", "en_US")));
+        SetupRig r; // as in F1
+        const auto language = LanguageModel::fromPreferences("de", path);
+        r.guide.setLanguageModel(*language);
+        auto setup = QJsonDocument::fromJson(setupSample().body).object();
+        setup["reporting_currency"] = "CHF";
+        setup["timer_initial_ms"] = "3600000";
+        setup["timer_maximum_ms"] = "3610250";
+        QVERIFY(r.first(reply(200, QJsonDocument(setup).toJson())));
+        QVERIFY(r.trial(reply(
+            200,
+            R"({"simulated":true,"bits":"100","matched_rules":"1","main_delta_ms":"10250","limited":false,)"
+            R"("main_after_ms":"3610250","score_delta_micro_points":"-1000010","not_covered":)"
+            R"(["other_events","live_state","permissions","milestones","providers"]})")));
+        const auto figures = [&r] {
+            auto all = r.guide.status();
+            all.insert(r.guide.result());
+            QStringList said;
+            for (auto key : {"currency", "initial", "maximum", "maximumMs", "bits", "matched",
+                             "change", "after", "score"})
+                said << all[key].toString();
+            return said.join(" | ");
+        };
+        const QString dots = "CHF | 1:00:00 | 1:00:10.250 | 3610250 | 100 | 1 | +0:00:10.250 | "
+                             "1:00:10.250 | -1.00001",
+                      commas = "CHF | 1:00:00 | 1:00:10,250 | 3610250 | 100 | 1 | +0:00:10,250 | "
+                               "1:00:10,250 | -1,00001";
+        QSignalSpy words(language.get(), &LanguageModel::languageChanged);
+        QCOMPARE(figures(), dots);
+        const bool chosen = chooseFormat(*language, "de_DE");
+        QCOMPARE(figures(), commas);
+        QVERIFY(chosen);
+        QSignalSpy told(language.get(), SIGNAL(formatChanged()));
+        const auto keeps = [&](const QByteArray &code, const QByteArray &name) {
+            return language->property("formatChoice") == QString(name) &&
+                   savedKeys(path) == QByteArrayList({code, "dark", "keep"}) &&
+                   savedValue(fileBytes(path), "formatLocale") == name && !language->saveFailed();
+        };
+        for (const auto &[code, no, usual] :
+             {std::tuple("en", "No", dots), {"de", "Nein", commas}}) {
+            QVERIFY(language->setLanguage(code));
+            for (const auto &[name, text] :
+                 {std::pair("de_DE", commas), {"en_US", dots}, {"", usual}}) {
+                QVERIFY(chooseFormat(*language, name) && keeps(code, name));
+                QCOMPARE(figures(), text);
+                const auto limited = r.guide.result()["limited"].toString().toLatin1();
+                QCOMPARE(qtTrId(limited.constData()), no);
+            }
+        }
+        QVERIFY(!language->formatLocale() && fileBytes(path).contains("\nformatLocale="));
+        // A name that is none of the three does nothing.
+        QVERIFY(chooseFormat(*language, "de_DE"));
+        QVERIFY(!chooseFormat(*language, "de-BAD") && keeps("de", "de_DE"));
+        QCOMPARE(words.count(), 1);
+        QCOMPARE(told.count(), 6);
+        QVERIFY(r.validSetup && r.get.sent == 1 && r.postTrial.sent == 1);
+    }
+
+    // M2 (#501): the page Time while its draft is open, and the sign of its durations, which the
+    // inputs do not take over.
+    void formatChosenInTime() {
+        LanguageModel language("en_US", std::nullopt);
+        TimeRig r;
+        r.model.setLanguageModel(language);
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G end")), timeEndAs("15 March 2027, 19:00 (UTC+0)"));
+        r.typeEnd("1970-01-01", "00:00");
+        const auto draft = r.draft();
+        for (const auto &[name, end, typed] :
+             {std::tuple("de_DE", "15. März 2027, 19:00 (UTC+0)", "1. Januar 1970, 00:00 (UTC+0)"),
+              {"en_US", "15 March 2027, 19:00 (UTC+0)", "1 January 1970, 00:00 (UTC+0)"}}) {
+            chooseFormat(language, name);
+            QCOMPARE(r.at(), timeEndAs(end));
+            QCOMPARE(r.rest(), "[1970-01-01][00:00] " + QString(typed) + " | grace [0:02] fresh");
+            QCOMPARE(r.draft(), draft);
+        }
+        QVERIFY(r.timeValid && r.timeReads == 1 && r.timeSaves.isEmpty());
+
+        QVERIFY(chooseFormat(language, "de_DE"));
+        TimeRig n;
+        n.model.setLanguageModel(language);
+        QCOMPARE(n.begin(), kTimeOpen);
+        QCOMPARE(n.next(timeWith({{"initial_main_ms", "1250"},
+                                  {"maximum_main_ms", "1500"},
+                                  {"grace_duration_ms", "7750"}})),
+                 "offered | 0:00:01,250 | 0:00:01,500 | true | 0:00:07,750 | false | true");
+        n.model.edit();
+        QCOMPARE(n.draft(), "same | [0:00:01.250][0:00:01.500]");
+        QVERIFY(language.setLanguage("de") && chooseFormat(language, "")); // as before any choice
+        QVERIFY(n.at().startsWith("offered | 0:00:01.250 | 0:00:01.500 | "));
+    }
+
+    // M3 (#501): the sample that is shown, from its exact points, without another read.
+    void formatChosenInLiveProgress() {
+        const auto restore = qScopeGuard([before = QLocale()] { QLocale::setDefault(before); });
+        QLocale::setDefault(QLocale::c());
+        LanguageModel language("en_US", std::nullopt);
+        TimerRig r(detailsCapabilities());
+        ProgressPeer progress;
+        FakeClock poll;
+        MilestoneViewModel model(
+            poll, [&poll] { return poll.now(); }, [] { return QTimeZone(QTimeZone::UTC); });
+        model.setLanguageModel(language);
+        model.bind(r.connection, r.login, progress);
+        r.signIn();
+        auto body = QJsonDocument::fromJson(example("milestone-details.json")).object();
+        body["interval"] =
+            QJsonObject{{"earned_micro_points", "500500000"}, {"span_micro_points", "1000000000"}};
+        body["score_micro_points"] = "1500500000";
+        body["remaining_micro_points"] = "499500000";
+        QVERIFY(progress.answer(reply(200, QJsonDocument(body).toJson())));
+        const auto shown = [&model] {
+            const auto display = model.display();
+            QStringList said;
+            for (auto key : {"score", "previous", "next", "remaining", "fill", "percent"})
+                said << display[key].toString();
+            for (auto key : {"targets", "names", "times"})
+                said << display[key].toStringList().join(';');
+            return said.join(" | ");
+        };
+        const QString dots = "1500.5 | 1000 | 2000 | 499.5 | 500500 | 50% | 1000;2000 | "
+                             "Karaoke <3; | 1 January 1970, 00:00;",
+                      commas = "1500,5 | 1000 | 2000 | 499,5 | 500500 | 50% | 1000;2000 | "
+                               "Karaoke <3; | 1. Januar 1970, 00:00;";
+        QCOMPARE(shown(), dots);
+        for (const auto &[name, text] : {std::pair("de_DE", commas), {"en_US", dots}}) {
+            chooseFormat(language, name);
+            QCOMPARE(shown(), text);
+        }
+        // Without a choice the points are again as the system had them at the reply.
+        QLocale::setDefault(QLocale(QLocale::German));
+        QVERIFY(chooseFormat(language, "de_DE") && chooseFormat(language, ""));
+        QCOMPARE(shown(), dots);
+        QLocale::setDefault(QLocale::c());
+        QCOMPARE(progress.routes, QByteArrayList{"details"});
+        QCOMPARE(QLocale().name(), QStringLiteral("C"));
+    }
+
+    // M7 (#501): what does not count as a format. The views then follow the language, as before.
+    void savedFormatIsNone_data() {
+        QTest::addColumn<QString>("path"); // as in L5
+        QTest::addColumn<QByteArray>("seed");
+        const auto with = [](const QByteArray &value) {
+            return "[General]\nformatLocale=" + value + "\nother=keep\n";
+        };
+        QTest::newRow("missing") << "/none" << QByteArray("[General]\n");
+        QTest::newRow("absent") << "/file" << QByteArray("[General]\nother=keep\n");
+        for (const QByteArray value : {"", "de_BAD", "de-DE", "DE_de", "@ByteArray(de_DE)"})
+            QTest::newRow(value.isEmpty() ? "empty" : value.constData()) << "/file" << with(value);
+        QTest::newRow("damaged") << "/file" << QByteArray("[unfinished\n");
+        QTest::newRow("blocked") << "/file/child" << QByteArray("regular file");
+        QTest::newRow("no path") << "" << with("de_DE");
+        QTest::newRow("relative") << "file" << with("de_DE");
+    }
+    void savedFormatIsNone() {
+        QFETCH(QString, path);
+        QFETCH(QByteArray, seed);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto restore = qScopeGuard([folder = QDir::currentPath(), before = QLocale()] {
+            QDir::setCurrent(folder);
+            QLocale::setDefault(before);
+        });
+        QLocale::setDefault(QLocale::c());
+        QVERIFY(QDir::setCurrent(dir.path()) && seedFile("file", seed));
+        if (path.startsWith('/'))
+            path.prepend(dir.path());
+        const auto language = LanguageModel::fromPreferences("fr_FR", path);
+        QVERIFY(!language->formatLocale());
+        TimeRig r;
+        r.model.setLanguageModel(*language);
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G end")), timeEndAs("15 March 2027, 19:00 (UTC+0)"));
+        QCOMPARE(fileBytes("file"), seed);
+        QVERIFY(!QFile::exists("none"));
+        QVERIFY(language->setLanguage("de"));
+        QCOMPARE(r.at(), timeEndAs("15. März 2027, 19:00 (UTC+0)"));
     }
 
     // #1801, #1817: the whole texts about StreamElements as an optional service (C1), the check of
@@ -5758,6 +5952,32 @@ class DesktopClientTests : public QObject {
         QCOMPARE(sendSave(r), "");
         QVERIFY(!ruleSaveId(r.saves.first(), pairWith("-0.40", fixed), "0").isEmpty());
         QCOMPARE(ruleIn(r.saves.first()), ruleIn(r.drafts.first()));
+    }
+
+    // M4 (#501): a trial that is accepted already, and the save that follows it in either format.
+    void RulesAM2_format() {
+        LanguageModel language("en_US", std::nullopt);
+        const auto said = [](const QString &points) {
+            return kPairOn + " / 100 /  / 100 1 0:00:00 1:00:00 " + points +
+                   " No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No, Points " + points + " > " +
+                   points + " | 2. Beta: Off // [Save]";
+        };
+        const QString typed = "page.time -0.40 rules.ms | rules.points 0,000001";
+        for (const QString name : {"de_DE", "en_US"}) {
+            DraftRig r;
+            r.model.setLanguageModel(language);
+            QCOMPARE(opened(r, "Pair"), "");
+            r.model.editAmount(1, "0,000001");
+            QCOMPARE(sendDraft(r), "");
+            QVERIFY(r.draftAnswer(draftReply("Pair 7062 0 3600000 1")));
+            QCOMPARE(saveAt(r), said(name == u"de_DE" ? "+0.000001" : "+0,000001"));
+            chooseFormat(language, name);
+            QCOMPARE(saveAt(r), said(name == u"de_DE" ? "+0,000001" : "+0.000001"));
+            QCOMPARE(typedAt(r), typed);
+            QCOMPARE(sendSave(r), "");
+            QVERIFY(!ruleSaveId(r.saves.first(), pairWith("-0.40", "1"), "0").isEmpty());
+            QCOMPARE(ruleIn(r.saves.first()), ruleIn(r.drafts.first()));
+        }
     }
 
     // A field that holds the shown text again was not edited, and its amount goes back as it came.
@@ -9219,6 +9439,26 @@ class DesktopClientTests : public QObject {
         QCOMPARE(sentBy(r), "0 1 1");
     }
 
+    // M6 (#501): the moment that an arrival means, while it is being entered.
+    void RulesFA1_format() {
+        EnglishRig r;
+        QCOMPARE(firstTo(r, cheerOnly(), kArrival, true), "");
+        r.model.editCondition("comparison", "equal");
+        r.model.editCondition("date", "1970-01-01");
+        r.model.editCondition("clock", "00:00");
+        const auto form = [](const QString &moment) {
+            return pairWith("cheer", kArrived + " rules.equal 1970-01-01 00:00:00.000 UTC", true,
+                            kCheerFields, kArrived, "equal",
+                            kDone + arrivalWith("1970-01-01", "00:00", ": " + moment));
+        };
+        chooseFormat(r.language, "de_DE");
+        QCOMPARE(pairAt(r), form("1. Januar 1970, 00:00 (UTC+0)"));
+        QCOMPARE(carried(r, cheerOnly(), {trigger("cheer", {arrivalOf("equal", "0")})},
+                         soloUnknown("b1")),
+                 kUnknownFact + kSoloKept +
+                     "* Cheer | Arrival time equal to 1970-01-01 00:00:00.000 UTC");
+    }
+
     // Blank inputs that nobody touched only wait. The first one that is wrong says so.
     void RulesFA2_wrong_data() {
         QTest::addColumn<QTimeZone>("zone");
@@ -9372,6 +9612,28 @@ class DesktopClientTests : public QObject {
                  kMiss + kSoloKept + "* Payment received | Original amount " + kOrderWords[at] +
                      ' ' + wire + " EUR");
         QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // M5 (#501): the amount of a tip gets the sign of the format where it is read, and keeps its
+    // digits. The input and what is sent stay as they are.
+    void RulesFA5_format() {
+        EnglishRig r;
+        QCOMPARE(firstTo(r, tipOnly(), kTip, true), "");
+        r.model.editCondition("comparison", "equal");
+        r.model.editCondition("amount", "12.340");
+        r.model.editCondition("currency", "CHF");
+        const auto form = [&](const QString &amount) {
+            return pairWith("payment_received", kTipped + " rules.equal " + amount + " CHF", true,
+                            kPaymentFields, kTipped, "equal", kDone + tipWith("12.340", "CHF"));
+        };
+        for (const auto &[name, amount] : {std::pair("de_DE", "12,340"), {"en_US", "12.340"}}) {
+            chooseFormat(r.language, name);
+            QCOMPARE(pairAt(r), form(amount));
+        }
+        QCOMPARE(carried(r, tipOnly(),
+                         {trigger("payment_received", {tipOf("equal", "12.340", "CHF")})},
+                         soloMiss("b6")),
+                 kMiss + kSoloKept + "* Payment received | Original amount equal to 12.340 CHF");
     }
 
     // The sign of the other language is wrong and stays so in both. Nothing that is wrong is sent.

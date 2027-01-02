@@ -484,6 +484,149 @@ TestCase {
         verify(hidden("saveNotice"), "saved")
     }
 
+    // Q1-Q3 (#501): the format of numbers and dates beside the language. The examples table is in the pull request.
+    readonly property var formats: ({
+        en: ["Numbers and dates", "Default", "English (US)", "German (Germany)"],
+        de: ["Zahlen und Daten", "Standard", "Englisch (USA)", "Deutsch (Deutschland)"]})
+    readonly property var allOffers: everything.concat(["rates", "credited-support", "overlay-links", "setup-time", "setup-rules", "contribution-review"].map(name => "api." + name + ".v1"))
+
+    // The chosen format in the model, in the closed list and for a screen reader.
+    function formatIs(index, code = "en") {
+        const choice = shown("formatChoice"), [label, ...names] = formats[code]
+        compare([orbit.languageModel().formatChoice, choice.currentIndex, choice.displayText, orbit.nameOf(choice), orbit.describe(choice)],
+                [["", "en_US", "de_DE"][index], index, [names[0], "1.5", "1,5"][index], label, names[index]])
+    }
+    // The opened list: every entry whole and legible, and all of it in the window.
+    function formatList(code = "en") {
+        const popup = item("formatChoice").popup, list = popup.contentItem
+        tryVerify(() => popup.opened)
+        compare([texts(list), orbit.problems(list), orbit.inView(list)], [formats[code].slice(1), "", true])
+        return Array.from(list.contentItem.children).filter(entry => entry.text)
+    }
+    // Chooses by keyboard, also the entry that is shown already.
+    function pickFormat(index) {
+        press("formatChoice")
+        const choice = item("formatChoice")
+        formatList()
+        for (let i = 0; i < 2 && choice.highlightedIndex !== index; ++i)
+            keyClick(choice.highlightedIndex < index ? Qt.Key_Down : Qt.Key_Up)
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !choice.popup.visible)
+        formatIs(index)
+        verify(waitForPolish(win))
+    }
+
+    function test_Q1_format() {
+        verify(orbit.newProfile([]))
+        const path = orbit.inProfile("preferences.ini"), file = format => "[General]\nappearance=dark\nformatLocale=" + format + "\nlanguage=en\n"
+        start(path)
+        pick("en")
+        for (const [code, darkTheme] of [["de", false], ["en", false], ["de", true], ["en", true]]) {
+            choose(code, darkTheme)
+            const before = orbit.preferencesFile()
+            mouseClick(shown("formatChoice"))
+            formatList(code)
+            keyClick(Qt.Key_End)
+            keyClick(Qt.Key_Escape)
+            formatIs(0, code)
+            compare([orbit.preferencesFile(), orbit.problems(win.contentItem)], [before, ""], "only opened")
+        }
+        mouseClick(item("formatChoice"))
+        mouseClick(formatList()[2])
+        formatIs(2)
+        compare(orbit.preferencesFile(), file("de_DE"))
+        // At the foot of the fullest menu, and with the focus back at the top.
+        start(path, true, allOffers)
+        press("signOut")
+        verify(orbit.signOutReply(503))
+        const stops = ["menuRates", "menuServer", "signOut", "signOutMessage", "appearanceDark", "formatChoice", "languageChoice"]
+        for (const code of ["de", "en"]) {
+            choose(code, true)
+            formatIs(2, code)
+            const [rates, server, out, message, theme, format, language] = stops.map(name => shown(name).mapToItem(win.contentItem, 0, 0, item(name).width, item(name).height))
+            compare([rates.height, server.bottom < out.y, message.bottom < theme.y, theme.bottom < format.y, format.y === language.y, format.right < language.x, language.right <= 12 + 199],
+                    [21, true, true, true, true, true, true])
+            press("appearanceDark")
+            for (const [key, name] of [[Qt.Key_Tab, "formatChoice"], [Qt.Key_Tab, "languageChoice"], [Qt.Key_Backtab, "formatChoice"]]) {
+                const list = item(name), text = list.contentItem, unmarked = orbit.framePixels(list, dark.accent)
+                keyClick(key)
+                compare([win.activeFocusItem.objectName, orbit.inView(list), text.leftPadding + text.contentWidth + text.rightPadding <= text.width], [name, true, true])
+                verify(orbit.framePixels(list, dark.accent) > unmarked, "focus mark: " + name)
+            }
+            keyClick(Qt.Key_Space)
+            formatList(code)
+            keyClick(Qt.Key_Escape)
+            compare(orbit.problems(win.contentItem), "")
+        }
+        orbit.expireSession()
+        settle()
+        compare([win.activeFocusItem.objectName, hidden("menuServer")], ["formatChoice", true])
+        pickFormat(0)
+        compare(orbit.preferencesFile(), file(""))
+        start(path)
+        formatIs(0)
+        verify(orbit.newProfile([]))
+        start(path)
+        formatIs(0, detected)
+        compare(orbit.preferencesFile(), "no file")
+    }
+
+    function test_Q2_formatNotSaved() {
+        for (const [lost, again, other] of [["formatLocale", () => pickFormat(2), () => pick("en")], ["language", () => pick("en"), () => pickFormat(2)]]) {
+            verify(orbit.newProfile([], true))
+            const file = "blocked/preferences.ini"
+            start(orbit.inProfile(file))
+            pick("en")
+            if (lost === "formatLocale") {
+                pickFormat(2)
+                noticed("en")
+                enter()
+                noticed("en")
+            }
+            verify(orbit.unblock())
+            press("appearanceLight")
+            other()
+            formatIs(2)
+            compare([shown("saveNotice").text, orbit.preferencesFile(file).includes(lost)], [notSaved.en, false], lost)
+            again()
+            compare([hidden("saveNotice"), orbit.preferencesFile(file)], [true, "[General]\nappearance=light\nformatLocale=de_DE\nlanguage=en\n"])
+        }
+    }
+
+    function test_Q3_formatOfTargets() {
+        const machine = orbit.fixLocale(true)
+        try {
+            start("", true, ["api.login.v1", "api.setup-milestones.v1"])
+            choose("en", false)
+            shown("formatChoice")
+            go("Milestones")
+            orbit.targets("G")
+            settle()
+            click("savedTarget1")
+            press("milestoneEdit")
+            const input = shown("milestonePoints"), second = item("savedTarget1"), setup = win.milestoneSetup
+            orbit.setClipboard("251,25")
+            input.selectAll()
+            keyClick(Qt.Key_V, Qt.ControlModifier)
+            // The points on the line, for a screen reader and how often on the page; the other line, the chosen one and the draft.
+            const all = () => [texts(second)[0], orbit.nameOf(second), texts(item("targetsPage")).filter(text => text === texts(second)[0]).length,
+                               orbit.nameOf(item("savedTarget0")), orbit.selectedOf(second), input.text, setup.draft.canSave, setup.messageIds.length]
+            for (const [index, points] of [[1, "250.5"], [2, "250,5"], [1, "250.5"], [2, "250,5"]]) {
+                pickFormat(index)
+                compare(all(), [points, points + ", Milestone 2", 2, "100, First", true, "251,25", true, 0])
+            }
+            const reads = orbit.targetsGiven("G")
+            tryVerify(() => orbit.targetsGiven("G") > reads)
+            compare([setup.draft.canSave, setup.messageIds.length], [true, 0], "the same targets again are no change")
+            press("milestoneDiscard")
+            press("milestoneRemove")
+            compare(all().slice(0, 3), ["250,5", "250,5, Milestone 2", 3])
+            compare(orbit.targetsSaves().length, 0)
+        } finally {
+            compare(orbit.fixLocale(false), machine, "the locale is back")
+        }
+    }
+
     function test_S6_caches() {
         const [usual, linux, windows, host] = startupCaches
         compare([linux, windows, host], ["unset, shaders", "aot, no shaders", Qt.platform.os === "windows" ? "aot, no shaders" : usual])
