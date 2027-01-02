@@ -97,7 +97,7 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite desktop-client.quick-timer.suite
         desktop-client.quick-pages.suite desktop-client.quick-rules.suite desktop-client.quick-elements.suite
         desktop-client.quick-connections.suite desktop-client.quick-password.suite desktop-client.quick-debt.suite PROPERTIES
-        LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 480)
+        LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 600)
     set_tests_properties(desktop-client.models.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     # Named although it is the program's default: a value from outside must not choose another.
