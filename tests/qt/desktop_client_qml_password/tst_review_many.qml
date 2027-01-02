@@ -170,6 +170,10 @@ OrbitCase {
         type("reviewRate0", "0.00")
         choosing([], [other], shape("Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators."))
         verify(!item("reviewSelection").enabled, "zero is no rate")
+        type("reviewRate0", "1.2500")
+        type("reviewRate0", "")
+        keySequence(StandardKey.Undo)
+        tryCompare(item("reviewRate0"), "text", "1.2500", 5000, "Undo brings a deleted rate back")
         type("reviewRate0", "")
         press("reviewInverse0")
         shown("reviewRate0").forceActiveFocus(Qt.TabFocusReason)
@@ -406,5 +410,14 @@ OrbitCase {
         verify(marked(item("reviewMany")))
         plain(rows)
         asks(1, ...sent)
+        // The same from Preview selection, which can be pressed. Whatever waits for its turn has run before the next key.
+        use("reviewMany", "reviewManyClose")
+        use("reviewPickAccept0")
+        use("reviewSelection", "reviewMany", Qt.Key_Backtab, Qt.Key_Escape)
+        let passed = false
+        Qt.callLater(() => passed = true)
+        tryVerify(() => passed)
+        keyClick(Qt.Key_Space)
+        tryVerify(() => win.activeFocusItem?.objectName === "reviewManyClose", 5000, "the next Space selects again")
     }
 }
