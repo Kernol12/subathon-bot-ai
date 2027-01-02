@@ -73,7 +73,22 @@ bool LanguageModel::setLanguage(const QString &language) {
     QCoreApplication::installTranslator(translator_.get());
     language_ = language;
     emit languageChanged();
+    emit displayChanged();
     return true;
+}
+
+void LanguageModel::setFormatChoice(const QString &name) {
+    const auto format = savedFormat(name);
+    if (!format && !name.isEmpty())
+        return;
+    const bool failed = QDir::isAbsolutePath(preferences_) &&
+                        !savePreference(preferences_, QStringLiteral("formatLocale"), name);
+    if (std::exchange(formatFailed_, failed) != failed)
+        emit saveFailedChanged();
+    if (std::exchange(formatLocale_, format) == format)
+        return;
+    emit formatChanged();
+    emit displayChanged();
 }
 
 } // namespace subathon::desktop

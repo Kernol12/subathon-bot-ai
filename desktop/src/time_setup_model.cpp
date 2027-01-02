@@ -170,10 +170,12 @@ TimeSetupModel::~TimeSetupModel() { cancel(); }
 
 void TimeSetupModel::setLanguageModel(LanguageModel &language) {
     const auto refresh = [this, &language] {
-        locale_ = language.formatLocale().value_or(QLocale(language.language()));
+        const auto &format = language.formatLocale();
+        locale_ = format.value_or(QLocale(language.language()));
+        sign_ = format ? format->decimalPoint() : ".";
         emit changed();
     };
-    connect(&language, &LanguageModel::languageChanged, this, refresh);
+    connect(&language, &LanguageModel::displayChanged, this, refresh);
     refresh();
 }
 
@@ -429,6 +431,9 @@ QVariantMap TimeSetupModel::display() const {
     auto facts = now_() < expires_ ? facts_ : QVariantMap();
     if (facts.contains("date"))
         facts["moment"] = inWords(wire_["hard_end_utc_ms"], zone_, locale_);
+    for (auto key : {"initial", "maximum", "grace"})
+        if (facts.contains(key))
+            facts[key] = facts[key].toString().replace('.', sign_);
     return facts;
 }
 

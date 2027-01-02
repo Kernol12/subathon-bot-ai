@@ -31,6 +31,15 @@ MilestoneSetupModel::MilestoneSetupModel(Clock &wake, std::function<Time()> now)
 
 MilestoneSetupModel::~MilestoneSetupModel() { clear(); }
 
+void MilestoneSetupModel::setLanguageModel(LanguageModel &language) {
+    const auto refresh = [this, &language] {
+        numbers_ = language.formatLocale();
+        emit changed();
+    };
+    connect(&language, &LanguageModel::formatChanged, this, refresh);
+    refresh();
+}
+
 void MilestoneSetupModel::bind(ConnectionModel &connection, LoginModel &login,
                                MilestoneSetupTransport &transport, const Sources &sources) {
     detach();
@@ -244,7 +253,10 @@ QString MilestoneSetupModel::stateId() const {
 QVariantMap MilestoneSetupModel::display() const {
     if (!fresh() || saved_->refs.isEmpty())
         return {};
-    return {{"targets", saved_->targets}, {"names", saved_->names}};
+    auto targets = saved_->targets;
+    for (qsizetype i = 0; numbers_ && i < targets.size(); ++i)
+        targets[i] = milestone_json::signedPoints(saved_->micro[i].toLongLong(), *numbers_);
+    return {{"targets", targets}, {"names", saved_->names}};
 }
 
 int MilestoneSetupModel::selected() const {
@@ -278,8 +290,11 @@ QVariantMap MilestoneSetupModel::draft() const {
     const auto &d = *draft_;
     const auto &problem = d.refusal.problem, &place = d.refusal.place;
     const bool wrong = !place.isEmpty() && !compared();
+    auto points = d.points; // as typed, but what a removal takes away is only read
+    if (const auto at = d.base.refs.indexOf(d.ref); numbers_ && d.kind == u"remove")
+        points = milestone_json::signedPoints(d.base.micro[at].toLongLong(), *numbers_);
     return {{"kind", d.kind},
-            {"points", d.points},
+            {"points", points},
             {"name", d.name},
             {"index", fresh() ? int(saved_->refs.indexOf(d.ref)) : -1},
             {"saving", d.sending},

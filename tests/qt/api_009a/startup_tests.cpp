@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fixture.hpp"
+#include "program/container_service.hpp"
 #include "program/timer_ports.hpp"
 #include "start_program.hpp"
 #include "start_seed.hpp"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QSqlDatabase>
+#include <map>
 
 using namespace api_009a;
 namespace {
@@ -187,6 +189,35 @@ void revisions() {
     QTest::addColumn<int>("revision");
     QTest::newRow("v1") << 1;
     QTest::newRow("v2") << 2;
+}
+
+// #1498: what the service 1001:1001 sees of a good container, by hand from the contract. No disk.
+using ContainerSite = std::map<std::string, container::Entry>;
+using ContainerChange = std::function<void(ContainerSite &)>;
+constexpr uid_t service = 1001;
+ContainerSite container_site() {
+    ContainerSite site;
+    const auto add = [&](const char *path, mode_t mode, uid_t owner, bool mount, bool writable) {
+        site[path] = {mode,  owner,     owner,    1,    {1, site.size() + 1},
+                      mount, !writable, writable, true, false};
+    };
+    for (const auto *path : {"/opt", "/opt/subathon", "/etc", "/etc/subathon", "/var", "/var/lib"})
+        add(path, S_IFDIR | 0755, 0, false, false);
+    add("/", S_IFDIR | 0755, 0, true, false);
+    add("/run", S_IFDIR | 0755, 0, false, false);
+    add("/etc/subathon/server", S_IFDIR | 0700, service, true, false);
+    add("/etc/subathon/server/server.json", S_IFREG | 0600, service, false, false);
+    add("/etc/subathon/server/backup-public.key", S_IFREG | 0644, service, false, false);
+    add("/etc/subathon/keys", S_IFDIR | 0700, service, true, false);
+    add("/etc/subathon/keys/credential.key", S_IFREG | 0400, service, false, false);
+    add("/var/lib/subathon", S_IFDIR | 0700, service, true, true);
+    add("/var/lib/subathon/state", S_IFDIR | 0700, service, false, true);
+    add("/var/lib/subathon/state/store.sqlite", S_IFREG | 0600, service, false, true);
+    add("/var/lib/subathon/state/backups", S_IFDIR | 0700, service, false, true);
+    add("/var/lib/subathon/assets", S_IFDIR | 0700, service, false, true);
+    add("/run/subathon-server", S_IFDIR | 0700, service, true, true);
+    site["/run/subathon-server"].empty = true;
+    return site;
 }
 
 class ProgramTests final : public QObject {
@@ -840,6 +871,78 @@ class ProgramTests final : public QObject {
             QCOMPARE(e.status, Status::clock_unavailable);
             QCOMPARE(reason, Off::stopped);
         });
+    }
+
+    // #1498: container-service checks its mounts before the ordinary start. Each row
+    // changes the good site, all but M10 by one fact.
+    void M_containerSite_data() {
+        QTest::addColumn<ContainerChange>("change");
+        QTest::addColumn<uid_t>("uid");
+        QTest::addColumn<QByteArray>("category");
+        const auto add = [](const char *name, const QByteArray &category, ContainerChange change,
+                            uid_t uid = service) {
+            QTest::newRow(name) << std::move(change) << uid << category;
+        };
+        add("good", "", [](auto &) {});
+        add("M1-writable-release", "release",
+            [](auto &site) { site.at("/opt/subathon").read_only = false; });
+        add("M2-no-store", "store",
+            [](auto &site) { site.erase("/var/lib/subathon/state/store.sqlite"); });
+        add("M3-read-only-data", "data",
+            [](auto &site) { site.at("/var/lib/subathon").read_only = true; });
+        add("M4-foreign-credential", "credential",
+            [](auto &site) { site.at("/etc/subathon/keys/credential.key").uid = 1002; });
+        add("M5-no-public-key", "public",
+            [](auto &site) { site.erase("/etc/subathon/server/backup-public.key"); });
+        add("M6-unwritable-backups", "backups",
+            [](auto &site) { site.at("/var/lib/subathon/state/backups").writable = false; });
+        add("M7-foreign-runtime", "runtime",
+            [](auto &site) { site.at("/run/subathon-server").uid = 1002; });
+        add("M8-root", "identity", [](auto &) {}, 0);
+        add("M9-emptied-store", "store", // Its backups are still there.
+            [](auto &site) { site.at("/var/lib/subathon/state/store.sqlite").empty = true; });
+        add("M10-new-store-and-lock", "", [](auto &site) { // An interrupted first start.
+            auto &store = site.at("/var/lib/subathon/state/store.sqlite");
+            store.empty = site.at("/var/lib/subathon/state/backups").empty = true;
+            auto &lock = site["/var/lib/subathon/state/store.sqlite.lock"] = store;
+            lock.file.second = site.size();
+        });
+        add("M11-unreadable-configuration", "configuration",
+            [](auto &site) { site.at("/etc/subathon/server/server.json").readable = false; });
+    }
+    void M_containerSite() {
+        QFETCH(ContainerChange, change);
+        QFETCH(uid_t, uid);
+        QFETCH(QByteArray, category);
+        auto site = container_site();
+        change(site);
+        int looks = 0;
+        const auto refused = container::refusal(uid, service, [&](const std::string &path) {
+            ++looks;
+            const auto found = site.find(path);
+            return found == site.end() ? std::nullopt : std::optional(found->second);
+        });
+        QCOMPARE(QByteArray::fromStdString(refused), category);
+        if (uid == 0)
+            QCOMPARE(looks, 0);
+    }
+    // Real folders: the data folder holds the keys or the configuration, or neither.
+    void M12_inputBelowData() {
+        const QTemporaryDir site;
+        const auto at = [&](const char *name) { return site.filePath(name).toStdString(); };
+        for (const auto *name : {"server", "keys", "data/state/input"})
+            QVERIFY(QDir(site.path()).mkpath(name));
+        QVERIFY(!container::below(at("data"), at("server"), at("keys")));
+        QVERIFY(container::below(at("data"), at("server"), at("data/state/input")));
+        QVERIFY(container::below(at("data"), at("data/state/input"), at("keys")));
+        QVERIFY(QFile::link(site.filePath("keys"), site.filePath("data/link"))); // Not followed.
+        QVERIFY(!container::below(at("data"), at("server"), at("keys")));
+        // This folder can be listed, but what it holds cannot be looked up.
+        QVERIFY(QDir(site.path()).mkpath("data/closed/inside"));
+        QCOMPARE(::chmod(at("data/closed").c_str(), 0400), 0);
+        const bool refused = container::below(at("data"), at("server"), at("keys"));
+        QCOMPARE(::chmod(at("data/closed").c_str(), 0700), 0);
+        QVERIFY(refused);
     }
 
     void A11_drain() {

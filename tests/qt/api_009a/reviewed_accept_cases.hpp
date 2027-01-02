@@ -319,18 +319,84 @@ inline void graceDebt() {
     x.apply({time(5000, 2000, 3000, 0), 2000, 30000000});
 }
 
-// C. A running clock. Without a cap the same credit follows, with one the award changes.
+// C, #2123. The read at a later time keeps the first consent and shows what fits now.
+inline void keepsConsent(Accept &x) {
+    x.r.q.previous = x.q.basis;
+    require(x.r.expect(S::ready).basis == x.q.basis, "the same consent");
+}
+// A running clock. Without a cap the same credit follows, with one only the split changes.
 inline void clockRan(bool capped) {
     Accept x(capped ? goals() : fileFor());
     x.c.manual(false);
-    x.consent();
+    const auto first = x.consent();
     later(x);
     if (!capped)
         return x.apply({time(5000, 5000, 0, 0), 84000});
-    timeAward(x.refuse(D::stale).details->award.value(), 5000, 3000, 0, 2000);
-    x.chain({});
-    x.consent();
+    timeAward(first.award.value(), 5000, 2000, 0, 3000);
+    keepsConsent(x);
+    timeAward(x.r.award(), 5000, 3000, 0, 2000);
     x.apply({time(5000, 3000, 0, 2000) + score(2500000), 82000, 2500000, 2});
+}
+// The only credit of this store, by the first consent. Unlike apply() it asks for no new preview.
+inline void decides(Accept &x, const Want &want) {
+    x.want = want;
+    x.live = x.c.head().token;
+    const auto a = x.ask(D::applied);
+    x.own = *a.stored;
+    require(Stage{a.transaction, a.error} == done && x.r.checks == twice && x.same(x.own),
+            "one acknowledged credit after both checks");
+}
+// One second passes between U1 and its work. Only what fits then is stored.
+inline void ranBetween() {
+    Accept x;
+    x.c.manual(false);
+    timeAward(x.consent().award.value(), 5000, 2000, 0, 3000);
+    x.on[Step::between] = [&](auto *) { later(x); };
+    decides(x, {time(5000, 3000, 0, 2000) + score(2500000), 82000, 2500000, 2});
+    x.credited();
+    x.reopen();
+    x.repeat();
+    x.credited();
+}
+// Main ends 500 ms before the Accept. Only added time leads back from Grace, which keeps its rest.
+inline void ranIntoGrace(bool matches) {
+    Accept x(fileFor(500), matches ? 250 : 249);
+    x.c.manual(false);
+    const auto shown = x.consent().award.value();
+    require(shown.main_added_ms == (matches ? 5000 : 0) && shown.actuals.size() == matches,
+            "the award in Main");
+    later(x);
+    if (!matches)
+        keepsConsent(x);
+    decides(x, matches ? Want{time(5000, 5000, 0, 0), 5000} : Want{{}, 0});
+    if (matches)
+        x.credited();
+    const auto h = x.c.head();
+    const auto phase = matches ? core::CountdownPhase::Main : core::CountdownPhase::Grace;
+    require(h.timer.phase == phase && h.timer.main_remaining_ms == x.want.main &&
+                h.timer.grace_remaining_ms == 119500 && !h.timer.awaiting_confirmation &&
+                h.time_debt_ms == 0 && h.balances.at(0).units == 0 &&
+                x.c.r.count("subathon_app_claims") == 1,
+            "Grace is kept");
+    x.repeat();
+}
+// goals(), where the other rule adds one millionth of a point.
+inline QByteArray smallOther() { return edit(goals(), "\"1000000\"", "\"1\""); }
+// Any other changed fact refuses, although the clock and with it the split moved too.
+inline void stillStale(const Do &change, const QByteArray &file = goals(), bool running = true) {
+    Accept x(file);
+    if (running) {
+        x.c.manual(false);
+        x.consent();
+    }
+    change(x);
+    later(x);
+    const auto award = x.refuse(D::stale).details->award.value();
+    timeAward(award, 5000, 3000, 0, 2000);
+    require(award.requests.size() == 2 && award.micro_points == 2500000 &&
+                award.crossings == firstTwo,
+            "the same requests and crossings");
+    x.chain({});
 }
 
 // G. The first credit stays the only one and repeats after any later event.
@@ -671,6 +737,27 @@ inline const std::vector<attempt::Row> rows = [] {
     row("B2_debt", graceDebt);
     row("C_uncapped", [] { clockRan(false); });
     row("C_capped", [] { clockRan(true); });
+    row("C_between", ranBetween);
+    row("C_grace", [] { ranIntoGrace(true); });
+    row("C_zero_grace", [] { ranIntoGrace(false); });
+    row("C_balance", [] {
+        stillStale(
+            [](Accept &x) {
+                x.credit(251);
+                require(x.c.head().balances.at(0).units == 1, "the balance alone");
+            },
+            smallOther());
+    });
+    row("C_pause", [] { stillStale([](Accept &x) { x.c.manual(false); }, goals(), false); });
+    row("C_rights", [] { stillStale([](Accept &x) { x.r.revision = "two"; }); });
+    row("C_rules", [] {
+        stillStale([](Accept &x) {
+            Accept other(smallOther());
+            other.c.manual(false);
+            other.consent();
+            x.q.basis = other.q.basis;
+        });
+    });
 
     row("G_now", [] { repeats([](Accept &) {}); });
     row("G_restart", [] { repeats([](Accept &x) { x.reopen(); }); });

@@ -141,6 +141,11 @@ void RulesSetupModel::setLanguageModel(LanguageModel &language) {
         tell();
     };
     connect(&language, &LanguageModel::languageChanged, this, refresh);
+    connect(&language, &LanguageModel::formatChanged, this, [this, &language] {
+        format_ = language.formatLocale();
+        emit changed(); // not tell(), which can end a trial
+    });
+    format_ = language.formatLocale();
     refresh();
 }
 
@@ -260,7 +265,7 @@ bool RulesSetupModel::unstarted() const {
 
 QVariantMap RulesSetupModel::said(const rules_json::Trigger &trigger) const {
     return {{"nameId", trigger.nameId},
-            {"condition", rules_json::display(trigger.condition, locale_)}};
+            {"condition", rules_json::display(trigger.condition, locale_, format_)}};
 }
 
 bool RulesSetupModel::ready() const { return draft_ && fresh() && !draft_->stale && noStart_; }
@@ -443,7 +448,7 @@ QVariantList RulesSetupModel::rules() const {
         for (const int index : rule.excludes)
             excludes << index;
         for (const auto &change : rule.changes)
-            changes << rules_json::display(change, locale_);
+            changes << rules_json::display(change, reading());
         QVariantMap all{{"name", rule.name},       {"description", rule.description},
                         {"enabled", rule.enabled}, {"priority", rule.priority},
                         {"group", rule.group},     {"excludes", excludes},
@@ -452,7 +457,7 @@ QVariantList RulesSetupModel::rules() const {
             QVariantList triggers;
             for (const auto &trigger : rule.triggers)
                 triggers << said(trigger);
-            all["common"] = rules_json::display(rule.common, locale_);
+            all["common"] = rules_json::display(rule.common, locale_, format_);
             all["triggers"] = triggers;
         }
         shown << all;
@@ -472,8 +477,8 @@ QString RulesSetupModel::trialId() const {
 
 QVariantMap RulesSetupModel::trial() const {
     if (fresh() && draft_ && draft_->refused && !draft_->stale)
-        return rules_json::display(*draft_->refused, locale_);
-    return fresh() && trial_ && (!draft_ || ready()) ? rules_json::display(*trial_, locale_)
+        return rules_json::display(*draft_->refused, reading());
+    return fresh() && trial_ && (!draft_ || ready()) ? rules_json::display(*trial_, reading())
                                                      : QVariantMap();
 }
 
@@ -555,7 +560,7 @@ QVariantMap RulesSetupModel::draft() const {
     }
     if (draft_->hasConditions()) {
         const auto &condition = draft_->condition;
-        auto all = rules_json::display(rule, condition, !draft_->isOpen(), locale_);
+        auto all = rules_json::display(rule, condition, !draft_->isOpen(), locale_, format_);
         all["open"] = free && !condition;
         shown["conditions"] = all;
     }

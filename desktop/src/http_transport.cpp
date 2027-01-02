@@ -307,6 +307,14 @@ class ReviewHttp final : public ReviewTransport {
                    Completion completion) override {
         post(rates_, "/api/v1/rates/status", authorization, body, std::move(completion));
     }
+    void chooseRates(const QByteArray &authorization, const QByteArray &body,
+                     Completion completion) override {
+        post(rates_, "/api/v1/rates/choose", authorization, body, std::move(completion));
+    }
+    void refreshRates(const QByteArray &authorization, const QByteArray &body,
+                      Completion completion) override {
+        post(rates_, "/api/v1/rates/refresh", authorization, body, std::move(completion));
+    }
     void cancelRates() override { cancelProtected(rates_); }
 
   private:

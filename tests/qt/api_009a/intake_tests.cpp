@@ -188,6 +188,17 @@ int phase(Credit &c, int receipt = 1) {
         c.r.inspect("SELECT phase FROM subathon_rule_intake WHERE receipt_id=" + blob(receipt));
     return rows.empty() ? -1 : rows.front().front().toInt();
 }
+// The intake plans with their revisions, without those of the rule chain.
+SqlRows intakePlans(Credit &c) {
+    return c.r.inspect("SELECT plan_ref,revision FROM subathon_plan_revisions WHERE "
+                       "substr(plan_ref,1,12)=CAST('rule-intake:' AS BLOB) ORDER BY 1,2");
+}
+// The retained context of receipt 1. Its fourth byte is the pause at the receipt.
+QByteArray arrivalContext(Credit &c) {
+    const auto rows = c.r.inspect("SELECT document FROM subathon_retained_contexts WHERE "
+                                  "reference=CAST('rule-intake:1/arrival' AS BLOB)");
+    return rows.at(0)[0].toByteArray();
+}
 void awards(Credit &c, int passes, int effects) {
     for (const auto *table : {"app_claims", "app_operations", "rule_chain_units"})
         require(c.r.count(QString("subathon_") + table) == passes, "one row for each pass");
@@ -3910,6 +3921,25 @@ class IntakeTests final : public QObject {
                             !facts.actor_display_name && !facts.source_timestamp_utc_ms,
                         "the exact money and nothing invented");
             });
+            QCOMPARE(p.c.r.inspect("SELECT receipt_id,ordinal FROM subathon_receipt_attempts"),
+                     (SqlRows{{encode_receipt_uint64(1), 1}}));
+            QCOMPARE(p.c.r.inspect("SELECT receipt_id,unit_ref FROM subathon_rule_chain_attempts"),
+                     (SqlRows{{encode_receipt_uint64(1), QByteArray("U1")}}));
+            const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+            const auto kept = ci::owner::decode_capture(entry.at(0)[0].toByteArray()).value();
+            p.c.work([&](auto &s) {
+                const auto plan =
+                    SqliteApplicationPlanStore(s).find_revision("rule-intake:1/plan", 1).value();
+                for (const auto &value :
+                     {kept.support.valuation, plan.revision.captured.valuation}) {
+                    const auto &rate = value.historical.value();
+                    require(value.state == core::PlanValuationState::resolved && !value.exact &&
+                                rate.original_money == core::ReceiptMoney{"4.20", "EUR"} &&
+                                rate.comparison_currency == "EUR" &&
+                                rate.effective_rate_decimal == "1",
+                            "the identity rate in the receipt and in its plan");
+                }
+            });
         });
     }
     void T02_below_the_amount() {
@@ -3997,6 +4027,7 @@ class IntakeTests final : public QObject {
             QVERIFY(p.final(paid(), 2, Verdict::conflict));
             p.relaunch();
             QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::conflict));
+            QCOMPARE(phase(p.c), 3);
             QCOMPARE(waits(p.c, both).payment_evidence, core::PaymentEvidence::unknown);
             unpaid(p.c, 0);
         });
@@ -4054,6 +4085,11 @@ class IntakeTests final : public QObject {
                 waits(p.c, {Blocker::review_pending}, 2);
                 QCOMPARE(p.c.r.count("subathon_intake_holds WHERE reason=0"), 1);
                 QCOMPARE(p.c.r.count("subathon_contributions"), 2);
+                const auto one = encode_receipt_uint64(1), two = encode_receipt_uint64(2);
+                QCOMPARE(p.c.r.inspect("SELECT receipt_id FROM subathon_receipts ORDER BY 1"),
+                         (SqlRows{{one}, {two}}));
+                QCOMPARE(intakePlans(p.c), (SqlRows{{QByteArray("rule-intake:1/plan"), one},
+                                                    {QByteArray("rule-intake:2/plan"), one}}));
                 earned(p.c);
                 if (launch)
                     break;
@@ -6282,6 +6318,119 @@ class IntakeTests final : public QObject {
                      2);
         });
     }
+    // #2123: the clock runs on after the preview. The first Accept fills the cap.
+    void B45_several_at_the_cap() {
+        row([] {
+            Unvalued c;
+            QVERIFY(c.p.final(paid("two", "success", "USD", "5.04"), 2, Verdict::admitted));
+            c.publish(tip_rates::F);
+            Reported reported(c.p);
+            Posted posted{reported};
+            const auto revisions =
+                posted.previews({accepting(firstTip, {{"settle", QJsonArray{"use_recorded_rate"}}}),
+                                 accepting(secondTip, {{"manual_inverse_rate", "1.2000"}})},
+                                {rowFor(firstTip, suppressed(), conversion("5/6", "21/5")),
+                                 rowFor(secondTip, secondAward(), byHand.shown())});
+            Reviewing review(c.p);
+            const auto first = Consent{onlyRate}.with(revisions.at(0));
+            QCOMPARE(parsed(review.post(first.decision())), first.applied());
+            QVERIFY(c.p.c.follows(82000, 2500000));
+            auto second = byHand.with().with(revisions.at(1));
+            second.pair = secondTip;
+            second.operation = "62";
+            c.p.c.r.now = {1000, 2000};
+            auto other = second;
+            other.manual = Entered{.decimal = "1.20", .inverse = true}.json();
+            review.refuses(other.decision(), 409, "conflict");
+            const auto applied = second.applied("1000 0 4000 2500000");
+            QCOMPARE(parsed(review.post(second.decision())), applied);
+            QVERIFY(c.p.c.follows(82000, 5000000));
+            reached(c.p.c, tipTargets, {{1, 2500000, 2}, {2, 5000000, 1}});
+            QCOMPARE(c.p.c.r.count("subathon_review_entries JOIN subathon_app_operations ON "
+                                   "operation_scope=application_scope AND "
+                                   "operation_ref=application_ref WHERE decision_kind=1"),
+                     2);
+            c.p.c.r.now = {2000, 3000};
+            review.reads(second.decision(), applied);
+        });
+    }
+    // A full refund restores time and points but not the milestones, so the crossings change.
+    void B46_other_crossings() {
+        row([] {
+            Providers p(reviewFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            Reported reported(p);
+            Posted posted{reported};
+            const QJsonArray items{
+                accepting(secondTip, {{"settle", QJsonArray{"accept_labelled_completion"}}})};
+            const auto old = posted.previews(items, {rowFor(secondTip, suppressed())});
+            Reviewing review(p);
+            const Consent first{onlyLabel};
+            const auto shown = review.revision(
+                first.preview(), Reviewing::undecided(firstTip, accept, "ready", QJsonArray{}),
+                suppressed());
+            QCOMPARE(parsed(review.post(first.with(shown).decision())), first.applied());
+            const auto all = tenths(0, 10);
+            const auto ask = reported.previews({.money = "4.20"}, all, determined({2000}));
+            QVERIFY(reported.refund(ask).value ==
+                    Report(3, "A", "checked", 1000, 1, core::ReceiptMoney{"4.20", "EUR"},
+                           Policy::StopAtZero, all.time, all.units, projects({2000}).timer, 0));
+            QVERIFY(p.c.follows(80000));
+            reached(p.c, tipTargets, {{1, 2500000, 2}});
+            p.c.r.now = {1000, 2000};
+            review.refuses(Consent{onlyLabel, secondTip, "accept", "62"}.with(old.at(0)).decision(),
+                           409, "conflict");
+            posted.previews(items,
+                            {rowFor(secondTip, with(suppressed(), {{"main_added_ms", "3000"},
+                                                                   {"cap_loss_ms", "2000"},
+                                                                   {"crossings", QJsonArray{}}}))});
+        });
+    }
+    // A Cheer that earns nothing. Repaid debt changes its consent, more time alone does not.
+    void B47_other_debt() {
+        row([] {
+            correction::Case k(fileFor(100));
+            const correction::Timer owing{0, 120000, 50, 1}, paid{0, 120000, 0, 1};
+            k.accept({-150, "one", correction::carry}, {100}, owing, "00020001",
+                     {-150, -100, 0, 50, 0, 0});
+            Cheer lane(k.c, true);
+            preview::Review review(k.c);
+            review.held(lane, 249);
+            k.c.manual(false);
+            const auto before = review.first();
+            QVERIFY(before.status == preview::S::ready && before.basis);
+            k.accept({50, "two"}, owing, paid, "0000", {50, 0, 50, 0, 0, 0});
+            k.c.r.now = {1000, 2000};
+            review.expect(preview::S::stale);
+            review.q.previous.reset();
+            const auto award = review.award();
+            QVERIFY(award.requests.empty() && award.actuals.empty() && !award.main_added_ms &&
+                    !award.debt_repaid_ms && !award.cap_loss_ms && !award.micro_points);
+            const auto fresh = review.q.previous;
+            k.accept({5000, "three"}, {0, 119000, 0, 1}, {5000, 119000}, "0000",
+                     {5000, 5000, 0, 0, 0, 0}, {{1000, 2000, false}});
+            QVERIFY(review.expect(preview::S::ready).basis == fresh);
+        });
+    }
+    // The same rate of another day. Then only time passes.
+    void B48_other_day() {
+        row([] {
+            Unvalued c;
+            c.publish(tip_rates::F);
+            const auto old = c.offers({onlyRate}, conversion("5/6", "21/5"));
+            c.publish({tip_rates::on(2, 8), "2026-12-02", {{"USD", "1.20"}}});
+            c.p.c.r.now = {1000, 2000};
+            c.tip->conflicts(old);
+            const auto fresh =
+                c.offers({onlyRate}, conversion("5/6", "21/5", "2026-12-02"),
+                         with(suppressed(), {{"main_added_ms", "3000"}, {"cap_loss_ms", "2000"}}));
+            QVERIFY(fresh.revision != old.revision);
+            c.p.c.r.now = {2000, 3000};
+            c.tip->applies(fresh, "4000 0 1000 2500000");
+            QVERIFY(c.p.c.follows(82000, 2500000));
+        });
+    }
     // #1576: the owner accepts a tip at the recorded rate in force.
     void R01_restarts() {
         row([] {
@@ -7722,6 +7871,86 @@ class IntakeTests final : public QObject {
             o.shows("paused", 2);
             o.p.c.manual(false);
             o.recovers(2);
+        });
+    }
+    // #1885: damaged data of a receipt never credit it, and the review list of the host has it.
+    void PA1_changed_review_of_a_cheer() {
+        row([] {
+            Providers p(providerFile(true, false));
+            QVERIFY(p.activate());
+            p.c.manual(true);
+            const auto lane = p.intake->status().lanes->twitch.value();
+            IntakeResult got;
+            bool drained = false;
+            p.intake->receive(lane.active, cheer(),
+                              {1000, "connection", lane.configuration, lane.modifier_context},
+                              [&](auto result) {
+                                  got = std::move(result);
+                                  p.intake->stop([&] { drained = true; });
+                              });
+            QVERIFY(QTest::qWaitFor([&] { return drained; }, 10000));
+            p.intake.reset();
+            QVERIFY(got.intake && got.intake->result &&
+                    got.intake->result->status == ci::IntakeStatus::committed);
+            QVERIFY(phase(p.c) == 0 && p.c.r.count("subathon_receipts") == 1 &&
+                    !p.c.r.count("subathon_contributions"));
+            const auto context = arrivalContext(p.c);
+            QVERIFY(context.startsWith(QByteArray("RI1\1", 4)));
+            const QString provenance = "SELECT provenance FROM subathon_intake_entries";
+            const auto entry = p.c.r.inspect(provenance);
+            QCOMPARE(entry.size(), 1);
+            auto kept = ci::owner::decode_capture(entry[0][0].toByteArray()).value();
+            auto &review = kept.support.conditions.review;
+            QCOMPARE(review, core::ContributionReview::pending);
+            review = core::ContributionReview::not_required;
+            const auto changed = ci::owner::encode_capture(kept);
+            p.c.manual(false);
+            p.relaunch({"UPDATE subathon_intake_entries SET provenance=X'" +
+                        QString::fromLatin1(changed.toHex()) + "' WHERE receipt_id=" + blob(1)});
+            QVERIFY(p.activate());
+            p.drive();
+            QCOMPARE(p.c.head().timer.main_remaining_ms, std::int64_t{80000});
+            QCOMPARE(p.c.r.inspect("SELECT contribution_id,r.phase FROM subathon_intake_entries "
+                                   "JOIN subathon_rule_intake r USING(receipt_id,contribution_id)"),
+                     (SqlRows{{encode_contribution_id({0}), 2}}));
+            QCOMPARE(intakePlans(p.c),
+                     (SqlRows{{QByteArray("rule-intake:1/plan"), encode_receipt_uint64(1)}}));
+            QCOMPARE(p.c.r.inspect(provenance), (SqlRows{{changed}}));
+            QCOMPARE(arrivalContext(p.c), context);
+            contradicted(p, 1);
+            cutOff(p.c, {});
+            awards(p.c, 0, 0);
+            QVERIFY(p.c.follows(80000) && !p.c.r.count("subathon_milestone_groups"));
+            Reviewing(p).reads(asking(),
+                               stopPage({stopRow(firstTip, "twitch", "no_root_capture")}));
+        });
+    }
+    void PA2_lost_registration_after_a_pause() {
+        row([] {
+            Planned o(false);
+            auto &p = o.p;
+            const QString keys = "SELECT receipt_id FROM subathon_intake_payment_keys";
+            QCOMPARE(phase(p.c), 2);
+            QCOMPARE(p.c.r.inspect(keys), (SqlRows{{encode_receipt_uint64(1)}}));
+            QVERIFY(arrivalContext(p.c).startsWith(QByteArray("RI1\0", 4)));
+            p.c.manual(true);
+            o.turns({Outcome::rolled_back, Outcome::rolled_back, Outcome::idle});
+            o.shows("paused", 2);
+            p.c.manual(false);
+            // Intact, its next attempt is due after a restart, and so the list does not have it.
+            o.restart();
+            QVERIFY(p.c.rules->held().held.value().empty());
+            p.relaunch({"DELETE FROM subathon_intake_payment_keys WHERE receipt_id=" + blob(1)});
+            QVERIFY(p.activate() && p.ack() && p.c.r.inspect(keys).empty());
+            cutOff(p.c, {rolledBack, rolledBack});
+            unpaid(p.c, 0);
+            Reviewing review(p);
+            listed(review, {});
+            review.reads(asking(),
+                         stopPage({stopRow(firstTip, "streamelements", "no_root_capture")}));
+            // The drive is `committed` (4) without an item of the host, and `held` (5) with one.
+            QCOMPARE(int(p.drive().state), int(IntakeState::held));
+            contradicted(p, 1);
         });
     }
     void N07_overflow() {

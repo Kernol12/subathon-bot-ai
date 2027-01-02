@@ -7,6 +7,7 @@
 #include "restore_operation.hpp"
 #ifdef SUBATHON_SERVER_HOST
 #include "backup_schedule.hpp"
+#include "container_service.hpp"
 #include "deployment.hpp"
 #include "identity_console.hpp"
 #include "overlay_console.hpp"
@@ -111,6 +112,18 @@ int main(int argc, char **argv) {
         return program::run_restore(argc, argv);
 #ifdef SUBATHON_SERVER_HOST
     const std::vector<std::string> original(argv, argv + argc); // before Qt takes its options out
+    QStringList contained; // #1498: the ordinary start of container-service, checked before Qt.
+    if (argc > 1 && original[1] == "container-service") {
+        if (argc != 3 || original[2].empty() || original[2].starts_with("--")) {
+            std::fprintf(stderr, "Expected container-service ID\n");
+            return EXIT_FAILURE;
+        }
+        if (const auto category = program::container::refusal(); !category.empty()) {
+            std::fprintf(stderr, "container.refused %s\n", category.c_str());
+            return EXIT_FAILURE;
+        }
+        contained = program::container::arguments(QString::fromStdString(original[2]));
+    }
 #endif
     // The operator reads the startup lines (listening address, unavailable capabilities) on
     // stderr, also when it is a pipe; Qt would otherwise send them to the system journal.
@@ -118,7 +131,7 @@ int main(int argc, char **argv) {
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
     QCoreApplication app(argc, argv);
 #ifdef SUBATHON_SERVER_HOST
-    const auto args = app.arguments().mid(1);
+    const auto args = contained.isEmpty() ? app.arguments().mid(1) : contained;
     if (args.value(0) == "issue-overlay-link") {
         if (args.size() != 4 || (args[1] != "timer" && args[1] != "progress") ||
             args[2] != "--runtime-directory" || args[3].isEmpty() ||

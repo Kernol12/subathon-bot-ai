@@ -1174,6 +1174,11 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE bool ratesAnswer(int status, const QString &body, bool late = false) {
         return shell->server.rateAnswer(ported(status, body), late);
     }
+    // Part B: every command as ReviewPeer reads it, and a receipt with these members.
+    Q_INVOKABLE QStringList ratesAsked() const { return shell->server.ratesAsked(); }
+    Q_INVOKABLE bool ratesReceipt(const QString &others, bool late = false) {
+        return shell->server.rateReceipt(others, late);
+    }
     // #1599: what every read of the refunds of a tip sent. creditAnswer answers it too.
     Q_INVOKABLE QStringList refundReads() const { return shell->server.refundReads; }
     // Part 3A: the same for every preview of a refund.

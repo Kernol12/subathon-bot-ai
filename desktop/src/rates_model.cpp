@@ -25,8 +25,8 @@ QString momentOf(qint64 utc, const QTimeZone &zone) {
     return words.isEmpty() ? QString::number(utc) + " ms" : words;
 }
 
-// The lines of a chosen source, or none if that is not as the contract says.
-QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
+// The catalog ID of a warning, a wait or a reason.
+QString wordFor(const QString &id) {
     static const QHash<QString, QString> words{{"unknown", kUnknown},
                                                {"clear", "rates.clear"},
                                                {"due", "rates.old"},
@@ -42,6 +42,11 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
                                                {"transient", "rates.temporary"},
                                                {"invalid_reply", "rates.invalid"},
                                                {"stale_binding", "rates.changed"}};
+    return words.value(id);
+}
+
+// The lines of a chosen source, or none if that is not as the contract says.
+QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
     static const QStringList order{"retry", "provider_wait", "unreadable_wait", "endless_wait",
                                    "unresolved_date"};
     bool right =
@@ -58,7 +63,7 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
     };
     const auto wordOf = [&right](const QJsonValue &value, const char *allowed) {
         right = right && matches(value.toString(), allowed);
-        return words.value(value.toString());
+        return wordFor(value.toString());
     };
     const auto moment = [&](const QString &caption, const QJsonValue &utc) {
         return utc.isNull() ? line(caption, kUnknown)
@@ -93,7 +98,7 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
         const auto at = order.indexOf(wait.toString());
         right = right && at > before; // each once and in order
         before = at;
-        lines << line({}, words.value(wait.toString()));
+        lines << line({}, wordFor(wait.toString()));
     }
     if (const auto failure = state["last_failure"]; !failure.isNull()) {
         right = right && http_json::hasExactMembers(failure.toObject(), {"attempt", "utc_ms"});
@@ -129,6 +134,40 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
           << line({}, "rates.about");
     return right ? lines : QVariantList();
 }
+
+// What the server says it did with the command of this ID, or nothing if that is not about it or
+// not as the contract says.
+QVariantList linesOfReceipt(const HttpReply &reply, const QString &id, const QTimeZone &zone) {
+    const auto receipt = http_json::successObject(
+        reply, {"operation_id", "outcome", "cause", "attempt", "eligible_utc_ms", "replayed"});
+    const auto outcome = receipt["outcome"].toString(), cause = receipt["cause"].toString();
+    const auto attempt = receipt["attempt"], eligible = receipt["eligible_utc_ms"];
+    const auto utc = signedNumber(eligible);
+    const bool waits = outcome == u"held" || outcome == u"pending";
+    if (reply.body.size() > 65536 || receipt["operation_id"] != id ||
+        !receipt["replayed"].isBool() ||
+        !matches(outcome, "accepted|unchanged|joined|held|pending") ||
+        (waits ? !matches(cause, "busy|retry|provider_wait|clock_unknown|denied")
+               : !receipt["cause"].isNull() || !eligible.isNull()) ||
+        !(eligible.isNull() || utc) ||
+        (attempt.isNull() ? outcome == u"joined" : number(attempt).value_or(0) == 0))
+        return {};
+    QVariantList lines{line({}, "rates." + outcome)};
+    if (waits)
+        lines << line({}, wordFor(cause));
+    if (utc)
+        lines << line("rates.earliest", {}, momentOf(*utc, zone));
+    return lines;
+}
+
+// Why the server refused the request itself, or nothing if it did not.
+QString refusalOf(const HttpReply &reply) {
+    const bool unserved = QList{404, 405, 406, 415}.contains(reply.status) &&
+                          guided::failure(reply, reply.status, "invalid_primitive");
+    if (!unserved && !http_json::requestRefused(reply))
+        return {};
+    return failureOf(reply) == u"resource_limit" ? "review.capacity" : "time.invalid";
+}
 } // namespace
 
 void RatesModel::bind(ConnectionModel &connection, LoginModel &login, ReviewTransport &transport) {
@@ -148,11 +187,14 @@ void RatesModel::detach() {
     sessionChanged();
 }
 
-// Ends a read too. The generation goes first, since a port may answer while it cancels.
+// Ends a request too. The generation goes first, since a port may answer while it cancels.
 void RatesModel::clear() {
     ++generation_;
     status_.clear();
+    revision_.clear();
     rows_.clear();
+    if (std::exchange(sending_, {}) && kept_)
+        report_ = {line({}, "rates.lost")};
     if (std::exchange(waiting_, false))
         transport_->cancelRates();
 }
@@ -171,6 +213,10 @@ void RatesModel::sessionChanged() {
     if (std::exchange(connected_, connected) == connected && offered == offered_ && !renewed)
         return;
     clear();
+    if (renewed) {
+        kept_.reset();
+        report_.clear();
+    }
     if (open_ && offered)
         status_ = kUnavailable;
     const QPointer self(this);
@@ -199,6 +245,8 @@ void RatesModel::leave() {
     if (!std::exchange(open_, false))
         return;
     clear();
+    if (!kept_)
+        report_.clear();
     emit changed();
 }
 
@@ -206,11 +254,49 @@ void RatesModel::check() {
     if (!canCheck())
         return;
     returned_ = false;
+    if (!kept_ && !revision_.isEmpty()) // The outcome was already shown beside a good read.
+        report_.clear();
     request();
 }
 
+void RatesModel::choose() { send(true); }
+
+void RatesModel::refresh() {
+    if (revision_ != u"0")
+        send(false);
+}
+
+void RatesModel::send(bool choice) {
+    if (!canChoose())
+        return;
+    const auto id = newOperation();
+    QJsonObject body{{"operation_id", id}, {"expected_revision", revision_}};
+    if (choice)
+        body["source"] = "frankfurter_ecb";
+    sending_ = {choice, id, QJsonDocument(body).toJson(QJsonDocument::Compact)};
+    report_.clear();
+    request();
+}
+
+// Only a good read after the loss allows it, whatever that says.
+QString RatesModel::retryId() const {
+    return !kept_ || !canCheck() || revision_.isEmpty() ? ""
+           : kept_->choice                              ? "rates.choose"
+                                                        : "rates.refresh";
+}
+
+void RatesModel::retry() {
+    if (retryId().isEmpty())
+        return;
+    sending_ = kept_;
+    sending_->repeated = true;
+    request();
+}
+
+// Sends the command, or else reads.
 void RatesModel::request() {
-    clear();
+    ++generation_;
+    rows_.clear();
     status_ = "overlay.running";
     waiting_ = true;
     const QPointer self(this);
@@ -218,8 +304,14 @@ void RatesModel::request() {
     emit changed();
     if (!self || generation != generation_)
         return;
-    transport_->readRates(
-        login_->authorizationValue(), "{}", [self, generation, session](TransportResult result) {
+    if (sending_)
+        kept_ = sending_;
+    const auto port = !sending_          ? &ReviewTransport::readRates
+                      : sending_->choice ? &ReviewTransport::chooseRates
+                                         : &ReviewTransport::refreshRates;
+    const auto bytes = sending_ ? sending_->bytes : QByteArray("{}");
+    (transport_->*port)(
+        login_->authorizationValue(), bytes, [self, generation, session](TransportResult result) {
             if (self && self->generation_ == generation && self->login_->session() == session)
                 self->complete(result);
         });
@@ -233,15 +325,40 @@ void RatesModel::complete(const TransportResult &result) {
     returned_ = false;
     if (reply->status == 401 && login_->denied(session_))
         return;
-    const bool unserved = QList{404, 405, 406, 415}.contains(reply->status) &&
-                          guided::failure(*reply, reply->status, "invalid_primitive");
-    if (reply->status == 403)
+    const auto sent = std::exchange(sending_, {});
+    if (sent && reply->status != 403)
+        return completeCommand(*reply);
+    revision_.clear();
+    if (reply->status == 403) {
         status_ = "elements.denied";
-    else if (unserved || http_json::requestRefused(*reply))
-        status_ = failureOf(*reply) == u"resource_limit" ? "review.capacity" : "time.invalid";
-    else
-        status_ = take(*reply);
+        report_.clear();
+        if (sent && !sent->repeated)
+            kept_.reset(); // A first denial ends it.
+    } else {
+        status_ = refusalOf(*reply);
+        if (status_.isEmpty())
+            status_ = take(*reply);
+    }
     emit changed();
+}
+
+// Only a clear answer ends a command, and after an earlier attempt a refusal is none.
+void RatesModel::completeCommand(const HttpReply &reply) {
+    const bool conflict = guided::failure(reply, 409, "conflict");
+    const auto refusal = conflict ? QString("twitch.link_conflict") : refusalOf(reply);
+    report_ = linesOfReceipt(reply, kept_->id, zone_());
+    const bool settled = conflict || !report_.isEmpty();
+    if (!refusal.isEmpty())
+        report_ = {line({}, refusal)};
+    else if (guided::failure(reply, 503, "outcome_unknown"))
+        report_ = {line({}, "rates.unknown")};
+    if (conflict)
+        revision_.clear();
+    if (settled || (!refusal.isEmpty() && !kept_->repeated))
+        kept_.reset();
+    else
+        report_ << line({}, "rates.lost");
+    request();
 }
 
 // Shows the state of a reply. Otherwise says why not and shows nothing of it.
@@ -254,7 +371,12 @@ QString RatesModel::take(const HttpReply &reply) {
         return kUnavailable;
     rows_ = state.isNull() ? QVariantList{line({}, "rates.empty"), line({}, "rates.about")}
                            : linesOf(state.toObject(), zone_());
-    return rows_.isEmpty() ? kUnavailable : QString();
+    if (rows_.isEmpty())
+        return kUnavailable;
+    revision_ = body["revision"].toString();
+    if (kept_ && report_.isEmpty()) // after a denial
+        report_ = {line({}, "rates.lost")};
+    return {};
 }
 
 } // namespace subathon::desktop

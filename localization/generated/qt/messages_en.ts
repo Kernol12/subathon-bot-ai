@@ -14,7 +14,7 @@
     </message>
     <message id="appearance.save_failed">
       <source>This choice could not be saved. It lasts until the program closes.</source>
-      <extracomment>Notice at the top of the page after the chosen theme or language could not be saved.</extracomment>
+      <extracomment>Notice at the top of the page after the chosen theme, language or format of numbers and dates could not be saved.</extracomment>
       <translation>This choice could not be saved. It lasts until the program closes.</translation>
     </message>
     <message id="appearance.system">
@@ -301,6 +301,26 @@
       <source>Save the channel shown by StreamElements?</source>
       <extracomment>StreamElements token card, the check: question whether to save another channel.</extracomment>
       <translation>Save the channel shown by StreamElements?</translation>
+    </message>
+    <message id="format.de">
+      <source>German (Germany)</source>
+      <extracomment>Format of numbers and dates: as in Germany, whatever the language.</extracomment>
+      <translation>German (Germany)</translation>
+    </message>
+    <message id="format.default">
+      <source>Default</source>
+      <extracomment>Format of numbers and dates: no choice, so that each view keeps its usual one.</extracomment>
+      <translation>Default</translation>
+    </message>
+    <message id="format.label">
+      <source>Numbers and dates</source>
+      <extracomment>Accessible name of the choice of the format of numbers and dates.</extracomment>
+      <translation>Numbers and dates</translation>
+    </message>
+    <message id="format.us">
+      <source>English (US)</source>
+      <extracomment>Format of numbers and dates: as in the United States, whatever the language.</extracomment>
+      <translation>English (US)</translation>
     </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>
@@ -1967,6 +1987,11 @@
       <extracomment>Exchange rates, what Frankfurter does not say.</extracomment>
       <translation>Frankfurter gives a date but no publication time. It publishes no quota and may limit requests. There is no backup source.</translation>
     </message>
+    <message id="rates.accepted">
+      <source>Request saved. Check the status to see what happened.</source>
+      <extracomment>Exchange rates, outcome of a command: the server saved it.</extracomment>
+      <translation>Request saved. Check the status to see what happened.</translation>
+    </message>
     <message id="rates.age">
       <source>Age at last check</source>
       <extracomment>Exchange rates, age of that fetch when the server answered.</extracomment>
@@ -1986,6 +2011,11 @@
       <source>Check status</source>
       <extracomment>Exchange rates, button that reads the status.</extracomment>
       <translation>Check status</translation>
+    </message>
+    <message id="rates.choose">
+      <source>Use Frankfurter/ECB</source>
+      <extracomment>Exchange rates, button that chooses the only source, and the same beside its repeat.</extracomment>
+      <translation>Use Frankfurter/ECB</translation>
     </message>
     <message id="rates.clear">
       <source>Within limit</source>
@@ -2052,6 +2082,11 @@
       <extracomment>Exchange rates, a fetch is under way.</extracomment>
       <translation>Fetching now.</translation>
     </message>
+    <message id="rates.held">
+      <source>The request has to wait.</source>
+      <extracomment>Exchange rates, outcome of a command, before its reason.</extracomment>
+      <translation>The request has to wait.</translation>
+    </message>
     <message id="rates.interval">
       <source>Fetch interval</source>
       <extracomment>Exchange rates, time between two fetches.</extracomment>
@@ -2062,10 +2097,20 @@
       <extracomment>Exchange rates, failure because of the reply.</extracomment>
       <translation>The reply was unusable.</translation>
     </message>
+    <message id="rates.joined">
+      <source>Sharing a fetch already in progress.</source>
+      <extracomment>Exchange rates, outcome of a command.</extracomment>
+      <translation>Sharing a fetch already in progress.</translation>
+    </message>
     <message id="rates.last">
       <source>Last successful fetch</source>
       <extracomment>Exchange rates, time of the last successful fetch.</extracomment>
       <translation>Last successful fetch</translation>
+    </message>
+    <message id="rates.lost">
+      <source>No clear answer. Retrying may carry out the request now.</source>
+      <extracomment>Exchange rates, a command without a clear answer, above its repeat.</extracomment>
+      <translation>No clear answer. Retrying may carry out the request now.</translation>
     </message>
     <message id="rates.never">
       <source>No fetch has succeeded yet.</source>
@@ -2077,10 +2122,25 @@
       <extracomment>Exchange rates, an age at its limit, after that age.</extracomment>
       <translation>Too old</translation>
     </message>
+    <message id="rates.pending">
+      <source>Waiting for other work.</source>
+      <extracomment>Exchange rates, outcome of a command, before its reason.</extracomment>
+      <translation>Waiting for other work.</translation>
+    </message>
+    <message id="rates.pick">
+      <source>Choose a rate source</source>
+      <extracomment>Exchange rates, above the button that chooses a source, before the first choice.</extracomment>
+      <translation>Choose a rate source</translation>
+    </message>
     <message id="rates.queued">
       <source>Manual request waiting</source>
       <extracomment>Exchange rates, why a fetch by hand still waits.</extracomment>
       <translation>Manual request waiting</translation>
+    </message>
+    <message id="rates.refresh">
+      <source>Fetch rates</source>
+      <extracomment>Exchange rates, button that asks for the newest rates, and the same beside its repeat.</extracomment>
+      <translation>Fetch rates</translation>
     </message>
     <message id="rates.retry">
       <source>Waiting to try again.</source>
@@ -2106,6 +2166,16 @@
       <source>Of those, delivery uncertain</source>
       <extracomment>Exchange rates, count of the requests without a clear answer.</extracomment>
       <translation>Of those, delivery uncertain</translation>
+    </message>
+    <message id="rates.unchanged">
+      <source>Nothing changed.</source>
+      <extracomment>Exchange rates, outcome of a command.</extracomment>
+      <translation>Nothing changed.</translation>
+    </message>
+    <message id="rates.unknown">
+      <source>The request may have been saved. The server must restart before it can fetch again.</source>
+      <extracomment>Exchange rates, a command of which the server does not know whether it was saved.</extracomment>
+      <translation>The request may have been saved. The server must restart before it can fetch again.</translation>
     </message>
     <message id="rates.unreadable">
       <source>The wait time is unreadable.</source>

@@ -11,6 +11,7 @@ namespace subathon::server::reviewed_credit {
 // #1619 revision 4 (the credit of an
 // Accept), #1847 revisions 6 (the Reject of a tip) and 7 (its Accept), #1576 revision 8 (its Accept
 // at the recorded rate), #1967 revision 9 (its Accept at a rate entered by hand).
+// Revision 10 (#2123) covers elapsed time.
 // One original phase-3 Twitch
 // contribution or StreamElements tip, normal mode only. Synchronous between turns
 // on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
@@ -27,7 +28,7 @@ namespace subathon::server::reviewed_credit {
 // B | paused-only +1000.5 then unpause | +1000 even on Reject (suppressed), verb change stale.
 // C | Grace debt 3000, +5000 | repay 3000, +2000, cut 0. No match gives known zero.
 // D | 1..64 and +64000000 | all 64 in order. 65 targets refuse without truncation.
-// E | run 1000 | uncapped +5000 stays fresh. A unpaused now +3000, cut 2000, stale.
+// E | run 1000 | uncapped +5000 stays fresh. A unpaused now +3000, cut 2000, fresh.
 // F | score starts at 1 | only 2 crosses. Score, rights revisions, pause reasons, hold
 //   | versions, last reviewed Resume or reviewer changes invalidate prior consent.
 // G | missing session/port or denied verb/disclosure | redacted. One lost author GRANT
@@ -247,9 +248,11 @@ struct Selector {
 };
 // Opaque equality only, never authority. Recompute the versioned projection on the writer.
 // Bind principal, intent, selector, capture, plan, current state and holds, Resume, pause
-// reasons, lifecycle branch, configurations, rights, rule outcomes, deltas and crossings. With
-// Settle::rate or Settle::manual also the exact value and what the owner sees of it.
-// Exclude clock-only movement, absolute Main after, tokens, observations and timestamps.
+// reasons, lifecycle, configurations, rights, rule outcomes, requests, debt, balances, score and
+// crossings. With Settle::rate or Settle::manual also the exact value and what the owner sees of
+// it. Exclude clock-only movement, absolute Main after, tokens, observations and timestamps.
+// Passing time alone, including entry into Grace, cannot change consent. Recompute the Main
+// addition and cap loss at the deciding check. A correction of the main time alone does not either.
 using Basis = std::array<std::uint8_t, 32>;
 // #1967: one rate as the owner entered it, a positive decimal in its original spelling. Units of
 // the server file currency for one unit of the listed one, or the other way round if `inverse`.

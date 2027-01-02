@@ -468,7 +468,8 @@ std::optional<bool> project_award(const SqliteWorkSession &s, Details &d,
 
 // SRP1 uses the plan's lossless framing plus settlement admission. File and
 // capture fix every action payload. Record ordered outcomes and deltas, never
-// the clock envelope, elapsed segments, head token or absolute Main balance.
+// the clock envelope, elapsed segments, head token or absolute Main balance, nor
+// what time alone moves (#2123): Main or Grace, the added time and the cap loss.
 // The reasons of a tip follow from the bound state, holds and arrival facts, and the rates of its
 // receipt are in the valuation of the plan. The bound state and arrival facts also fix the choices
 // of an Accept, and every other list is refused before this comparison. An Accept at the recorded
@@ -529,13 +530,8 @@ rc::Basis basis(const rc::Request &request, const std::string &revision, const P
     w.u32(pause.size());
     for (auto reason : pause)
         w.u8(unsigned(reason));
-    auto branch = [&](const core::TimerState &timer) {
-        w.u8(unsigned(timer.lifecycle));
-        w.u8(unsigned(timer.phase));
-        w.flag(timer.awaiting_confirmation);
-    };
-    branch(unit.advanced_before.timer);
-    branch(unit.after.timer);
+    w.u8(unsigned(unit.advanced_before.timer.lifecycle));
+    w.u8(unsigned(unit.after.timer.lifecycle));
     w.i64(unit.advanced_before.time_debt_ms);
     w.vec(unit.advanced_before.balances, [&](const auto &b) {
         w.u8(unsigned(b.kind));
@@ -568,8 +564,10 @@ rc::Basis basis(const rc::Request &request, const std::string &revision, const P
         w.vec(award.actuals, [&](const auto &effect) {
             w.i64(effect.request_ordinal);
             w.vec(effect.components, [&](const auto &c) {
+                using enum ApplicationComponentKind;
                 w.u8(unsigned(c.kind));
-                w.i64(c.units);
+                w.i64(c.kind == main_delta || c.kind == cap_limited_time ? std::int64_t{0}
+                                                                         : c.units);
                 w.opt(c.target_ref, [&](const auto &target) { w.b(target); });
             });
         });

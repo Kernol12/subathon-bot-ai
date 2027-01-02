@@ -429,6 +429,34 @@
         "text": "Save the channel shown by StreamElements?"
       }
     },
+    "format.de": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "German (Germany)"
+      }
+    },
+    "format.default": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Default"
+      }
+    },
+    "format.label": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Numbers and dates"
+      }
+    },
+    "format.us": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "English (US)"
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,
@@ -2766,6 +2794,13 @@
         "text": "Frankfurter gives a date but no publication time. It publishes no quota and may limit requests. There is no backup source."
       }
     },
+    "rates.accepted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Request saved. Check the status to see what happened."
+      }
+    },
     "rates.age": {
       "parameters": {},
       "plural": null,
@@ -2792,6 +2827,13 @@
       "plural": null,
       "forms": {
         "text": "Check status"
+      }
+    },
+    "rates.choose": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Use Frankfurter/ECB"
       }
     },
     "rates.clear": {
@@ -2885,6 +2927,13 @@
         "text": "Fetching now."
       }
     },
+    "rates.held": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The request has to wait."
+      }
+    },
     "rates.interval": {
       "parameters": {},
       "plural": null,
@@ -2899,11 +2948,25 @@
         "text": "The reply was unusable."
       }
     },
+    "rates.joined": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sharing a fetch already in progress."
+      }
+    },
     "rates.last": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Last successful fetch"
+      }
+    },
+    "rates.lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No clear answer. Retrying may carry out the request now."
       }
     },
     "rates.never": {
@@ -2920,11 +2983,32 @@
         "text": "Too old"
       }
     },
+    "rates.pending": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Waiting for other work."
+      }
+    },
+    "rates.pick": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Choose a rate source"
+      }
+    },
     "rates.queued": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Manual request waiting"
+      }
+    },
+    "rates.refresh": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fetch rates"
       }
     },
     "rates.retry": {
@@ -2960,6 +3044,20 @@
       "plural": null,
       "forms": {
         "text": "Of those, delivery uncertain"
+      }
+    },
+    "rates.unchanged": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nothing changed."
+      }
+    },
+    "rates.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The request may have been saved. The server must restart before it can fetch again."
       }
     },
     "rates.unreadable": {

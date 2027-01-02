@@ -1,4 +1,4 @@
-# HTTP API — contribution review v1, revision 8
+# HTTP API — contribution review v1, revision 9
 
 [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), specification v0.45 §§3, 5
 and 10, decisions board.315, 1330.17, 1330.24 and 1330.25. Identity
@@ -12,6 +12,7 @@ the list and to Resume. Revision 5 (#1576) adds the Accept of a tip at the recor
 Revision 6 ([#1967](https://github.com/Kernol12/subathon-bot-ai/issues/1967)) adds a rate by hand.
 Revision 7 (#1986) adds the list of stopped credits. It also states §5 more exactly (#1992).
 Revision 8 adds a preview of several decisions in one read (#1677).
+Revision 9 (#2123) keeps a preview valid when only time passes.
 
 ## 1. Routes and access
 
@@ -129,8 +130,11 @@ reason. After a restart the server checks the inputs again and may try the credi
 the last pause releases a pause stop. `no_root_capture` ends when the arrival can be resolved. Every
 other stop lasts until a restart. Listing never releases anything.
 
-**Preview.** Nothing is written. The body repeats the pair and `intent`. The preview shows the value
-now. The credit uses the clock and caps in force when it runs.
+**Preview.** Nothing is written. The body repeats the pair and `intent`. The preview shows what
+an Accept would credit now. Passing time alone does not invalidate it. A manual correction that
+changes only the main time does not either. An Accept repays debt first and adds the time that fits
+when it runs. The time added and the time lost to the cap can differ from the preview. If the timer
+has finished, the Accept returns `finished` without credit.
 
 | `status` | Meaning | `blockers` | `award` | `expected_revision` |
 | --- | --- | --- | --- | --- |
@@ -176,7 +180,7 @@ A 200 body contains only `items`, one result per request item in ascending recei
 
 A missing required rate choice leaves an Accept `held` with `valuation`. Use exactly the conversion and choice rules of §3. Return no rows on failure. If the complete body exceeds 65,536 bytes or the writer cannot finish the read, return 503 `unavailable`. The client can request fewer rows and must show the new preview.
 
-Each `ready` revision is for its own §4 decision in the state projected for that row. While the timer runs at its maximum, passing time changes the amounts, and a later decision can give 409 `conflict`. Show the ordered results and affected milestones before confirmation. Use the same pair, intent, choices and revision for each confirmed ready decision, in order, with a separate operation ID and reason. A changed selection or choice needs a new preview. On an unexpected result stop, reconcile that decision under §6 and preview the remaining selection again. There is no group commit or group retry.
+Each `ready` revision is for its own §4 decision in the state projected for that row. Passing time alone does not invalidate these revisions, even at the maximum. Each Accept uses the clock and cap when it runs, as in §3. A change to another fact bound by the revision still requires a new preview. Show the ordered results and affected milestones before confirmation. Use the same pair, intent, choices and revision for each confirmed ready decision, in order, with a separate operation ID and reason. A changed selection or choice needs a new preview. On an unexpected result stop, reconcile that decision under §6 and preview the remaining selection again. There is no group commit or group retry.
 
 ## 4. Decision
 

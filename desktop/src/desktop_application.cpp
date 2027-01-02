@@ -155,6 +155,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
     models_->guided.setLanguageModel(*models_->language);
     models_->overlays.setLanguageModel(*models_->language);
     models_->milestones.setLanguageModel(*models_->language);
+    models_->targets.setLanguageModel(*models_->language);
     models_->time.setLanguageModel(*models_->language);
     models_->rules.setLanguageModel(*models_->language);
     models_->review.setLanguageModel(*models_->language);

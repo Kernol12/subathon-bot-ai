@@ -22,15 +22,13 @@ lines that Qt cannot read and all but one value of a repeated key are dropped. U
 line counts as one without a choice. If the file cannot be written, the choice lasts until the program closes,
 and a notice at the top of the page says so until a later save of the same choice works.
 
-Numbers and dates can have a format of their own (#501). Close the program, write `formatLocale=de_DE` or
-`formatLocale=en_US` under `[General]` in that file, on Linux usually `~/.config/subathon-desktop/preferences.ini`,
-and open it again: the line is read once at the start. English words with `de_DE` show `0:00:10,250` and
-`15. März 2027`, German words with `en_US` show `0:00:10.250` and `15 March 2027`. Three views follow it: the guided
-setup with its trial and the maximum below the dial, the live progress of the milestones with the dates at which they
-were reached, and on the page Time the month and the day mark of the hard end, but not the durations. The others do
-not yet, and no page offers the choice. Without the line, or with any other value or spelling, every view stays as it
-was. Remove the line to return to that. The program never sets this line itself, and what is typed, saved or shown on
-stream does not depend on it.
+The list beside the language chooses the format of numbers and dates (#501): "Default", "English (US)" or "German
+(Germany)", closed as `1.5` and `1,5`. It applies at once and is kept in the same file as `formatLocale=en_US`, `de_DE` or
+empty. "Default", or any other value there, leaves the points of milestones to the system, a tip in a rule and the durations
+on the page Time with a point, and the rest to the language. The guided setup with its trial, the maximum below the dial, the
+milestones and what is only read on the pages Time and Rules follow it. Support, refunds, time debt, the restored event,
+overlay links and exchange rates do not yet. Inputs, typed dates, times of day, UTC times, counts, percentages and amounts
+with a base unit stay as they are, and nothing that is saved, calculated or shown on stream depends on it.
 
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
 `assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
@@ -120,8 +118,10 @@ sign of the program's language. The estimate then shows the rate, the value and 
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
 Exchange rates shows what the server says about its rate source: the last successful fetch, its age, waits, failures,
 the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
-back. The age is that of the last successful fetch, as it was at this read. A source cannot be chosen and rates
-cannot be fetched there yet.
+back. The age is that of the last successful fetch, as it was at this read. Use Frankfurter/ECB chooses the only
+source, and Fetch rates asks for the newest rates within every wait. Each is sent once, and the page then shows
+what the server did with it and reads once more. Without a clear answer neither can be sent again. The program
+keeps the request in memory until the session ends, and only Retry sends it again, after a good read.
 The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line

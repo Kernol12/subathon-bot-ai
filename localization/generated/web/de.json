@@ -429,6 +429,34 @@
         "text": "Den von StreamElements genannten Kanal speichern?"
       }
     },
+    "format.de": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Deutsch (Deutschland)"
+      }
+    },
+    "format.default": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Standard"
+      }
+    },
+    "format.label": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zahlen und Daten"
+      }
+    },
+    "format.us": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Englisch (USA)"
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,
@@ -2766,6 +2794,13 @@
         "text": "Frankfurter nennt nur den Tag, keine Uhrzeit. Der Dienst veröffentlicht kein Kontingent und kann Anfragen begrenzen. Es gibt keine Ersatzquelle."
       }
     },
+    "rates.accepted": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anfrage gespeichert. Prüfen Sie den Stand, um das Ergebnis zu sehen."
+      }
+    },
     "rates.age": {
       "parameters": {},
       "plural": null,
@@ -2792,6 +2827,13 @@
       "plural": null,
       "forms": {
         "text": "Stand prüfen"
+      }
+    },
+    "rates.choose": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frankfurter/EZB wählen"
       }
     },
     "rates.clear": {
@@ -2885,6 +2927,13 @@
         "text": "Abruf läuft."
       }
     },
+    "rates.held": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Anfrage muss warten."
+      }
+    },
     "rates.interval": {
       "parameters": {},
       "plural": null,
@@ -2899,11 +2948,25 @@
         "text": "Die Antwort war unbrauchbar."
       }
     },
+    "rates.joined": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein laufender Abruf wird mitgenutzt."
+      }
+    },
     "rates.last": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Letzter erfolgreicher Abruf"
+      }
+    },
+    "rates.lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine eindeutige Antwort. Ein erneuter Versuch kann die Anfrage jetzt ausführen."
       }
     },
     "rates.never": {
@@ -2920,11 +2983,32 @@
         "text": "Zu alt"
       }
     },
+    "rates.pending": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warten auf andere Vorgänge."
+      }
+    },
+    "rates.pick": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kursquelle wählen"
+      }
+    },
     "rates.queued": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Manuelle Anfrage wartet"
+      }
+    },
+    "rates.refresh": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kurse abrufen"
       }
     },
     "rates.retry": {
@@ -2960,6 +3044,20 @@
       "plural": null,
       "forms": {
         "text": "Davon mit ungewisser Zustellung"
+      }
+    },
+    "rates.unchanged": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nichts geändert."
+      }
+    },
+    "rates.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Anfrage wurde möglicherweise gespeichert. Der Server kann erst nach einem Neustart wieder Kurse abrufen."
       }
     },
     "rates.unreadable": {
