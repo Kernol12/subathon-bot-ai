@@ -117,6 +117,9 @@ re-sealed with it (#943 §2, L3, K02).
 
 ## Witness, routing and the plan gate [03.4]
 
+> **2 January 2027 (#738):** the v24 witness, its routing and its plan set below, and the controls at v24, are history.
+> A release holds the relation and takes their place. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 These are RATES-015's own additions under #943 L5 and #867, each an exact literal, never a range:
 - **Witness.** `CatalogWriterAccess::verified_v24` returns `verified_catalog_head() == 24`, next to `verified_v22` and `verified_v23` (`server/src/sqlite_writer.cpp:1428–1434`).
 - **Routing [872.5, 872.8].** `routed_successor` becomes `verified_v22 || verified_v23 || verified_v24`. Its reader-visible schema is v21's plus additive objects. The six ≤ v21 reader families (terminal partition, Contribution Review, milestone routing and interruption, refunds, modifiers and rate overrides) therefore take at v24 the routed branch they take at v22 and v23.

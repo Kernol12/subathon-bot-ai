@@ -149,6 +149,8 @@ detector control. #270 records still hold encrypted credentials by design; this 
 
 ## 7. Step v29 (963.2 Q4; statement: Correction C4 below)
 
+> **2 January 2027 (#738):** the v29 step and its witness are history, a release has the relation. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 - **Identity:** version 29, ID `twitch-management-audit-v1`, on predecessor v28 `connector-intake-holds-v1`
   (`api882_v28_identity`), placed next free after 28 (catalog L2). Constant `twitch963_v29_identity` beside the
   others in `sqlite_successor_catalog.hpp`.

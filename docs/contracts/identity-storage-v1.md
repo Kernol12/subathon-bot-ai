@@ -126,6 +126,8 @@ seals exactly; a reviewer re-derives them from §3, not from that script.
 
 ## 6. Witness and exact-head gates
 
+> **2 January 2027 (#738):** the v27 witness, W1 to W4 and the rows on format 1 are history. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 | Row | Rule |
 | --- | --- |
 | W1 | `CatalogWriterAccess::verified_v27` on the `verified_entry` pattern (`sqlite_writer.cpp:1706`): true only at head 27 with the I1 ID and the I2 digest; false at 26, at 28 and for any other identity at 27. |

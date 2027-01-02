@@ -166,6 +166,8 @@ support receipt with a key after the upgrade registers it; later repeats are hel
 
 ## 4. Additive SQL design (step v28, CD-3)
 
+> **2 January 2027 (#738):** the v28 step and its witness are history, a release has these tables. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 ```sql
 CREATE TABLE subathon_intake_holds(
  installation BLOB NOT NULL, provider BLOB NOT NULL, account BLOB NOT NULL, stream BLOB NOT NULL,

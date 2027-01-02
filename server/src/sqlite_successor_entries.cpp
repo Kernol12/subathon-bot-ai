@@ -7,7 +7,6 @@
 // the production literals.
 #include "sqlite_catalog_inspection.hpp"
 #include "sqlite_successor_catalog.hpp"
-#include "sqlite_v22_catalog.hpp"
 
 // #738: the domain list of tests/qt/storage_035/format2/domain is release 1 as shipped, built from
 // the statements and projections below, and then only reserved IDs (K23).
@@ -619,24 +618,11 @@ bool check(const SuccessorCatalog &list) {
     QSet<QString> ids;
     QCryptographicHash prefix(QCryptographicHash::Sha256);
     int version = 0;
-    if (list.catalog_format == 1) {
-        const auto &v23 = sqlite_v23_step_data();
-        for (const auto &step : sqlite_v22_catalog().steps) {
-            const auto raw = digest(step.content_sha256_hex);
-            if (raw.isEmpty())
-                return false;
-            ids.insert(text(step.id));
-            prefix.addData(raw);
-        }
-        const auto v23_raw = digest(v23.step_sha256_hex);
-        if (v23_raw.isEmpty())
-            return false;
-        ids.insert(text(v23.id));
-        prefix.addData(v23_raw);
-        version = v23.version;
-    } else if (list.catalog_format != 2 || list.entries.empty() || !list.fresh) {
+    // The plain list of the suites on stores of versions 1 to 23, only for recognition: no step.
+    if (list.catalog_format == 1)
+        return list.entries.empty() && list.releases.empty() && !list.fresh;
+    if (list.catalog_format != 2 || list.entries.empty() || !list.fresh)
         return false;
-    }
     for (const auto &entry : list.entries) {
         const auto id = text(entry.id);
         if (entry.version != ++version || !valid_id(id, 128) || ids.contains(id) ||
@@ -863,11 +849,11 @@ const SuccessorCatalog &sqlite_successor_catalog() noexcept { return fixture_suc
 const SuccessorCatalog &sqlite_successor_catalog() noexcept { return production_catalog(); }
 #endif
 
-// L4: a known format; consecutive versions from 24, or from 1 in a nonempty format-2 list with a
-// fresh allowance; IDs valid and unique against the earlier versions and each other, the
-// prefix chain over the literal digests, canonical projection order and the reserved prefix
-// (refused in production, required in the fixture build, K23 for the domain list). A strict subset
-// of compilation.
+// L4: the plain list of format 1 without a step, or a nonempty format-2 list with a fresh allowance
+// and consecutive versions from 1; IDs valid and unique against the earlier versions and each
+// other, the prefix chain over the literal digests, canonical projection order and the reserved
+// prefix (refused in production, required in the fixture build, K23 for the domain list). A strict
+// subset of compilation.
 bool check_successor_literals(const SuccessorCatalog &list) noexcept {
     try {
         return check(list);

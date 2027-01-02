@@ -70,25 +70,12 @@ struct SqlIdentityProducers::Impl {
     std::string operation; // P14: the bound execution's one operation reference, once drawn
     const PermissionGraphTrust reference = reference_permission_graph_trust();
     const PermissionGraphTrust trust = reference;
-    // The bound session carries the v27 tables at heads 27 through 38. Return nullptr
-    // while unbound or below v27. CatalogWriterAccess throws on a
-    // stale ticket (propagated, GE G11).
+    // The bound session carries the identity tables of v27 on every release. Return nullptr while
+    // unbound or on any other store. CatalogWriterAccess throws on a stale ticket (propagated,
+    // GE G11).
     const SqliteWorkSession *v27() const {
-        return session && (detail::CatalogWriterAccess::verified_release(*session) ||
-                           detail::CatalogWriterAccess::verified_v27(*session) ||
-                           detail::CatalogWriterAccess::verified_v28(*session) ||
-                           detail::CatalogWriterAccess::verified_v29(*session) ||
-                           detail::CatalogWriterAccess::verified_v30(*session) ||
-                           detail::CatalogWriterAccess::verified_v31(*session) ||
-                           detail::CatalogWriterAccess::verified_v32(*session) ||
-                           detail::CatalogWriterAccess::verified_v33(*session) ||
-                           detail::CatalogWriterAccess::verified_v34(*session) ||
-                           detail::CatalogWriterAccess::verified_v35(*session) ||
-                           detail::CatalogWriterAccess::verified_v36(*session) ||
-                           detail::CatalogWriterAccess::verified_v37(*session) ||
-                           detail::CatalogWriterAccess::verified_v38(*session))
-                   ? &*session
-                   : nullptr;
+        return session && detail::CatalogWriterAccess::verified_release(*session) ? &*session
+                                                                                  : nullptr;
     }
     // P8's image (IE O1, O3): load() and T2, both in the bound transaction. Only a stored catalog
     // of another revision is `unavailable` here; issue_setup's producer then tries the reference.

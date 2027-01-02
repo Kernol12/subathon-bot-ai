@@ -208,8 +208,8 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     # the test executable server_storage_035_fixture compiles it with the fixture macro.
     add_library(subathon_sqlite_successor_entries STATIC src/sqlite_successor_entries.cpp)
     target_include_directories(subathon_sqlite_successor_entries PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    target_link_libraries(subathon_sqlite_successor_entries PRIVATE subathon_sqlite_v22_catalog
-        subathon_sqlite_v23_step subathon_sqlite_catalog_inspection Qt6::Core)
+    target_link_libraries(subathon_sqlite_successor_entries PRIVATE subathon_sqlite_v23_step
+        subathon_sqlite_catalog_inspection Qt6::Core)
     subathon_target_options(subathon_sqlite_successor_entries)
 
     add_library(subathon_sqlite_writer STATIC src/sqlite_writer.cpp)

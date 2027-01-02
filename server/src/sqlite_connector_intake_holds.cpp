@@ -102,18 +102,7 @@ bool bounded_ref(const std::string &value) {
 } // namespace
 
 bool available(const SqliteWorkSession &session) {
-    return server::detail::CatalogWriterAccess::verified_release(session) ||
-           server::detail::CatalogWriterAccess::verified_v28(session) ||
-           server::detail::CatalogWriterAccess::verified_v29(session) ||
-           server::detail::CatalogWriterAccess::verified_v30(session) ||
-           server::detail::CatalogWriterAccess::verified_v31(session) ||
-           server::detail::CatalogWriterAccess::verified_v32(session) ||
-           server::detail::CatalogWriterAccess::verified_v33(session) ||
-           server::detail::CatalogWriterAccess::verified_v34(session) ||
-           server::detail::CatalogWriterAccess::verified_v35(session) ||
-           server::detail::CatalogWriterAccess::verified_v36(session) ||
-           server::detail::CatalogWriterAccess::verified_v37(session) ||
-           server::detail::CatalogWriterAccess::verified_v38(session);
+    return server::detail::CatalogWriterAccess::verified_release(session);
 }
 
 Amount classify(const QByteArray &token) {

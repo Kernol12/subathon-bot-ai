@@ -135,6 +135,9 @@ A root's capture is the arrival-time RuleConfiguration resolvable for its receip
 
 ### 3.4 Catalog step and readers
 
+> **2 January 2027 (#738):** the identities, routing and host admission of format 1 in this section and in §6 are history, and the
+> fixture list with them. The release has this schema, and the host starts on the last release. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 vN is one entry in `sqlite_successor_catalog()`, applied by the guarded advance from an exactly authenticated predecessor head. Caller
 manifests above v22 stay refused (`server/src/sqlite_migrations.cpp:509-516`). The chain repository composes on the caller's session. Each
 control advances a populated store from the protected predecessor to vN, then uses the reader's normal entry.

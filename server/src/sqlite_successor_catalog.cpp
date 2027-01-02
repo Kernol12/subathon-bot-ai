@@ -109,18 +109,18 @@ MigrationLimits limits_of(const MigrationManifest &manifest) {
     return limits;
 }
 
-// §5 (K21): inspect at the start and end only. Starting at v23 (in format 2 at v1) runs every
-// later entry's statements and history append. Entries are additive, so two inspections at N
+// §5 (K21): inspect at the start and end only. Starting at version 1 runs every later entry's
+// statements and history append. Entries are additive, so two inspections at N
 // give the largest row and value-byte charges.
-SuccessorAllowance allowance_of(const MigrationManifest &manifest, const QList<QByteArray> &hashes,
-                                qint32 first_head) {
+SuccessorAllowance allowance_of(const MigrationManifest &manifest,
+                                const QList<QByteArray> &hashes) {
     const auto &projection = manifest.steps.back().expected_schema;
     SuccessorAllowance allowance{2 * inspection_statements, inspection_width(manifest, hashes),
                                  2 * (projection.size() + manifest.steps.size() + 3), 0};
     qsizetype bytes = encoding_row + header_row + integrity_row;
     for (const auto &step : manifest.steps) {
         add_size(bytes, history_row + 2 * utf8_size(step.id));
-        if (step.version <= first_head)
+        if (step.version == 1)
             continue;
         add_size(allowance.statements, step.sql.size() + 1);
         for (const auto &sql : step.sql)
@@ -183,33 +183,20 @@ const CompiledSuccessorCatalog *compiled_or_null() {
 
 } // namespace
 
-// L3/L4: literal check, then v1-v23 from compile_v23() or nothing in format 2, then each entry's
-// recomputed digest and running prefix against its literals, then the computed limits and allowance
-// against the seal and the caps, and finally runner preflight. Any failure refuses
-// invalid_manifest.
+// L3/L4: a list of format 2, the literal check, then each entry's recomputed digest and running
+// prefix against its literals, then the computed limits and allowance against the seal and the
+// caps, and finally runner preflight. Any failure refuses invalid_manifest.
 std::variant<CompiledSuccessorCatalog, MigrationReason>
 compile_successor_catalog(const SuccessorCatalog &list) {
     constexpr auto refused = MigrationReason::invalid_manifest;
     try {
-        if (!check_successor_literals(list))
+        if (list.catalog_format != 2 || !check_successor_literals(list))
             return refused;
         CompiledSuccessorCatalog out{};
-        qint32 first_head = 1; // the first head that the advance admits
-        if (list.catalog_format == 1) {
-            const auto *v23 = std::get_if<CompiledV23>(&compiled_v23());
-            if (!v23)
-                return refused;
-            out.manifest = v23->manifest;
-            out.hashes = v23->hashes;
-            first_head = static_cast<qint32>(out.manifest.steps.size());
-        } else {
-            out.manifest.catalog_format = list.catalog_format;
-            out.manifest.store_identity = store_identity;
-            out.manifest.supported_starting_versions = {0};
-        }
+        out.manifest.catalog_format = list.catalog_format;
+        out.manifest.store_identity = store_identity;
+        out.manifest.supported_starting_versions = {0};
         QCryptographicHash prefix(QCryptographicHash::Sha256);
-        for (const auto &hash : out.hashes)
-            prefix.addData(hash);
         for (const auto &entry : list.entries) {
             auto step = entry_step(entry);
             const auto digest = migration_content_sha256(step);
@@ -226,17 +213,15 @@ compile_successor_catalog(const SuccessorCatalog &list) {
             out.hashes.append(digest);
         }
         out.limits = limits_of(out.manifest);
-        out.allowance = allowance_of(out.manifest, out.hashes, first_head);
+        out.allowance = allowance_of(out.manifest, out.hashes);
         if (!same(out.limits, list.sealed.migration) ||
             !same(out.allowance, list.sealed.allowance) || !within_caps(out.allowance))
             return refused;
-        // §8a FS6: a sealed fresh allowance is recomputed and compared like `sealed`. A list
-        // without one compiles as before, and its fresh entry refuses invalid_manifest.
-        if (list.fresh) {
-            out.fresh = fresh_of(out.manifest, out.hashes);
-            if (!same(*out.fresh, *list.fresh) || !within_caps(*out.fresh))
-                return refused;
-        }
+        // §8a FS6: the sealed fresh allowance, without which the literal check refuses, is
+        // recomputed and compared like `sealed`.
+        out.fresh = fresh_of(out.manifest, out.hashes);
+        if (!same(*out.fresh, *list.fresh) || !within_caps(*out.fresh))
+            return refused;
         MigrationRequest request{MigrationMode::inspect, out.manifest, out.limits, {}};
         if (migration_preflight(request, list.catalog_format) != out.hashes)
             return refused;
