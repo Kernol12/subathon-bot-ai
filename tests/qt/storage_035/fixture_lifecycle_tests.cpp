@@ -404,6 +404,9 @@ class Storage035FixtureLifecycleTests final : public QObject {
     void e12_populated_v1_crosses_both_entries() {
         row([this] {
             const auto s = store();
+            // The open copy is the master that initTestCase compared with the v23 store.
+            require(domain::contents(s->path()) == domain::contents(first_.path()),
+                    "The open changes no row of the checked store");
             const auto before = dump(s->path());
             applied(*s);
             require_closed_unstopped(s->writer);

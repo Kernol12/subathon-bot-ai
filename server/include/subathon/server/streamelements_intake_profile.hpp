@@ -17,7 +17,8 @@
 // channel.tips subscription, at subscribe or on a reconnect-token resume, and whether it
 // replays after a gap, is neither documented (spec l.482, l.496) nor observed; replay after a
 // gap is UNKNOWN (374.3; streamelements_astro_session.hpp). Nothing here assumes either way.
-// Crediting waits for an owner answer or the live check (#375) and the #1078 follow-up.
+// Without the live proof, to_item() stays audit only. The program sends live_item() with a rule cut
+// (#1587).
 //
 // First-connect cut: positionless, deterministic and issued without a provider call, as in
 // #1348; its format, proof and position namespace are this profile's parameters (1348.1 Q5).
@@ -26,8 +27,8 @@
 // qualify_live_item (1078.3): NewSide for a matching cut, envelope and empty position, else
 // Unknown. Here NewSide only routes the tip to the receipt unit, which writes its receipt; any
 // other answer ends the item unrecorded (connector_intake_live.cpp, the lane gate before
-// run_item_units). No credit depends on NewSide: the empty proof and the absent activity keep
-// the tip `audit_only`.
+// run_item_units). For to_item() alone, the empty proof and absent activity keep the tip
+// `audit_only` even on NewSide.
 // Live frontier: none. Live refuses `unsupported`, so CheckpointFirst refuses `unproved` and no
 // durable gap row is written here (gap rows: #1351, 1348.1 S5).
 // History: every other cut purpose and every page refuse `temporarily_unavailable`, which

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows G01–G10 (#1395): a supplied scene drawn into a live document. The expected positions come
+// Rows G01–G14 (#1395): a supplied scene drawn into a live document. The expected positions come
 // from tests/fixtures/render/v1 (geometry-timing.md, scene-case-map.json) or are worked out by
 // hand. Vite builds scene-entry.ts in memory; no page of output/ is involved and nothing is served.
 import { expect, test, type Page } from '@playwright/test';
@@ -265,4 +265,135 @@ test('G10 one scene in English, in German and in English again, and nothing of a
   mixture.bindings.definitions.find((d: { kind: string }) => d.kind === 'Formatting').localeId = 'de';
   expect(await draw(mixture, seen)).toBe('unavailable');
   expect(await ask('children')).toStrictEqual([]);
+});
+
+test('G11 the target slot follows a changed next goal and is gone with it', async ({ page }) => {
+  const { ask, draw, requests } = await open(page);
+  const state = { slots: [f.slot('target')] };
+  const scene = f.closed([f.node('50')], { definitions: [f.layout({ interval: state, final: state })] });
+  const draws: [bigint[], string[]][] = [
+    [[1000000n, 2000000n], ['2.00']],
+    [[1000000n, 3250000n], ['3.25']],
+    [[1000000n], []],
+  ];
+  for (const [targets, expected] of draws) {
+    expect(await draw(scene, f.seen({}, f.track(1500000n, targets, 1)))).toBe('shown');
+    expect(await page.locator('#scene [data-part="target"]').allTextContents()).toStrictEqual(expected);
+    expect([await ask('count', '[data-part="track"]'), requests]).toStrictEqual([1, []]);
+  }
+});
+
+test('G12 a rounded border under a narrow group, three text styles, and no radius above the half', async ({ page }) => {
+  const { ask, draw } = await open(page);
+  const scene = (clipToFrame = false, cornerRadius = '20', look = {}) =>
+    f.closed(
+      [
+        f.node('47', { attachment: f.plain, frame: { width: '50' } }),
+        f.node('41', { attachment: f.plain }),
+        f.node('58', { content: { kind: 'literal', text: 'Label' }, frame: { y: '50' } }),
+      ],
+      {
+        roots: ['47', '58'],
+        styles: [
+          f.style('67726f7570', { clipToFrame }),
+          f.style('7061696e74', { fill: 'none', stroke: { color: red, width: '2' }, cornerRadius }),
+          f.style('74657874', { size: '18', foreground: blue, ...look }),
+        ],
+      },
+    );
+  // On the left border, in the cut corner, inside without a fill, and on the top border beyond the group.
+  const border = async () => {
+    const found = await Promise.all([[0.5, 20], [1, 1], [25, 20], [75, 0.5]].map(([x, y]) => ask('hits', x, y)));
+    return found.map((hits) => (hits as string[]).includes('41'));
+  };
+  await draw(scene());
+  expect(await border()).toStrictEqual([true, false, false, true]);
+  const paint = page.locator('#scene [data-node="41"] > *').evaluate((rect) => [getComputedStyle(rect).stroke, getComputedStyle(rect).fill]);
+  expect(await paint).toStrictEqual(['rgb(255, 0, 0)', 'none']);
+  await draw(scene(true));
+  expect(await border()).toStrictEqual([true, false, false, false]);
+  for (const [horizontalAlignment, verticalAlignment, wrapping, overflow, ...expected] of [
+    ['start', 'top', 'word', 'clip', 'start', 'flex-start', 'pre-wrap', 'clip'],
+    ['center', 'center', 'none', 'visible', 'center', 'center', 'pre', 'visible'],
+    ['end', 'bottom', 'word', 'clip', 'end', 'flex-end', 'pre-wrap', 'clip'],
+  ]) {
+    await draw(scene(false, '20', { horizontalAlignment, verticalAlignment, wrapping, overflow }));
+    const css = await ask('css', '[data-node="58"] div', 'text-align', 'justify-content', 'white-space', 'overflow', 'font-size', 'color');
+    expect(css).toStrictEqual([...expected, '18px', 'rgb(0, 0, 255)']);
+  }
+  expect(await draw(scene(false, '20.1'))).toBe('unavailable');
+  expect(await ask('children')).toStrictEqual([]);
+  // An unknown position draws nothing, a known empty track does.
+  const empty = f.gated(f.compare('position', 'track.position', 'eq', 'empty'));
+  for (const [track, panels] of [[undefined, 0], [f.track(0n, [], 0), 1]] as const) {
+    expect(await draw(empty, f.seen({}, track))).toBe('shown');
+    expect(await ask('count', '[data-node]')).toBe(panels);
+  }
+});
+
+test('G13 a bar without progress has its track alone and the opacity of its style', async ({ page }) => {
+  const { ask, draw } = await open(page);
+  const bar = f.node('50', { attachment: f.node('41').attachment });
+  const scene = f.closed([bar], { styles: [f.style('626172', { opacity: '0.6' })], definitions: [f.layout({})] });
+  const look = async (track: f.Observation['track']) => {
+    await draw(scene, f.seen({}, track));
+    const parts = await page.locator('#scene [data-part]').evaluateAll((found) => found.map((part) => part.getAttribute('data-part')));
+    return [parts, await ask('layers', '[data-node="50"]')];
+  };
+  const width = async () => ((await ask('box', '[data-part="fill"]')) as number[])[2];
+  const interval = (score: bigint) => f.track(score, [90n, 210n], 1);
+  const filled = ['track', 'fill', 'remaining'];
+  expect([await look(interval(130n)), await width()]).toStrictEqual([[filled, [0.333]], 25.333]);
+  expect([await look(interval(72n)), await width()]).toStrictEqual([[filled, [0]], 0]);
+  const withheld = { known: { ...interval(130n).known, progress: 'undisclosed' } } as const;
+  expect(await look(withheld)).toStrictEqual([['track', 'unavailable', 'remaining'], [0.6]]);
+  expect(await look({ unavailable: 'unknown' })).toStrictEqual([['track', 'unavailable'], [0.6]]);
+  // No goal at all, none reached yet, and all of them reached.
+  for (const track of [f.track(23n, [], 0), f.track(45n, [90n], 0), f.track(200n, [210n], 1)])
+    expect(await look(track)).toStrictEqual([['track'], [0.6]]);
+});
+
+test('G14 another size moves every part together, and a new scene leaves nothing of the older one', async ({ page }) => {
+  const { ask, draw, requests } = await open(page);
+  await page.addStyleTag({ content: 'body { margin: 0; overflow: hidden } #scene { left: 0 !important; top: 0 !important }' });
+  const scene = (revisionId: string, fit: string, height: string) => {
+    const panel = f.node('41', { attachment: f.plain, frame: { x: '-20', y: '10', width: '60', height: '20' } });
+    const timer = f.node('54', { frame: { y: '40', width: '200' } });
+    const found = f.area([f.milestone('41', 'A', 100, 0), f.milestone('42', 'B', 100, 0)], undefined, panel, f.node('50'), timer);
+    Object.assign(found.content, { revisionId });
+    Object.assign(found.content.canvas, { height, fit, alignX: '0.25', alignY: '0.75', clip: true });
+    return found;
+  };
+  const at = (observedUtcMs: string, mainMs: bigint, score: bigint, presentation?: f.Observation['presentation']) => {
+    const track = f.track(score, [1000000n, 2000000n, 3000000n, 5000000n], 3, 'known', ['41', '42', '43', '44']);
+    return f.seen({ mainMs, observedUtcMs, pauseReasons: ['manual'] }, track, presentation);
+  };
+  // The drawing at a window of that size: its children and box, the point (40,20), the words, what remains.
+  const look = async (drawn: f.Scene, seen: f.Observation, width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    expect(await draw(drawn, seen, width, height)).toBe('shown');
+    const remaining = await page.locator('#scene [data-part="remaining"]').allTextContents();
+    return [await ask('children'), await ask('box', 'svg'), await ask('at', '41', 60, 10), await ask('words'), remaining];
+  };
+  const fill = async () => ((await ask('box', '[data-part="fill"]')) as number[])[2];
+  for (const [i, [fit, point, [top, bottom], newPoint, newFill]] of ([
+    ['aspect-fit', [30, 71.25], [63.75, 78.75], [62.5, 25], 47.5],
+    ['crop', [22.5, 30], [15, 45], [60, 15], 57],
+    ['stretch', [30, 30], [15, 45], [60, 25], 57],
+  ] as const).entries()) {
+    const [older, newer] = [scene(`72${i}1`, fit, '100'), scene(`72${i}2`, fit, '80')];
+    const first = at('1000', 60000n, 3500000n, { known: '41' });
+    const before = [['A', '0:01:00.000'], ['1.50']];
+    expect(await look(older, first, 200, 100)).toStrictEqual([['svg'], [0, 0, 200, 100], [40, 20], ...before]);
+    expect(await fill()).toBe(19);
+    expect(await look(older, first, 150, 150)).toStrictEqual([['svg'], [0, 0, 150, 150], point, ...before]);
+    const edges = await Promise.all([top - 0.2, top + 0.2, bottom - 0.2, bottom + 0.2].map((y) => ask('hits', 10, y)));
+    expect(edges.map((hits) => (hits as string[]).includes('41'))).toStrictEqual([false, true, true, false]);
+    const size = [['svg'], [0, 0, 300, 100], newPoint];
+    expect(await look(newer, at('4000', 63000n, 4000000n, { known: '42' }), 300, 100)).toStrictEqual([...size, ['B', '0:01:03.000'], ['1.00']]);
+    expect(await fill()).toBe(newFill);
+    expect(await look(newer, at('5000', 63000n, 4000000n), 300, 100)).toStrictEqual([...size, ['0:01:03.000'], ['1.00']]);
+    expect(await fill()).toBe(newFill);
+  }
+  expect(requests).toStrictEqual([]);
 });

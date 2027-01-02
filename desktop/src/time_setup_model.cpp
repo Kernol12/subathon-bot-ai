@@ -116,9 +116,10 @@ std::optional<LocalTime> localTime(qint64 utc, const QTimeZone &zone) {
     const auto at = zone.offsetData(QDateTime::fromMSecsSinceEpoch(utc, QTimeZone::UTC));
     if (!at.atUtc.isValid())
         return std::nullopt;
-    // The offset goes to the time of day alone, since the whole count can be at its limit.
-    const qint64 ofDay = utc % kDay + at.offsetFromUtc * 1000LL + kDay;
-    return LocalTime{QDate(1970, 1, 1).addDays(utc / kDay + ofDay / kDay - 1),
+    // The offset goes to the time of day alone, since the whole count can be at its limit. Two days
+    // keep that above zero, because before 1970 it is negative itself and so can the offset be.
+    const qint64 ofDay = utc % kDay + at.offsetFromUtc * 1000LL + 2 * kDay;
+    return LocalTime{QDate(1970, 1, 1).addDays(utc / kDay + ofDay / kDay - 2),
                      clockText(ofDay % kDay, 2), offsetText(at.offsetFromUtc)};
 }
 
@@ -169,7 +170,7 @@ TimeSetupModel::~TimeSetupModel() { cancel(); }
 
 void TimeSetupModel::setLanguageModel(LanguageModel &language) {
     const auto refresh = [this, &language] {
-        locale_ = QLocale(language.language());
+        locale_ = language.formatLocale().value_or(QLocale(language.language()));
         emit changed();
     };
     connect(&language, &LanguageModel::languageChanged, this, refresh);

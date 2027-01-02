@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1944 part 1: rows L01 to L20 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs on
-// the real program. Nothing in the program calls the save yet, so the rows queue it themselves and
-// complete it as a route will. What is stored and in force is compared with live_rules_fixture.hpp.
+// #1944: rows L01 to L20, L23 and L35 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs
+// on the real program. Nothing in the program calls the save yet, so the rows queue it themselves
+// and complete it as a route will. What is stored and in force is compared with
+// live_rules_fixture.hpp.
 #pragma once
 #include "../support/restart_store_copy.hpp"
 #include "live_rules_fixture.hpp"
@@ -9,7 +10,6 @@
 #include "start_fixture.hpp"
 
 #include <QProcess>
-#include <subathon/server/arrival_rule_configuration.hpp>
 
 namespace live_rules {
 using api009a3::Route, api009a3::StartRig, api009a3::disposition, api009a3::state;
@@ -29,14 +29,22 @@ inline View expected(const Live &x) {
     return {x.ref.toStdString(), x.file_key.toStdString(), x.context.toStdString(), x.rcf1, x.file,
             x.revision};
 }
-// The RCF1 of F's one rule, by the reviewed codec, with other versions or another description.
+// The RCF1 of F's one rule, laid out by hand from API-036 rule 7, with other versions or another
+// description.
 inline QByteArray rule_rcf1(const QByteArray &ref, const std::string &version = "1",
                             const std::optional<std::string> &description = {}) {
-    auto input = f_rules(ref.toStdString());
-    auto &rule = input.rules[0];
-    rule.version_ref = rule.actions[0].version_ref = version;
-    rule.description = description.value_or(rule.description);
-    return encode_rule_configuration(core::validate_rule_configuration(input));
+    const auto text = [](const QByteArray &bytes) -> QByteArray {
+        return u32(quint32(bytes.size())) + bytes;
+    };
+    const auto own = text(QByteArray::fromStdString(version));
+    const auto told = description.value_or("One minute per subscription");
+    QByteArray out = "RCF1" + text(ref) + u32(32) + u32(256) + u32(1); // Both limits and one rule.
+    out += text("sub") + own + text("Subscription") + text(QByteArray::fromStdString(told));
+    out += '\1' + QByteArray(8, 0) + '\0';  // Enabled, priority 0 and no exclusive group.
+    out += u32(0) + u32(0) + u32(1);        // No exclusion, no common condition, one trigger:
+    out += '\0' + u32(0) + u32(1);          // a subscription without a condition. One action:
+    out += text("add") + own + '\0' + '\0'; // a delta in milliseconds
+    return out + text("main") + '\0' + text("60000"); // of a fixed amount.
 }
 inline View started(const QByteArray &file = f()) {
     const auto ref = version_of(file);
@@ -255,7 +263,8 @@ inline void L03() {
         refused(r, "before the Start");
     });
 }
-// Each newest row has matching retained values, and a sound older one cannot step in.
+// The newest invalid row is refused despite a sound older row. The invalid one-rule files also have
+// zero-rule retained bytes, so those refusals do not isolate one cause.
 inline void L05() {
     struct Damage {
         const char *name;
@@ -584,12 +593,13 @@ inline void L18() {
 // L19 and L20 run their own slot once more as a child, which ends itself at one place of the save.
 constexpr auto child_folder = "LIVE_RULES_CHILD";
 enum Exit { refused_first = 90, never_ended = 92, before_commit = 119, after_commit = 120 };
-[[noreturn]] inline void child(Exit place) {
+// `bytes` is the file of the Start, and `ask` the save.
+[[noreturn]] inline void child(Exit place, const QByteArray &bytes = f(), Ask ask = {live(f())}) {
     StartRig r;
+    r.bytes = bytes;
     r.db = qEnvironmentVariable(child_folder) + "/store";
     r.file = qEnvironmentVariable(child_folder) + "/server.json";
     ready(r);
-    Ask ask{live(f())};
     ask.staged = [place](const QString &result) {
         if (result != "staged" || place == before_commit)
             _exit(result == "staged" ? before_commit : refused_first);
@@ -599,6 +609,21 @@ enum Exit { refused_first = 90, never_ended = 92, before_commit = 119, after_com
     (void)QTest::qWaitFor([&] { return !save->end.isEmpty(); }, 10000);
     _exit(never_ended);
 }
+// Runs the current slot once more, as the child on the store in this folder.
+inline int exit_of_child(const QString &folder) {
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    for (const auto *name : {child_folder, "TMPDIR"}) // Its own folder goes with this one.
+        environment.insert(name, folder);
+    for (const auto *name : {"INTAKE_PART", "CREDIT_PART"}) // They would add their other rows.
+        environment.remove(name);
+    process.setProcessEnvironment(environment);
+    process.start(QCoreApplication::applicationFilePath(), {QTest::currentTestFunction()});
+    require(process.waitForFinished(60000) && process.exitStatus() == QProcess::NormalExit,
+            "The child ends by itself");
+    require(process.exitCode() != refused_first, "The save was refused before any write");
+    return process.exitCode();
+}
 inline void ended_process(Exit place) {
     if (qEnvironmentVariableIsSet(child_folder))
         return row([place] { child(place); });
@@ -607,23 +632,69 @@ inline void ended_process(Exit place) {
         seeded(r);
         auto wanted = records(r.db);
         const auto x = live(f());
-        QProcess process;
-        auto environment = QProcessEnvironment::systemEnvironment();
-        for (const auto *name : {child_folder, "TMPDIR"}) // Its own folder goes with this one.
-            environment.insert(name, r.dir.path());
-        process.setProcessEnvironment(environment);
-        process.start(QCoreApplication::applicationFilePath(), {QTest::currentTestFunction()});
-        QVERIFY(process.waitForFinished(60000));
-        QCOMPARE(process.exitStatus(), QProcess::NormalExit);
-        const int code = process.exitCode();
-        QVERIFY2(code != refused_first, "The save was refused before any write");
-        QCOMPARE(code, int(place));
+        QCOMPARE(exit_of_child(r.dir.path()), int(place));
         if (place == after_commit)
             wanted.add(x);
         QVERIFY(records(r.db) == wanted);
         ready(r);
         QVERIFY(view_of(*r.program) == (place == after_commit ? expected(x) : started()));
         QVERIFY(records(r.db) == wanted);
+    });
+}
+// A live save needs an event that has started. The refused store differs from each of the first
+// two only in one thing, and a finished event opens as before.
+inline void L23() {
+    const auto x = live(f());
+    for (const bool saved : {true, false})
+        row([&] {
+            StartRig r;
+            seeded(r);
+            if (saved)
+                store(r.db, x);
+            else
+                make_ready(r.db);
+            const auto kept = tables(r.db);
+            ready(r);
+            require(view_of(*r.program) == (saved ? expected(x) : started()) &&
+                        r.connects == int(saved),
+                    "Active with a live save, or Ready without one");
+            if (!saved)
+                require(r.program->unavailable() == Off::not_started && tables(r.db) == kept,
+                        "A Ready timer has not started");
+        });
+    row([&] {
+        StartRig r;
+        running(r);
+        saves(r, {x});
+        QVERIFY(r.fire({3720000, 3721000}));
+        r.stop();
+        ready(r);
+        QVERIFY(view_of(*r.program) == expected(x));
+        QCOMPARE(r.call(Route::state), state("finished", "grace", 0, 0, "[]", 3721000));
+    });
+    row([&] {
+        StartRig r;
+        seeded(r);
+        store(r.db, x);
+        make_ready(r.db);
+        refused(r, "Ready with a live save");
+    });
+}
+// A recovery review waits at the opening: the saved rules are in force, and nothing connects.
+inline void L35() {
+    row([] {
+        StartRig r;
+        seeded(r);
+        const auto x = live(f());
+        store(r.db, x);
+        seed::pending_pair(
+            r.db, {core::TimerLifecycle::Active, core::CountdownPhase::Main, 3600000, 120000},
+            f_config(), 0);
+        ready(r);
+        QVERIFY(view_of(*r.program) == expected(x));
+        QCOMPARE(r.program->unavailable(), Off::review_pending);
+        QCOMPARE(r.connects, 0);
+        keeps(r, {one_rule(f(), 2, "setup/2/0"), expected(x).ref, 1}, "unavailable committed");
     });
 }
 } // namespace live_rules

@@ -2698,9 +2698,14 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
         const auto rootless = store::first_units(s, st.installation);
         std::set<std::string> roots(rooted.begin(), rooted.end()); // In key order.
         roots.insert(rootless.begin(), rootless.end());
+        // First units that gave no item: every attempt is closed and none is stopped (#1885). One
+        // that is still pending is listed below if its arrival does not resolve.
+        std::set<std::string> closed;
         for (const auto &root : roots)
             if (auto item = chain_item(st, s, {st.installation, root}, marker))
                 out.push_back(std::move(*item));
+            else if (std::ranges::binary_search(rootless, root))
+                closed.insert(root);
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
             out.push_back({std::nullopt,
                            std::nullopt,
@@ -2712,9 +2717,11 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                            ChainRefusal::none});
         for (Pending pending(st.ports.arrivals, s); pending.next();) {
             const auto &arrival = pending.current();
-            if (roots.contains(arrival.root_ref)) // Classified above. No second read (#1611).
-                continue;
-            const auto first = read_rows(s, {st.installation, arrival.root_ref});
+            const bool unlisted = closed.contains(arrival.root_ref);
+            if (roots.contains(arrival.root_ref) && !unlisted)
+                continue; // Classified above. No second read (#1611).
+            const auto first = unlisted ? std::optional(store::StoredChain{})
+                                        : read_rows(s, {st.installation, arrival.root_ref});
             if (!first || first->root || !first->attempts.empty() ||
                 store::receipt_has_operation(s, arrival.receipt))
                 continue; // Listed above with its chain or attempts.

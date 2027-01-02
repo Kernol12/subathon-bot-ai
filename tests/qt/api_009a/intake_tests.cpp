@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/credential_key_fixture.hpp"
 #include "adjustment_cases.hpp"
+#include "live_arrival_cases.hpp"
 #include "program/restore.hpp"
 #include "program/restore_review.hpp"
 #include "program/review_routes.hpp"
@@ -187,6 +188,17 @@ int phase(Credit &c, int receipt = 1) {
         c.r.inspect("SELECT phase FROM subathon_rule_intake WHERE receipt_id=" + blob(receipt));
     return rows.empty() ? -1 : rows.front().front().toInt();
 }
+// The intake plans with their revisions, without those of the rule chain.
+SqlRows intakePlans(Credit &c) {
+    return c.r.inspect("SELECT plan_ref,revision FROM subathon_plan_revisions WHERE "
+                       "substr(plan_ref,1,12)=CAST('rule-intake:' AS BLOB) ORDER BY 1,2");
+}
+// The retained context of receipt 1. Its fourth byte is the pause at the receipt.
+QByteArray arrivalContext(Credit &c) {
+    const auto rows = c.r.inspect("SELECT document FROM subathon_retained_contexts WHERE "
+                                  "reference=CAST('rule-intake:1/arrival' AS BLOB)");
+    return rows.at(0)[0].toByteArray();
+}
 void awards(Credit &c, int passes, int effects) {
     for (const auto *table : {"app_claims", "app_operations", "rule_chain_units"})
         require(c.r.count(QString("subathon_") + table) == passes, "one row for each pass");
@@ -305,22 +317,25 @@ struct Owner final : ci::StartupProfileRegistry {
     IntakeAuthority authority{p.c.r.db, p.policy, p.c.file, lanes};
     ci::StartupOwner startup{*p.c.r.writer, lanes.configuration, *this, authority,
                              ci::StartupExecutionAccount{"I", "A"}};
+    bool binds = false; // as the program does it (#1944)
     explicit Owner(Providers &providers) : p(providers) {}
     std::shared_ptr<const ci::StartupProfile> select(const ci::Scope &scope, const QByteArray &,
                                                      const QByteArray &) override {
         return scope == astroScope ? route.snapshot : nullptr;
     }
     template <class Result> Result run(decltype(ci::OwnerInputs::capture) capture, auto submit) {
-        const ci::OwnerInputs inputs{[this](auto action, const auto &scope) {
-                                         return std::get<ci::Authorization>(
-                                             authority.current(action, scope));
-                                     },
-                                     history,
-                                     std::move(capture),
-                                     {},
-                                     [this](const auto &source, const auto &item) {
-                                         return std::get<Proof>(p.intake->validate(source, item));
-                                     }};
+        ci::OwnerInputs inputs{[this](auto action, const auto &scope) {
+                                   return std::get<ci::Authorization>(
+                                       authority.current(action, scope));
+                               },
+                               history,
+                               std::move(capture),
+                               {},
+                               [this](const auto &source, const auto &item) {
+                                   return std::get<Proof>(p.intake->validate(source, item));
+                               }};
+        if (binds)
+            inputs.bind_arrival = [this](auto &arrival) { bind_arrival(*p.c.r.program, arrival); };
         acct_004_award::AwardPorts unused;
         auto ports = unused.ports();
         const ci::HandoffValidators validators{};
@@ -672,22 +687,28 @@ struct Converting {
         require(received() == expected, "a readable receipt with another name of its table");
         return expected;
     }
-    // The credit of that tip: the rule gives `answer`, on the root alone as well.
-    void compared(const Kept &kept, const Table &table, RuleAnswer answer) {
-        require(phase(p.c) == 4, "the pass is committed");
-        answer == RuleAnswer::selected ? earned(p.c) : unpaid(p.c, 1);
+    // The one root of that tip, which has the same table.
+    auto root(const Table &table) {
         const auto rows = p.c.r.inspect("SELECT document FROM subathon_rule_chain_captures");
         require(rows.size() == 1, "one root");
         const auto document = rows[0][0].toByteArray();
         require(document.startsWith(table ? "RCC2" : "RCC1"), "a root with rates has RCC2");
-        const auto root = rs::codec::decode_capture(document);
-        const auto *found = root.arrival_rates ? &*root.arrival_rates : nullptr;
+        auto decoded = rs::codec::decode_capture(document);
+        const auto *found = decoded.arrival_rates ? &*decoded.arrival_rates : nullptr;
         require(!found == !table &&
                     (!found || core::encode_valuation_snapshot(*found).document ==
                                    core::encode_valuation_snapshot(*table).document),
                 "the root has the same table");
+        return decoded;
+    }
+    // The credit of that tip: the rule gives `answer`, on the root alone as well.
+    void compared(const Kept &kept, const Table &table, RuleAnswer answer) {
+        require(phase(p.c) == 4, "the pass is committed");
+        answer == RuleAnswer::selected ? earned(p.c) : unpaid(p.c, 1);
+        const auto stored = root(table);
+        const auto *found = stored.arrival_rates ? &*stored.arrival_rates : nullptr;
         core::RuleCapturedInput input{
-            "tip", p.c.file.configuration_ref, root.kind, root.facts, found, {}};
+            "tip", p.c.file.configuration_ref, stored.kind, stored.facts, found, {}};
         if (found)
             input.arrival_snapshot_ref = found->data().snapshot_ref;
         require(core::select_rules(p.c.file.rules, input).decisions ==
@@ -3353,6 +3374,23 @@ struct Joining {
         credited();
     }
 };
+// #1944: the one tip under the changed rules `less` of live_arrival_cases.hpp.
+void earnedLess(Credit &c) {
+    require(phase(c) == 4 && c.follows(81000, 1000000), "81,000 ms left and 1 point");
+    awards(c, 1, 2);
+    require(components(c, 1) == SqlRows{{0, 1000}, {1, 0}, {2, 1000000}, {5, 0}},
+            "the whole time and the point");
+    reached(c, tipTargets, {{1, 1000000, 1}});
+}
+live_arrival::Source astroSource(const Providers &p, qint64 utc = 1000) {
+    return {"astro-" + QByteArray::number(qulonglong(p.connection)), utc};
+}
+const QByteArray digits = '1' + QByteArray(599, '0');
+// The counts of one credited Cheer.
+bool oneCheer(Credit &c, std::int64_t main) {
+    return c.follows(main) && c.r.count("subathon_app_effects") == 1 &&
+           c.r.count("subathon_app_operations") == 1 && c.r.count("subathon_contributions") == 1;
+}
 void lanes() {
     QTest::addColumn<bool>("twitch");
     QTest::newRow("twitch") << true;
@@ -3883,6 +3921,25 @@ class IntakeTests final : public QObject {
                             !facts.actor_display_name && !facts.source_timestamp_utc_ms,
                         "the exact money and nothing invented");
             });
+            QCOMPARE(p.c.r.inspect("SELECT receipt_id,ordinal FROM subathon_receipt_attempts"),
+                     (SqlRows{{encode_receipt_uint64(1), 1}}));
+            QCOMPARE(p.c.r.inspect("SELECT receipt_id,unit_ref FROM subathon_rule_chain_attempts"),
+                     (SqlRows{{encode_receipt_uint64(1), QByteArray("U1")}}));
+            const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+            const auto kept = ci::owner::decode_capture(entry.at(0)[0].toByteArray()).value();
+            p.c.work([&](auto &s) {
+                const auto plan =
+                    SqliteApplicationPlanStore(s).find_revision("rule-intake:1/plan", 1).value();
+                for (const auto &value :
+                     {kept.support.valuation, plan.revision.captured.valuation}) {
+                    const auto &rate = value.historical.value();
+                    require(value.state == core::PlanValuationState::resolved && !value.exact &&
+                                rate.original_money == core::ReceiptMoney{"4.20", "EUR"} &&
+                                rate.comparison_currency == "EUR" &&
+                                rate.effective_rate_decimal == "1",
+                            "the identity rate in the receipt and in its plan");
+                }
+            });
         });
     }
     void T02_below_the_amount() {
@@ -3970,6 +4027,7 @@ class IntakeTests final : public QObject {
             QVERIFY(p.final(paid(), 2, Verdict::conflict));
             p.relaunch();
             QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::conflict));
+            QCOMPARE(phase(p.c), 3);
             QCOMPARE(waits(p.c, both).payment_evidence, core::PaymentEvidence::unknown);
             unpaid(p.c, 0);
         });
@@ -4027,6 +4085,11 @@ class IntakeTests final : public QObject {
                 waits(p.c, {Blocker::review_pending}, 2);
                 QCOMPARE(p.c.r.count("subathon_intake_holds WHERE reason=0"), 1);
                 QCOMPARE(p.c.r.count("subathon_contributions"), 2);
+                const auto one = encode_receipt_uint64(1), two = encode_receipt_uint64(2);
+                QCOMPARE(p.c.r.inspect("SELECT receipt_id FROM subathon_receipts ORDER BY 1"),
+                         (SqlRows{{one}, {two}}));
+                QCOMPARE(intakePlans(p.c), (SqlRows{{QByteArray("rule-intake:1/plan"), one},
+                                                    {QByteArray("rule-intake:2/plan"), one}}));
                 earned(p.c);
                 if (launch)
                     break;
@@ -5333,6 +5396,185 @@ class IntakeTests final : public QObject {
             QCOMPARE(p.c.r.count("subathon_contributions"), 1);
         });
     }
+    // #1944 part 2, sqlite-setup-sections-v1.md §5: L25 to L38 change the rules of the running
+    // event around a receipt. The save is queued between the live check of the Cheer and its
+    // receipt.
+    void L25_cheer_behind_a_save() {
+        row([] {
+            IntakeHooks hooks;
+            Providers p(true, false);
+            p.detach();
+            const auto x = live_arrival::more_time(p.c);
+            QStringList order;
+            bool armed = false;
+            std::shared_ptr<live_rules::Save> save;
+            const auto none = [&p] { return !p.c.r.count("subathon_receipts"); };
+            hooks.live_passed = [&] {
+                if (!armed)
+                    return;
+                order += none() ? "check" : "late";
+                if (order.size() != 2) // The second check is the read before the receipt.
+                    return;
+                auto ask = live_arrival::asking(p.c, x);
+                ask.stored = [&](const QString &) { order += none() ? "save" : "late"; };
+                save = live_rules::queue(p.c.r, ask);
+            };
+            p.policy.hooks = &hooks;
+            p.attach();
+            QVERIFY(p.welcome());
+            armed = true;
+            p.event(ws::Text{
+                1, notification("channel.cheer", R"("is_anonymous":false,"bits":250)", "m1")});
+            p.drive();
+            armed = false;
+            QVERIFY(save);
+            live_rules::ends(save, "staged committed", 1);
+            live_arrival::in_force(p.c, x);
+            QCOMPARE(order, (QStringList{"check", "check", "save", "check"}));
+            QCOMPARE(p.opens, 1);
+            live_arrival::arrived(p.c, x, {"eventsub-1"});
+            QVERIFY(oneCheer(p.c, 87000));
+            // The notice of a gift to one viewer only gets its receipt.
+            p.event(ws::Text{
+                1, notification("channel.subscribe", R"("tier":"1000","is_gift":true)", "m2")});
+            p.drive();
+            live_arrival::arrived(p.c, x, {"eventsub-1"}, 2);
+            QVERIFY(p.c.r.count("subathon_receipts") == 2 && oneCheer(p.c, 87000));
+        });
+    }
+    // The new rule asks for USD 4.20, which EUR 3.50 meets exactly at 1.20.
+    void L26_changed_comparison() {
+        row([] {
+            Converting c(fileIn("EUR", "3.00"));
+            auto &p = c.p;
+            const auto x = live_arrival::saves(
+                p.c, live_arrival::less(p.c.r.bytes, {{R"("amount":"3.00","currency":"EUR")",
+                                                       R"("amount":"4.20","currency":"USD")"}}));
+            QVERIFY(c.sends("EUR", "3.50"));
+            live_arrival::arrived(p.c, x, astroSource(p, tip_rates::on(2, 9)));
+            earnedLess(p.c);
+            const auto table = c.rates.head();
+            c.keeps({{"3.50", "EUR"}, "EUR", "1", "1"}, table,
+                    {"rule-intake:1/plan", "rule-chain.plan:" + unitOperation(1, 1)});
+            (void)c.root(table);
+        });
+    }
+    // The save is queued behind the delivery and before its turn. The repeat keeps the first rules.
+    void L27_overflow_behind_a_save() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            const auto huge = tip("large", "success", "EUR", digits.toStdString());
+            const auto x = live_arrival::less(p.c.r.bytes);
+            p.astroSink(ws::Text{p.connection, huge});
+            auto ask = live_arrival::asking(p.c, x);
+            bool before = false;
+            ask.stored = [&](const QString &) { before = !p.c.r.count("subathon_intake_holds"); };
+            live_rules::ends(live_rules::queue(p.c.r, ask), "staged committed", 1);
+            live_arrival::in_force(p.c, x);
+            QVERIFY(before);
+            const auto lane = p.drive().astro.value();
+            QVERIFY(lane.completions == 1 && lane.terminal->verdict == Verdict::held &&
+                    lane.terminal->intake.result->hold == ci::HoldReason::numeric_overflow);
+            live_arrival::overflowed(p.c, x, astroSource(p), digits);
+            live_arrival::saves(p.c, live_rules::live(p.c.r.bytes, 2));
+            QVERIFY(p.final(huge, 2, Verdict::retry, ci::HoldReason::numeric_overflow));
+            live_arrival::overflowed(p.c, x, astroSource(p), digits);
+        });
+    }
+    // The branch for an Item, which the parser of Astro never uses for such an amount.
+    void L28_item_overflow() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            const auto x = live_arrival::saves(p.c, live_arrival::less(p.c.r.bytes));
+            auto item = se::live_item(Forward{}.parse(paid()));
+            item.facts.money->original_decimal = digits.toStdString();
+            Owner owner(p);
+            owner.binds = true;
+            auto context = owner.lanes.astro.value();
+            context.arrival.server_timestamp_utc_ms = 1000;
+            context.arrival.connection_ref = "astro-1";
+            bool sampled = false;
+            const auto out = owner.run<ci::IntakeOutcome>(
+                [&](const ci::Item &one) {
+                    return std::get<std::optional<ci::CapturedSupport>>(
+                               p.intake->capture(context, one))
+                        .value();
+                },
+                [&](auto &service, auto done) {
+                    const auto cut = [&](const auto &) -> std::optional<rule_intake::Cut> {
+                        sampled = true;
+                        return {};
+                    };
+                    require(rule_intake::receive(service, context.source, item, cut, done) ==
+                                StorageError::none,
+                            "queued");
+                });
+            QVERIFY(out.result && out.result->status == ci::IntakeStatus::held &&
+                    out.result->hold == ci::HoldReason::numeric_overflow && !sampled);
+            live_arrival::overflowed(p.c, x, {"astro-1"}, digits);
+        });
+    }
+    // The same key keeps its one attempt. Another key of the same Cheer adds a second attempt.
+    void L29_replay_and_retry() {
+        row([] {
+            Providers p(true, false);
+            QVERIFY(p.activate());
+            const auto lane = p.intake->status().lanes->twitch->active;
+            const live_arrival::Source source{"connection"};
+            const auto start = live_arrival::at_start(p.c);
+            auto item = cheer();
+            const auto sends = [&] { return receive(p, lane, item).intake->result->status; };
+            const auto attempts = [&p] { return p.c.r.count("subathon_receipt_attempts"); };
+            QCOMPARE(sends(), ci::IntakeStatus::committed);
+            p.drive();
+            live_arrival::arrived(p.c, start, source);
+            QVERIFY(oneCheer(p.c, 85000));
+            const auto x = live_arrival::saves(p.c, live_arrival::more_time(p.c));
+            QCOMPARE(sends(), ci::IntakeStatus::exact_replay);
+            QCOMPARE(attempts(), 1);
+            item.key += "-again";
+            QCOMPARE(sends(), ci::IntakeStatus::committed);
+            p.drive();
+            QCOMPARE(attempts(), 2);
+            live_arrival::arrived(p.c, start, source);
+            QVERIFY(p.c.r.count("subathon_receipts") == 1 && oneCheer(p.c, 85000));
+            live_arrival::arrived(p.c, x, source, 1, 2);
+        });
+    }
+    void L30_repeated_payment() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::admitted));
+            const auto start = live_arrival::at_start(p.c);
+            const auto x = live_arrival::saves(p.c, live_arrival::less(p.c.r.bytes));
+            QVERIFY(
+                p.final(tip("two"), 2, Verdict::held, ci::HoldReason::repeated_payment_reference));
+            QCOMPARE(phase(p.c, 2), 3);
+            waits(p.c, {Blocker::review_pending}, 2);
+            QCOMPARE(p.c.r.inspect("SELECT reason,receipt_id FROM subathon_intake_holds"),
+                     (SqlRows{{0, encode_receipt_uint64(2)}}));
+            earned(p.c);
+            live_arrival::arrived(p.c, start, astroSource(p));
+            live_arrival::arrived(p.c, x, astroSource(p), 2);
+        });
+    }
+    void L38_converted_tip() {
+        row([] {
+            constexpr auto utc = tip_rates::on(1, 13);
+            Converting c(fileIn("EUR"), "F", utc);
+            auto &p = c.p;
+            const auto rates = c.rates.head();
+            const auto x = live_arrival::saves(p.c, live_arrival::less(p.c.r.bytes));
+            QVERIFY(c.sends("USD", "5.04"));
+            const auto entry = p.c.r.inspect("SELECT provenance FROM subathon_intake_entries");
+            QVERIFY(entry.size() == 1 && entry[0][0].toByteArray().startsWith("AIC1\4"));
+            live_arrival::arrived(p.c, x, astroSource(p, utc));
+            earnedLess(p.c);
+            converted(p.c, usdTip, rates);
+        });
+    }
     // #1847: B01 to B41 of the same section. The owner accepts a held tip.
     void B01_accepts_data() {
         QTest::addColumn<bool>("open"); // the settlement needs the owner
@@ -5368,6 +5610,22 @@ class IntakeTests final : public QObject {
             more.settle = bothChoices;
             if (!open)
                 tip.conflicts(more); // B21, one choice too many
+        });
+    }
+    // #1944: the review keeps the rules of the receipt and the basis of its preview.
+    void L33_review_of_a_held_tip() {
+        row([] {
+            Providers p(tipFile());
+            Tip tip(p, Pause::stays, tipRow(firstTip, "paused"));
+            const auto start = live_arrival::at_start(p.c);
+            const auto consent = tip.offers({onlyPause});
+            live_arrival::saves(p.c, live_arrival::less(p.c.r.bytes));
+            tip.applies(consent);
+            tip.repeats(consent);
+            counted(p.c, 1, 1, false);
+            live_arrival::arrived(p.c, start, astroSource(p));
+            QVERIFY(p.c.r.call(Route::state).find(R"("pause_reasons":["manual"])") !=
+                    std::string::npos);
         });
     }
     void B04_other_choices_data() {
@@ -7057,6 +7315,90 @@ class IntakeTests final : public QObject {
             c.waiting();
         });
     }
+    // #1944: the server ends after the receipt of a tip, and the next one directly after the COMMIT
+    // of a save. The waiting tip keeps the rules of its receipt. The next one has the saved rules,
+    // and its 1,000 ms do not fit any more.
+    void L34_restart_with_a_waiting_tip() {
+        const auto x = live_arrival::less(tipFile());
+        if (qEnvironmentVariableIsSet(live_rules::child_folder))
+            return row([&] {
+                const auto start = live_rules::version_of(tipFile()).toStdString();
+                live_rules::child(live_rules::after_commit, tipFile(), {x, start});
+            });
+        row([&] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            const auto start = live_arrival::at_start(p.c);
+            const auto first = astroSource(p);
+            stopAfter(p, 0);
+            QCOMPARE(phase(p.c), 0);
+            p.c.rules.reset();
+            p.c.r.stop();
+            const auto old = live_rules::records(p.c.r.db);
+            QCOMPARE(live_rules::exit_of_child(p.c.r.dir.path()), int(live_rules::after_commit));
+            const auto kept = live_rules::records(p.c.r.db);
+            QCOMPARE(kept.rows.size(), 1);
+            QCOMPARE(kept.rows[0][3].toByteArray(), x.rules);
+            QCOMPARE(kept.configurations.value(x.file_key), x.file);
+            QCOMPARE(kept.contexts.value(x.context), (QByteArrayList{x.text, x.link}));
+            QCOMPARE(kept.configurations.size(), old.configurations.size() + 2);
+            p.c.launch();
+            live_arrival::in_force(p.c, x);
+            p.opens = p.tipOpens = p.tipCloses = 0;
+            int before = -1;
+            p.opening = [&] { before = phase(p.c); };
+            p.attach();
+            QVERIFY(p.activate());
+            QCOMPARE(before, 4);
+            QVERIFY(p.ack());
+            earned(p.c);
+            live_arrival::arrived(p.c, start, first);
+            QVERIFY(p.final(paid("two"), 1, Verdict::admitted));
+            live_arrival::arrived(p.c, x, astroSource(p), 2);
+            QVERIFY(phase(p.c, 2) == 4 && p.c.follows(82000, 3500000));
+            awards(p.c, 2, 4);
+            QCOMPARE(components(p.c, 2), (SqlRows{{0, 0}, {1, 0}, {2, 1000000}, {5, 1000}}));
+            reached(p.c, tipTargets, {{1, 2500000, 2}});
+        });
+    }
+    // #1944: the open credit of a Cheer goes on with the rules of its receipt.
+    void L37_interrupted_cheer() {
+        row([] {
+            Providers p(true, false);
+            QVERIFY(p.activate());
+            const auto lane = p.intake->status().lanes->twitch.value();
+            const auto start = live_arrival::at_start(p.c);
+            bool open = false;
+            p.intake->receive(lane.active, cheer(),
+                              {1000, "connection", lane.configuration, lane.modifier_context},
+                              [&](auto) {
+                                  open = p.c.r.writer->enqueue_work(
+                                             [](SqliteWorkContext context) -> QVariant {
+                                                 const auto s = context.begin();
+                                                 writeAttempt(s, 1);
+                                                 s.commit();
+                                                 return true;
+                                             },
+                                             [](auto) {}) == StorageError::none;
+                              });
+            QVERIFY(QTest::qWaitFor([&] { return open; }, 5000));
+            p.drive();
+            cutOff(p.c);
+            live_arrival::saves(p.c, live_arrival::more_time(p.c));
+            cutOff(p.c);
+            p.relaunch();
+            QVERIFY(p.activate());
+            Reviewing review(p);
+            auto row = automatic(rowOf(firstTip, "cheer"));
+            row["amount"] = "250";
+            listed(review, {row});
+            resumes(review);
+            credited(p, {resumedUnit});
+            QVERIFY(oneCheer(p.c, 85000));
+            listed(review, {});
+            live_arrival::arrived(p.c, start, {"connection"});
+        });
+    }
     // #1847, part C: C01 to C19. The owner resumes an interrupted automatic credit.
     void C01_interrupted_cheer() {
         row([] {
@@ -7529,6 +7871,86 @@ class IntakeTests final : public QObject {
             o.shows("paused", 2);
             o.p.c.manual(false);
             o.recovers(2);
+        });
+    }
+    // #1885: damaged data of a receipt never credit it, and the review list of the host has it.
+    void PA1_changed_review_of_a_cheer() {
+        row([] {
+            Providers p(providerFile(true, false));
+            QVERIFY(p.activate());
+            p.c.manual(true);
+            const auto lane = p.intake->status().lanes->twitch.value();
+            IntakeResult got;
+            bool drained = false;
+            p.intake->receive(lane.active, cheer(),
+                              {1000, "connection", lane.configuration, lane.modifier_context},
+                              [&](auto result) {
+                                  got = std::move(result);
+                                  p.intake->stop([&] { drained = true; });
+                              });
+            QVERIFY(QTest::qWaitFor([&] { return drained; }, 10000));
+            p.intake.reset();
+            QVERIFY(got.intake && got.intake->result &&
+                    got.intake->result->status == ci::IntakeStatus::committed);
+            QVERIFY(phase(p.c) == 0 && p.c.r.count("subathon_receipts") == 1 &&
+                    !p.c.r.count("subathon_contributions"));
+            const auto context = arrivalContext(p.c);
+            QVERIFY(context.startsWith(QByteArray("RI1\1", 4)));
+            const QString provenance = "SELECT provenance FROM subathon_intake_entries";
+            const auto entry = p.c.r.inspect(provenance);
+            QCOMPARE(entry.size(), 1);
+            auto kept = ci::owner::decode_capture(entry[0][0].toByteArray()).value();
+            auto &review = kept.support.conditions.review;
+            QCOMPARE(review, core::ContributionReview::pending);
+            review = core::ContributionReview::not_required;
+            const auto changed = ci::owner::encode_capture(kept);
+            p.c.manual(false);
+            p.relaunch({"UPDATE subathon_intake_entries SET provenance=X'" +
+                        QString::fromLatin1(changed.toHex()) + "' WHERE receipt_id=" + blob(1)});
+            QVERIFY(p.activate());
+            p.drive();
+            QCOMPARE(p.c.head().timer.main_remaining_ms, std::int64_t{80000});
+            QCOMPARE(p.c.r.inspect("SELECT contribution_id,r.phase FROM subathon_intake_entries "
+                                   "JOIN subathon_rule_intake r USING(receipt_id,contribution_id)"),
+                     (SqlRows{{encode_contribution_id({0}), 2}}));
+            QCOMPARE(intakePlans(p.c),
+                     (SqlRows{{QByteArray("rule-intake:1/plan"), encode_receipt_uint64(1)}}));
+            QCOMPARE(p.c.r.inspect(provenance), (SqlRows{{changed}}));
+            QCOMPARE(arrivalContext(p.c), context);
+            contradicted(p, 1);
+            cutOff(p.c, {});
+            awards(p.c, 0, 0);
+            QVERIFY(p.c.follows(80000) && !p.c.r.count("subathon_milestone_groups"));
+            Reviewing(p).reads(asking(),
+                               stopPage({stopRow(firstTip, "twitch", "no_root_capture")}));
+        });
+    }
+    void PA2_lost_registration_after_a_pause() {
+        row([] {
+            Planned o(false);
+            auto &p = o.p;
+            const QString keys = "SELECT receipt_id FROM subathon_intake_payment_keys";
+            QCOMPARE(phase(p.c), 2);
+            QCOMPARE(p.c.r.inspect(keys), (SqlRows{{encode_receipt_uint64(1)}}));
+            QVERIFY(arrivalContext(p.c).startsWith(QByteArray("RI1\0", 4)));
+            p.c.manual(true);
+            o.turns({Outcome::rolled_back, Outcome::rolled_back, Outcome::idle});
+            o.shows("paused", 2);
+            p.c.manual(false);
+            // Intact, its next attempt is due after a restart, and so the list does not have it.
+            o.restart();
+            QVERIFY(p.c.rules->held().held.value().empty());
+            p.relaunch({"DELETE FROM subathon_intake_payment_keys WHERE receipt_id=" + blob(1)});
+            QVERIFY(p.activate() && p.ack() && p.c.r.inspect(keys).empty());
+            cutOff(p.c, {rolledBack, rolledBack});
+            unpaid(p.c, 0);
+            Reviewing review(p);
+            listed(review, {});
+            review.reads(asking(),
+                         stopPage({stopRow(firstTip, "streamelements", "no_root_capture")}));
+            // The drive is `committed` (4) without an item of the host, and `held` (5) with one.
+            QCOMPARE(int(p.drive().state), int(IntakeState::held));
+            contradicted(p, 1);
         });
     }
     void N07_overflow() {
@@ -8260,6 +8682,18 @@ class IntakeTests final : public QObject {
             r.repeats(one, first);
             r.repeats(two, second);
             r.list->shows({spent});
+        });
+    }
+    // #1944: a tenth of the tip takes back a tenth of what it earned, not of the saved rules.
+    void refund_L36_rules_of_the_receipt() {
+        row([] {
+            OneTip t;
+            const auto start = live_arrival::at_start(t.p.c);
+            live_arrival::saves(t.p.c, live_arrival::less(t.p.c.r.bytes));
+            const auto one = t.r.tenth();
+            t.p.c.r.now = {0, 5000}; // later than the tip
+            t.r.records(one);
+            live_arrival::arrived(t.p.c, start, astroSource(t.p));
         });
     }
     // A tip at a rate by hand, and one below the limit of the rule, which earned nothing.

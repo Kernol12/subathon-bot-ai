@@ -2,6 +2,7 @@
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/credited_model.hpp"
 #include "subathon/desktop/http_transport.hpp"
+#include "subathon/desktop/rates_model.hpp"
 #include "subathon/desktop/restore_model.hpp"
 #include "subathon/desktop/review_model.hpp"
 
@@ -118,6 +119,7 @@ struct DesktopApplication::Models {
     std::unique_ptr<ReviewTransport> reviewHttp;
     ReviewModel review{[this] { return zone(); }};
     CreditedModel credits{[this] { return zone(); }};
+    RatesModel rates{[this] { return zone(); }};
     std::unique_ptr<RestoreTransport> restoreHttp; // outlives restore
     RestoreModel restore{[this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
@@ -204,6 +206,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->targetsHttp.reset();
         models_->review.detach();
         models_->credits.detach();
+        models_->rates.detach();
         models_->reviewHttp.reset();
         models_->restore.detach();
         models_->restoreHttp.reset();
@@ -288,6 +291,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     if (review) {
         models_->review.bind(*connection(), *login(), *review);
         models_->credits.bind(*connection(), *login(), *review);
+        models_->rates.bind(*connection(), *login(), *review);
     }
     if (restore)
         models_->restore.bind(*connection(), *login(), *restore);
@@ -312,6 +316,7 @@ MilestoneSetupModel *DesktopApplication::milestoneSetup() const { return &models
 ReviewModel *DesktopApplication::review() const { return &models_->review; }
 RestoreModel *DesktopApplication::restore() const { return &models_->restore; }
 QObject *DesktopApplication::credits() const { return &models_->credits; }
+QObject *DesktopApplication::rates() const { return &models_->rates; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }

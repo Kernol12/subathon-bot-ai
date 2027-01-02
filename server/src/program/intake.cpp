@@ -96,6 +96,12 @@ RecordedValue value_at(const core::EffectiveRateSnapshot &rates, const core::Rec
     }
     return {refused};
 }
+void bind_arrival(const Program &program, core::ReceiptArrival &arrival) {
+    if (const auto *live = program.live_rules()) {
+        arrival.configuration_ref = live->file.configuration_ref;
+        arrival.modifier_context_ref = live->context_ref;
+    }
+}
 namespace {
 // #1577: values a new tip in another currency with the rates in force, read once in the transaction
 // of its receipt. Rates that cannot be used hold the tip as unresolved, a pair that they do not
@@ -844,7 +850,8 @@ struct Intake::State : QObject {
                 std::move(capture),
                 {},
                 [this](auto &selection, auto &item) { return registry.prove(selection, item); },
-                se::recorded_form};
+                se::recorded_form,
+                [&program = program](auto &arrival) { bind_arrival(program, arrival); }};
     }
     // The pause and the author of a new receipt, sampled in its transaction. None refuses it.
     rule_intake::Capture ruleCut(const ci::Scope &scope, std::optional<Broadcaster> from = {}) {
@@ -873,7 +880,9 @@ struct Intake::State : QObject {
             if (taken)
                 taken->valuation = [this](auto &work, auto &item, auto &support) {
                     convert(work, item, support, file().currency);
-                    compare(work, file().rules, file().currency, support);
+                    // The rules that bind_arrival gave this receipt in the same transaction.
+                    const auto *live = program.live_rules();
+                    compare(work, (live ? live->file : file()).rules, file().currency, support);
                 };
             return taken;
         };

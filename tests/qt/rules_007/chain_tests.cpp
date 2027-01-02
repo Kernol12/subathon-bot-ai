@@ -582,10 +582,12 @@ struct ChainCases {
         const auto k = s.arrive("R", milestones());
         const auto backup = s.path() + ".pre-vn";
         s.copy_store(s.path(), backup);
+        s.expect_arrival();
         CHAIN_OK(s.vn());
         s.run();
         QCOMPARE(s.credit("R"), 5000);
         s.copy_store(backup, s.path());
+        s.expect_arrival();
         CHAIN_OK(s.vn());
         QVERIFY(!s.host->rows(s.key("R")));
         QVERIFY(std::holds_alternative<chain::VerifiedNew>(s.host->select(k)));
@@ -681,6 +683,7 @@ struct ChainCases {
     void c27PreVnIntakeWithoutConfigurationIsHeld() {
         Scenario s;
         const auto k = s.arrive("R", milestones(), false);
+        s.expect_arrival();
         CHAIN_OK(s.vn());
         QVERIFY(s.run().empty());
         const auto held = s.review();

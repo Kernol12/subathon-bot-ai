@@ -22,6 +22,16 @@ lines that Qt cannot read and all but one value of a repeated key are dropped. U
 line counts as one without a choice. If the file cannot be written, the choice lasts until the program closes,
 and a notice at the top of the page says so until a later save of the same choice works.
 
+Numbers and dates can have a format of their own (#501). Close the program, write `formatLocale=de_DE` or
+`formatLocale=en_US` under `[General]` in that file, on Linux usually `~/.config/subathon-desktop/preferences.ini`,
+and open it again: the line is read once at the start. English words with `de_DE` show `0:00:10,250` and
+`15. März 2027`, German words with `en_US` show `0:00:10.250` and `15 March 2027`. Three views follow it: the guided
+setup with its trial and the maximum below the dial, the live progress of the milestones with the dates at which they
+were reached, and on the page Time the month and the day mark of the hard end, but not the durations. The others do
+not yet, and no page offers the choice. Without the line, or with any other value or spelling, every view stays as it
+was. Remove the line to return to that. The program never sets this line itself, and what is typed, saved or shown on
+stream does not depend on it.
+
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
 `assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
 Qt may use that one. Codes and commands keep a fixed-width font of the system, which also supplies the signs that Noto
@@ -85,8 +95,8 @@ one of an older server, is "Milestone 3" by its place. The list and the card add
 reached, to the minute and in the time zone of this computer. A time that the server does not know is left out.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
-Milestones, Connections, Held support, Overlay links, Time, Rules and Server; all but Connections and Server only if
-the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
+Milestones, Connections, Held support, Overlay links, Time, Rules, Exchange rates and Server; all but Connections
+and Server only if the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded.
 While a restored event waits for its owner (#1878), the server offers `api.restore-review.v1` and "Restored
 event" is the only entry. It shows the saved clock as the server says it, and reads once after a sign-in and once
@@ -108,6 +118,10 @@ clear answer no other support can be accepted, rejected, resumed or ended.
 A tip without a value can take the recorded rate or one typed by hand in either direction, with the decimal
 sign of the program's language. The estimate then shows the rate, the value and the sources of a recorded rate.
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
+Exchange rates shows what the server says about its rate source: the last successful fetch, its age, waits, failures,
+the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
+back. The age is that of the last successful fetch, as it was at this read. A source cannot be chosen and rates
+cannot be fetched there yet.
 The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line

@@ -23,12 +23,20 @@
 
 namespace subathon::server::program {
 namespace rs = chain_state;
+rule_intake::Arrivals make_rule_arrivals(Program &program, std::string installation,
+                                         std::string author) {
+    const auto current = [&program, author = std::move(author)]() -> rs::RootCapture {
+        const auto *live = program.live_rules();
+        const auto &rules = (live ? live->file : *program.configuration()).rules;
+        return {rules, std::vector<std::string>(rules.data().rules.size(), author)};
+    };
+    return {std::move(installation), current, 1};
+}
 struct RulePorts::State : QObject {
     Program &program;
     SqliteWriter &writer;
     ServerFileResolution resolution;
     const ServerFileConfiguration &file;
-    rs::RootCapture root;
     rule_intake::Arrivals arrivals;
     PermissionGraphRuleAuthority authority;
     detail::LiveRuleCreditClock clock;
@@ -44,8 +52,7 @@ struct RulePorts::State : QObject {
           rs::ChainStoreLimits limits)
         : program(p), writer(Intake::writer(p)), resolution(*p.configuration()),
           file(std::get<ServerFileConfiguration>(resolution)),
-          root{file.rules, std::vector<std::string>(file.rules.data().rules.size(), author)},
-          arrivals(installation, root, 1),
+          arrivals(make_rule_arrivals(p, installation, std::move(author))),
           authority(installation, combined_permission_graph_trust()), clock(Intake::clock(p)),
           actions(resolution, clock), milestones(std::move(m)),
           host(writer, installation, {arrivals, actions, milestones, &authority}, limits) {}

@@ -23,6 +23,7 @@ Window {
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
     property var credits: desktop?.credits ?? null
+    property var rates: desktop?.rates ?? null
 
     readonly property bool dark: appearance !== null && appearance.dark
     readonly property color textColor: tones.ink
@@ -33,7 +34,7 @@ Window {
     // The pages of the menu: what the server offers, and always Connections and Server.
     readonly property var pages: restoring ? ["restore"] : [timerView?.visible ? "timer" : "", milestoneView?.visible || milestoneSetup?.offered ? "milestones" : "",
                                   "connections", review?.offered ? "review" : "", credits?.offered ? "credits" : "", overlayLinks?.offered ? "links" : "",
-                                  timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
+                                  timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", rates?.offered ? "rates" : "", "server"].filter(id => id)
     // The page picked in this session; until then the first one is open. When the picked one is gone, the page
     // that opens in its place counts as picked, so that no page opens by itself when it is offered again.
     property string picked: ""
@@ -99,6 +100,7 @@ Window {
         page === "review" ? review.enter() : review?.leave()
         page === "credits" ? credits.enter() : credits?.leave()
         page === "rules" ? rulesSetup.enter() : rulesSetup?.leave()
+        page === "rates" ? rates.enter() : rates?.leave()
     }
 
     // The Tab stop with the focus; it keeps its place while the whole window is inactive.
@@ -155,7 +157,7 @@ Window {
         timePage.arrange(restorePage)
         for (const part of [access, setup, setupCard, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
-                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, creditsPage, panels])
+                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, reviewPage, creditsPage, ratesPage, panels])
             part.forceLayout()
     }
 
@@ -794,6 +796,15 @@ Window {
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.credits
+                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onTurned: scroll.contentItem.contentY = 0
+            }
+            RatesView {
+                id: ratesPage
+                visible: window.page === "rates"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.rates
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
                 onTurned: scroll.contentItem.contentY = 0
             }

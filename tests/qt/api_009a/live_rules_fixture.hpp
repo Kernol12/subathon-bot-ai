@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1944 part 1: one saved change of the rules of a running event as it has to be stored
+// #1944: one saved change of the rules of a running event as it has to be stored
 // (sqlite-setup-sections-v1.md §5). Every byte is laid out here from that contract, from file F and
 // from the RCF1 of API-036 rule 7, never from a result of the program. start_tests.cpp and
-// restore_tests.cpp seed it into a stopped store and compare what a save has stored.
+// restore_tests.cpp seed it into a stopped store and compare what a save has stored. For the new
+// arrivals see live_arrival_cases.hpp.
 #pragma once
 #include "fixture.hpp"
 #include "start_seed.hpp"
@@ -31,10 +32,13 @@ inline QByteArray u32(quint32 value) {
 inline QByteArray empty_rcf1(const QByteArray &ref, quint32 depth = 32, quint32 events = 256) {
     return "RCF1" + u32(quint32(ref.size())) + ref + u32(depth) + u32(events) + u32(0);
 }
-// `rules` is the last key of F and of every edit of it.
+// The value of `rules`, wherever this key stands. No text in these files has a brace.
 inline QByteArray rules_of(const QByteArray &file) {
-    const auto begin = file.indexOf("\"rules\": ") + 9;
-    return file.sliced(begin, file.lastIndexOf('}') - 1 - begin);
+    const auto begin = file.indexOf("\"rules\": {") + 9;
+    auto end = begin;
+    for (int depth = 0; end == begin || depth; ++end)
+        depth += (file.at(end) == '{') - (file.at(end) == '}');
+    return file.sliced(begin, end - begin);
 }
 // The version R or L of a file.
 inline QByteArray version_of(const QByteArray &file) {
@@ -48,7 +52,7 @@ struct Live {
     QByteArray file_key = ref + "/file", context = "empty-" + hex(ref), text = "empty.v1",
                link = ref;
 };
-// `start` is the file of the Start, and `rules` have no rule.
+// `start` is the file of the Start. The RCF1 is that of `rules` without any rule.
 inline Live live(const QByteArray &start, qint64 revision = 1, const QByteArray &rules = no_rules) {
     const auto file = edit(start, rules_of(start), rules);
     const auto ref = version_of(file);
@@ -105,5 +109,48 @@ inline void store(const QString &db, const Live &x) {
         sql += "INSERT INTO subathon_retained_contexts VALUES(" + blob(x.context) + ',' +
                blob(x.text) + ',' + (x.link.isEmpty() ? QByteArray("NULL") : blob(x.link)) + ')';
     sql::corrupt(db, sql);
+}
+// Makes the started event of a stopped store Ready, which the program never stores. Only the
+// lifecycle of the head changes, in its column and in its SAS1 document. The fields before it are
+// walked by hand, and the phase and the two times behind it show that the walk ends there.
+inline void make_ready(const QString &db) {
+    const QString where = " WHERE token=(SELECT token FROM subathon_app_head)";
+    const auto read = [&] {
+        return sql::Observer(db).rows("SELECT * FROM subathon_app_states" + where);
+    };
+    auto rows = read();
+    require(rows.size() == 1 && rows[0].size() == 11, "PREREQUISITE: one head");
+    auto &row = rows[0]; // Column 2 is the document, and 4 to 7 are these four fields.
+    auto document = row[2].toByteArray();
+    qsizetype at = 4; // Behind "SAS1".
+    const auto count = [&] {
+        const auto value = qFromBigEndian<quint32>(document.sliced(at, 4).constData());
+        at += 4;
+        return qsizetype(value);
+    };
+    const auto text = [&] {
+        const auto size = count();
+        at += size;
+    };
+    text(); // The configuration.
+    if (document.at(at++))
+        text(); // The basis.
+    text();     // The clock lineage.
+    text();     // The observation.
+    at += 8;    // Its UTC.
+    const auto steps = count();
+    at += steps * 17; // Elapsed time, UTC and pause of each step.
+    text();           // The policy.
+    const auto active =
+        QByteArray("\1\0", 2) + u32(0) + u32(row[6].toUInt()) + u32(0) + u32(row[7].toUInt());
+    require(document.startsWith("SAS1") && document.mid(at, active.size()) == active &&
+                row[4] == 1 && row[5] == 0,
+            "PREREQUISITE: the head is Active in Main");
+    document[at] = 0;
+    row[2] = document;
+    row[4] = 0;
+    sql::corrupt(db, {"UPDATE subathon_app_states SET lifecycle=0,document=X'" + document.toHex() +
+                      '\'' + where});
+    require(read() == rows, "PREREQUISITE: only the lifecycle has changed");
 }
 } // namespace live_rules
