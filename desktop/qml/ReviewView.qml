@@ -23,19 +23,11 @@ Column {
     readonly property bool selecting: !!panel.model?.many
     spacing: 14
     Keys.onEscapePressed: event => panel.selecting ? shut.clicked() : event.accepted = false
-    // One of these that went away or is locked and had the focus, unless another has taken it since.
-    function passOn() {
-        for (const part of [many, selection, shut].filter(each => each.focus && !(each.visible && each.enabled))) {
-            part.focus = false
-            panel.abandoned()
-        }
-    }
 
     Connections {
         target: panel.model
         enabled: panel.visible
         function onChanged() { panel.turned() }
-        function onCardChanged() { Qt.callLater(panel.passOn) }
     }
     component Line: Label {
         textFormat: Text.PlainText
@@ -134,14 +126,16 @@ Column {
             enabled: visible && !!panel.model?.canRefresh
             onClicked: panel.model.next()
         }
-        Answer {
+        // This one and Close take the place of each other, so they hand over the focus themselves.
+        Choice {
             id: many
             objectName: "reviewMany"
             visible: !!panel.model?.canMany
-            enabled: !!panel.model?.canRefresh && !panel.model.unconfirmed
+            enabled: visible && !!panel.model?.canRefresh && !panel.model.unconfirmed
             Accessible.description: panel.unsure
             text: qsTrId("review.many")
             onClicked: {
+                focus = false
                 panel.model.startMany()
                 shut.forceActiveFocus(Qt.TabFocusReason)
             }
@@ -192,22 +186,24 @@ Column {
         width: parent.width
         visible: panel.selecting
         spacing: 10
-        Answer {
+        Choice {
             id: selection
             objectName: "reviewSelection"
             primary: true
-            enabled: !!panel.model?.canPreviewMany
+            enabled: visible && !!panel.model?.canPreviewMany
             text: qsTrId("review.preview_selection")
             onClicked: {
                 shut.forceActiveFocus(Qt.TabFocusReason) // It is locked until the answer.
                 panel.model.previewMany()
             }
         }
-        Answer {
+        Choice {
             id: shut
             objectName: "reviewManyClose"
+            enabled: visible
             text: qsTrId("common.action.close")
             onClicked: {
+                focus = false
                 panel.model.closePreview()
                 many.forceActiveFocus(Qt.TabFocusReason)
             }
