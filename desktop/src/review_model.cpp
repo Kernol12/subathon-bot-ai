@@ -173,7 +173,7 @@ QVariantList linesOf(const QJsonObject &row, const QTimeZone &zone, bool &strang
 
 // A decision repeats the preview and has a reason too.
 bool isPreview(const QJsonObject &request) {
-    return request.contains("intent") && !request.contains("reason");
+    return request.contains("items") || (request.contains("intent") && !request.contains("reason"));
 }
 bool isReject(const QJsonObject &request) { return request["intent"] == "reject"; }
 
@@ -246,8 +246,9 @@ QVariantList linesOfTotals(const QJsonObject &totals) {
 }
 
 namespace {
-// What an acceptance would credit now, or none if that is not as the contract says.
-QVariantList linesOfAward(const QJsonObject &award) {
+// What an acceptance would credit now, or none if that is not as the contract says. Of several the
+// milestones stay in the order of the server.
+QVariantList linesOfAward(const QJsonObject &award, bool several) {
     const auto totals = linesOfTotals(award);
     const auto crossings = award["crossings"].toArray();
     if (!http_json::hasExactMembers(award, {"main_added_ms", "debt_repaid_ms", "cap_loss_ms",
@@ -264,7 +265,8 @@ QVariantList linesOfAward(const QJsonObject &award) {
             return {};
         targets << *target;
     }
-    std::ranges::sort(targets);
+    if (!several)
+        std::ranges::sort(targets);
     QStringList reached;
     for (const auto target : targets)
         reached << milestone_json::signedPoints(target, QLocale());
@@ -372,9 +374,14 @@ QString rateOf(const QJsonObject &asked) {
 }
 
 // The value of a tip in the `listed` currency at the rate that was asked for, or none if that is
-// not as the contract says. The reverse rate is repeated, since the other lines do not show it.
+// not as the contract says. The reverse rate is repeated, since the other lines do not show it. Of
+// several both numbers are the exact fractions.
 QVariantList linesOfConversion(const QJsonObject &conversion, const QJsonObject &asked,
-                               const QString &listed) {
+                               const QString &listed, bool several) {
+    const auto shown = [several](const QJsonObject &fraction) {
+        return several ? fraction["numerator"].toString() + '/' + fraction["denominator"].toString()
+                       : decimalOf(fraction);
+    };
     const auto by = rateOf(asked), currency = conversion["currency"].toString();
     const auto rate = conversion["rate"].toObject(), value = conversion["value"].toObject();
     const bool recorded = by == u"sources";
@@ -389,8 +396,8 @@ QVariantList linesOfConversion(const QJsonObject &conversion, const QJsonObject 
                       equation.arg(currency,
                                    asked[by].toString().replace('.', QLocale().decimalPoint()),
                                    listed));
-    lines << line("review.rate", {}, equation.arg(listed, decimalOf(rate), currency))
-          << line("review.converted", {}, decimalOf(value) + ' ' + currency);
+    lines << line("review.rate", {}, equation.arg(listed, shown(rate), currency))
+          << line("review.converted", {}, shown(value) + ' ' + currency);
     const auto sources = linesOfSources(conversion["sources"].toArray());
     return recorded && sources.isEmpty() ? QVariantList{} : lines + sources;
 }
@@ -440,11 +447,11 @@ QVariantList linesOfRefusal(const QString &status, const QJsonValue &blockers,
 // What a Reject that is possible now loses: all that holds an acceptance, what it would credit, or
 // that this is not known. None if that is not as the contract says; two of the reasons hold a
 // Reject too.
-QVariantList linesOfReject(const QJsonValue &blockers, const QJsonValue &award) {
+QVariantList linesOfReject(const QJsonValue &blockers, const QJsonValue &award, bool several) {
     const auto named = blockers.toArray();
     const bool free = blockers == QJsonValue(QJsonArray());
     const auto reasons = free ? QVariantList{} : linesOfBlockers(blockers, "review.blocked");
-    const auto figures = award.isNull() ? QVariantList{} : linesOfAward(award.toObject());
+    const auto figures = award.isNull() ? QVariantList{} : linesOfAward(award.toObject(), several);
     if (reasons.isEmpty() != free || figures.isEmpty() != award.isNull() ||
         named.contains(QJsonValue("financial")) || named.contains(QJsonValue("repeated_payment")))
         return {};
@@ -455,7 +462,7 @@ QVariantList linesOfReject(const QJsonValue &blockers, const QJsonValue &award) 
 // What the answer to this preview says, or none if it is another one or not as the contract says.
 // Only a ready one has a revision, which the decision repeats, and with a rate also a conversion.
 QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, const QString &listed,
-                            bool &interrupted, QString &ready) {
+                            bool several, bool &interrupted, QString &ready) {
     QStringList members{"contribution_id", "receipt_id", "intent",           "status",
                         "blockers",        "award",      "expected_revision"};
     auto body = http_json::successObject(reply, members);
@@ -470,10 +477,10 @@ QVariantList linesOfPreview(const HttpReply &reply, const QJsonObject &asked, co
                revision = body["expected_revision"];
     if (status == u"ready") {
         const bool rejects = isReject(asked);
-        const auto lines =
-            rejects ? linesOfReject(blockers, award) : linesOfAward(award.toObject());
+        const auto lines = rejects ? linesOfReject(blockers, award, several)
+                                   : linesOfAward(award.toObject(), several);
         const auto conversion =
-            converted ? linesOfConversion(body["conversion"].toObject(), asked, listed)
+            converted ? linesOfConversion(body["conversion"].toObject(), asked, listed, several)
                       : QVariantList{};
         if ((!rejects && blockers != QJsonValue(QJsonArray())) || lines.isEmpty() ||
             rated == conversion.isEmpty() || !matches(revision.toString(), "[0-9a-f]{64}"))
@@ -554,10 +561,8 @@ void ReviewModel::clear() {
     ends_.clear();
     offers_.clear();
     asked_ = previewed_ = -1;
-    rejecting_ = false;
-    chosen_.clear();
-    rate_.clear();
-    spelled_.clear();
+    many_ = false;
+    drafts_.clear();
     withdraw();
     reason_.clear();
     if (!std::exchange(sent_, {}).isEmpty())
@@ -576,7 +581,11 @@ void ReviewModel::sessionChanged() {
     const bool connected = signedIn() && connection_->hasCapability("api.contribution-review.v1");
     const quint64 session = signedIn() ? login_->session() : 0;
     const bool renewed = std::exchange(session_, session) != session;
-    if (std::exchange(connected_, connected) && connected && !renewed)
+    const bool stays = std::exchange(connected_, connected) && connected && !renewed;
+    const bool several = severalOffered();
+    if (std::exchange(several_, several) != several && stays)
+        many_ ? closePreview() : emit cardChanged();
+    if (stays)
         return;
     // Without the server the page stays as long as the same session can come back.
     const bool offered =
@@ -641,6 +650,8 @@ QString ReviewModel::noticeId() const {
     const bool listed = !rows_.isEmpty() || status_ == u"review.empty";
     if (outcome_ == Outcome::None)
         return {};
+    if (outcome_ == Outcome::Smaller)
+        return "review.smaller";
     if (outcome_ == Outcome::Released)
         return ending_ ? "review.ended" : "review.released";
     return !listed ? "twitch.link_unsure" : ending_ ? "review.end_unsure" : "review.resume_unsure";
@@ -650,7 +661,7 @@ void ReviewModel::ask(int row) { askAbout(units_, row); }
 void ReviewModel::askRelease(int row) { askAbout(ends_, row); }
 
 void ReviewModel::askAbout(const QMap<int, QJsonObject> &attempts, int row) {
-    if (!attempts.contains(row) || !kept_.isEmpty())
+    if (!attempts.contains(row) || !kept_.isEmpty() || many_)
         return;
     endPreview();
     asked_ = row;
@@ -674,24 +685,23 @@ void ReviewModel::confirm() {
     send(body);
 }
 
-QVariantList ReviewModel::choices() const {
+QVariantList ReviewModel::choices(int row) const {
     QVariantList choices;
-    if (rejecting_)
+    if (!drafts_.contains(row) || drafts_[row].rejects)
         return choices;
-    const auto offer = offers_.value(previewed_);
+    const auto offer = offers_.value(row);
     for (const auto &word : offer.choices)
-        choices << QVariantMap{
-            {"word", word}, {"on", chosen_.contains(word)}, {"currency", offer.currency}};
+        choices << QVariantMap{{"word", word},
+                               {"on", drafts_[row].chosen.contains(word)},
+                               {"currency", offer.currency}};
     return choices;
 }
 
-// Forgets the open card, also a preview that is on its way.
+// Forgets the open card or the selection, also a preview that is on its way.
 void ReviewModel::endPreview() {
     previewed_ = -1;
-    rejecting_ = false;
-    chosen_.clear();
-    rate_.clear();
-    spelled_.clear();
+    many_ = false;
+    drafts_.clear();
     withdraw();
     reason_.clear();
     if (isPreview(sent_)) {
@@ -706,13 +716,13 @@ void ReviewModel::openCard(int row, bool rejecting) {
     endPreview();
     asked_ = -1;
     previewed_ = row;
-    rejecting_ = rejecting;
+    drafts_[row].rejects = rejecting;
     if (offers_[row].interrupted)
         detail_ = {line({}, "review.interrupted")};
 }
 
 void ReviewModel::openPreview(int row) {
-    if (!offers_.contains(row))
+    if (!offers_.contains(row) || many_)
         return;
     openCard(row, false);
     emit cardChanged();
@@ -720,18 +730,16 @@ void ReviewModel::openPreview(int row) {
 
 // An attempt that is open is not asked about again until the list is read.
 void ReviewModel::previewReject(int row) {
-    if (!canRefresh() || !offers_.contains(row))
+    if (!canRefresh() || !offers_.contains(row) || many_)
         return;
     openCard(row, true);
     if (offers_[row].interrupted)
         return emit cardChanged();
-    auto body = offers_[row].pair;
-    body["intent"] = "reject";
-    send(body);
+    send(requestOf(row));
 }
 
 void ReviewModel::closePreview() {
-    if (previewed_ == -1)
+    if (previewed_ == -1 && !many_)
         return;
     endPreview();
     emit cardChanged();
@@ -741,34 +749,37 @@ void ReviewModel::closePreview() {
 void ReviewModel::withdraw() {
     detail_.clear();
     ready_ = {};
+    for (auto &draft : drafts_)
+        draft.detail.clear();
 }
 
 // One rate replaces another, and what was typed belongs to its direction alone.
-void ReviewModel::choose(const QString &word) {
-    if (!canChoose() || !offers_[previewed_].choices.contains(word))
+void ReviewModel::choose(const QString &word, int row) {
+    if (!canChoose(row) || !offers_[row].choices.contains(word))
         return;
-    const bool on = !chosen_.removeOne(word);
+    auto &draft = drafts_[row];
+    const bool on = !draft.chosen.removeOne(word);
     if (kRates.contains(word)) {
-        chosen_.removeIf([](const QString &other) { return kRates.contains(other); });
-        rate_.clear();
-        spelled_.clear();
+        draft.chosen.removeIf([](const QString &other) { return kRates.contains(other); });
+        draft.rate.clear();
+        draft.spelled.clear();
     }
     if (on)
-        chosen_ << word;
+        draft.chosen << word;
     withdraw();
     emit cardChanged();
 }
 
-bool ReviewModel::manual() const {
-    return chosen_.contains(kRates[1]) || chosen_.contains(kRates[2]);
+bool ReviewModel::Draft::isManual() const {
+    return chosen.contains(kRates[1]) || chosen.contains(kRates[2]);
 }
 
-void ReviewModel::setRate(const QString &rate) {
-    if (!canChoose() || !manual() || rate == rate_)
+void ReviewModel::setRate(const QString &rate, int row) {
+    if (!canChoose(row) || !drafts_[row].isManual() || rate == drafts_[row].rate)
         return;
-    rate_ = rate;
+    drafts_[row].rate = rate;
     const auto locale = language_ ? QLocale(language_->language()) : QLocale();
-    spelled_ = spelledRate(rate, locale.decimalPoint());
+    drafts_[row].spelled = spelledRate(rate, locale.decimalPoint());
     withdraw();
     emit cardChanged();
 }
@@ -776,21 +787,149 @@ void ReviewModel::setRate(const QString &rate) {
 void ReviewModel::calculate() {
     if (!canCalculate())
         return;
-    auto body = offers_[previewed_].pair;
-    body["intent"] = "accept";
+    ready_ = {};
+    send(requestOf(previewed_));
+}
+
+// The preview of this row as it is chosen. A Reject has no choices.
+QJsonObject ReviewModel::requestOf(int row) const {
+    const auto draft = drafts_[row];
+    auto body = offers_[row].pair;
+    body["intent"] = draft.rejects ? "reject" : "accept";
     QJsonArray settle;
-    if (chosen_.contains(kPaused))
+    if (draft.chosen.contains(kPaused))
         settle << "paused";
-    if (chosen_.contains(kReported))
+    if (draft.chosen.contains(kReported))
         settle << "accept_labelled_completion";
-    if (chosen_.contains(kRates[0]))
+    if (draft.chosen.contains(kRates[0]))
         settle << "use_recorded_rate";
     if (!settle.isEmpty())
         body["settle"] = settle;
-    if (manual())
-        body[chosen_.contains(kRates[1]) ? "manual_rate" : "manual_inverse_rate"] = spelled_;
-    ready_ = {};
-    send(body);
+    if (draft.isManual())
+        body[draft.chosen.contains(kRates[1]) ? "manual_rate" : "manual_inverse_rate"] =
+            draft.spelled;
+    return body;
+}
+
+// In the present session, which is not being signed out.
+bool ReviewModel::severalOffered() const {
+    return connected_ && signedIn() && session_ == login_->session() &&
+           connection_->hasCapability("api.contribution-review.v1") &&
+           connection_->hasCapability("api.review-previews.v1") &&
+           login_->signOutId() != u"overlay.running";
+}
+
+void ReviewModel::startMany() {
+    if (!canMany() || !canRefresh() || !kept_.isEmpty())
+        return;
+    endPreview();
+    asked_ = -1;
+    many_ = true;
+    emit cardChanged();
+}
+
+// At most five, each contribution once, and none with an open attempt.
+bool ReviewModel::canPick(int row) const {
+    if (!many_ || !canRefresh() || !offers_.contains(row) || offers_[row].interrupted)
+        return false;
+    const auto picked = drafts_.keys();
+    return picked.contains(row) ||
+           (picked.size() < 5 && std::ranges::none_of(picked, [&](int other) {
+                return offers_[other].pair["contribution_id"] ==
+                       offers_[row].pair["contribution_id"];
+            }));
+}
+
+QVariantList ReviewModel::picks() const {
+    QVariantList picks;
+    for (int row = 0; many_ && row < rows_.size(); ++row) {
+        const auto draft = drafts_.value(row);
+        const QString side = draft.rejects ? "reject" : drafts_.contains(row) ? "accept" : "";
+        picks << QVariantMap{{"open", canPick(row)},    {"side", side},
+                             {"choices", choices(row)}, {"manual", draft.isManual()},
+                             {"rate", draft.rate},      {"badRate", draft.isWrong()},
+                             {"detail", draft.detail}};
+    }
+    return picks;
+}
+
+void ReviewModel::pick(int row, bool rejects) {
+    if (!canPick(row) || (drafts_.contains(row) && drafts_[row].rejects == rejects))
+        return;
+    drafts_.remove(row);
+    drafts_[row].rejects = rejects;
+    withdraw();
+    emit cardChanged();
+}
+
+// Also one whose attempt turned out to be open.
+void ReviewModel::unpick(int row) {
+    if (!many_ || !canRefresh() || !drafts_.remove(row))
+        return;
+    withdraw();
+    emit cardChanged();
+}
+
+bool ReviewModel::canPreviewMany() const {
+    return many_ && severalOffered() && !drafts_.isEmpty() &&
+           std::ranges::all_of(drafts_.keys(), [this](int row) {
+               return canPick(row) && drafts_[row].isComplete();
+           });
+}
+
+// In the order of the list. Five with the longest rates stay far below the limit of a request.
+void ReviewModel::previewMany() {
+    if (!canPreviewMany())
+        return;
+    QJsonArray items;
+    for (const int row : drafts_.keys())
+        items << requestOf(row);
+    outcome_ = Outcome::None;
+    withdraw();
+    send({{"items", items}});
+}
+
+// What the answer to the preview of this row says, as linesOfPreview.
+QVariantList ReviewModel::linesFor(int row, const HttpReply &reply, const QJsonObject &asked,
+                                   QString &revision) {
+    auto &offer = offers_[row];
+    const auto lines =
+        linesOfPreview(reply, asked, offer.currency, many_, offer.interrupted, revision);
+    if (lines == QVariantList{line({}, "review.unsupported")} && offer.choices.contains(kPaused) &&
+        !drafts_[row].chosen.contains(kPaused))
+        return {line({}, "review.pause_first")}; // which the server does not say
+    return lines;
+}
+
+// Shows the answers about all selected rows, each checked like one of its own, or none of them.
+void ReviewModel::takeMany(const HttpReply &reply, const QJsonArray &asked) {
+    const auto items = http_json::successObject(reply, {"items"})["items"].toArray();
+    const auto offers = offers_;
+    const auto rows = drafts_.keys();
+    bool whole = items.size() == rows.size() && reply.body.size() <= 65536, accepts = false;
+    for (qsizetype at = 0; whole && at < rows.size(); ++at) {
+        const auto answer = items[at].toObject();
+        auto &draft = drafts_[rows[at]];
+        QString revision;
+        draft.detail = linesFor(rows[at], {200, reply.headers, QJsonDocument(answer).toJson()},
+                                asked[at].toObject(), revision);
+        QStringList sources; // each only once
+        for (const auto &source : answer["conversion"]["sources"].toArray())
+            sources << QString::fromUtf8(QJsonDocument(source.toObject()).toJson());
+        whole = !draft.detail.isEmpty() && sources.removeDuplicates() == 0;
+        if (!revision.isEmpty() && draft.rejects)
+            draft.detail << line({}, "review.reject_warning");
+        accepts |= !revision.isEmpty() && !draft.rejects;
+    }
+    if (whole) {
+        detail_ = accepts ? QVariantList{line({}, "review.time_notice")} : QVariantList{};
+        return;
+    }
+    withdraw();
+    offers_ = offers;
+    detail_ = {line({}, !http_json::requestRefused(reply) ? "review.no_preview"
+                        : reply.status == 400             ? "time.invalid"
+                                                          : "review.capacity")};
 }
 
 // The rule of the server: 1 to 256 bytes, and nothing is changed.
@@ -861,10 +1000,11 @@ void ReviewModel::send(const QJsonObject &body) {
     preview ? emit cardChanged() : emit changed();
     if (!self || generation != generation_)
         return;
-    const auto post = decision                ? &ReviewTransport::decideReview
-                      : preview               ? &ReviewTransport::previewReview
-                      : body.contains("unit") ? &ReviewTransport::resumeReview
-                                              : &ReviewTransport::readReview;
+    const auto post = decision                 ? &ReviewTransport::decideReview
+                      : body.contains("items") ? &ReviewTransport::previewSeveral
+                      : preview                ? &ReviewTransport::previewReview
+                      : body.contains("unit")  ? &ReviewTransport::resumeReview
+                                               : &ReviewTransport::readReview;
     const auto bytes =
         decision && !kept_.isEmpty() ? kept_ : QJsonDocument(body).toJson(QJsonDocument::Compact);
     if (decision) { // from here on it may be credited or rejected
@@ -913,19 +1053,25 @@ void ReviewModel::complete(const TransportResult &result) {
             returned_ = true; // as after a Resume
             return request();
         }
+    } else if (many_) {
+        if (reply->status == 503) {
+            outcome_ = Outcome::Smaller;
+            returned_ = true; // as after a Resume
+            return request();
+        }
+        if (!severalOffered())
+            return closePreview();
+        takeMany(*reply, sent["items"].toArray());
+        return emit cardChanged();
     } else if (isPreview(sent)) {
-        auto &offer = offers_[previewed_];
         QString revision;
-        detail_ = linesOfPreview(*reply, sent, offer.currency, offer.interrupted, revision);
+        detail_ = linesFor(previewed_, *reply, sent, revision);
         if (!revision.isEmpty()) {
             ready_ = sent;
             ready_["expected_revision"] = revision;
         }
         if (detail_.isEmpty())
             detail_ = {line({}, "review.no_preview")};
-        else if (detail_ == QVariantList{line({}, "review.unsupported")} &&
-                 offer.choices.contains(kPaused) && !chosen_.contains(kPaused))
-            detail_ = {line({}, "review.pause_first")}; // which the server does not say
         return emit cardChanged();
     } else {
         status_ = take(*reply, after);

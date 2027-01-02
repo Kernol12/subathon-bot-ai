@@ -3628,6 +3628,20 @@
         "text": "Enter a rate by hand: what 1 unit of the reporting currency is worth in {currency}."
       }
     },
+    "review.many": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview several"
+      }
+    },
+    "review.many_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Choose up to five items on this page. A preview changes nothing."
+      }
+    },
     "review.missing_rate": {
       "parameters": {},
       "plural": null,
@@ -3677,6 +3691,20 @@
         "text": "The timer was paused on arrival."
       }
     },
+    "review.pick_accept": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Select for acceptance"
+      }
+    },
+    "review.pick_reject": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Select for rejection"
+      }
+    },
     "review.pinned": {
       "parameters": {},
       "plural": null,
@@ -3696,6 +3724,13 @@
       "plural": null,
       "forms": {
         "text": "Preview rejection"
+      }
+    },
+    "review.preview_selection": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Preview selection"
       }
     },
     "review.rate": {
@@ -3894,11 +3929,25 @@
         "text": "Payment needs review."
       }
     },
+    "review.smaller": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No preview available. Try fewer items."
+      }
+    },
     "review.temporary": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Temporary rate"
+      }
+    },
+    "review.time_notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The time added and the time lost to the cap may change before acceptance."
       }
     },
     "review.tip": {
@@ -3927,6 +3976,13 @@
       "plural": null,
       "forms": {
         "text": "Reason unknown"
+      }
+    },
+    "review.unpick": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove from selection"
       }
     },
     "review.unsupported": {

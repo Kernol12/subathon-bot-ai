@@ -35,6 +35,9 @@ inline constexpr Charge successor_empty_witness{13, 187, 1472, 0, 0, 635, 7335, 
 // one 12-cell schema row charging 352 bytes before the projection comparison.
 inline constexpr Charge successor_history_stop{4, 187, 567, 0, 0, 316, 3666, 346919};
 inline constexpr Charge successor_index_stop{4, 187, 567, 0, 0, 317, 3678, 347271};
+// The same stops on a v21 file: 276 schema rows and 21 history rows, and the v21 drift index.
+inline constexpr Charge public_history_stop{4, 187, 567, 0, 0, 299, 3467, 330170};
+inline constexpr Charge public_index_stop{4, 187, 567, 0, 0, 300, 3479, 330554};
 inline constexpr qsizetype joined_bytes = 298;
 inline constexpr qsizetype changes_result_bytes = 8;
 

@@ -16,7 +16,7 @@ namespace storage_003_fixture {
 class ConstraintSpecimen final {
   public:
     enum class Open { preparation, read_only };
-    enum class Drift { marker21, digest21, index22, digest22 };
+    enum class Drift { marker21, digest21, index21, index22, digest22 };
     enum class Initial { configuration, state, root, slot, unreferenced_root };
     enum class Mutation {
         insert_head,
@@ -96,7 +96,11 @@ class ConstraintSpecimen final {
     void drift(Drift kind) {
         begin();
         QSqlQuery query(db_);
-        if (kind == Drift::index22) {
+        if (kind == Drift::index21) {
+            require(query.exec("CREATE INDEX subathon_test_v21_drift "
+                               "ON subathon_milestone_stop_fences(choice)"),
+                    "Add only the fixed index on a table of version 21");
+        } else if (kind == Drift::index22) {
             require(query.exec("CREATE INDEX subathon_test_v22_drift "
                                "ON subathon_clock_evidence(kind)"),
                     "Add only the fixed projection drift index");

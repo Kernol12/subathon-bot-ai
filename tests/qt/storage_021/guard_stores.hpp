@@ -6,7 +6,7 @@
 // with the rate edits too (rates). Version 2 adds the literal step, and the real guarded advance
 // makes version 3. The stopped v23 stores that control_tests.cpp, linked to a list of format 1,
 // writes in a process of its own are only compared with them.
-#include "../storage_035/format2/domain_advance.hpp"
+#include "../storage_035/format2/store_digest.hpp"
 
 #include <QProcess>
 #include <map>
@@ -200,12 +200,20 @@ const DisposableFile &first(Kind kind) {
 }
 
 // The stopped version 1 of `kind`, opened by the real writer and before any step: unchanged by the
-// open, the literals below, and column by column and row by row the old stopped v23 store.
+// open, the literals below, and column by column and row by row the old stopped v23 store. Both
+// have the digest that was computed from the v23 store alone (#738), which stays when that store
+// goes.
 void expect_first(const DisposableFile &file, Kind kind) {
     const auto before = image(file.path());
     const auto &old = donor(kind);
     const auto seal = old.seal();
     const auto rows = domain::contents(old.path());
+    const auto digest =
+        kind == Kind::bare     ? "2e1dff76a4b136f754abf1ce102def74a61ecce26326c9f3abcca002d96b27be"
+        : kind == Kind::owning ? "b6f5ab1b63b6cd0fa071b6cb730e5b3de81d9b652112556bef0099e6f89e7788"
+                               : "9272ad1c6d0d3f297b3bf222654fe401a7bafa752cf4738e62d0f511f0dddd83";
+    domain::expect_digest(old.path(), rows, digest);
+    domain::expect_digest(file.path(), before.tables, digest);
     SqliteWriter writer;
     open(writer, file.path());
     require(image(file.path()) == before, "The open changes nothing");

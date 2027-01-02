@@ -2419,7 +2419,7 @@
     </message>
     <message id="review.accept">
       <source>Accept</source>
-      <extracomment>Button on the preview of held support: accepts it as calculated.</extracomment>
+      <extracomment>Accepts this support using the time that fits at the decision.</extracomment>
       <translation>Annehmen</translation>
     </message>
     <message id="review.accept_unsure">
@@ -2562,6 +2562,16 @@
       <extracomment>Choice on the card of a tip without a value: a rate typed by hand in the reverse direction.</extracomment>
       <translation>Kurs von Hand eingeben: Wert von 1 Einheit der Berichtswährung in {currency}.</translation>
     </message>
+    <message id="review.many">
+      <source>Preview several</source>
+      <extracomment>Button above the held support: lets several items be selected for one preview.</extracomment>
+      <translation>Mehrere prüfen</translation>
+    </message>
+    <message id="review.many_hint">
+      <source>Choose up to five items on this page. A preview changes nothing.</source>
+      <extracomment>While several items of held support are selected.</extracomment>
+      <translation>Wählen Sie bis zu fünf Einträge auf dieser Seite. Die Vorschau ändert nichts.</translation>
+    </message>
     <message id="review.missing_rate">
       <source>No exchange rate was available on arrival.</source>
       <extracomment>Why a tip is held: no exchange rate.</extracomment>
@@ -2597,6 +2607,16 @@
       <extracomment>Why a tip is held: the timer was paused.</extracomment>
       <translation>Beim Eingang war der Timer pausiert.</translation>
     </message>
+    <message id="review.pick_accept">
+      <source>Select for acceptance</source>
+      <extracomment>Button on held support: selects it so that its acceptance is previewed with others.</extracomment>
+      <translation>Zur Annahme auswählen</translation>
+    </message>
+    <message id="review.pick_reject">
+      <source>Select for rejection</source>
+      <extracomment>Button on held support: selects it so that its rejection is previewed with others.</extracomment>
+      <translation>Zur Ablehnung auswählen</translation>
+    </message>
     <message id="review.pinned">
       <source>Fixed rate</source>
       <extracomment>On a preview of held support: the exchange rate is one that the owner fixed.</extracomment>
@@ -2611,6 +2631,11 @@
       <source>Preview rejection</source>
       <extracomment>Button that opens the card to reject held support and asks at once what that would mean.</extracomment>
       <translation>Vorschau der Ablehnung</translation>
+    </message>
+    <message id="review.preview_selection">
+      <source>Preview selection</source>
+      <extracomment>Button that calculates all selected items of held support and changes nothing.</extracomment>
+      <translation>Auswahl prüfen</translation>
     </message>
     <message id="review.rate">
       <source>Exchange rate</source>
@@ -2752,10 +2777,20 @@
       <extracomment>Why a tip is held: the server is set to have payments reviewed.</extracomment>
       <translation>Die Zahlung muss geprüft werden.</translation>
     </message>
+    <message id="review.smaller">
+      <source>No preview available. Try fewer items.</source>
+      <extracomment>Above the held support: the server gave no preview of the selected items, and the list was read again.</extracomment>
+      <translation>Keine Vorschau verfügbar. Versuchen Sie es mit weniger Einträgen.</translation>
+    </message>
     <message id="review.temporary">
       <source>Temporary rate</source>
       <extracomment>On a preview of held support: the exchange rate is a temporary one of the owner.</extracomment>
       <translation>Vorübergehender Kurs</translation>
+    </message>
+    <message id="review.time_notice">
+      <source>The time added and the time lost to the cap may change before acceptance.</source>
+      <extracomment>Above the preview of several items, at least one of which can be accepted.</extracomment>
+      <translation>Bis zur Annahme kann sich ändern, wie viel Zeit hinzukommt und wie viel durch die Höchstzeit entfällt.</translation>
     </message>
     <message id="review.tip">
       <source>StreamElements tip · Anyone can enter a name.</source>
@@ -2776,6 +2811,11 @@
       <source>Reason unknown</source>
       <extracomment>Held support whose reason is not known.</extracomment>
       <translation>Grund unbekannt</translation>
+    </message>
+    <message id="review.unpick">
+      <source>Remove from selection</source>
+      <extracomment>Button on selected held support: takes it out of the selection.</extracomment>
+      <translation>Aus Auswahl entfernen</translation>
     </message>
     <message id="review.unsupported">
       <source>The server cannot calculate this credit.</source>
