@@ -120,8 +120,10 @@ sign of the program's language. The estimate then shows the rate, the value and 
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
 Exchange rates shows what the server says about its rate source: the last successful fetch, its age, waits, failures,
 the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
-back. The age is that of the last successful fetch, as it was at this read. A source cannot be chosen and rates
-cannot be fetched there yet.
+back. The age is that of the last successful fetch, as it was at this read. Use Frankfurter/ECB chooses the only
+source, and Fetch rates asks for the newest rates within every wait. Each is sent once, and the page then shows
+what the server did with it and reads once more. Without a clear answer neither can be sent again. The program
+keeps the request in memory until the session ends, and only Retry sends it again, after a good read.
 The live progress is read all the time.
 The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
 maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line

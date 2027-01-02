@@ -3935,6 +3935,16 @@
       }
     },
     {
+      "id": "rates.accepted",
+      "description": "Exchange rates, outcome of a command: the server saved it.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Request saved. Check the status to see what happened."},
+        "de": {"text": "Anfrage gespeichert. Prüfen Sie den Stand, um das Ergebnis zu sehen."}
+      }
+    },
+    {
       "id": "rates.age",
       "description": "Exchange rates, age of that fetch when the server answered.",
       "parameters": {},
@@ -3972,6 +3982,16 @@
       "translations": {
         "en": {"text": "Check status"},
         "de": {"text": "Stand prüfen"}
+      }
+    },
+    {
+      "id": "rates.choose",
+      "description": "Exchange rates, button that chooses the only source, and the same beside its repeat.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use Frankfurter/ECB"},
+        "de": {"text": "Frankfurter/EZB wählen"}
       }
     },
     {
@@ -4105,6 +4125,16 @@
       }
     },
     {
+      "id": "rates.held",
+      "description": "Exchange rates, outcome of a command, before its reason.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The request has to wait."},
+        "de": {"text": "Die Anfrage muss warten."}
+      }
+    },
+    {
       "id": "rates.interval",
       "description": "Exchange rates, time between two fetches.",
       "parameters": {},
@@ -4125,6 +4155,16 @@
       }
     },
     {
+      "id": "rates.joined",
+      "description": "Exchange rates, outcome of a command.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Sharing a fetch already in progress."},
+        "de": {"text": "Ein laufender Abruf wird mitgenutzt."}
+      }
+    },
+    {
       "id": "rates.last",
       "description": "Exchange rates, time of the last successful fetch.",
       "parameters": {},
@@ -4132,6 +4172,16 @@
       "translations": {
         "en": {"text": "Last successful fetch"},
         "de": {"text": "Letzter erfolgreicher Abruf"}
+      }
+    },
+    {
+      "id": "rates.lost",
+      "description": "Exchange rates, a command without a clear answer, above its repeat.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No clear answer. Retrying may carry out the request now."},
+        "de": {"text": "Keine eindeutige Antwort. Ein erneuter Versuch kann die Anfrage jetzt ausführen."}
       }
     },
     {
@@ -4155,6 +4205,26 @@
       }
     },
     {
+      "id": "rates.pending",
+      "description": "Exchange rates, outcome of a command, before its reason.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Waiting for other work."},
+        "de": {"text": "Warten auf andere Vorgänge."}
+      }
+    },
+    {
+      "id": "rates.pick",
+      "description": "Exchange rates, above the button that chooses a source, before the first choice.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Choose a rate source"},
+        "de": {"text": "Kursquelle wählen"}
+      }
+    },
+    {
       "id": "rates.queued",
       "description": "Exchange rates, why a fetch by hand still waits.",
       "parameters": {},
@@ -4162,6 +4232,16 @@
       "translations": {
         "en": {"text": "Manual request waiting"},
         "de": {"text": "Manuelle Anfrage wartet"}
+      }
+    },
+    {
+      "id": "rates.refresh",
+      "description": "Exchange rates, button that asks for the newest rates, and the same beside its repeat.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Fetch rates"},
+        "de": {"text": "Kurse abrufen"}
       }
     },
     {
@@ -4212,6 +4292,26 @@
       "translations": {
         "en": {"text": "Of those, delivery uncertain"},
         "de": {"text": "Davon mit ungewisser Zustellung"}
+      }
+    },
+    {
+      "id": "rates.unchanged",
+      "description": "Exchange rates, outcome of a command.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Nothing changed."},
+        "de": {"text": "Nichts geändert."}
+      }
+    },
+    {
+      "id": "rates.unknown",
+      "description": "Exchange rates, a command of which the server does not know whether it was saved.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The request may have been saved. The server must restart before it can fetch again."},
+        "de": {"text": "Die Anfrage wurde möglicherweise gespeichert. Der Server kann erst nach einem Neustart wieder Kurse abrufen."}
       }
     },
     {

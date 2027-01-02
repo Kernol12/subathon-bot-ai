@@ -868,6 +868,87 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #2108 B1: a choice and a fetch are commands, each sent once for two presses, with an ID of
+    // its own and the revision of the last read, and each is followed by one read.
+    void RatesB1_commands() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", "api.rates.v1"}), loginSuccess()};
+        const auto sent = [&peer](qsizetype at) {
+            return QJsonDocument::fromJson(peer.requests.value(at).body).object();
+        };
+        peer.beforeAnswer = [&] {
+            const auto last = peer.requests.size() - 1;
+            const auto id = sent(last)["operation_id"].toString().toLatin1();
+            if (!id.isEmpty())
+                peer.answers = {
+                    reply(200, R"({"operation_id":")" + id +
+                                   R"(","outcome":"accepted","cause":null,"attempt":null,)"
+                                   R"("eligible_utc_ms":null,"replayed":false})")};
+            else if (last == 2)
+                peer.answers = {
+                    reply(200, R"({"available":["frankfurter_ecb"],"revision":"0","state":null})")};
+            else if (last > 2)
+                peer.answers = {reply(
+                    200,
+                    R"({"available":["frankfurter_ecb"],"revision":"9007199254740993",)"
+                    R"("state":{"source":"frankfurter_ecb","interval_ms":"43200000",)"
+                    R"("fetch_threshold_ms":"86400000","publication_threshold_ms":"259200000",)"
+                    R"("newest":null,"press":null,"next_slot_utc_ms":null,)"
+                    R"("permitted_utc_ms":null,"history":"never_succeeded",)"
+                    R"("success_utc_ms":null,"fetch_age_ms":null,"fetch_warning":"no_fetch",)"
+                    R"("result":null,"last_failure":null,"basis":[],"requests":"0",)"
+                    R"("uncertain":"0","waits":[]}})")};
+        };
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        auto *rates = desktop.property("rates").value<QObject *>();
+        QVERIFY(rates && QMetaObject::invokeMethod(rates, "enter"));
+        const auto shows = [&](const char *name, const char *id) {
+            return QTest::qWaitFor(
+                [&] {
+                    const auto rows = rates->property("rows").toList();
+                    return !rows.isEmpty() && rows[0].toMap()[name] == id;
+                },
+                2000);
+        };
+        QVERIFY(shows("word", "rates.empty"));
+        QVERIFY2(rates->property("canChoose").isValid(), "the page can send a command");
+        for (const char *command : {"choose", "refresh"}) {
+            QVERIFY(rates->property("canChoose").toBool());
+            for (int press = 0; press < 2; ++press)
+                QVERIFY(QMetaObject::invokeMethod(rates, command));
+            QVERIFY(!rates->property("canChoose").toBool());
+            QVERIFY(shows("caption", "review.fetched"));
+        }
+        QCoreApplication::processEvents();
+        QStringList ids;
+        const QByteArrayList routes{"status", "choose", "status", "refresh", "status"};
+        QCOMPARE(peer.requests.size(), 2 + routes.size());
+        for (qsizetype i = 0; i < routes.size(); ++i) {
+            const auto &r = peer.requests.at(2 + i);
+            QVERIFY(protectedEnvelope(r, "POST /api/v1/rates/" + routes[i] + " HTTP/1.1",
+                                      peer.serverPort()));
+            QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+            for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+                QVERIFY(!r.fields.contains(key));
+            if (routes[i] == "status") {
+                QCOMPARE(r.body, "{}");
+                continue;
+            }
+            auto command = sent(2 + i);
+            QCOMPARE(r.body.count(':'), command.size()); // no member twice
+            ids << command.take("operation_id").toString();
+            QVERIFY(ids.last().size() == 32 && isOperation(ids.last()));
+            QJsonObject wanted{{"expected_revision", i == 1 ? "0" : "9007199254740993"}};
+            if (i == 1)
+                wanted["source"] = "frankfurter_ecb";
+            QCOMPARE(command, wanted);
+        }
+        QVERIFY(ids.size() == 2 && ids[0] != ids[1]);
+    }
+
     // #416 X: a Resume between two reads.
     void ReviewX_resume() {
         Peer peer;
