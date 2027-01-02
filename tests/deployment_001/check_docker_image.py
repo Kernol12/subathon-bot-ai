@@ -47,7 +47,9 @@ SETTINGS = {"image": ".Image", "program": ".Path", "arguments": ".Args", "user":
 WORDS = (rb"container\.refused (?:identity|release|configuration|public|credential|data|store|assets|backups|runtime)\b"
          rb"|configuration\.invalid|store\.refused|installation\.missing|clock\.unavailable|startup\.unavailable"
          rb"|host\.refused|server\.ready|Could not use the encryption library|No public key is saved"
-         rb"|Could not save the backup|The database cannot be backed up|Backup [a-z ]+\b")
+         rb"|Could not save the backup|The database cannot be backed up|Backup (?:could not be started|crashed"
+         rb"|stopped after one hour|ended with the server|output refused|ended without a message)")
+WAKE = 300  # The server makes its first backup so many seconds after it is ready.
 
 
 def require(condition, message):
@@ -55,10 +57,10 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def run(step, *command, code=0, **options):
+def run(step, *command, code=0, seconds=60, **options):
     """Runs a command and keeps its output private. `code` None leaves the exit code to the caller."""
     try:
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, **options)
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds, **options)
     except (OSError, subprocess.SubprocessError) as error:
         raise SystemExit(f"{step}: {type(error).__name__}") from None
     require(code in (None, done.returncode), f"{step}: exit {done.returncode}")
@@ -266,16 +268,15 @@ def check_refusals(work, image, user, good):
         with service(case, image, user, site, mounts) as container:
             done = run(case, "docker", "start", "--attach", container, code=None)
             state = inspect(case, container, ".State.Status", ".State.ExitCode")
-        require((done.returncode, done.stdout, done.stderr) == (1, b"", f"container.refused {category}\n".encode())
-                and state == ["exited", 1], f"{case}: exit {done.returncode}, {words(done.stderr)}")
+            require((done.returncode, done.stdout, done.stderr) == (1, b"", f"container.refused {category}\n".encode())
+                    and state == ["exited", 1], f"{case}: exit {done.returncode}, {words(done.stderr)}")
         require(snapshot(site) == before, f"{case}: the site changed")
         print(f"{case}: ok", flush=True)
     print(f"refusals: ok, {time.monotonic() - start:.1f} s", flush=True)
 
 
-def read_until(step, process, log, done, seconds):
+def read_until(step, process, log, done, deadline):
     """Adds the private output of an attached service to `log`, at most 64 KiB, until `done(log)`."""
-    deadline = time.monotonic() + seconds
     while not done(log):
         left = max(0, deadline - time.monotonic())
         ready = select.select([process.stderr, process.stdout], [], [], left)[0]
@@ -293,20 +294,22 @@ def serve(case, image, user, site, backup):
         process = subprocess.Popen(["docker", "start", "--attach", container], stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            read_until(case, process, log, lambda log: re.search(rb"(?m)^server\.ready\n", log), 60)
+            read_until(case, process, log, lambda log: re.search(rb"(?m)^server\.ready\n", log), start + 60)
+            ready = time.monotonic()
             require(len(re.findall(rb"(?m)^listening 127\.0\.0\.1:[1-9]\d*$", log)) == 1
                     and log.count(b"\nauth.unavailable: no edge facts; network sign-in and owner setup are off\n") == 1,
                     f"{case}: wrong listener or sign-in")
             require(process.poll() is None and inspect(case, container, ".State.Status") == ["running"],
                     f"{case}: not running")
-            print(f"{case}: ready, {time.monotonic() - start:.1f} s", flush=True)
+            print(f"{case}: ready, {ready - start:.1f} s", flush=True)
             if backup:
-                # The server wakes five minutes after it is ready.
                 read_until(f"{case} backup", process, log,
-                           lambda log: re.search(rb"(?m)^backup\.next_due=.*\n", log), 360)
-                print(f"{case}: automatic backup after {time.monotonic() - start:.1f} s", flush=True)
+                           lambda log: re.search(rb"(?m)^backup\.next_due=.*\n", log), ready + WAKE + 60)
+                after = time.monotonic() - start
+                require(after >= WAKE, f"{case}: automatic backup too early, {after:.1f} s")
+                print(f"{case}: automatic backup after {after:.1f} s", flush=True)
             end = time.monotonic() + 30
-            run(case, "docker", "kill", "--signal=SIGTERM", container)
+            run(case, "docker", "kill", "--signal=SIGTERM", container, seconds=30)
             try:
                 out, rest = process.communicate(timeout=max(0, end - time.monotonic()))
             except subprocess.TimeoutExpired:
@@ -316,7 +319,8 @@ def serve(case, image, user, site, backup):
                     f"{case}: exit {process.returncode}, {words(rest)}")
         finally:
             process.kill()
-            process.wait()
+            with contextlib.suppress(subprocess.TimeoutExpired):  # The first error stays the reported one.
+                process.wait(10)
     return bytes(log + rest)
 
 
@@ -347,7 +351,7 @@ def check_backup(site, log, user):
         utc, "complete", archive.name, len(content), hashlib.sha256(content).hexdigest(),
         digest("example", "store.sqlite")))
     text += hashlib.sha256(text.encode()).hexdigest() + "\n"
-    require(record.read_text() == text, "automatic backup: other record")
+    require(record.read_bytes() == text.encode(), "automatic backup: other record")
     return archive
 
 
