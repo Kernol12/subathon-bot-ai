@@ -70,8 +70,9 @@ class Arrivals final : public PagedArrivals {
     std::vector<rules::Arrival> pending(const SqliteWorkSession &) override;
     [[nodiscard]] std::vector<rules::Arrival> page_after(const SqliteWorkSession &,
                                                          core::ReceiptId) override;
-    // Original RCF1, author and facts only. Missing author -> none_resolves (C27).
-    // Decode Twitch branch facts through rule_input and add known common facts.
+    // Listing decodes Twitch facts through rule_input or reads the tip and adds known common facts.
+    // Resolution uses the original RCF1 and author. A missing author gives none_resolves (C27). So
+    // does a tip paused at receipt or without a payment registered to its own receipt.
     rules::Resolved resolve(const SqliteWorkSession &, core::ReceiptId) override;
     std::optional<rules::RootCapture> in_force(const SqliteWorkSession &) override;
 

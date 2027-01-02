@@ -150,6 +150,7 @@ SqlRows registration(const SqliteWorkSession &s, const core::ReceiptRecord &reco
 
 // #1587, section 5: a ready tip was not paused at its receipt and owns the registered payment. If
 // its readable data contradict that, resolve() holds only this tip (C27).
+// The receipt pause check also applies to Twitch.
 bool creditable_tip(const SqliteWorkSession &s, const core::ReceiptRecord &record, const Cut &cut) {
     if (cut.paused || !record.original_facts.payment_reference)
         return false;
@@ -358,8 +359,9 @@ rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id
     if (!record)
         invalid();
     const auto cut = read_cut(s, *record);
-    if (!cut.author || (record->identity.origin.provider == streamelements_intake::provider &&
-                        !creditable_tip(s, *record, cut)))
+    if (!cut.author || cut.paused ||
+        (record->identity.origin.provider == streamelements_intake::provider &&
+         !creditable_tip(s, *record, cut)))
         return {rules::Resolution::none_resolves, {}};
     return {rules::Resolution::resolved,
             rules::RootCapture{*original.configuration,
