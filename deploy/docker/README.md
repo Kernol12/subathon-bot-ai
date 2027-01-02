@@ -63,7 +63,7 @@ Make the site **once**, with the installed release and its [library paths](../na
 
 ```sh
 umask 077 && mkdir SITE && cd SITE && mkdir -p server keys data/assets data/state/backups &&
-cp /path/to/server.json server/server.json &&
+install -m 600 /path/to/server.json server/server.json &&
 /opt/subathon/bin/subathon-server set-backup-key --configuration server/server.json SBK1-... &&
 (printf SKP1 && head -c 48 /dev/urandom) > keys/credential.key && chmod 400 keys/credential.key &&
 touch data/state/store.sqlite
@@ -87,12 +87,13 @@ docker start --attach subathon
 
 - **`example`** is the installation ID. Keep it and the mounts for every later start.
 - **Ready** means that this start printed `listening 127.0.0.1:` with a port and then `server.ready`, no more than that.
-- **Stop** with `docker stop -t 30 subathon` and wait for exit status 0. Start the same container again with the last
-  command. For another image remove the stopped container first with `docker rm subathon`. The site stays.
+- **Stop** with `docker stop -t 30 subathon`. The `docker start --attach` must then end with exit status 0. Start the same
+  container again with that command. For another image first remove the stopped one, `docker rm subathon`. The site stays.
 - **`container.refused`** and one word, with exit status 1, means that the server did not start and changed nothing:
   `identity` is root or its group, `release` the image, `configuration`, `public`, `credential`, `data`, `store`,
   `assets` and `backups` are the part of `SITE` that is missing, cannot be used as above or has other rights, and
-  `runtime` is `/run/subathon-server`. A folder inside another mounted one is not noticed.
+  `runtime` is `/run/subathon-server`. `data` also means that `server/` or `keys/` lies inside `data/`, and `store`
+  that the store is empty although `state/backups/` is not.
 - **The first backup** follows [five minutes after the start](../README.md#daily-automatic-backup) in
   `data/state/backups`. It does not hold the assets. Check a copy as above.
 - **Memory:** the service may lock 256 KiB. Nobody has measured what a large site or provider credentials need.
