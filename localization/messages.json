@@ -4796,7 +4796,7 @@
     },
     {
       "id": "review.accept",
-      "description": "Button on the preview of held support: accepts it as calculated.",
+      "description": "Accepts this support using the time that fits at the decision.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -5085,6 +5085,26 @@
       }
     },
     {
+      "id": "review.many",
+      "description": "Button above the held support: lets several items be selected for one preview.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview several"},
+        "de": {"text": "Mehrere prüfen"}
+      }
+    },
+    {
+      "id": "review.many_hint",
+      "description": "While several items of held support are selected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Choose up to five items on this page. A preview changes nothing."},
+        "de": {"text": "Wählen Sie bis zu fünf Einträge auf dieser Seite. Die Vorschau ändert nichts."}
+      }
+    },
+    {
       "id": "review.missing_rate",
       "description": "Why a tip is held: no exchange rate.",
       "parameters": {},
@@ -5155,6 +5175,26 @@
       }
     },
     {
+      "id": "review.pick_accept",
+      "description": "Button on held support: selects it so that its acceptance is previewed with others.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Select for acceptance"},
+        "de": {"text": "Zur Annahme auswählen"}
+      }
+    },
+    {
+      "id": "review.pick_reject",
+      "description": "Button on held support: selects it so that its rejection is previewed with others.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Select for rejection"},
+        "de": {"text": "Zur Ablehnung auswählen"}
+      }
+    },
+    {
       "id": "review.pinned",
       "description": "On a preview of held support: the exchange rate is one that the owner fixed.",
       "parameters": {},
@@ -5182,6 +5222,16 @@
       "translations": {
         "en": {"text": "Preview rejection"},
         "de": {"text": "Vorschau der Ablehnung"}
+      }
+    },
+    {
+      "id": "review.preview_selection",
+      "description": "Button that calculates all selected items of held support and changes nothing.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview selection"},
+        "de": {"text": "Auswahl prüfen"}
       }
     },
     {
@@ -5465,6 +5515,16 @@
       }
     },
     {
+      "id": "review.smaller",
+      "description": "Above the held support: the server gave no preview of the selected items, and the list was read again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No preview available. Try fewer items."},
+        "de": {"text": "Keine Vorschau verfügbar. Versuchen Sie es mit weniger Einträgen."}
+      }
+    },
+    {
       "id": "review.temporary",
       "description": "On a preview of held support: the exchange rate is a temporary one of the owner.",
       "parameters": {},
@@ -5472,6 +5532,16 @@
       "translations": {
         "en": {"text": "Temporary rate"},
         "de": {"text": "Vorübergehender Kurs"}
+      }
+    },
+    {
+      "id": "review.time_notice",
+      "description": "Above the preview of several items, at least one of which can be accepted.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The time added and the time lost to the cap may change before acceptance."},
+        "de": {"text": "Bis zur Annahme kann sich ändern, wie viel Zeit hinzukommt und wie viel durch die Höchstzeit entfällt."}
       }
     },
     {
@@ -5512,6 +5582,16 @@
       "translations": {
         "en": {"text": "Reason unknown"},
         "de": {"text": "Grund unbekannt"}
+      }
+    },
+    {
+      "id": "review.unpick",
+      "description": "Button on selected held support: takes it out of the selection.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove from selection"},
+        "de": {"text": "Aus Auswahl entfernen"}
       }
     },
     {

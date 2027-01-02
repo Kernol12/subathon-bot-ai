@@ -279,6 +279,10 @@ class ReviewHttp final : public ReviewTransport {
                        Completion completion) override {
         post(pending_, "/api/v1/review/preview", authorization, body, std::move(completion));
     }
+    void previewSeveral(const QByteArray &authorization, const QByteArray &body,
+                        Completion completion) override {
+        post(pending_, "/api/v1/review/previews", authorization, body, std::move(completion));
+    }
     void decideReview(const QByteArray &authorization, const QByteArray &body,
                       Completion completion) override {
         post(pending_, "/api/v1/review/decision", authorization, body, std::move(completion));

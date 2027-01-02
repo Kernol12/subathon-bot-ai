@@ -32,7 +32,8 @@ const QStringList kKnownCapabilities = {
     QStringLiteral("api.setup-milestones.v1"),     QStringLiteral("api.contribution-review.v1"),
     QStringLiteral("api.restore-review.v1"),       QStringLiteral("api.timer-adjustment.v1"),
     QStringLiteral("api.timer-debt.v1"),           QStringLiteral("api.credited-support.v1"),
-    QStringLiteral("api.support-refund.v1"),       QStringLiteral("api.rates.v1")};
+    QStringLiteral("api.support-refund.v1"),       QStringLiteral("api.rates.v1"),
+    QStringLiteral("api.review-previews.v1")};
 
 // Common ProtocolIdentifier grammar, applied to the decoded value (reference §2).
 bool isIdentifier(const QString &value) {

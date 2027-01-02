@@ -22,6 +22,8 @@ class ReviewTransport {
                               Completion completion) = 0;
     virtual void previewReview(const QByteArray &authorization, const QByteArray &body,
                                Completion completion) = 0;
+    virtual void previewSeveral(const QByteArray &authorization, const QByteArray &body,
+                                Completion completion) = 0;
     virtual void decideReview(const QByteArray &authorization, const QByteArray &body,
                               Completion completion) = 0;
     virtual void cancelReview() = 0;
@@ -55,6 +57,8 @@ std::unique_ptr<ReviewTransport> makeReviewHttp(const class QUrl &origin); // th
 // Without a clear answer that decision is kept until the session ends, only retry() sends it again,
 // and nothing else can be decided or ended meanwhile. Detach before replacing a borrowed session or
 // port.
+// Instead of one card up to five can be selected, each for one side, and previewed in one read.
+// Nothing is decided there. It ends with any other read, the session or the start of a sign-out.
 class ReviewModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
@@ -64,7 +68,7 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(QVariantList rows READ rows NOTIFY changed)
     Q_PROPERTY(bool canRefresh READ canRefresh NOTIFY cardChanged)
     Q_PROPERTY(bool canNext READ canNext NOTIFY changed)
-    Q_PROPERTY(QString noticeId READ noticeId NOTIFY changed)
+    Q_PROPERTY(QString noticeId READ noticeId NOTIFY cardChanged)
     Q_PROPERTY(QList<int> resumable READ resumable NOTIFY changed)
     Q_PROPERTY(QList<int> releasable READ releasable NOTIFY changed)
     Q_PROPERTY(int asked READ asked NOTIFY cardChanged)
@@ -87,6 +91,13 @@ class ReviewModel final : public QObject {
     Q_PROPERTY(bool badReason READ badReason NOTIFY reasonChanged)
     Q_PROPERTY(bool canAccept READ canAccept NOTIFY reasonChanged)
     Q_PROPERTY(bool canReject READ canReject NOTIFY reasonChanged)
+    // Whether several can be selected and whether they are. Then each row says whether it is "open"
+    // to that, its "side" ("accept", "reject" or empty) and, as above, its choices, rate and
+    // detail.
+    Q_PROPERTY(bool canMany READ canMany NOTIFY cardChanged)
+    Q_PROPERTY(bool many READ many NOTIFY cardChanged)
+    Q_PROPERTY(QVariantList picks READ picks NOTIFY cardChanged)
+    Q_PROPERTY(bool canPreviewMany READ canPreviewMany NOTIFY cardChanged)
     // What became of the last decision, as the lines of a row, and whether that is not known.
     Q_PROPERTY(QVariantList result READ result NOTIFY changed)
     Q_PROPERTY(bool unconfirmed READ unconfirmed NOTIFY changed)
@@ -115,24 +126,26 @@ class ReviewModel final : public QObject {
     // The rows without an open attempt, and the one of them whose card is open, or -1.
     QList<int> previewable() const { return offers_.keys(); }
     int previewed() const { return previewed_; }
-    QVariantList choices() const;
+    QVariantList choices() const { return choices(previewed_); }
     QVariantList detail() const { return detail_; }
-    bool canChoose() const {
-        return canRefresh() && previewed_ != -1 && !rejecting_ && !offers_[previewed_].interrupted;
-    }
-    bool canCalculate() const { return canChoose() && !(manual() && spelled_.isEmpty()); }
-    bool manual() const;
-    QString rate() const { return rate_; }
-    void setRate(const QString &rate); // as it is typed, which sends nothing
-    bool badRate() const { return !rate_.isEmpty() && spelled_.isEmpty(); }
+    bool canChoose() const { return canChoose(previewed_); }
+    bool canCalculate() const { return canChoose() && drafts_[previewed_].isComplete(); }
+    bool manual() const { return drafts_.value(previewed_).isManual(); }
+    QString rate() const { return drafts_.value(previewed_).rate; }
+    void setRate(const QString &rate) { setRate(rate, previewed_); }
+    bool badRate() const { return drafts_.value(previewed_).isWrong(); }
     bool canReason() const { return !ready_.isEmpty(); }
     QString reason() const { return reason_; }
     void setReason(const QString &reason); // as it is typed, which sends nothing
     bool badReason() const { return !reason_.isEmpty() && !isReason(); }
     // Each decision takes only its own ready preview.
     bool canAccept() const { return canCalculate() && canDecide("accept"); }
-    bool rejecting() const { return rejecting_; }
-    bool canReject() const { return canRefresh() && rejecting_ && canDecide("reject"); }
+    bool rejecting() const { return drafts_.value(previewed_).rejects; }
+    bool canReject() const { return canRefresh() && rejecting() && canDecide("reject"); }
+    bool canMany() const { return severalOffered() && !many_ && !offers_.isEmpty(); }
+    bool many() const { return many_; }
+    QVariantList picks() const;
+    bool canPreviewMany() const;
     QVariantList result() const;
     bool unconfirmed() const { return open_ && !kept_.isEmpty() && !sent_.contains("reason"); }
     bool canRetry() const { return unconfirmed() && canRefresh(); }
@@ -151,13 +164,21 @@ class ReviewModel final : public QObject {
     // Opens a card with no choice made, and ends another card or a question.
     Q_INVOKABLE void openPreview(int row);
     Q_INVOKABLE void closePreview();
-    Q_INVOKABLE void choose(const QString &word); // or takes it back
-    Q_INVOKABLE void calculate();                 // the only one that asks for a preview
-    Q_INVOKABLE void accept();                    // what was calculated, once
-    Q_INVOKABLE void retry();                     // the kept decision, byte for byte
+    Q_INVOKABLE void choose(const QString &word) { choose(word, previewed_); } // or takes it back
+    Q_INVOKABLE void calculate(); // the only one that asks for a preview
+    Q_INVOKABLE void accept();    // what was calculated, once
+    Q_INVOKABLE void retry();     // the kept decision, byte for byte
     // Opens the other side of a card and asks for its preview at once.
     Q_INVOKABLE void previewReject(int row);
     Q_INVOKABLE void reject(); // what was previewed there, once
+    // Starts a selection with nothing in it, which closePreview() ends. Another side of a row
+    // starts without its choices.
+    Q_INVOKABLE void startMany();
+    Q_INVOKABLE void pick(int row, bool rejects);
+    Q_INVOKABLE void unpick(int row);
+    Q_INVOKABLE void choose(const QString &word, int row);
+    Q_INVOKABLE void setRate(const QString &rate, int row);
+    Q_INVOKABLE void previewMany();
 
   signals:
     void changed();
@@ -179,6 +200,17 @@ class ReviewModel final : public QObject {
     }
     void decide();
     bool keepsReject() const;
+    QVariantList choices(int row) const;
+    bool canChoose(int row) const {
+        return canRefresh() && drafts_.contains(row) && !drafts_[row].rejects &&
+               !offers_[row].interrupted;
+    }
+    bool severalOffered() const;
+    bool canPick(int row) const;
+    QJsonObject requestOf(int row) const;
+    QVariantList linesFor(int row, const HttpReply &reply, const QJsonObject &asked,
+                          QString &revision);
+    void takeMany(const HttpReply &reply, const QJsonArray &asked);
     void askAbout(const QMap<int, QJsonObject> &attempts, int row);
     void request(const QString &after = {});
     void send(const QJsonObject &body);
@@ -195,7 +227,7 @@ class ReviewModel final : public QObject {
     quint64 session_ = 0; // of the last request or change, or 0
     bool offered_ = false, connected_ = false, open_ = false;
     bool returned_ = false; // read again by itself after a loss, and not answered since
-    enum class Outcome { None, Released, Unsure } outcome_ = Outcome::None;
+    enum class Outcome { None, Released, Unsure, Smaller } outcome_ = Outcome::None;
     bool ending_ = false;   // the last Resume was for an acceptance, also once it is lost
     QString status_, next_; // the latter is a receipt
     QJsonObject sent_;      // the request that waits for its answer, or empty
@@ -210,10 +242,18 @@ class ReviewModel final : public QObject {
     };
     QMap<int, Offer> offers_; // each row that can be previewed
     int asked_ = -1, previewed_ = -1;
-    bool rejecting_ = false; // the open card is for a Reject
-    QStringList chosen_;
-    QString rate_, spelled_; // as it was typed, and as the contract spells it or empty if wrong
-    QVariantList detail_;
+    struct Draft {
+        bool rejects = false;
+        QStringList chosen;
+        QString rate, spelled; // as it was typed, and as the contract spells it or empty if wrong
+        QVariantList detail;   // of a selected row
+        bool isManual() const;
+        bool isWrong() const { return !rate.isEmpty() && spelled.isEmpty(); }
+        bool isComplete() const { return !isManual() || !spelled.isEmpty(); }
+    };
+    QMap<int, Draft> drafts_;             // of the open card, or of each selected row
+    bool several_ = false, many_ = false; // whether several were offered, and are selected
+    QVariantList detail_;                 // of the open card, or above a selection
     QJsonObject ready_; // the previewed request with its revision, while it can be decided
     QString reason_;
     QByteArray kept_; // the decision that was sent and has no clear answer yet, or empty

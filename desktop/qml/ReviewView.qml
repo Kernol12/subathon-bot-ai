@@ -8,7 +8,8 @@ import QtQuick.Controls.Basic
 // what an acceptance would credit now, for a tip without a value at a rate that is chosen or typed
 // there, and accepts it with a reason. A second button opens the same card to reject the support, also
 // with a reason. A decision without a clear answer locks every other write until its retry has one,
-// and an open card locks that retry.
+// and an open card locks that retry. Instead of a card up to five can be selected for one preview,
+// which shows below each of them what the server says.
 Column {
     id: panel
     objectName: "reviewPanel"
@@ -19,12 +20,22 @@ Column {
     signal abandoned()
     // Another page is shown, or none.
     signal turned()
+    readonly property bool selecting: !!panel.model?.many
     spacing: 14
+    Keys.onEscapePressed: event => panel.selecting ? shut.clicked() : event.accepted = false
+    // One of these that went away or is locked and had the focus, unless another has taken it since.
+    function passOn() {
+        for (const part of [many, selection, shut].filter(each => each.focus && !(each.visible && each.enabled))) {
+            part.focus = false
+            panel.abandoned()
+        }
+    }
 
     Connections {
         target: panel.model
         enabled: panel.visible
         function onChanged() { panel.turned() }
+        function onCardChanged() { Qt.callLater(panel.passOn) }
     }
     component Line: Label {
         textFormat: Text.PlainText
@@ -69,18 +80,18 @@ Column {
         enabled: !panel.model?.unconfirmed
         Accessible.description: panel.unsure
     }
-    // What the owner can allow for the tip of the open card.
+    // What the owner can allow for the tip of the open card or of a selected one.
     component Check: OrbitButton {
         id: check
         required property string word
         required property Item host
-        readonly property var choice: host.previewing ? panel.model.choices.find(each => each.word === word) : undefined
+        readonly property var choice: host.choices.find(each => each.word === word)
         visible: !!choice
         width: host.strip
         compact: true
         checkable: true
         checked: !!choice?.on
-        enabled: !!panel.model?.canChoose
+        enabled: host.editable
         text: qsTrId(word).replace("{currency}", () => choice?.currency ?? "")
         Accessible.role: Accessible.CheckBox
         contentItem: Row {
@@ -104,10 +115,11 @@ Column {
                 color: check.enabled && check.checked ? palette.buttonText : palette.placeholderText
             }
         }
-        onClicked: panel.model.choose(word)
+        onClicked: panel.selecting ? panel.model.choose(word, host.index) : panel.model.choose(word)
     }
 
-    Row {
+    Flow {
+        width: parent.width
         spacing: 10
         Choice {
             objectName: "reviewRefresh"
@@ -121,6 +133,18 @@ Column {
             visible: !!panel.model?.canNext
             enabled: visible && !!panel.model?.canRefresh
             onClicked: panel.model.next()
+        }
+        Answer {
+            id: many
+            objectName: "reviewMany"
+            visible: !!panel.model?.canMany
+            enabled: !!panel.model?.canRefresh && !panel.model.unconfirmed
+            Accessible.description: panel.unsure
+            text: qsTrId("review.many")
+            onClicked: {
+                panel.model.startMany()
+                shut.forceActiveFocus(Qt.TabFocusReason)
+            }
         }
     }
     Line {
@@ -159,6 +183,40 @@ Column {
         visible: text.length > 0
         text: panel.model?.statusId ? qsTrId(panel.model.statusId) : ""
     }
+    Line {
+        width: parent.width
+        visible: panel.selecting
+        text: qsTrId("review.many_hint")
+    }
+    Flow {
+        width: parent.width
+        visible: panel.selecting
+        spacing: 10
+        Answer {
+            id: selection
+            objectName: "reviewSelection"
+            primary: true
+            enabled: !!panel.model?.canPreviewMany
+            text: qsTrId("review.preview_selection")
+            onClicked: {
+                shut.forceActiveFocus(Qt.TabFocusReason) // It is locked until the answer.
+                panel.model.previewMany()
+            }
+        }
+        Answer {
+            id: shut
+            objectName: "reviewManyClose"
+            text: qsTrId("common.action.close")
+            onClicked: {
+                panel.model.closePreview()
+                many.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+    }
+    Repeater {
+        model: panel.selecting ? panel.model.detail : []
+        delegate: Fact {}
+    }
     Repeater {
         model: panel.model?.rows ?? []
         onItemRemoved: (index, card) => {
@@ -174,6 +232,11 @@ Column {
             readonly property bool asking: panel.model?.asked === index
             readonly property bool previewing: panel.model?.previewed === index
             readonly property bool rejecting: previewing && panel.model.rejecting
+            // In a selection every card has its own side, choices and rate, and its number in the names.
+            readonly property var pick: panel.selecting ? panel.model.picks[index] : undefined
+            readonly property string tail: panel.selecting ? index : ""
+            readonly property var choices: pick?.choices ?? (previewing ? panel.model.choices : [])
+            readonly property bool editable: pick?.open ?? !!panel.model?.canChoose
             // The reason can be read as long as it is kept, and typed on a ready preview.
             readonly property bool reasoned: previewing && (panel.model.canReason || panel.model.reason.length > 0)
             // The left part of the open card holds what opens, chooses or is typed. Accept and Reject share a
@@ -181,7 +244,7 @@ Column {
             readonly property real middle: Math.max(accept.implicitWidth, reject.implicitWidth)
             readonly property real opener: Math.max(preview.width, rejection.width)
             readonly property real strip: Math.max(opener, Math.floor(sheet.width - middle - buttons.both - 20))
-            readonly property bool focused: [confirm, cancel, resume, preview, rejection, paused, reported, recorded, direct, inverse, rate.input, reason.input, accept, reject, calculate, close].some(part => part.focus)
+            readonly property bool focused: [confirm, cancel, resume, pickAccept, pickReject, unpick, preview, rejection, paused, reported, recorded, direct, inverse, rate.input, reason.input, accept, reject, calculate, close].some(part => part.focus)
             width: panel.width
             slim: true
             // After this card opened: first its end, so that all of it comes into view, then this part.
@@ -202,7 +265,7 @@ Column {
             }
             Flow {
                 width: parent.width
-                visible: card.resumable || card.releasable
+                visible: !panel.selecting && (card.resumable || card.releasable)
                 spacing: 10
                 // The confirming button stands far from the one that asked, so that a second press
                 // at the same point never confirms.
@@ -243,52 +306,96 @@ Column {
                 visible: !!panel.model?.previewable.includes(card.index)
                 spacing: 14
                 Keys.onEscapePressed: event => card.previewing ? close.clicked() : event.accepted = false
+                Flow {
+                    width: parent.width
+                    visible: panel.selecting
+                    spacing: 10
+                    Answer {
+                        id: pickAccept
+                        objectName: "reviewPickAccept" + card.index
+                        primary: card.pick?.side === "accept"
+                        enabled: !!card.pick?.open
+                        text: qsTrId("review.pick_accept")
+                        onClicked: panel.model.pick(card.index, false)
+                    }
+                    Answer {
+                        id: pickReject
+                        objectName: "reviewPickReject" + card.index
+                        primary: card.pick?.side === "reject"
+                        enabled: !!card.pick?.open
+                        text: qsTrId("review.pick_reject")
+                        onClicked: panel.model.pick(card.index, true)
+                    }
+                    Answer {
+                        id: unpick
+                        objectName: "reviewUnpick" + card.index
+                        visible: !!card.pick?.side
+                        enabled: !!panel.model?.canRefresh
+                        text: qsTrId("review.unpick")
+                        onClicked: {
+                            panel.model.unpick(card.index)
+                            const next = pickAccept.enabled ? pickAccept : shut
+                            next.forceActiveFocus(Qt.TabFocusReason)
+                        }
+                    }
+                }
+                Line {
+                    width: parent.width
+                    visible: !!card.pick?.side
+                    text: card.pick?.side ? qsTrId("review." + card.pick.side) : ""
+                    font.bold: true
+                }
                 Check {
                     id: paused
-                    objectName: visible ? "reviewPaused" : ""
+                    objectName: visible ? "reviewPaused" + card.tail : ""
                     host: card
                     word: "review.count_paused"
                 }
                 Check {
                     id: reported
-                    objectName: visible ? "reviewReported" : ""
+                    objectName: visible ? "reviewReported" + card.tail : ""
                     host: card
                     word: "review.count_reported"
                 }
                 Check {
                     id: recorded
-                    objectName: visible ? "reviewRecorded" : ""
+                    objectName: visible ? "reviewRecorded" + card.tail : ""
                     host: card
                     word: "review.recorded"
                 }
                 Check {
                     id: direct
-                    objectName: visible ? "reviewDirect" : ""
+                    objectName: visible ? "reviewDirect" + card.tail : ""
                     host: card
                     word: "review.direct"
                 }
                 Check {
                     id: inverse
-                    objectName: visible ? "reviewInverse" : ""
+                    objectName: visible ? "reviewInverse" + card.tail : ""
                     host: card
                     word: "review.inverse"
                 }
                 OrbitField {
                     id: rate
-                    name: visible ? "reviewRate" : ""
-                    visible: card.previewing && panel.model.manual
+                    name: visible ? "reviewRate" + card.tail : ""
+                    visible: card.pick?.manual ?? (card.previewing && panel.model.manual)
                     width: card.strip
                     label: qsTrId("review.rate_input")
-                    readOnly: !panel.model?.canChoose
-                    problem: panel.model?.badRate ? qsTrId("review.rate_invalid") : ""
-                    onEdited: panel.model.rate = text
+                    readOnly: !card.editable
+                    problem: card.pick?.badRate ?? panel.model?.badRate ? qsTrId("review.rate_invalid") : ""
+                    onEdited: panel.selecting ? panel.model.setRate(text, card.index) : panel.model.rate = text
                     Connections {
                         target: panel.model
-                        function onCardChanged() { rate.text = panel.model.rate }
+                        // Without a rate the field of a selected card also forgets what it held, so that Undo never
+                        // brings it back for another direction.
+                        function onCardChanged() {
+                            const typed = panel.model.many ? panel.model.picks[card.index]?.rate : panel.model.rate
+                            panel.model.many && !typed ? rate.wipe() : rate.text = typed
+                        }
                     }
                 }
                 Repeater {
-                    model: card.previewing ? panel.model.detail : []
+                    model: card.pick?.detail ?? (card.previewing ? panel.model.detail : [])
                     delegate: Fact {}
                 }
                 Line {
@@ -301,6 +408,7 @@ Column {
                     id: buttons
                     readonly property real both: calculate.width + spacing + close.width
                     width: parent.width
+                    visible: !panel.selecting
                     spacing: 10
                     // The buttons of the open card stand at the right edge, one below the other if there is no
                     // room beside the one that opened it. So a second press at its place never calculates.

@@ -108,8 +108,9 @@ automatic credit that was cut off can be resumed after a confirmation, which all
 End attempt ends an acceptance that was cut off, also after a confirmation. That credits nothing, and the
 support can be previewed again.
 Preview credit opens a card, for a tip with the choices that apply to it. Calculate asks the server what an
-acceptance would credit now, or why it cannot be accepted, and stores nothing. Accept then credits exactly
-that, with a reason of 1 to 256 bytes, and the page shows the actual credit.
+acceptance would credit now, or why it cannot be accepted, and stores nothing. Accept then credits the
+support using the time that fits at the decision, with a reason of 1 to 256 bytes, and the page shows the
+actual credit.
 Preview rejection opens the other side of the card and asks at once what holds an acceptance or would not be
 credited. Reject is final, credits nothing and needs a reason of its own.
 If no clear answer to a decision arrives, the program keeps the request in memory until the session ends.
@@ -118,6 +119,10 @@ clear answer no other support can be accepted, rejected, resumed or ended.
 A tip without a value can take the recorded rate or one typed by hand in either direction, with the decimal
 sign of the program's language. The estimate then shows the rate, the value and the sources of a recorded rate.
 What follows after six decimals, or below 1 after six digits, is cut off and marked.
+If the server offers `api.review-previews.v1`, Preview several lets up to five items of the page be selected, each
+for acceptance or rejection with its own choices (#1677). Preview selection asks about all of them at once. The
+server calculates them in the order of their arrival, each after the acceptances before it, and the page shows the
+result on each card, with exact fractions for a rate. Nothing can be decided there. Every change removes the results.
 Exchange rates shows what the server says about its rate source: the last successful fetch, its age, waits, failures,
 the day of each rate and the limits. It is read on entry, on Check status and once after a lost connection is
 back. The age is that of the last successful fetch, as it was at this read. Use Frankfurter/ECB chooses the only
