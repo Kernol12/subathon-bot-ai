@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 46,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 47,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3 to 4 (#2069), http-api-owner-setup-v1 revision 1 and
@@ -16,7 +16,8 @@ http-api-backups-v1 revision 1 to 3 (#1874, #1959, #1960),
 http-api-restore-v1 revision 1 (#1877),
 http-api-credited-support-v1 revision 1 (#2029),
 http-api-support-refund-v1 revision 1 (#2029),
-http-api-rates-v1 revision 1 (#1927)).
+http-api-rates-v1 revision 1 (#1927),
+http-api-own-sessions-v1 revision 1 (#976)).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -329,6 +330,12 @@ _BLOCKERS = ["evidence", "valuation", "settlement", "recovery", "ordinary", "fin
              "author_use", "author_grant", "authority_unavailable", "capacity", "numeric", "finished"]
 
 
+# http-api-own-sessions-v1 §2: 64 stored rows per read, 1..256 reference bytes as lowercase hex.
+_OWN = {"session_ref": "6831", "lifetime_started_utc_ms": "-1", "authenticated_utc_ms": "0", "expires_utc_ms": "1",
+        "is_requesting_session": True}
+_OWN_PAGE = {"observed_utc_ms": "0", "sessions": [_OWN], "next_after_session_ref": None}
+_OWN_REFS = (("longest", "ff" * 256, True), ("empty", "", False), ("257", "ff" * 257, False), ("odd", "683", False),
+             ("upper", "6A", False), ("not_hex", "6g", False), ("newline", "68\n", False), ("number", 68, False))
 def _failure(code, correlation=None):
     return {"code": code, "correlation_id": correlation}
 
@@ -1756,4 +1763,32 @@ API_V1_CASES = (
     ("logout_result.x05_revoked", "LogoutResult", {"revoked": True}, False),
     ("logout_result.password", "LogoutResult", {"password": "aaaaaaaa"}, False),
     ("logout_result.null", "LogoutResult", None, False),
+    # http-api-own-sessions-v1 §2. The reply to an end is LogoutResult above.
+    ("own.list_first", "OwnSessionsRequest", {"after_session_ref": None}, True),
+    ("own.list_missing", "OwnSessionsRequest", {}, False),
+    ("own.end_null", "EndOwnSession", {"session_ref": None}, False),
+    ("own.end_missing", "EndOwnSession", {}, False),
+    ("own.end_ahead", "EndOwnSession", {"session_ref": "6831", "operation_id": "01"}, False),
+    *((f"own.{kind}_account", component, {key: "6831", "account_ref": "42"}, False) for kind, component, key in (
+        ("list", "OwnSessionsRequest", "after_session_ref"), ("end", "EndOwnSession", "session_ref"))),
+    *((f"own.{kind}_{name}", component, {**base, key: value}, valid) for name, value, valid in _OWN_REFS
+      for kind, component, base, key in (("list", "OwnSessionsRequest", {}, "after_session_ref"),
+                                         ("end", "EndOwnSession", {}, "session_ref"),
+                                         ("page_next", "OwnSessionPage", _OWN_PAGE, "next_after_session_ref"))),
+    *((f"own.page_{name}", "OwnSessionPage", {**_OWN_PAGE, **change}, valid) for name, change, valid in (
+        ("last", {}, True), ("empty_goes_on", {"sessions": [], "next_after_session_ref": "6831"}, True),
+        ("64_rows", {"sessions": [{**_OWN, "session_ref": f"{n:02x}"} for n in range(64)]}, True),
+        ("65_rows", {"sessions": [{**_OWN, "session_ref": f"{n:02x}"} for n in range(65)]}, False),
+        ("number_time", {"observed_utc_ms": 0}, False), ("no_rows", {"sessions": None}, False),
+        ("account", {"account_ref": "42"}, False), ("total", {"total": "1"}, False))),
+    *((f"own.page_without_{key}", "OwnSessionPage", {k: v for k, v in _OWN_PAGE.items() if k != key}, False)
+      for key in _OWN_PAGE),
+    *((f"own.row_without_{key}", "OwnSessionPage",
+       {**_OWN_PAGE, "sessions": [{k: v for k, v in _OWN.items() if k != key}]}, False) for key in _OWN),
+    *((f"own.row_{name}", "OwnSessionPage", {**_OWN_PAGE, "sessions": [{**_OWN, **change}]}, False)
+      for name, change in (("state", {"state": "active"}), ("token", {"session_token": _TOKEN}),
+                           ("digest", {"digest": "00" * 32}), ("account", {"account_ref": "42"}),
+                           ("revision", {"record_revision_ref": "72"}), ("number_time", {"expires_utc_ms": 1}),
+                           ("padded_time", {"expires_utc_ms": "01"}), ("flag_text", {"is_requesting_session": "true"}),
+                           ("upper_ref", {"session_ref": "6A"}))),
 )
