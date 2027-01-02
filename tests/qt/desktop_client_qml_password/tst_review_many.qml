@@ -174,7 +174,7 @@ OrbitCase {
                     for (let y = -1; flick.contentY > y; keyClick(Qt.Key_PageDown), settle()) {
                         y = flick.contentY
                         compare(orbit.survey(win.contentItem).problems, "", language + " at " + y)
-                        parts().filter(part => !drawn.has(part) && seen(part).width >= part.width - 1 && seen(part).height >= 6 && ["", "out of view"].includes(orbit.look(part))).forEach(part => drawn.add(part))
+                        parts().filter(part => !drawn.has(part) && at(part).bottom > 6 && at(part).y < win.height - 6 && seen(part).width >= part.width - 1 && seen(part).height >= 6 && ["", "out of view"].includes(orbit.look(part))).forEach(part => drawn.add(part))
                     }
                     compare(parts().filter(part => !drawn.has(part)).map(part => part.text), [], "each of them was drawn on the way down")
                 }
@@ -542,6 +542,7 @@ OrbitCase {
         press("reviewConfirmReady")
     }
 
+    Window { id: other; width: 100; height: 100 }
     function test_B1_ready() {
         const rows = [tip(0), tip(1), tip(2), cheer(3)], sides = ["accept", "accept", "accept", "reject"], recorded = {settle: ["use_recorded_rate"]}, value = [w.value[1], "1 USD = 5/6 EUR", w.value[2], "21/5 EUR"]
         rows.forEach((row, i) => Object.assign(row, {receipt_id: ["9", "9007199254740992", "9007199254740993", "9007199254740994"][i], supporter_name: ["Ada", "Bo", "Cy", "Di"][i]}))
@@ -611,6 +612,35 @@ OrbitCase {
         says(...report(four, four.map(() => "reject"), four.map(() => [w.done.reject])), w.wait)
         list([])
         on("reviewStep3", "after the list")
+        // Behind another window the focused card stays in sight too. Once the focus has gone on to the menu, the message with Retry is.
+        for (const menu of [false, true]) {
+            press("reviewRefresh")
+            list(four)
+            select(...four.map(() => "reject"))
+            propose(...four.map(row => ready(row, "reject", null)))
+            confirm("reject")
+            use(["reviewStep1", "reviewStep2", "reviewStep3"])
+            four.slice(0, 3).forEach(row => decide(decided(row, "reject")))
+            on("reviewStep3", "before the last answer")
+            if (menu)
+                keyClick(Qt.Key_Tab)
+            const stop = menu ? "menuTimer" : "reviewStep3"
+            compare(win.activeFocusItem.objectName, stop)
+            other.show()
+            other.requestActivate()
+            tryVerify(() => !win.active)
+            decide(failure("unavailable"), 503)
+            const message = labels(shown("reviewPanel")).find(label => label.text === w.unsure.reject)
+            const found = {top: view().contentY === 0, message: orbit.inView(message), retry: orbit.inView(item("reviewRetry")), card: orbit.inView(item("reviewStep3"))}
+            other.hide()
+            win.requestActivate()
+            tryVerify(() => win.active)
+            compare(Object.keys(found).filter(part => found[part]), menu ? ["top", "message", "retry"] : ["card"], "in sight behind another window, the focus on " + stop)
+            menu ? compare(win.activeFocusItem.objectName, stop, "nobody takes the focus") : on(stop, "back in front")
+            press("reviewRetry")
+            decide(decided(four[3], "reject"))
+            list([])
+        }
     }
 
     function test_B2_stops() {
