@@ -109,8 +109,8 @@
 //        the exact file bytes; the per-source settings (#1103) resolve here
 // Both are retained in ONE writer work the caller owns and commits (#1306 composes it).
 // Until that commit, and after a conflict or any writer failure, the file is unresolved:
-// Start finds no R. A credit keeps R as its receipt's arrival configuration_ref and as the
-// bound policy's configuration_ref, and R2 as its settlement policy_ref
+// Start finds no R. A credit keeps the receipt's recorded arrival configuration_ref, R as the
+// bound policy's configuration_ref and R2 as its settlement policy_ref
 // (contribution-eligibility Correction 1). CY = A: a StreamElements tip in another currency
 // has no rate in this file, so it carries missing_rate and stays held.
 

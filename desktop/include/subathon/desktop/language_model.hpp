@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QLocale>
 #include <QObject>
 #include <QString>
 
@@ -15,7 +16,8 @@ namespace subathon::desktop {
 // language is used, falling back to English. The model installs the generated catalog for the
 // language as an application QTranslator (looked up with qtTrId) and swaps it live. It never
 // changes the number/date locale (specification §12). Only fromPreferences() keeps the choice in
-// a file. The translator is removed again when the model is destroyed.
+// a file, and reads there an own format of numbers and dates, which no switch changes. The
+// translator is removed again when the model is destroyed.
 class LanguageModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
@@ -34,6 +36,8 @@ class LanguageModel : public QObject {
                                                           const QString &path);
 
     QString language() const;
+    // "en_US" or "de_DE" as the file had it at the start. Without it each view keeps its own way.
+    const std::optional<QLocale> &formatLocale() const { return formatLocale_; }
     // As in AppearanceModel.
     bool saveFailed() const { return saveFailed_; }
 
@@ -47,6 +51,7 @@ class LanguageModel : public QObject {
   private:
     QString language_;
     QString preferences_;
+    std::optional<QLocale> formatLocale_;
     bool saveFailed_ = false;
     std::unique_ptr<QTranslator> translator_;
 };

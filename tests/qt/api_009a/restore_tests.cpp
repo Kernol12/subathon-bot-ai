@@ -1623,6 +1623,25 @@ class RestoreOperationTests final : public QObject {
             s.run(End::contents, Left::nothing, "5");
         });
     }
+    // The refused image differs from each sound one only in one thing: a live save needs an event
+    // that has started.
+    void L24_ready_with_live_rules() {
+        row([] {
+            const auto x = live_rules::live(Rig().bytes);
+            const auto made = [&x](bool saved, bool begun) {
+                return real_backup(true, [&](Rig &r) {
+                    with_owner(r);
+                    if (saved)
+                        live_rules::store(r.db, x);
+                    if (!begun)
+                        live_rules::make_ready(r.db);
+                });
+            };
+            require(inside(made(true, true)) == Why::none, "Active with a live save");
+            require(inside(made(false, false)) == Why::none, "Ready without one");
+            require(inside(made(true, false)) != Why::none, "Ready with a live save is refused");
+        });
+    }
     // Refused before the mark, and nothing is left.
     void R14_R15_R16_refused_data() {
         QTest::addColumn<int>("kind");
