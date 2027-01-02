@@ -93,7 +93,8 @@ docker start --attach subathon
   `identity` is root or its group, `release` the image, `configuration`, `public`, `credential`, `data`, `store`,
   `assets` and `backups` are the part of `SITE` that is missing, cannot be used as above or has other rights, and
   `runtime` is `/run/subathon-server`. `data` also means that `server/` or `keys/` lies inside `data/`, and `store`
-  that the store is empty although `state/backups/` is not.
+  that the store is empty although `state/backups/` is not. A folder in `data/` whose content cannot be checked
+  completely is refused as `data` too.
 - **The first backup** follows [five minutes after the start](../README.md#daily-automatic-backup) in
   `data/state/backups`. It does not hold the assets. Check a copy as above.
 - **Memory:** the service may lock 256 KiB. Nobody has measured what a large site or provider credentials need.
