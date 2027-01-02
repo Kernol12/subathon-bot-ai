@@ -593,13 +593,18 @@ void ReviewModel::dropReport() {
     running_ = false;
 }
 
-// Gives up the rest of a confirmation at once. What is on its way stays unclear.
+// Gives up the rest of a confirmation at once. Its decision that is on its way, also in a retry,
+// stays unclear.
 void ReviewModel::halt() {
-    if (!std::exchange(running_, false))
+    running_ = false;
+    for (auto &step : steps_)
+        step.request = {};
+    if (!joint_ || !sent_.contains("reason"))
         return;
     ++generation_; // as in clear()
-    if (!std::exchange(sent_, {}).isEmpty())
-        transport_->cancelReview();
+    sent_ = {};
+    status_.clear();
+    transport_->cancelReview();
 }
 
 void ReviewModel::sessionChanged() {
@@ -610,7 +615,8 @@ void ReviewModel::sessionChanged() {
     const bool several = severalOffered();
     if (stays) {
         const bool other = std::exchange(several_, several) != several;
-        if (running_ && !several) {
+        // A retry needs only the ordinary review, but no decision is out during a sign-out.
+        if ((running_ && !several) || (joint_ && sent_.contains("reason") && signingOut())) {
             halt();
             emit changed();
         } else if (other && many_) {
@@ -976,8 +982,7 @@ void ReviewModel::takeMany(const HttpReply &reply, const QJsonArray &asked) {
             draft.award = answer["award"].toObject();
     }
     if (whole) {
-        detail_ =
-            asksReason(false) ? QVariantList{line({}, "review.time_notice")} : QVariantList{};
+        detail_ = asksReason(false) ? QVariantList{line({}, "review.time_notice")} : QVariantList{};
         return;
     }
     withdraw();
@@ -1044,7 +1049,7 @@ bool ReviewModel::sendNext() {
         return false;
     step_ = next;
     support_ = steps_[next].support;
-    auto body = steps_[next].request;
+    auto body = std::exchange(steps_[next].request, {});
     body["operation_id"] = newOperation();
     send(body);
     return true;
@@ -1206,7 +1211,7 @@ void ReviewModel::complete(const TransportResult &result) {
         if (running_ && made && expected("debt_repaid_ms") && expected("micro_points") &&
             sendNext())
             return;
-        running_ = false;
+        halt();
         if (!lines.isEmpty() && (!refused || joint_)) {
             returned_ = true; // as after a Resume
             return request();

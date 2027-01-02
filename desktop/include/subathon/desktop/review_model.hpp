@@ -287,8 +287,9 @@ class ReviewModel final : public QObject {
     struct Step {
         QVariantList support;
         bool rejects = false;
-        QJsonObject request, award; // as in its draft, with the reason; empty if it is skipped
-        QVariantList lines;         // why it is skipped or what became of it, or none yet
+        QJsonObject request; // as in its draft, with the reason, until it is sent or given up
+        QJsonObject award;   // as in its draft
+        QVariantList lines;  // why it is skipped or what became of it, or none yet
     };
     QList<Step> steps_;    // the rows of the last confirmation
     int step_ = -1;        // the last of them that was to be sent

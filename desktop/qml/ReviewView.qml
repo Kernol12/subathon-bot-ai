@@ -40,7 +40,15 @@ Column {
     Connections {
         target: panel.model
         enabled: panel.visible
-        function onChanged() { panel.turned() }
+        // A card of the report that has the focus stays in sight, also while another window is in front.
+        function onChanged() {
+            for (let i = 0; i < steps.count; ++i) {
+                const step = steps.itemAt(i)
+                if (step?.focus && (step.activeFocus || !step.Window.active))
+                    return
+            }
+            panel.turned()
+        }
     }
     component Line: Label {
         textFormat: Text.PlainText
