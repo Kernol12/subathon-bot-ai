@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // STORAGE-036 (#867), contract r4 (PR #948 body). Each reader family that knows
-// only steps up to 21 runs its normal entry on populated v21 stores (P), their W1
-// v22 and private v23 successors (S22, S23), forged heads opened at head 0 (Fa,
+// only steps up to 21 runs its normal entry on populated v21 stores (P), their
+// successors (S22, S23; see #738 below), forged heads opened at head 0 (Fa,
 // Fb, Fc, H21) and refused heads (D, U, I). P, S22 and S23 share one v21 literal.
 //
 // Intended red (C867-1): S22 and S23 of every entry except E1 contradictory, and
@@ -14,11 +14,11 @@
 // reach that state through the shipped owner (867.5).
 // E7 (rate overrides) is tests PR 2 (867.10), with V867T-4.
 //
-// #738: the same source is two programs. storage-036-readers has the plain list, P, the forged
-// heads and H21. Its S22 and S23 are P with one and two more history rows, not stores of those
-// versions, only copied for the forgeries, never opened. storage-036-readers-domain has the domain
-// list and the other tags with their old names, S22 now on version 1, S23 on 2, S24 on 3, D and I
-// on 1 and U on 3 (domain_stores.hpp).
+// #738: the same source is two programs. storage-036-readers has the plain list, P, the forged heads
+// and H21. Its S22 and S23 are P with one and two more history rows: read for the comparisons, but
+// never opened as supported stores. storage-036-readers-domain has the domain list and the other
+// tags with their old names, S22 now on version 1, S23 on 2, S24 on 3, D and I on 1 and U on 3
+// (domain_stores.hpp).
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 #include "domain_stores.hpp"
 #else

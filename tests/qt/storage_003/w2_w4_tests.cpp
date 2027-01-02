@@ -270,7 +270,7 @@ Fresh fresh(const DisposableFile &file, std::optional<ClockFixtureArm> arm = {},
             std::optional<WorkControlFault> fault = {}, Tail tail = Tail::normal) {
     SqliteWriter writer;
     require(writer.open(file.path(), service_writer_limits) == StorageError::none,
-            "Service writer opens the authentic v22 store");
+            "Service writer opens the release");
     Ports facts;
     auto ports = facts.ports();
     OriginalApplicationService service(writer, ports);
