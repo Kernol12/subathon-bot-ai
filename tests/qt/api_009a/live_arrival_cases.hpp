@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1944 part 2: what a new arrival records while the rules of a running event change, by
 // sqlite-setup-sections-v1.md §5. Shared by L25 to L30, L33, L34 and L36 to L38 of intake_tests.cpp
-// and by L31 and L32 of credit_tests.cpp. The rows queue the real save, because no route calls it
-// yet. The reference and the context that an arrival has to name come from the bytes of the file.
+// and by L31 and L32 of credit_tests.cpp. The rows queue the real save themselves, without the
+// route that calls it. The reference and the context that an arrival has to name come from the
+// bytes of the file.
 #pragma once
 #include "connector_intake_owner_p.hpp"
 #include "credit_fixture.hpp"

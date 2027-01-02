@@ -3250,7 +3250,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1729-host$' "$@"
           }
           count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 87 || { echo "Expected 87 setup rules and milestones tests, found $count"; exit 1; }
+          test "$count" = 100 || { echo "Expected 100 setup rules and milestones tests, found $count"; exit 1; }
           run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         if: github.event_name != 'pull_request'
@@ -3298,7 +3298,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1330-host$' "$@"
           }
           count="$(run_review -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 25 || { echo "Expected 25 contribution review tests, found $count"; exit 1; }
+          test "$count" = 26 || { echo "Expected 26 contribution review tests, found $count"; exit 1; }
           run_review --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed

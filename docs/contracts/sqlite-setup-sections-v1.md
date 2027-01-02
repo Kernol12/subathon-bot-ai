@@ -1,4 +1,4 @@
-# SQLite setup sections v1, revision 3
+# SQLite setup sections v1, revision 4
 
 ## 1. Scope
 
@@ -11,7 +11,7 @@ first Start and uses it without a restart. The owner saves one rule change befor
 [Setup milestones](http-api-setup-milestones-v1.md) (#1834). [StreamElements setup](http-api-streamelements-setup-v1.md)
 §6 (#1817) saves the confirmed channel. [Backup settings](http-api-backups-v1.md) §4 (#1959) save the automatic
 backups at any time. The four file sections are `timer`, `rules`, `milestones` and `streamelements`.
-The server also knows `backups` (§3) and `live_rules` (§5). The server file stays read-only.
+The server also knows `backups` (§3) and `live_rules` ([§5](#5-rules-of-a-running-event-1944)), which the owner saves while the event runs (#1944). The server file stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -99,7 +99,8 @@ rule. A size over the limit with more than one section saved is `saved sections:
 A refusal for a saved section activates nothing, writes nothing and contacts no provider. An older server program that
 does not know a section refuses a store that has it as `store_refused`: one from before #1774 saved rules, one from
 before #1834 saved milestones, one from before #1817 a saved StreamElements channel, one from before #1959 saved backup
-settings.
+settings, one from before #1944 the rules of a running
+event ([§5](#5-rules-of-a-running-event-1944)).
 
 The 64-milestone startup limit (#1781) is a separate check after the installation and saved sections are verified and
 applied. It runs only when the application state read succeeds with no head. A new store can already have its schema
@@ -125,8 +126,8 @@ Startup, backup verification, restore and save read the newest live row as §4 s
 
 The writer checks the current reference and revision and a fresh timer projection. Only active Main or Grace, including pauses, permits saving. Before Start, after finishing, during recovery review or without a usable clock, nothing is saved. A stale base or same-base repeat conflicts, even with the same command ID. Before Start and on finishing return conflict. A pending review, no clock or time, exhausted revision, failed verification or unavailable writer means unavailable. A command ID reserves nothing.
 
-A known commit publishes one immutable current rules value before the next writer turn. Rollback publishes nothing. An unknown commit stops the writer and requires restart, which reads either complete version. A delivery that a provider does not repeat after a failure may be lost before it is recorded. Backups carry the rows and retained records in the database. Restore keeps the Start file. Older servers reject the unknown section.
+A known commit publishes one immutable current rules value before the next writer turn. Rollback publishes nothing. An unknown commit stops the writer and requires restart, which reads either complete version. A delivery that a provider does not repeat after a failure may be lost before it is recorded. Backups carry the rows and retained records in the database. Restore keeps the Start file. Servers that do not know this section reject it.
 
 The writer orders saves and receipts. A new live support receipt stored after a save takes the rules of that save until the next save. An earlier queue time does not prevent admission. A receipt from a history page still records the Start configuration. No route of the program stores one yet, and the task that adds such a route binds it at its arrival too. The observed time and connection stay unchanged. Its activation references do not have to name the latest save. The first entry, receipt and linked modifier context use one configuration. A new retry attempt records its own arrival with its entry and leaves the original receipt unchanged. Replay, waiting work, review and recovery keep the recorded arrival. A new child or release takes the rules in force at its own admission. A recorded unit keeps its capture across a pause. Current authority, debt and cap still govern application. A refund uses the effects actually credited. The Start configuration still governs the clock, provider identity and connections.
 
-This part has no production caller of the save.
+The owner saves one live change through [setup rules](http-api-setup-rules-v1.md) §7 with live scope.

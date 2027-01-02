@@ -412,7 +412,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                                      : public_reply::failure(503, "unavailable");
                     }
                     if (route == trial_index)
-                        return setup::trial(file(), bits);
+                        return setup::trial(*program->rules(), bits);
                     if (route == backup_index) {
                         const auto status =
                             result.key && backups.status ? backups.status() : std::nullopt;
@@ -433,7 +433,8 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                             std::optional<std::int64_t> utc;
                             if (!facts.started && file().timer.config.hard_end_utc_ms)
                                 utc = program->sample_utc_ms();
-                            return setup::project(file(), observed, reason, utc);
+                            // Only the number of rules can differ from file().
+                            return setup::project(*program->rules(), observed, reason, utc);
                         } catch (const std::bad_alloc &) {
                             return public_reply::failure(503, "unavailable");
                         }
@@ -1107,7 +1108,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    adjustment_http::debt_capability,
                    review::refund_capability,
                    rates::capability,
-                   review::previews_capability};
+                   review::previews_capability,
+                   setup_rules::live_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1263,9 +1265,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                     time_routes, setup_time::Ports{i.installation, configuration, publish,
                                                    utc_clock(i.grant_clock), current, owner});
                 i.timer->rules_route.emplace(rules_routes,
-                                             setup_rules::Ports{i.installation, configuration,
-                                                                publish, utc_clock(i.grant_clock),
-                                                                current, owner, trial_body});
+                                             setup_rules::Ports{i.installation, *i.timer->program,
+                                                                utc_clock(i.grant_clock), current,
+                                                                owner, trial_body});
                 i.timer->milestones_route.emplace(
                     milestones_routes, setup_time::Ports{i.installation, configuration, publish,
                                                          utc_clock(i.grant_clock), current, owner});

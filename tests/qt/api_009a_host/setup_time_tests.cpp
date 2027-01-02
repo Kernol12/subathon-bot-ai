@@ -936,6 +936,7 @@ class SetupTimeTests final : public QObject {
                    debt = offer(R"("api.timer-debt.v1")"),
                    refund = offer(R"("api.support-refund.v1")"), rates = offer(R"("api.rates.v1")"),
                    previews = offer(R"("api.review-previews.v1")"),
+                   live = offer(R"("api.live-rules.v1")"),
                    full = offer(R"("api.timer-editorial.v1")");
         const auto refused = failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                                      "X-Subathon-Upgrade: compatible-client-or-server\r\n");
@@ -951,12 +952,13 @@ class SetupTimeTests final : public QObject {
             REPLY(r.wire(refund).bytes, refused);
             REPLY(r.wire(rates).bytes, refused);
             REPLY(r.wire(previews).bytes, refused);
+            REPLY(r.wire(live).bytes, refused);
             REPLY(r.wire(full).bytes, refused);
             QVERIFY(r.shutdown());
         }
         SettingsRig r;
         r.open();
-        for (const auto &text : {old, required, credited, debt, refund, rates, previews})
+        for (const auto &text : {old, required, credited, debt, refund, rates, previews, live})
             r.same(capability, r.exchange(text), ok_reply(expected_offer::body()));
         r.same("the full family", r.exchange(full), refused);
         BRANCHES(r);
@@ -1442,6 +1444,9 @@ class SetupTimeTests final : public QObject {
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         REPLY(r.wire(offer(R"("api.rates.v1")")).bytes,
+              failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                      "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        REPLY(r.wire(offer(R"("api.live-rules.v1")")).bytes,
               failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
                       "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
         REPLY(r.wire(offer(R"("api.review-previews.v1")")).bytes,
