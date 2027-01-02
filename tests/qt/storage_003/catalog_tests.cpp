@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "constraint_specimen.hpp"
 
+#include <subathon/server/sqlite_connector_intake.hpp>
+
 namespace {
 using namespace storage_003_fixture;
 using Disposition = detail::ClockPreOpenResult::Disposition;
@@ -147,6 +149,78 @@ detail::ClockPreOpenWitness create_v21(const DisposableFile &file) {
     file.copy_to(backup);
     expect_history(backup, 21);
     return *probe.witness;
+}
+
+// damagedSuccessorAndOldReader with public lists alone (#738): the public runner takes a v20 store
+// with K and Ready A to version 21, and the reader of version 20 meets that next real head.
+void public_successor_and_old_reader() {
+    const auto older = connector_intake_repository_manifest(),
+               manifest = milestone_slot_interruption_repository_manifest();
+    const auto inspect_v20 = [&older](const DisposableFile &file) {
+        {
+            SqliteWriter owner;
+            open(owner, file);
+            expect_current(migrate(owner, request(MigrationMode::inspect, older)), 20, 0);
+        }
+        expect_history(file, 20);
+        expect_rows(read(file, select_state), {ready_state}, "Only Ready A on v20");
+        expect_rows(read(file, select_head), initial_head, "Exact head on v20");
+        expect_rows(read(file, select_configuration), initial_configuration, "Exact K on v20");
+    };
+    DisposableFile file, backup;
+    {
+        SqliteWriter writer;
+        open(writer, file);
+        expect_current(migrate(writer, request(MigrationMode::advance, older)), 20, 20);
+        expect_commit(qt_test_support::run_work(
+            writer,
+            [](auto context) {
+                using namespace subathon::core;
+                const auto session = context.begin();
+                require(SqliteRetainedContextStore(session).retain(
+                            {{RetainedKind::configuration, "K"}, "configuration", {}}) ==
+                                RetainDisposition::inserted &&
+                            SqliteApplicationBundleStore(session).retain_initial_state(
+                                {"A",
+                                 {"E", "ready"},
+                                 "K",
+                                 {TimerLifecycle::Ready, CountdownPhase::Main, 0, 0, false},
+                                 0,
+                                 {}}) == SqliteBundleInitialDisposition::inserted,
+                        "The owners retain K and A");
+                session.commit();
+                return 1;
+            },
+            10000));
+    }
+    inspect_v20(file);
+    file.copy_to(backup);
+    {
+        SqliteWriter writer;
+        open(writer, file);
+        expect_current(migrate(writer, request(MigrationMode::advance, manifest)), 21, 1);
+    }
+    inspect_old(file, true);
+    const auto refuse = [](const DisposableFile &store, const Charge &stop,
+                           const MigrationManifest &reader, MigrationReason reason) {
+        SqliteWriter owner;
+        require(owner.open(store.path(), profile(stop)) == StorageError::none,
+                "Open the v21 file with the exact profile of its stop");
+        expect_migration_rollback(migrate(owner, request(MigrationMode::inspect, reader)), reason);
+    };
+    refuse(file, public_history_stop, older, MigrationReason::unsupported_version);
+    using Drift = ConstraintSpecimen::Drift;
+    for (const auto drift : {Drift::index21, Drift::digest21}) {
+        DisposableFile copy;
+        file.copy_to(copy);
+        ConstraintSpecimen(copy).drift(drift);
+        const bool index = drift == Drift::index21;
+        refuse(copy, index ? public_index_stop : public_history_stop, manifest,
+               index ? MigrationReason::schema_mismatch : MigrationReason::catalog_mismatch);
+    }
+    DisposableFile restored;
+    backup.copy_to(restored);
+    inspect_v20(restored);
 }
 
 void drain(SqliteWriter &writer) {
@@ -454,6 +528,7 @@ class Storage003CatalogTests final : public QObject {
             DisposableFile restored;
             backup.copy_to(restored);
             inspect_old(restored, true);
+            public_successor_and_old_reader();
         });
     }
 

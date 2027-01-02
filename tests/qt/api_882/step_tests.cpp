@@ -13,6 +13,7 @@
 #include "../storage_035/format2/domain_advance.hpp"
 #include "v28_entry.hpp"
 #include "w1_heads.hpp"
+#include <subathon/server/sqlite_delivery_catalog.hpp>
 #include <subathon/server/sqlite_permission_graph.hpp>
 
 #include "../support/fresh_head_fixture.hpp"
@@ -1220,6 +1221,35 @@ class Api882StepTests final : public QObject {
                 require(guarded.migration.reason == reason && !guarded.migration.report &&
                             guarded.refusal == sd::ClockAdvanceRefusal::none,
                         "R5: the guarded clock advance refuses before changed_basis");
+                require(file->seal() == before, "The store is unchanged");
+            }
+            // R4 with public lists alone (#738): a v11 store that the public runner made, and the
+            // release, each past the list of version 10.
+            s3::DisposableFile v11;
+            {
+                SqliteWriter writer;
+                require(writer.open(v11.path(), s3::setup_profile) == StorageError::none,
+                        "Open the store for version 11");
+                s3::expect_current(
+                    s3::migrate(writer, s3::request(MigrationMode::advance,
+                                                    delivery_jobs_repository_manifest())),
+                    11, 11);
+                s3::shutdown_writer(writer);
+            }
+            for (const auto &[file, reason] :
+                 {std::pair{&v11, MigrationReason::unsupported_version},
+                  {&other, MigrationReason::unsupported_catalog_format}}) {
+                const auto before = file->seal();
+                SqliteWriter writer;
+                require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+                        "Open the store for the public reader");
+                for (const auto mode : {MigrationMode::inspect, MigrationMode::advance}) {
+                    const auto runner = s3::migrate(
+                        writer, s3::request(mode, reference_authority_repository_manifest()));
+                    require(runner.reason == reason && !runner.report && !runner.work.value,
+                            "R4: the v10 runner refuses the store");
+                }
+                s3::shutdown_writer(writer);
                 require(file->seal() == before, "The store is unchanged");
             }
         });

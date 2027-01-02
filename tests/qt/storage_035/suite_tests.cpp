@@ -652,10 +652,32 @@ class Storage035SuiteTests final : public QObject {
                                    return sd::enqueue_fresh_store(s.writer, {}, std::move(done));
                                }),
                                1, 1);
+            const auto seal = s.file.seal();
             s.open();
             require(head(s.writer) == 1 && Fixture::recognition_charge(s.writer) ==
                                                std::array<qsizetype, 5>{6, 661, 412, 4912, 470'676},
                     "Head 1 with the recognition charge {6, 661, 412, 4,912, 470,676}");
+            // #738: E06 and E26 on this store. The public entries refuse before a fence, a callback
+            // or a byte, and the owner goes on with the advance below.
+            SqliteWriter closed; // never opened
+            const MigrationAdmission gate{StorageError::invalid_options,
+                                          MigrationReason::resource_limit};
+            const QList<std::shared_ptr<const int>> refusals{
+                refuse(s.path(), gate,
+                       [&](auto done) { return sd::enqueue_successor_advance(closed, {}, done); }),
+                refuse(s.path(), gate,
+                       [&](auto done) {
+                           const auto admission = sd::enqueue_successor_advance(s.writer, {}, done);
+                           require(s.writer.enqueue_work([](auto) { return QVariant{}; },
+                                                         [](auto) {}) == StorageError::none,
+                                   "Same owner turn, before any event: ordinary work is admitted");
+                           return admission;
+                       }),
+                refuse(s.path(), {StorageError::invalid_options, MigrationReason::invalid_manifest},
+                       [&](auto done) {
+                           return SqliteMigrationRunner::enqueue(
+                               s.writer, s3::request(MigrationMode::advance, manifest_v23()), done);
+                       })};
             std::optional<sd::SuccessorMeterReading> left;
             s3::expect_current(advance(s.writer, [&left](auto value) { left = value; }), 1, 0);
             require(left && left->statement_utf8_bytes == 187 && left->statements == 0 &&
@@ -665,6 +687,10 @@ class Storage035SuiteTests final : public QObject {
             s3::expect_rows(history(s.writer), frozen_v38::release_history(),
                             "Verify-only appends nothing");
             (void)s3::owner_pragmas(s.writer, probe_batch); // a WriteBatch is admitted and runs
+            s3::shutdown_writer(s.writer);
+            for (const auto &calls : refusals)
+                require(*calls == 0, "No refusal calls back, also not after the shutdown");
+            require(s.file.seal() == seal, "The stopped store keeps its bytes");
         });
     }
 

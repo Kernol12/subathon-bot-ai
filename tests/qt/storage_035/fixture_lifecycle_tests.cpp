@@ -15,7 +15,7 @@
 #include "../support/writer_open_probe.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "fake_ops02_update_hold.hpp"
-#include "format2/domain_advance.hpp"
+#include "format2/store_digest.hpp"
 #include "populated/list.hpp"
 #include "sqlite_clock_checkpoint.hpp"
 #include "sqlite_successor_readers.hpp"
@@ -356,6 +356,13 @@ class Storage035FixtureLifecycleTests final : public QObject {
             const auto seal = v23.seal();
             const auto now = domain::contents(first_.path()), old = domain::contents(v23.path());
             require(old.size() == 108, "The v23 store has its 108 tables");
+            // Computed from the v23 store alone, so that it stays when that store goes (#738).
+            constexpr auto digest =
+                "17c70971276fb59570255fbc07f013eca72a42c04b842db8ef8f2ba3be0e0900";
+            domain::expect_digest(v23.path(), old, digest);
+            domain::expect_digest(first_.path(), now, digest);
+            require(domain::Observer(first_.path()).rows(domain::schema) == domain::whole_schema(1),
+                    "The whole schema of the release, the columns of empty tables too");
             for (const auto &[table, own] : old) {
                 const auto columns = "SELECT * FROM pragma_table_info('" + QString(table) + "')";
                 require(now.contains(table) && now.at(table) == own &&
@@ -366,6 +373,12 @@ class Storage035FixtureLifecycleTests final : public QObject {
                 require(own.empty() || old.contains(table), QString(table) + " is new and empty");
             const auto rows = dump(first_.path()), donor = dump(v23.path());
             require(v23.seal() == seal, "The v23 store keeps its bytes");
+            // The seven settings of dump() are outside the digest. The last has no row in a build
+            // without it.
+            const SqlRows settings{{0}, {0}, {"wal"}, {4096}, {0}, {"UTF-8"}};
+            for (const auto *of : {&donor, &rows})
+                require(of->at("settings").first(6) == settings && of->at("settings").size() <= 7,
+                        "The fixed settings");
             require(rows.at("settings") == donor.at("settings") &&
                         rows.at("subathon_clock_checkpoint").size() == 1 &&
                         !rows.at("subathon_clock_evidence").isEmpty(),

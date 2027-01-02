@@ -98,10 +98,10 @@ void seed(const QString &path, const ReceiptMoney &amount = money) {
         "Seed matching receipt and arrival references");
 }
 
-#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 // The rows of the STORAGE-021 donor (seed_plans in storage_021/bounds_tests.cpp) in their old
 // shape: receipt 1 with a configuration and a context of its own and 128 plans without a valuation.
-// No case names them, and every refusal has to keep them.
+// The domain list has them in its master, the plain list in the v21 store of P9. No case names
+// them, and every refusal has to keep them.
 void seed_donor_rows(const QString &path) {
     sql::ReceiptFixture raw(path);
     require(raw.open() && raw.exec("PRAGMA foreign_keys=ON"), "Open with foreign keys");
@@ -122,7 +122,6 @@ void seed_donor_rows(const QString &path) {
           "FROM subathon_plan_headers ORDER BY plan_ref"})
         require(raw.exec(row), QString("Insert the donor row ") + row);
 }
-#endif
 
 void write_plan(SqliteWriter &writer, const Revision &r, const std::string &ref = "P",
                 std::source_location at = std::source_location::current()) {
@@ -512,8 +511,10 @@ void restart_check(const QString &path) {
 class ExactPlanStore final : public QObject {
     Q_OBJECT
     DisposableFile master;
-    DisposableFile w1;    // #1564: v23 with the W1 state.
-    DisposableFile ports; // #1564: v23 with W1, capture A, P1-P3 and hold-1 to hold-3.
+    // #1564, both with the 128 plans: release 1 on the domain list, v23 on the plain one.
+    DisposableFile w1;    // With the W1 state.
+    DisposableFile ports; // With W1, capture A, P1-P3 and hold-1 to hold-3.
+    QByteArray w1_seal, ports_seal;
 
     void scenario(auto test, StorageLimits limits = setup_profile) {
         head::row([&] {
@@ -576,7 +577,9 @@ class ExactPlanStore final : public QObject {
 
   private slots:
     // #738: one program for each list. On the domain list P1-P8 and P10-P19 run on one store that
-    // took two receipts and 128 plans from release 1 to version 3, on the plain list all others.
+    // took two receipts and 128 plans from release 1 to version 3, and the readers above the plan
+    // store on two stopped stores of release 1 from the program of the guard. The plain list has P9
+    // and, until their makers go, the two stores of version 23.
     void initTestCase() {
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
         head::row([&] {
@@ -615,6 +618,11 @@ class ExactPlanStore final : public QObject {
             }
             domain::advance(w, file.path(), 1); // Every row keeps its bytes.
             file.copy_to(master);
+            for (const auto &[kind, store] : {std::pair{"clock", &w1}, { "owning", &ports }})
+                require(QProcess::execute(SUBATHON_GUARD_PROGRAM,
+                                          {"--export-h1", kind, store->path()}) == 0,
+                        QString("The guard writes the stopped release 1 with the rows of ") + kind);
+            w1_seal = w1.seal(), ports_seal = ports.seal();
         });
 #else
         head::row([&] {
@@ -633,7 +641,14 @@ class ExactPlanStore final : public QObject {
         });
 #endif
     }
-#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+    void cleanupTestCase() {
+        head::row([&] {
+            require(w1.seal() == w1_seal && ports.seal() == ports_seal,
+                    "No case changes the two stores of release 1");
+        });
+    }
+#else
   private:
 #endif
     void P1_inverse() {
@@ -824,9 +839,16 @@ class ExactPlanStore final : public QObject {
                                 db.path(), setup_profile, application_plan_repository_manifest),
                             "Install plan-4 fixture");
                 else {
-                    Fixture donor(RATES_009_DONOR);
-                    shutdown_writer(donor.writer);
-                    donor.file.copy_to(db);
+                    // v21 from the public runner. Against v22 it lacks only the clock objects, and
+                    // neither has the valuation columns.
+                    SqliteWriter writer;
+                    open_writer(writer, db.path());
+                    expect_current(
+                        migrate(writer, request(MigrationMode::advance,
+                                                milestone_slot_interruption_repository_manifest())),
+                        21, 21);
+                    shutdown_writer(writer);
+                    seed_donor_rows(db.path());
                 }
                 seed(db.path());
                 sql::ReceiptFixture raw(db.path());
@@ -1138,11 +1160,7 @@ class ExactPlanStore final : public QObject {
         });
     }
 
-#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
-  private:
-#else
-  private slots:
-#endif
+    // The readers above the plan store, on release 1 with the guard's rows.
     void F_formatZeroCells_data() {
         QTest::addColumn<QString>("cell");
         QTest::addColumn<QByteArray>("value");
