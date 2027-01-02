@@ -36,9 +36,8 @@ subathon_add_qt_suite(server_storage_003_w1_writer
 target_compile_definitions(server_storage_003_w1_writer PRIVATE
     SUBATHON_STORAGE_003_IMPLEMENTED_W1)
 
-# #738: a program on the domain list (release_store.hpp). The admission suites ask its guard, whose
-# archives hold an ordinary checkpoint owner too. The fixture owner defines every symbol of it, so
-# the linker never extracts that member.
+# #738: a program on the domain list (release_store.hpp). The fixture owner defines every symbol of
+# the checkpoint owner in the archives of the guard, so the linker never extracts that member.
 function(storage_003_on_release)
     foreach(target IN LISTS ARGN)
         subathon_link_domain_catalog(${target})

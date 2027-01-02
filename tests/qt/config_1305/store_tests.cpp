@@ -35,9 +35,7 @@ class Store final {
                              {QByteArray(32, 's')}});
             return 1;
         });
-        s3::expect_added(file_, {{"subathon_account_installation", 1},
-                                 {"subathon_accounts", 1},
-                                 {"subathon_account_sessions", 1}});
+        s3::expect_added(file_, session_018::account_rows());
     }
 
     // Runs `call` in one work and commits it (unless `call_commits`). An exception from the

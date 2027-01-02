@@ -109,6 +109,17 @@ struct Rig {
 // Generous writer limits for setup and for the work under test (structural_fixture.hpp).
 inline constexpr StorageLimits work_limits = s3::setup_profile;
 
+// The stored installation I, account A and active session s of Store.
+inline s3::Added account_rows() {
+    using s3::blob, s3::integer;
+    return {{"subathon_account_installation", {{integer(1), blob("I"), blob("i"), blob("j")}}},
+            {"subathon_accounts", {{blob("I"), blob("A"), integer(1), blob("e"), blob("v")}}},
+            {"subathon_account_sessions",
+             {{blob("I"), blob("A"), blob("s"), blob("i"), blob("e"), blob("v"), integer(1),
+               blob(QByteArray(32, 's')), integer(0), integer(0), integer(1000), integer(1000),
+               integer(86'401'000)}}}};
+}
+
 class Store final {
   public:
     // An empty release with installation I, account A and active session s. With `head`,
@@ -133,10 +144,9 @@ class Store final {
                 require(disposition && *disposition == SqliteBundleInitialDisposition::inserted,
                         "The initial owner stages K, A, the J root, slot and head");
             });
-        auto added = head ? s3::w1_rows : decltype(s3::w1_rows){};
-        for (const auto *table :
-             {"subathon_account_installation", "subathon_accounts", "subathon_account_sessions"})
-            added[table] = 1;
+        auto added = account_rows();
+        if (head)
+            added.merge(s3::w1_rows(w2::row_a));
         s3::expect_added(file_, added);
     }
 

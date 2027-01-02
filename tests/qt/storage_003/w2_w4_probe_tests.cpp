@@ -66,7 +66,7 @@ void seed(const DisposableFile &file) {
         session.commit();
         return 1;
     });
-    expect_added(file, sas1_rows);
+    expect_added(file, sas1_rows());
 }
 
 struct Outcome {

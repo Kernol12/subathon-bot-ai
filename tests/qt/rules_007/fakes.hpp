@@ -132,6 +132,7 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
             writer, {}, [result](MigrationResult r) { *result = std::move(r); });
         if (admitted.reason != MigrationReason::none) { // Refused at admission: no completion.
+            require(admitted.error == StorageError::invalid_options, "§7 item 6: invalid_options");
             require(picture(stopped_copy) == stopped, "Nor does the refusal beside its writer");
             storage_003_fixture::shutdown_writer(writer);
             QCoreApplication::processEvents();

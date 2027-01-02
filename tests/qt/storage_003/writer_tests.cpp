@@ -87,7 +87,7 @@ void install_seed(const DisposableFile &file) {
                 .arg(static_cast<int>(*stop)));
     expect_commit(result);
     shutdown_writer(owner);
-    expect_added(file, w1_rows);
+    expect_added(file, w1_rows(active_state));
 }
 
 } // namespace

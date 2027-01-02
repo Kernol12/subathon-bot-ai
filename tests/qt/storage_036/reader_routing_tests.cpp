@@ -14,11 +14,11 @@
 // reach that state through the shipped owner (867.5).
 // E7 (rate overrides) is tests PR 2 (867.10), with V867T-4.
 //
-// #738: the same source is two programs. storage-036-readers has the plain list, P, the forged heads
-// and H21. Its S22 and S23 are P with one and two more history rows, not stores of those versions,
-// only copied for the forgeries, never opened. storage-036-readers-domain has the domain list and
-// the other tags with their old names, S22 now on version 1, S23 on 2, S24 on 3, D and I on 1 and
-// U on 3 (domain_stores.hpp).
+// #738: the same source is two programs. storage-036-readers has the plain list, P, the forged
+// heads and H21. Its S22 and S23 are P with one and two more history rows, not stores of those
+// versions, only copied for the forgeries, never opened. storage-036-readers-domain has the domain
+// list and the other tags with their old names, S22 now on version 1, S23 on 2, S24 on 3, D and I
+// on 1 and U on 3 (domain_stores.hpp).
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 #include "domain_stores.hpp"
 #else
@@ -94,9 +94,16 @@ void expect_forged(const Stores &made) {
         return s3::read_stopped(file, "SELECT * FROM sqlite_schema ORDER BY type,name", 500);
     };
     const SqlRows own{{1, 1, "subathon.sqlite-store"}}, foreign{{1, 1, "foreign.store"}};
+    // The rows that the real advances stored, spelled out here: history38(), which wrote them
+    // above, shares its constants with expected_history(22) and history23().
+    const SqlRows tail{
+        {s3::integer(22), "clock-checkpoints-v1",
+         QByteArray::fromHex("2c8b634d2ed28a81f949e8a31e7d9de991bf513f4f5000194b1eaafb725d27bf")},
+        {s3::integer(23), "exact-valuation-plan-revisions-rebuild-and-snapshots-v1",
+         QByteArray::fromHex("236e900671482ea7b73162b45c78b9bd576f46cdf20191414748bc7e4632de28")}};
     for (const int top : {st::S22, st::S23}) {
         const auto &intact = *made.at(top);
-        const auto history = top == st::S22 ? s3::expected_history(22) : s3::history23();
+        const auto history = s3::expected_history(21) + tail.first(top == st::S22 ? 1 : 2);
         s3::expect_rows(s3::read_stopped(intact, s3::select_history, 24), history,
                         "Intact history");
         require(header(intact) == own && objects(intact) == objects(p) &&

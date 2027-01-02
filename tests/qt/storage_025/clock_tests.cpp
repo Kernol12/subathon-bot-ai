@@ -68,7 +68,7 @@ void seed(const DisposableFile &file) {
         session.commit();
         return 1;
     });
-    expect_added(file, sas1_rows);
+    expect_added(file, sas1_rows());
 }
 
 // A side edit of the store, applied after the writer opened. The writer's catalog
@@ -151,11 +151,6 @@ QString seed_again(const DisposableFile &file, const Edit &edit = {},
 }
 
 const QString occupied = "error:" + QString::number(int(WorkError::invalid_statement));
-// The stored class of the slot's pending_revision.
-SqlRows pending_type(storage_025::Side &side) {
-    return side.rows("SELECT typeof(pending_revision) FROM main.subathon_clock_checkpoint");
-}
-
 // Writes one stored cell exactly as bound, CHECKs ignored, beside the open writer.
 // With `type`, the stored class of the slot's pending_revision is asserted after it.
 Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &value,
@@ -165,7 +160,8 @@ Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &val
         require(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
                     side.exec(sql, {value}),
                 "Side edit beside the open writer");
-        require(type.isEmpty() || pending_type(side) == SqlRows{{type}},
+        require(type.isEmpty() || side.rows("SELECT typeof(pending_revision) FROM "
+                                            "main.subathon_clock_checkpoint") == SqlRows{{type}},
                 "pending_revision is stored as " + type.toStdString());
     };
 }
@@ -229,14 +225,10 @@ class Storage025ClockTests final : public QObject {
         check([&] {
             DisposableFile file;
             seed(file);
-            QCOMPARE(seed_again(file, text ? corrupt(file, slot_cell.arg("pending_revision"),
-                                                     QString("x"), "text")
-                                           : Edit([&file] {
-                                                 storage_025::Side side(file.path());
-                                                 require(side.open() && pending_type(side) ==
-                                                                            SqlRows{{"null"}},
-                                                         "pending_revision is stored as null");
-                                             })),
+            // The healthy row writes the stored NULL once more, so its class is observed too.
+            QCOMPARE(seed_again(file, corrupt(file, slot_cell.arg("pending_revision"),
+                                              text ? QVariant(QString("x")) : QVariant(),
+                                              text ? "text" : "null")),
                      occupied);
         });
     }

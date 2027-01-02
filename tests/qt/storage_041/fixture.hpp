@@ -346,8 +346,42 @@ class Store final {
                     "W1 stages head o, the slot S(1, 1) and root (1, 0)");
         });
         set_slot(spec.slot);
-        auto added = s3::w1_rows;
-        added["subathon_app_balances"] = int(state.balances.size());
+        expect_seeded();
+    }
+
+    // What W1 and set_slot stored, before the first operation of a row: the reviewed literals of W1
+    // with the fields of the spec. The encoders give these literals for the plain head, slot, root.
+    void expect_seeded() const {
+        using s3::blob, s3::integer;
+        const auto &[h, s, scope, op] = spec_;
+        HeadSpec plain; // Active, in Main
+        plain.timer.main_remaining_ms = 10'000, plain.timer.grace_remaining_ms = 0;
+        require(sas1(plain) == w2::sas_a && initial_slot({}) == s3::slot_document &&
+                    root_document("S", "J", "A", "A", {0, 0, 1, 1}) == s3::seed_root,
+                "The encoders of this file against the reviewed literals");
+        const auto token = blob(h.token), configuration = blob(h.configuration);
+        const auto main = integer(h.timer.main_remaining_ms),
+                   grace = integer(h.timer.grace_remaining_ms);
+        auto added =
+            s3::w1_rows({token, blob(w2::state_format.c_str()), blob(sas1(h)), configuration,
+                         integer(int(h.timer.lifecycle)), integer(int(h.timer.phase)), main, grace,
+                         integer(h.timer.awaiting_confirmation), integer(h.debt),
+                         integer(qint64(h.balances.size()))});
+        added.at("subathon_retained_configurations")[0][0] = configuration;
+        added.at("subathon_app_head")[0][1] = token;
+        auto &root = added.at("subathon_clock_evidence")[0],
+             &slot = added.at("subathon_clock_checkpoint")[0];
+        root = SqlRow{root[0],       root[1],         root[2], blob(s.installation),
+                      blob(s.timer), blob(s.lineage), token,   configuration,
+                      root[8],       blob(scope),     blob(op)} +
+               root.sliced(11);
+        root.last() = blob(root_document(scope, op, h.token, h.token, {0, 0, 1, 1}));
+        slot = SqlRow{slot[0], token, configuration} + slot.sliced(3, 6) + SqlRow{main, grace} +
+               slot.sliced(11);
+        slot.last() = blob(slot_document(s));
+        for (const auto &b : h.balances)
+            added["subathon_app_balances"].append(
+                SqlRow{token, integer(b.kind), blob(b.target), integer(b.units)});
         s3::expect_added(file_, added);
     }
 
