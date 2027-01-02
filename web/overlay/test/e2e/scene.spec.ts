@@ -308,7 +308,8 @@ test('G12 a rounded border under a narrow group, three text styles, and no radiu
   };
   await draw(scene());
   expect(await border()).toStrictEqual([true, false, false, true]);
-  expect(await ask('css', '[data-node="41"] > *', 'stroke', 'fill')).toStrictEqual(['rgb(255, 0, 0)', 'none']);
+  const paint = page.locator('#scene [data-node="41"] > *').evaluate((rect) => [getComputedStyle(rect).stroke, getComputedStyle(rect).fill]);
+  expect(await paint).toStrictEqual(['rgb(255, 0, 0)', 'none']);
   await draw(scene(true));
   expect(await border()).toStrictEqual([true, false, false, false]);
   for (const [horizontalAlignment, verticalAlignment, wrapping, overflow, ...expected] of [

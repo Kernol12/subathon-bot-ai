@@ -35,8 +35,8 @@ const sceneTest = {
       return found ? [found.dataset['part'] ?? found.dataset['node']] : [];
     }),
   fill: (selector: string) => (find(selector) ? getComputedStyle(find(selector)!).fill : null),
-  // The computed values of CSS properties.
-  css: (selector: string, ...names: string[]) => names.map((name) => getComputedStyle(find(selector)!).getPropertyValue(name)),
+  // Authored CSS from the element's own style: computed values have other names in some browsers.
+  css: (selector: string, ...names: string[]) => names.map((name) => find(selector)!.style.getPropertyValue(name)),
   // The opacity layers other than 1 from the scene down to an element.
   layers(selector: string) {
     const found: number[] = [];
