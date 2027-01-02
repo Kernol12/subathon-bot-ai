@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1729, #1730, #1760, #1761: the owner reads the rules in force, tries them with a number of Bits,
-// also after one change that is not saved, and saves one change
+// #1729, #1730, #1760, #1761, #1944: the owner reads the rules in force, tries them with a number
+// of Bits, also after one change that is not saved, and saves one change
 // (docs/contracts/http-api-setup-rules-v1.md). An own dispatcher beside the one of the time
 // settings; the composition gives the route numbers.
 #include "milestone_read.hpp"
 #include "overlay_grants.hpp"
+#include "program.hpp"
 #include "protected_post.hpp"
 #include "setup_sections.hpp"
 
@@ -17,6 +18,7 @@
 
 namespace subathon::server::program::setup_rules {
 inline constexpr std::string_view capability = "api.setup-rules.v1";
+inline constexpr std::string_view live_capability = "api.live-rules.v1"; // adds `scope`
 inline constexpr std::string_view target = "/api/v1/setup/rules";
 inline constexpr std::string_view try_target = "/api/v1/setup/rules/try";
 inline constexpr std::string_view draft_target = "/api/v1/setup/rules/draft";
@@ -31,12 +33,9 @@ struct Routes {
 
 struct Ports {
     std::string installation;
-    // The settings in force at the moment of the call, never kept beyond it. On Qt.
-    std::function<const ServerFileConfiguration *()> configuration;
-    // As in setup_time.hpp: puts a committed save in force, and the time of a save.
-    std::function<void(const SqliteWorkResult &, std::unique_ptr<const ServerFileConfiguration>)>
-        publish;
-    overlay::Clock utc;
+    // The settings and the rules in force at the moment of a call, and both saves. On Qt.
+    Program &program;
+    overlay::Clock utc;            // the time of a save before the Start
     std::function<bool()> current; // the pinned policy, on Qt
     // Inside the unit: pin, session and owner, as in setup_time.hpp.
     std::function<milestone::Access(SqliteWorkContext &, const SqliteWorkSession &,
@@ -60,10 +59,10 @@ class Dispatcher final {
 
   private:
     struct Operation;
-    // Inside the unit, for the current owner only: a draft from step 3 of §6.4 on, or a save.
+    // Inside the unit, for the current owner only: a draft from step 3 of §6.4 on, or a save, both
+    // before the Start or for the running event.
     milestone::Access change(Operation &op, SqliteWorkContext &context,
-                             const SqliteWorkSession &session, const std::string &author,
-                             const ServerFileConfiguration &file) const;
+                             const SqliteWorkSession &session, const std::string &author) const;
     // Steps 4 to 11 of §6.4, for both.
     RulesSave check(Operation &op, const SqliteWorkSession &session, const std::string &author,
                     const ServerFileConfiguration &file) const;

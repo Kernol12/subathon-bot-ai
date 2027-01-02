@@ -1,4 +1,4 @@
-# Connector intake review holds — check order (revision 1)
+# Connector intake review holds — check order (revision 2)
 
 Part of [connector-intake-holds-v1.md](connector-intake-holds-v1.md); both files are one contract revision (advisor
 882.4); 882.7 supersedes the 882.3 order for list A; 882.9 refines 882.8's R882C-31 order (288.27 first). This file

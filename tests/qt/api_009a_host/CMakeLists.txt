@@ -285,7 +285,7 @@ if(SUBATHON_BUILD_API_1330_HOST_TESTS)
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
     foreach(row HR01 HR02 HR03 HR04 HR05 HR06 HR07 HR08 HR09 HR10 HR11 HR12 HR13 HR14 HR15 HR16 HR17
-            HR18 HR19 HR20 HR21 HR22 HR23 HR24 HR25)
+            HR18 HR19 HR20 HR21 HR22 HR23 HR24 HR25 HR26)
         add_test(NAME api-1330-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1330-host.${row} PROPERTIES
             LABELS "api-1330-host;acceptance;qt;server;loopback" TIMEOUT 240
@@ -366,6 +366,7 @@ if(SUBATHON_BUILD_API_1729_HOST_TESTS)
             RD01 RD02 RD03 RD04 RD05 RD06 RD07 RD08 RD09 RD10 RD11 RD12 RD13 RD14 RD15 RD16 RD17 RD18
             RS01 RS02 RS03 RS04 RS05 RS06 RS07 RS08 RS09 RS10 RS11 RS12 RS13 RS14 RS15 RS16 S1
             RA01 RA02 RA03
+            LR01 LR02 LR03 LR04 LR05 LR06 LR07 LR08 LR09 LR10 LR11 LR12 LR13
             MS01 MS02 MS02P MS03 MS04 MS05 MS06 MS08 MS09 MS10 MS11 MS12 MS13 MS14 MS15 MS16)
         add_test(NAME api-1729-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1729-host.${row} PROPERTIES

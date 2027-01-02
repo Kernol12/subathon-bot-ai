@@ -236,7 +236,7 @@ struct ReviewRig : Consoles {
         resetConsole();
         return listen() && connect();
     }
-    bool hold(const std::string &type, const std::string &name, const std::string &facts) {
+    void notify(const std::string &type, const std::string &name, const std::string &facts) {
         const auto text = json("{'metadata':{'message_id':'n-" + std::to_string(++sent) +
                                "','message_type':'notification','subscription_type':'" + type +
                                "','subscription_version':'1'},'payload':{'subscription':{'type':'" +
@@ -244,6 +244,9 @@ struct ReviewRig : Consoles {
                                user + "'}},'event':{'broadcaster_user_id':'" + user +
                                "','user_id':'2001','user_name':" + name + "," + facts + "}}}");
         tw.invoke([&] { tw.receive(ws978::Text{tw.id, text}); });
+    }
+    bool hold(const std::string &type, const std::string &name, const std::string &facts) {
+        notify(type, name, facts);
         return QTest::qWaitFor([&] { return count("subathon_rule_intake WHERE phase=3") == sent; },
                                10000);
     }
@@ -928,6 +931,88 @@ class Review1330 final : public QObject {
                             "'main_added_ms':'2000','debt_repaid_ms':'0','cap_loss_ms':'3000',"
                             "'micro_points':'2500000'}",
                             1)));
+    }
+    // #1944: the owner replaces the rule while the event is paused. A held Cheer keeps the rules
+    // of its arrival, and the next one on the same connection gets the new ones.
+    void HR26() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer() && r.cheer());
+        SAME(r.decide("accept", "01", r.revision()), ok_reply(example("review-decision-applied")));
+        const auto second = pair(1, 2);
+        const auto consent = r.revision("accept", second);
+        const auto credited = [&r] {
+            return r.ask(credited_path, {{"after_receipt_id", QJsonValue()}});
+        };
+        const auto credit = [](int id, const char *added, const char *lost, const char *points) {
+            return about(id, ",'kind':'cheer','amount':'250','arrival_utc_ms':'1000',"
+                             "'supporter_name':'Ada','timed':true,'actual':{'main_added_ms':'" +
+                                 std::string(added) + "','debt_repaid_ms':'0','cap_loss_ms':'" +
+                                 lost + "','micro_points':'" + points + "'}");
+        };
+        const auto first = credit(0, "2000", "3000", "2500000");
+        QVERIFY(credited() == page(first));
+        const int connected = r.tw.opens, claims = int(r.claims());
+        // The rule of open978 with 1,000 ms and one point, as a request writes it.
+        const auto rules = [&r] {
+            return QJsonDocument::fromJson(
+                       bytes_of(payload(r.wire(request("GET", "/api/v1/setup/rules", r.auth())))))
+                .object();
+        };
+        const QJsonValue base = rules()["configuration_ref"];
+        const auto change = json(
+            "{'rule_ref':'737562','name':'Subscription or cheer',"
+            "'description':'One minute per qualifying event','enabled':true,'priority':'0',"
+            "'exclusive_group_ref':null,'excluded_rule_refs':[],'common_condition':[],'triggers':["
+            "{'kind':'subscription','condition':[{'text':{'field':'subscription_tier',"
+            "'op':'equal','value':'1000'}}]},{'kind':'cheer','condition':[{'count':{"
+            "'field':'bits','op':'at_least','value':'100'}}]}],'actions':["
+            "{'action_ref':'616464','delta':{'unit':'milliseconds','target_ref':'6d61696e',"
+            "'fixed':'1000'}},{'action_ref':'706f696e7473','delta':{'unit':'micro_points',"
+            "'target_ref':'676f616c73','fixed':'1000000'}}]}");
+        const auto reply =
+            r.ask("/api/v1/setup/rules/save", {{"scope", "live"},
+                                               {"configuration_ref", base},
+                                               {"kind", "replace"},
+                                               {"index", "0"},
+                                               {"definition", QString::fromStdString(change)},
+                                               {"operation_id", "01"},
+                                               {"expected_revision", "0"}});
+        const auto live = rules();
+        QVERIFY(live["configuration_ref"] != base);
+        SAME(reply, ok_reply(json("{'accepted':true,'revision':'1','configuration_ref':'" +
+                                  live["configuration_ref"].toString().toStdString() +
+                                  "','version_ref':'73657475702f312f30'}"))); // setup/1/0
+        QStringList fixed;
+        for (const QJsonValue action : live["definitions"].toArray().first()["actions"].toArray())
+            fixed << action["delta"]["fixed"].toString();
+        QCOMPARE(fixed, (QStringList{"1000", "1000000"}));
+        QCOMPARE(r.revision("accept", second), consent);
+        SAME(r.decide("accept", "02", consent, second),
+             ok_reply(about("accept",
+                            ",'operation_id':'02','status':'applied','actual':{"
+                            "'main_added_ms':'0','debt_repaid_ms':'0','cap_loss_ms':'5000',"
+                            "'micro_points':'2500000'}",
+                            1)));
+        QVERIFY(r.manual(false, "03"));
+        r.notify("channel.cheer", "'Ada'", "'is_anonymous':false,'bits':250");
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                return r.count("subathon_rule_intake WHERE phase=4 AND "
+                               "receipt_id=X'0000000000000003'") == 1;
+            },
+            10000));
+        QVERIFY(credited() == page(first + ',' + credit(1, "0", "5000", "2500000") + ',' +
+                                   credit(2, "0", "1000", "1000000")));
+        QCOMPARE(r.claims(), claims + 2);
+        QCOMPARE(r.mainTime(false), 82000);
+        const auto progress =
+            QJsonDocument::fromJson(
+                bytes_of(payload(r.wire(request("GET", "/api/v1/milestones/progress", r.auth())))))
+                .object();
+        QCOMPARE(progress["score_micro_points"], QJsonValue("6000000"));
+        QCOMPARE(progress["completed_count"], QJsonValue("3"));
+        QCOMPARE(r.count("subathon_milestone_groups"), 3);
+        QCOMPARE(int(r.tw.opens), connected);
     }
     // The size of the encoded reply, and the rows that no row over the store has.
     void HR19() {

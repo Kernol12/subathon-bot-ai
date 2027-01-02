@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 44 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927, #1677); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 45 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927, #1677, #1944); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -831,7 +831,7 @@
       "get": {
         "operationId": "readSetupRules",
         "summary": "Read the rules in force",
-        "description": "Protected read for the current enrolled owner, capability api.setup-rules.v1. No fresh authentication. See docs/contracts/http-api-setup-rules-v1.md.",
+        "description": "Protected read of the rules in force for the current enrolled owner, capability api.setup-rules.v1. No fresh authentication. See docs/contracts/http-api-setup-rules-v1.md.",
         "security": [
           {"DesktopAccountSession": []},
           {"BrowserAccountSession": []}
@@ -2627,7 +2627,7 @@
       "post": {
         "operationId": "trySetupRules",
         "summary": "Show what each rule does with a number of Bits",
-        "description": "Owner-only projection with api.setup-rules.v1. No operation_id or fresh authentication. See docs/contracts/http-api-setup-rules-v1.md section 5.",
+        "description": "Owner-only projection of the rules in force with api.setup-rules.v1. No operation_id or fresh authentication. See docs/contracts/http-api-setup-rules-v1.md section 5.",
         "security": [
           {"DesktopAccountSession": []},
           {"BrowserAccountSession": []}
@@ -2687,7 +2687,7 @@
       "post": {
         "operationId": "draftSetupRules",
         "summary": "Try one change of the rules without saving it",
-        "description": "Owner-only check with api.setup-rules.v1 before the first Start. No operation_id or fresh authentication. See docs/contracts/http-api-setup-rules-v1.md section 6.",
+        "description": "Owner-only check with api.setup-rules.v1 before the first Start, or with scope and api.live-rules.v1 during the event. No operation_id or fresh authentication. See docs/contracts/http-api-setup-rules-v1.md section 6.",
         "security": [
           {"DesktopAccountSession": []},
           {"BrowserAccountSession": []}
@@ -2747,8 +2747,8 @@
     "/api/v1/setup/rules/save": {
       "post": {
         "operationId": "saveSetupRules",
-        "summary": "Save one change of the rules before the first Start",
-        "description": "Owner only, capability api.setup-rules.v1, no fresh authentication. See docs/contracts/http-api-setup-rules-v1.md section 7.",
+        "summary": "Save one change of the rules",
+        "description": "Owner only, capability api.setup-rules.v1 before the first Start, with scope and api.live-rules.v1 during the event. No fresh authentication. See docs/contracts/http-api-setup-rules-v1.md section 7.",
         "security": [
           {"DesktopAccountSession": []},
           {"BrowserAccountSession": []}
@@ -4524,7 +4524,7 @@
       },
       "SetupRuleDraftRequest": {
         "type": "object", "additionalProperties": false,
-        "description": "One change of the rules before the first Start. The ranges of index and to in the current list and the size of the whole request are documented obligations.",
+        "description": "One change of the rules, before the first Start or with scope for the running event. The ranges of index and to in the current list and the size of the whole request are documented obligations.",
         "required": ["bits", "configuration_ref", "kind", "index"],
         "properties": {
           "bits": {"$ref": "#/components/schemas/SetupTrialRequest/properties/bits"},
@@ -4536,7 +4536,8 @@
             "type": "string", "maxLength": 4096,
             "contentMediaType": "application/json",
             "contentSchema": {"$ref": "#/components/schemas/SetupRuleDraftDefinition"}
-          }
+          },
+          "scope": {"type": "string", "const": "live"}
         },
         "oneOf": [
           {"properties": {"kind": {"enum": ["new", "replace"]}, "to": false}, "required": ["definition"]},
@@ -4614,6 +4615,7 @@
           "index": {"$ref": "#/components/schemas/SetupRuleDraftRequest/properties/index"},
           "to": {"$ref": "#/components/schemas/SetupRuleDraftRequest/properties/index"},
           "definition": {"$ref": "#/components/schemas/SetupRuleDraftRequest/properties/definition"},
+          "scope": {"$ref": "#/components/schemas/SetupRuleDraftRequest/properties/scope"},
           "operation_id": {"$ref": "#/components/schemas/TimerReference"},
           "expected_revision": {"$ref": "#/components/schemas/SetupTime/properties/revision"}
         },
