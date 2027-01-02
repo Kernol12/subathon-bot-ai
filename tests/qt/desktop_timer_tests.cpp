@@ -427,15 +427,7 @@ struct DebtRig : test::SignOutPeer, CorrectionRig {
     }
 };
 
-// #501, F1 and F2: lets the model follow the chosen format, and says whether it can.
-template <class Model> bool follow(Model &model, LanguageModel &language) {
-    if constexpr (requires { model.setLanguageModel(language); }) {
-        model.setLanguageModel(language);
-        return true;
-    }
-    return false;
-}
-// What tells a page that this property has changed.
+// #501, F1 and F2: what tells a page that this property has changed.
 QMetaMethod signalOf(const QObject &model, const char *property) {
     const auto *meta = model.metaObject();
     return meta->property(meta->indexOfProperty(property)).notifySignal();
@@ -1969,7 +1961,7 @@ class DesktopTimerTests : public QObject {
         };
         DebtRig f;
         LanguageModel language("en_US", std::nullopt);
-        const bool bound = follow(f.timer, language);
+        f.timer.setLanguageModel(language);
         QVERIFY(f.tell("7", paused("100"), kHeld) && f.ask("removeTime", "0:00:00.150"));
         QCOMPARE(f.owed() + ' ' + f.shown(), "0:00:00.007 Question -0:00:00.150 - - - -");
         const auto countdown = f.timer.countdownText();
@@ -1977,7 +1969,7 @@ class DesktopTimerTests : public QObject {
         QSignalSpy amounts(&f.timer, signalOf(f.timer, "correctionAmounts"));
         language.setFormatChoice("de_DE");
         QCOMPARE(f.owed(), "0:00:00,007");
-        QVERIFY(bound && debt.count() && amounts.count());
+        QVERIFY(debt.count() && amounts.count());
         QCOMPARE(f.shown(), "Question -0:00:00,150 - - - -");
         QCOMPARE(f.timer.countdownText(), countdown);
         QVERIFY(f.wire.calls.size() == 1 && f.confirm("CarryTimeDebt"));
@@ -2007,7 +1999,7 @@ class DesktopTimerTests : public QObject {
     void F2_theChosenFormatOfARestoredEvent() {
         test::RestoreRig rig;
         LanguageModel language("en_US", std::nullopt);
-        const bool bound = follow(rig.model, language);
+        rig.model.setLanguageModel(language);
         const auto english =
             test::restoreFacts("active main 0:01:30.500 0:02:00.250 waiting false");
         const QString german =
@@ -2022,7 +2014,7 @@ class DesktopTimerTests : public QObject {
         QSignalSpy facts(&rig.model, signalOf(rig.model, "facts"));
         language.setFormatChoice("de_DE");
         QCOMPARE(test::restoreLine(rig.model.facts()), german);
-        QVERIFY(bound && facts.count());
+        QVERIFY(facts.count());
         // Without a choice it is again as the system had it at the reply.
         QLocale::setDefault(QLocale(QLocale::German));
         language.setFormatChoice("");

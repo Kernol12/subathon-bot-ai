@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/login_model.hpp"
 #include "subathon/desktop/timer_status_model.hpp"
 
@@ -76,6 +77,10 @@ class TimerViewModel final : public QObject {
 
     ~TimerViewModel() override;
 
+    // Spells the debt and the amounts in the chosen format. Without one the debt follows the system
+    // as it is now, and each amount as it was when that came.
+    void setLanguageModel(LanguageModel &language);
+
     TimerStatusView view() const;
     bool visible() const;
     QString statusId() const;
@@ -99,7 +104,7 @@ class TimerViewModel final : public QObject {
     bool canRetryCorrection() const;
     CorrectionState correctionState() const { return correctionState_; }
     QString correctionMessageId() const { return correctionMessage_; }
-    QVariantMap correctionAmounts() const { return correctionAmounts_; }
+    QVariantMap correctionAmounts() const;
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void pause();
@@ -134,6 +139,13 @@ class TimerViewModel final : public QObject {
         std::optional<RemovalPolicy> policy = {}; // of a removal that was sent
         QByteArray body = {};
         bool uncertain = false; // an earlier sending may have been stored
+    };
+
+    struct Amount {
+        QString name;
+        qint64 ms;
+        bool sign; // also of a positive one
+        QLocale usual;
     };
 
     void sessionChanged();
@@ -180,7 +192,9 @@ class TimerViewModel final : public QObject {
     std::optional<Correction> correction_;
     CorrectionState correctionState_ = CorrectionState::None;
     QString correctionMessage_;
-    QVariantMap correctionAmounts_;
+    QList<Amount> correctionAmounts_;
+    std::optional<QLocale> format_; // the chosen one
+    QMetaObject::Connection languageConnection_;
 };
 
 } // namespace subathon::desktop

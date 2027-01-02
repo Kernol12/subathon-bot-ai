@@ -24,11 +24,13 @@ and a notice at the top of the page says so until a later save of the same choic
 
 The list beside the language chooses the format of numbers and dates (#501): "Default", "English (US)" or "German
 (Germany)", closed as `1.5` and `1,5`. It applies at once and is kept in the same file as `formatLocale=en_US`, `de_DE` or
-empty. "Default", or any other value there, leaves the points of milestones to the system, a tip in a rule and the durations
-on the page Time with a point, and the rest to the language. The guided setup with its trial, the maximum below the dial, the
-milestones and what is only read on the pages Time and Rules follow it. Support, refunds, time debt, the restored event,
-overlay links and exchange rates do not yet. Inputs, typed dates, times of day, UTC times, counts, percentages and amounts
-with a base unit stay as they are, and nothing that is saved, calculated or shown on stream depends on it.
+empty. "Default", or any other value there, leaves the points of milestones, the time debt, the figures of a change of the
+time by hand, the restored event and the exchange rates to the system, a tip in a rule and the durations on the page Time
+with a point, and the rest, also the times of the overlay links, to the language. All of these follow the choice, as do the
+guided setup with its trial, the maximum below the dial and what is only read on the pages Time and Rules. Held and credited
+support with its refunds do not yet. Inputs, typed dates, times of day except those of the overlay links, UTC times, counts
+except the usage of the rate provider, percentages and amounts with a base unit stay as they are, and nothing that is saved,
+calculated or shown on stream depends on it.
 
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
 `assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
