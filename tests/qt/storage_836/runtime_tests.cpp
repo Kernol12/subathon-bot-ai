@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1328 STORAGE-003b live clock runtime: one method per RT row of EXAMPLES.md. The clock runs on
-// a real writer over the store rows' disposable v22 stores, with a scripted sampler, counting
+// a real writer over the store rows' disposable stores, with a scripted sampler, counting
 // entropy and a manual scheduler; RT19 runs QtLiveScheduler on the event loop. Every expected
 // value (timers, segments, SAS1 documents, slot rows, delays) is derived by hand from the table.
 #include "../support/sqlite_account_sessions_fixture.hpp"

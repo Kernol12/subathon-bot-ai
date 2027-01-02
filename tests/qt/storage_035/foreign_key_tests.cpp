@@ -115,9 +115,13 @@ void last_step(bool parent) {
 
     const auto log = std::make_shared<QList<Probe>>();
     std::optional<sd::SuccessorMeterReading> left;
-    int deliveries = 0, commits = 0;
+    int readings = 0, deliveries = 0, commits = 0; // A reading comes right before the commit.
     const auto result =
-        advance(s.writer, [&left](auto reading) { left = reading; },
+        advance(s.writer,
+                [&](auto reading) {
+                    left = reading;
+                    ++readings;
+                },
                 {recording(log), [&](const auto &) { ++deliveries; }, [&] { ++commits; }});
     QCoreApplication::processEvents();
     require(*log == (parent ? committed : appended) && deliveries == 1 && commits == parent &&
@@ -158,11 +162,14 @@ void last_step(bool parent) {
                 (parent || (s.file.seal() == seal && picture(s.path()) == stopped)),
             "The reopen changes nothing");
     QCoreApplication::processEvents();
-    require(*log == (parent ? committed : appended) && deliveries == 1 && commits == parent,
-            QString("After the shutdowns still 1 delivery and %1 commits, not %2 and %3")
+    require(*log == (parent ? committed : appended) && deliveries == 1 && commits == parent &&
+                readings == parent,
+            QString("After the shutdowns still 1 delivery, %1 commits and as many readings, not "
+                    "%2, %3 and %4")
                 .arg(int(parent))
                 .arg(deliveries)
-                .arg(commits));
+                .arg(commits)
+                .arg(readings));
 }
 } // namespace
 
@@ -202,8 +209,17 @@ class Storage035ForeignKeyTests final : public QObject {
                     "No probe, no hook, no completion and the same stopped file");
             seed(s, true);
             s.open();
-            s3::expect_current(advance(s.writer, hook, {recording(log), {}, hook}), 2, 1);
+            int deliveries = 0;
+            const auto count = [&deliveries](const auto &) { ++deliveries; };
+            s3::expect_current(advance(s.writer, hook, {recording(log), count, hook}), 2, 1);
             require(*log == committed && hooks == 2, "The same admission runs the step");
+            require(s.writer.open(s.path(), s3::setup_profile) == StorageError::none &&
+                        head(s.writer) == 2,
+                    "The advanced store reopens");
+            s3::shutdown_writer(s.writer);
+            QCoreApplication::processEvents();
+            require(*log == committed && hooks == 2 && deliveries == 1,
+                    "One delivery and no later hook through the shutdown");
         });
     }
 };

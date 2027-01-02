@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // STORAGE-041 (#835) fixture for contract C1 (docs/contracts/storage-041-keyed-recovery-v1.md,
-// C1a, and docs/contracts/storage-041-keyed-resolution-v1.md, C1b). A disposable v22 store is
-// advanced from a blank file by the guarded production advance (as session_018/fixture.hpp),
+// C1a, and docs/contracts/storage-041-keyed-resolution-v1.md, C1b). A disposable store starts
+// as release 1 on the domain list (#738, as session_018/fixture.hpp),
 // its W1 initial unit stages head o, the slot S(1, 1) and root (1, 0), and the slot document is
 // then set to the restart cut of the row. Every stored literal (SAS1 state, slot document,
 // root envelope, framing) is encoded here field by field from the contract and fix2 l.49-52,
 // never produced by the code under test. Expected values come from the contract tables.
+#include "../storage_003/release_store.hpp"
 #include "../storage_003/w2_w4_fixture.hpp"
 #include "keyed_recovery_store.hpp"
 #include "sqlite_clock_follow_p.hpp"
@@ -323,15 +324,7 @@ struct StoreSpec {
 class Store final {
   public:
     explicit Store(const StoreSpec &spec = {}) : spec_(spec) {
-        file_.create_blank();
-        {
-            const auto witness = s3::candidate(file_, {0, detail::ClockPredecessor::blank, {}, {}});
-            SqliteWriter migrator;
-            require(migrator.open(file_.path(), s3::profile(s3::blank_advance)) ==
-                        StorageError::none,
-                    "Migration writer opens the blank disposable file");
-            s3::expect_guarded_v22_advance(migrator, s3::compiled_successor(), witness);
-        }
+        s3::create_release(file_);
         const auto state = snapshot_of(spec.head);
         const RetainedDocument configuration{
             {RetainedKind::configuration, str(spec.head.configuration)}, "configuration", {}};
@@ -353,6 +346,43 @@ class Store final {
                     "W1 stages head o, the slot S(1, 1) and root (1, 0)");
         });
         set_slot(spec.slot);
+        s3::expect_added(file_, seeded_rows());
+    }
+
+    // What W1 and set_slot stored, before the first operation of a row: the reviewed literals of W1
+    // with the fields of the spec. The encoders give these literals for the plain head, slot, root.
+    s3::Added seeded_rows() const {
+        using s3::blob, s3::integer;
+        const auto &[h, s, scope, op] = spec_;
+        HeadSpec plain; // Active, in Main
+        plain.timer.main_remaining_ms = 10'000, plain.timer.grace_remaining_ms = 0;
+        require(sas1(plain) == w2::sas_a && initial_slot({}) == s3::slot_document &&
+                    root_document("S", "J", "A", "A", {0, 0, 1, 1}) == s3::seed_root,
+                "The encoders of this file against the reviewed literals");
+        const auto token = blob(h.token), configuration = blob(h.configuration);
+        const auto main = integer(h.timer.main_remaining_ms),
+                   grace = integer(h.timer.grace_remaining_ms);
+        auto added =
+            s3::w1_rows({token, blob(w2::state_format.c_str()), blob(sas1(h)), configuration,
+                         integer(int(h.timer.lifecycle)), integer(int(h.timer.phase)), main, grace,
+                         integer(h.timer.awaiting_confirmation), integer(h.debt),
+                         integer(qint64(h.balances.size()))});
+        added.at("subathon_retained_configurations")[0][0] = configuration;
+        added.at("subathon_app_head")[0][1] = token;
+        auto &root = added.at("subathon_clock_evidence")[0],
+             &slot = added.at("subathon_clock_checkpoint")[0];
+        root = SqlRow{root[0],       root[1],         root[2], blob(s.installation),
+                      blob(s.timer), blob(s.lineage), token,   configuration,
+                      root[8],       blob(scope),     blob(op)} +
+               root.sliced(11);
+        root.last() = blob(root_document(scope, op, h.token, h.token, {0, 0, 1, 1}));
+        slot = SqlRow{slot[0], token, configuration} + slot.sliced(3, 6) + SqlRow{main, grace} +
+               slot.sliced(11);
+        slot.last() = blob(slot_document(s));
+        for (const auto &b : h.balances)
+            added["subathon_app_balances"].append(
+                SqlRow{token, integer(b.kind), blob(b.target), integer(b.units)});
+        return added;
     }
 
     // A byte-for-byte copy of the stopped `source` store (an "old closure" kept aside).

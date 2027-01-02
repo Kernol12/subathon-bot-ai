@@ -109,6 +109,53 @@ const detail::ClockPreOpenWitness ready_witness{21, Predecessor::ready, "A", "K"
 const detail::ClockPreOpenWitness active_witness{21, Predecessor::active, "A", "K"};
 const detail::ClockPreOpenWitness blank_witness{0, Predecessor::blank, {}, {}};
 
+// The helpers of nonGoverningControls.
+SqlRows read(const DisposableFile &file, const QString &sql) {
+    SqliteReader reader;
+    require(reader.open(file.path()) == StorageError::none, "Independent reader opens fixture");
+    const auto result = reader.read({sql, {}}, 1024);
+    require(result.error == StorageError::none, "Independent reader executes selected query");
+    return result.rows;
+}
+
+void expect_history(const DisposableFile &file, int version) {
+    expect_rows(read(file, select_history), expected_history(version), "Independent fixed history");
+}
+
+void open(SqliteWriter &writer, const DisposableFile &file) {
+    require(writer.open(file.path(), setup_profile) == StorageError::none,
+            "Normal writer opens fixture");
+}
+
+detail::ClockPreOpenWitness create_v21(const DisposableFile &file) {
+    file.create_blank();
+    const auto manifest = milestone_slot_interruption_repository_manifest();
+    verify_manifest(manifest, 21);
+    {
+        SqliteWriter writer;
+        open(writer, file);
+        expect_current(migrate(writer, request(MigrationMode::advance, manifest)), 21, 21);
+    }
+    expect_history(file, 21);
+    expect_rows(read(file, select_head), {}, "Exact v21 queue fixture has no application head");
+    const detail::ClockPreOpenWitness expected{21, Predecessor::no_head, {}, {}};
+    const auto probe = probe_stopped(file, setup_profile);
+    require(probe.disposition == detail::ClockPreOpenResult::Disposition::candidate &&
+                probe.reason == MigrationReason::none && probe.witness == expected,
+            "Authenticated stopped v21 no-head basis");
+    DisposableFile backup;
+    file.copy_to(backup);
+    expect_history(backup, 21);
+    return *probe.witness;
+}
+
+void drain(SqliteWriter &writer) {
+    auto done = std::make_shared<bool>(false);
+    require(writer.shutdown([done] { *done = true; }) == StorageError::none &&
+                QTest::qWaitFor([done] { return *done; }, 10000),
+            "Shutdown drains all accepted items and closes the writer");
+}
+
 } // namespace
 
 class Storage003CatalogTests final : public QObject {
@@ -507,6 +554,67 @@ class Storage003CatalogTests final : public QObject {
                                           observed->diagnose(result));
             }
             inspect_old(predecessor.file, false);
+        });
+    }
+
+    // #738: from STORAGE-033. A store without a catalog and a v21 store do not govern: reserved
+    // names, DDL and a batch are ordinary there, also after a reopen.
+    void nonGoverningControls() {
+        check([] {
+            DisposableFile generic;
+            generic.create_blank();
+            {
+                SqliteWriter writer;
+                open(writer, generic);
+                auto result = std::make_shared<std::optional<WriteResult>>();
+                const WriteBatch seed{{"CREATE TABLE subathon_catalog(v INTEGER)", {}},
+                                      {"INSERT INTO subathon_catalog VALUES (7)", {}}};
+                const auto admission =
+                    writer.enqueue(seed, [result](auto value) { *result = std::move(value); });
+                require(admission == StorageError::none, "Generic batch is admitted");
+                require(QTest::qWaitFor([result] { return result->has_value(); }, 10000) &&
+                            (**result).error == StorageError::none,
+                        "Generic batch creates and inserts under the reserved-looking name");
+                expect_commit(qt_test_support::run_work(
+                    writer,
+                    [](auto context) {
+                        const auto session = context.begin();
+                        expect_rows(session.execute({"SELECT v FROM subathon_catalog", {}}),
+                                    {{integer(7)}}, "Generic work reads the committed batch value");
+                        (void)session.execute({"UPDATE subathon_catalog SET v=8", {}});
+                        session.commit();
+                        return 1;
+                    },
+                    10000));
+                drain(writer);
+            }
+            expect_rows(read(generic, "SELECT v FROM subathon_catalog"), {{integer(8)}},
+                        "Reopened generic store sees work value 8");
+
+            DisposableFile legacy;
+            (void)create_v21(legacy);
+            SqliteWriter writer;
+            open(writer, legacy);
+            expect_commit(qt_test_support::run_work(
+                writer,
+                [](auto context) {
+                    const auto session = context.begin();
+                    (void)session.execute({"CREATE TABLE storage_033_probe(v INTEGER)", {}});
+                    session.commit();
+                    return 1;
+                },
+                10000));
+            auto result = std::make_shared<std::optional<WriteResult>>();
+            require(writer.enqueue({{"INSERT INTO storage_033_probe VALUES (7)", {}}},
+                                   [result](auto value) { *result = std::move(value); }) ==
+                        StorageError::none,
+                    "Legacy batch may insert into the table committed by legacy work");
+            drain(writer);
+            require(*result && (**result).error == StorageError::none,
+                    "Legacy production batch commits");
+            expect_rows(read(legacy, "SELECT v FROM storage_033_probe"), {{integer(7)}},
+                        "Legacy production reader sees committed value");
+            expect_history(legacy, 21);
         });
     }
 };

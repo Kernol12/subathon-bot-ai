@@ -655,8 +655,6 @@ enum class Setup {
     never_opened,
     shutdown,            // shutdown(c) in the probe's owner turn (A13a)
     stopped,             // the shutdown completion ran before the probe (A13b)
-    reserved,            // a live v23 reservation and A14's negative control
-    reserved_shutdown,   // A23b
     full,                // A18a-1: ordinary W(1), then recovery W(2) with I_s, in one turn
     full_recovery_first, // A18a-2
     full_shutdown        // A27
@@ -676,7 +674,7 @@ const std::vector<Refusal> &refusal_cases() {
     using P = Probe;
     constexpr auto inv = StorageError::invalid_work, wt = StorageError::wrong_thread,
                    sh = StorageError::shutting_down, no = StorageError::not_open,
-                   bu = StorageError::busy, qf = StorageError::queue_full;
+                   qf = StorageError::queue_full;
     constexpr Inc i197{197, 27'459'668, 98, 27'459'668};
     constexpr qsizetype st = 9'223'372'036'854'775'611, by = 9'223'372'036'827'316'139,
                         rw = 9'223'372'036'854'775'709;
@@ -693,7 +691,6 @@ const std::vector<Refusal> &refusal_cases() {
         {"A12", S::never_opened, D, caps, P::body, false, no},
         {"A13a", S::shutdown, D, caps, P::body, false, sh},
         {"A13b", S::stopped, D, caps, P::body, false, sh},
-        {"A14", S::reserved, D, caps, P::body, false, bu},
         {"A15", S::open, D, caps, P::no_work, false, inv},
         {"A16", S::open, D, caps, P::no_completion, false, inv},
         {"A18a-1", S::full, Ls, Is, P::body, false, qf},
@@ -704,14 +701,10 @@ const std::vector<Refusal> &refusal_cases() {
         {"A21b", S::full, Ls, {-1, 0, 0, 0}, P::body, false, inv},
         {"A21c", S::full, Ls, caps, P::no_work, false, inv},
         {"A21d", S::full, {2, st + 1, 65536, by, rw, by}, caps, P::body, false, inv},
-        {"A22a", S::reserved, D, caps, P::body, true, wt},
         {"A22b", S::shutdown, D, caps, P::body, true, wt},
         {"A22c", S::never_opened, D, caps, P::body, true, wt},
         {"A22d", S::open, D, caps, P::no_work, true, wt},
         {"A22e", S::full, Ls, caps, P::body, true, wt},
-        {"A23b", S::reserved_shutdown, D, caps, P::body, false, sh},
-        {"A25a", S::reserved, D, i197, P::body, false, bu},
-        {"A25b", S::reserved, D, caps, P::no_work, false, bu},
         {"A27", S::full_shutdown, Ls, caps, P::body, false, sh},
         {"A28a", S::never_opened, D, i197, P::body, false, no},
         {"A28b", S::never_opened, D, caps, P::no_work, false, no},
@@ -857,7 +850,7 @@ class KeyedRecoveryWriterTests final : public QObject {
         });
     }
 
-    // A2-A9, A11-A16, A18a, A19-A22, A23b, A25, A27, A28 and S2-S6, with RW.
+    // A2-A9, A11-A13, A15, A16, A18a, A19-A21, A22b-A22e, A27, A28 and S2-S6, with RW.
     void refusals_data() {
         QTest::addColumn<int>("index");
         for (std::size_t i = 0; i < refusal_cases().size(); ++i)
@@ -870,12 +863,11 @@ class KeyedRecoveryWriterTests final : public QObject {
             using S = Setup;
             const bool full = c.setup == S::full || c.setup == S::full_recovery_first ||
                               c.setup == S::full_shutdown;
-            const bool stops = c.setup == S::shutdown || c.setup == S::stopped ||
-                               c.setup == S::reserved_shutdown || c.setup == S::full_shutdown;
+            const bool stops =
+                c.setup == S::shutdown || c.setup == S::stopped || c.setup == S::full_shutdown;
             Store s;
             QList<RunPtr> setup;
             SqlRows writes;
-            const auto control = fresh();
             const auto stopped = std::make_shared<int>(0);
             if (c.setup != S::never_opened)
                 s.open(c.limits);
@@ -893,12 +885,6 @@ class KeyedRecoveryWriterTests final : public QObject {
                              "Setup: keyed recovery W(2) with I_s");
                 setup = {o, r};
                 writes = {counter(1), counter(2)};
-            }
-            sd::V23StoppedWriterLease lease;
-            if (c.setup == S::reserved || c.setup == S::reserved_shutdown) {
-                lease = sd::V23RebuildAccess::acquire(s.writer);
-                admitted(ordinary(s.writer, control, seq({Z})), StorageError::busy,
-                         "Negative control: ordinary work under the v23 reservation");
             }
             if (stops)
                 admitted(s.writer.shutdown([stopped] { ++*stopped; }), StorageError::none,
@@ -934,7 +920,7 @@ class KeyedRecoveryWriterTests final : public QObject {
                 outcome(*r, "Admitted setup work");
             for (const auto &r : setup) // V1252T2-1
                 empty_sets(*r, "Admitted setup work");
-            for (const auto &r : {control, p, q}) {
+            for (const auto &r : {p, q}) {
                 expect(r->body, 0, "Refused body calls");
                 expect(r->done, 0, "Refused completion calls");
             }

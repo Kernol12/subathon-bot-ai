@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "constraint_specimen.hpp"
+#include "release_store.hpp"
 
 namespace {
 using namespace storage_003_fixture;
 using Initial = ConstraintSpecimen::Initial;
 using Mutation = ConstraintSpecimen::Mutation;
-using detail::ClockPredecessor;
 
 inline constexpr auto select_slots =
     "SELECT singleton,base_token,configuration_ref,format_version,generation,revision,root_ordinal,"
@@ -46,23 +46,6 @@ void expect_seed(const DisposableFile &file) {
     expect_rows(read(reader, read_join), {seed_join}, "Independent joined head, slot and root");
 }
 
-void advance_to_22(const DisposableFile &file, const detail::ClockPreOpenWitness &expected,
-                   const Charge &charge) {
-    const auto manifest = compiled_successor();
-    const auto witness = candidate(file, expected);
-    DisposableFile backup;
-    file.copy_to(backup);
-    SqliteWriter owner;
-    require(owner.open(file.path(), profile(charge)) == StorageError::none,
-            "Normal owner opens after read-only admission and matching backup");
-    expect_guarded_v22_advance(owner, manifest, witness);
-}
-
-void advance_blank(const DisposableFile &file) {
-    file.create_blank();
-    advance_to_22(file, {0, ClockPredecessor::blank, {}, {}}, blank_advance);
-}
-
 void install_seed(const DisposableFile &file) {
     using namespace subathon::core;
     {
@@ -74,7 +57,7 @@ void install_seed(const DisposableFile &file) {
     }
     SqliteWriter owner;
     require(owner.open(file.path(), setup_profile) == StorageError::none,
-            "Normal writer owns the v22 work item");
+            "Normal writer owns the work item");
     const auto stop = std::make_shared<WorkError>(WorkError::none);
     const auto result = qt_test_support::run_work(
         owner,
@@ -103,6 +86,8 @@ void install_seed(const DisposableFile &file) {
             QString("First stop: private initial checkpoint stage, work reason %1")
                 .arg(static_cast<int>(*stop)));
     expect_commit(result);
+    shutdown_writer(owner);
+    expect_added(file, w1_rows(active_state));
 }
 
 } // namespace
@@ -116,7 +101,7 @@ class Storage003WriterTests final : public QObject {
     void w1NormalInitialOwner() {
         check([] {
             DisposableFile file;
-            advance_blank(file);
+            create_release(file);
             install_seed(file);
             expect_seed(file);
         });
@@ -125,7 +110,7 @@ class Storage003WriterTests final : public QObject {
     void w1JoinedReadBudget() {
         check([] {
             DisposableFile file;
-            advance_blank(file);
+            create_release(file);
             install_seed(file);
             for (const qsizetype available : {joined_bytes, joined_bytes - 1}) {
                 auto limits = setup_profile;
@@ -158,7 +143,7 @@ class Storage003WriterTests final : public QObject {
     void w1MissingHeadPhysical() {
         check([] {
             DisposableFile file;
-            advance_blank(file);
+            create_release(file);
             {
                 ConstraintSpecimen specimen(file);
                 specimen.begin();
@@ -189,7 +174,7 @@ class Storage003WriterTests final : public QObject {
     void w1OccupiedSingletonPhysical() {
         check([] {
             DisposableFile owner_file;
-            advance_blank(owner_file);
+            create_release(owner_file);
             install_seed(owner_file);
             DisposableFile file;
             owner_file.copy_to(file);
@@ -218,9 +203,8 @@ class Storage003WriterTests final : public QObject {
     void w1SlotlessHeadUpdatePhysical() {
         check([] {
             ProtectedPredecessor predecessor(true);
-            advance_to_22(predecessor.file, {21, ClockPredecessor::ready, "A", "K"}, ready_advance);
             DisposableFile copy;
-            predecessor.file.copy_to(copy);
+            create_slotless(copy, predecessor.file);
             {
                 ConstraintSpecimen specimen(copy);
                 specimen.begin();
@@ -241,7 +225,7 @@ class Storage003WriterTests final : public QObject {
     void w1UnreferencedEvidencePhysical() {
         check([] {
             DisposableFile owner_file;
-            advance_blank(owner_file);
+            create_release(owner_file);
             install_seed(owner_file);
             DisposableFile file;
             owner_file.copy_to(file);
@@ -263,7 +247,7 @@ class Storage003WriterTests final : public QObject {
     void w1RuntimeRecipeDenials() {
         check([] {
             DisposableFile source;
-            advance_blank(source);
+            create_release(source);
             install_seed(source);
             DisposableFile file;
             source.copy_to(file);

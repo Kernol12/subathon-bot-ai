@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1328 STORAGE-003b fixture for the read rows R1-R3 and the runtime rows RT1-RT20 of
-// EXAMPLES.md: the empty v22 store, the read runner and whole-value comparisons. Expected values
+// EXAMPLES.md: the empty release, the read runner and whole-value comparisons. Expected values
 // come from EXAMPLES.md, derived by hand; nothing here is produced by the code under test.
 #include "fixture.hpp"
 
 namespace storage_836 {
 namespace s3 = storage_003_fixture;
 
-// An empty v22 store: the guarded production advance from a blank file and no W1 seed, so it
+// An empty store: release 1 on the domain list (#738) and no W1 seed, so it
 // has no head, no slot and no evidence.
 class EmptyStore final {
   public:
-    EmptyStore() {
-        file_.create_blank();
-        const auto witness = s3::candidate(file_, {0, sd::ClockPredecessor::blank, {}, {}});
-        SqliteWriter migrator;
-        require(migrator.open(file_.path(), s3::profile(s3::blank_advance)) == StorageError::none,
-                "Migration writer opens the blank disposable file");
-        s3::expect_guarded_v22_advance(migrator, s3::compiled_successor(), witness);
-    }
+    EmptyStore() { s3::create_release(file_); }
     QString path() const { return file_.path(); }
     QByteArray seal() const { return file_.seal(); }
 

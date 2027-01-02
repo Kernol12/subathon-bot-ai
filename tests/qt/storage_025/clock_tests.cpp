@@ -9,6 +9,7 @@
 // w2_w4_probe_tests.cpp:20-75, and service() follows its attempt() at :83-98.
 #include "fixture.hpp"
 
+#include "../storage_003/release_store.hpp"
 #include "../storage_003/w2_w4_observer.hpp"
 
 #include <subathon/server/application_service.hpp>
@@ -22,23 +23,16 @@ using Initial = SqliteBundleInitialDisposition;
 template <typename Body> void commit_unit(const DisposableFile &file, const char *unit, Body body) {
     SqliteWriter writer;
     require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
-            QString("%1: writer opens the authentic v22 store").arg(unit));
+            QString("%1: writer opens the release").arg(unit));
     const auto result = qt_test_support::run_work(writer, body, timeout_ms);
     require(result.transaction == TransactionOutcome::committed && result.error == WorkError::none,
             QString("%1: acknowledged COMMIT").arg(unit));
 }
 
-// The frozen W2-W4 seed: blank v22 store, the SAS1 initial unit and the three
+// The frozen W2-W4 seed: release 1, the SAS1 initial unit and the three
 // source units, each committed by its shipped owner.
 void seed(const DisposableFile &file) {
-    file.create_blank();
-    {
-        const auto witness = candidate(file, {0, detail::ClockPredecessor::blank, {}, {}});
-        SqliteWriter migrator;
-        require(migrator.open(file.path(), profile(blank_advance)) == StorageError::none,
-                "Migration writer opens the blank disposable file");
-        expect_guarded_v22_advance(migrator, compiled_successor(), witness);
-    }
+    create_release(file);
     commit_unit(file, "Initial SAS1 unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
         const auto staged = detail::stage_clock_checkpoint_initial(
@@ -74,6 +68,7 @@ void seed(const DisposableFile &file) {
         session.commit();
         return 1;
     });
+    expect_added(file, sas1_rows());
 }
 
 // A side edit of the store, applied after the writer opened. The writer's catalog
@@ -122,7 +117,8 @@ QString outcome(const ApplicationServiceCompletion &c) {
 }
 QString refused(WorkError e) { return "refused:" + QString::number(int(e)); }
 
-// The seed owner run again on the seeded store, in a unit that never commits.
+// The seed owner run again on the seeded store, in a unit that never commits. Version 1 refuses an
+// occupied store with invalid_statement after the same three reads and before any write (#738).
 QString seed_again(const DisposableFile &file, const Edit &edit = {},
                    StorageLimits limits = unit_writer_limits) {
     SqliteWriter writer;
@@ -134,28 +130,37 @@ QString seed_again(const DisposableFile &file, const Edit &edit = {},
         writer,
         [&got](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
+            const SqlStatement changes{"SELECT total_changes()", {}};
+            const auto before = session.execute(changes);
             const auto staged = detail::stage_clock_checkpoint_initial(
                 session, configuration, initial_state, initial_checkpoint);
+            const auto *error = std::get_if<WorkError>(&staged);
+            require(!error || *error != WorkError::invalid_statement ||
+                        session.execute(changes) == before,
+                    "The refusal comes before any write");
             if (const auto *d = std::get_if<Initial>(&staged))
                 got = *d == Initial::already_present ? "already_present"
                       : *d == Initial::conflict      ? "conflict"
                                                      : "inserted";
             else
-                got = "error:" + QString::number(int(std::get<WorkError>(staged)));
+                got = "error:" + QString::number(int(*error));
             return 1;
         },
         timeout_ms);
     return got;
 }
 
+const QString occupied = "error:" + QString::number(int(WorkError::invalid_statement));
 // Writes one stored cell exactly as bound, CHECKs ignored, beside the open writer.
-// With `type`, the stored class of the slot's pending_revision is asserted after it.
+// With `type`, the stored class of the slot's pending_revision is asserted after it. An invalid
+// `value`, which only the healthy row of L1 passes, writes nothing, so its class is the one that
+// stands there since the open.
 Edit corrupt(const DisposableFile &file, const QString &sql, const QVariant &value,
              const QString &type = {}) {
     return [&file, sql, value, type] {
         storage_025::Side side(file.path());
         require(side.open() && side.exec("PRAGMA ignore_check_constraints=ON") &&
-                    side.exec(sql, {value}),
+                    (!value.isValid() || side.exec(sql, {value})),
                 "Side edit beside the open writer");
         require(type.isEmpty() || side.rows("SELECT typeof(pending_revision) FROM "
                                             "main.subathon_clock_checkpoint") == SqlRows{{type}},
@@ -210,24 +215,22 @@ class Storage025ClockTests final : public QObject {
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
-    // L1 (C11 C4): the seed readback compares slot pending_revision with an expected
-    // NULL. A TEXT value there (withheld scalar in B) is conflict, as on main.
+    // L1 (C11 C4): the seed reads the occupied slot, with its pending_revision NULL or an edited
+    // TEXT, and refuses both (#738).
     void seedReadbackPending_data() {
         QTest::addColumn<bool>("text");
-        QTest::addColumn<QString>("expected");
-        QTest::newRow("healthy") << false << "already_present";
-        QTest::newRow("L1-text-pending") << true << "conflict";
+        QTest::newRow("healthy") << false;
+        QTest::newRow("L1-text-pending") << true;
     }
     void seedReadbackPending() {
         QFETCH(bool, text);
-        QFETCH(QString, expected);
         check([&] {
             DisposableFile file;
             seed(file);
-            QCOMPARE(seed_again(file, text ? corrupt(file, slot_cell.arg("pending_revision"),
-                                                     QString("x"), "text")
-                                           : Edit{}),
-                     expected);
+            QCOMPARE(seed_again(file, corrupt(file, slot_cell.arg("pending_revision"),
+                                              text ? QVariant(QString("x")) : QVariant(),
+                                              text ? "text" : "null")),
+                     occupied);
         });
     }
 
@@ -356,7 +359,7 @@ class Storage025ClockTests final : public QObject {
             DisposableFile file;
             seed(file);
             storage_025::Observed seen;
-            QCOMPARE(seed_again(file), QString("already_present"));
+            QCOMPARE(seed_again(file), occupied);
             QCOMPARE(outcome(service(file)), QString("applied"));
             QCOMPARE(outcome(service(file)), QString("existing_operation"));
             QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
@@ -377,7 +380,7 @@ class Storage025ClockTests final : public QObject {
             DisposableFile file;
             seed(file);
             storage_025::Observed seen;
-            QCOMPARE(seed_again(file), QString("already_present"));
+            QCOMPARE(seed_again(file), occupied);
             QCOMPARE(outcome(service(file)), QString("applied"));
             QCOMPARE(outcome(service(file)), QString("existing_operation"));
             QVERIFY2(!seen.statements.isEmpty(), "guarded statements observed");
