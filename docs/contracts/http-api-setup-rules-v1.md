@@ -11,7 +11,7 @@
 | POST `/api/v1/setup/rules/draft` | The same after one change that is not saved, or why it cannot be saved (§6) |
 | POST `/api/v1/setup/rules/save` | Saves one change, or says why it cannot (§7) |
 
-Import [HTTP API v1](http-api-v1.md) §§1–6. Append `api.setup-rules.v1` last in registry order and advertise it only with the verified edge. Append `api.live-rules.v1` after `api.review-previews.v1`. Ordinary service with the verified edge offers it together with `api.setup-rules.v1`. It adds `scope` (§6.1), and a client that sends `scope` requires both names. Headers and listener limits are those of [overlay links](http-api-overlay-links-v1.md) §1.
+Import [HTTP API v1](http-api-v1.md) §§1–6. `api.setup-rules.v1` stands before `api.milestone-details.v1` in registry order and is advertised only with the verified edge. Append `api.live-rules.v1` last, after `api.review-previews.v1`. Ordinary service with the verified edge offers it together with `api.setup-rules.v1`. It adds `scope` (§6.1), and a client that sends `scope` requires both names. Headers and listener limits are those of [overlay links](http-api-overlay-links-v1.md) §1.
 
 Access is that of [setup time](http-api-setup-time-v1.md) §1: DesktopAccountSession or BrowserAccountSession, only the current enrolled owner, no permission key and no fresh authentication. The request is one writer unit. It checks the pinned policy, the current session and the owner, then the saved sections. Only a save may write. No log line holds a name or a reference.
 
