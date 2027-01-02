@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #2108: the page Exchange rates of the shipped window. Rows A2-A8 and B2-B8 are in the examples tables of its pull requests.
+// #2108: the page Exchange rates of the shipped window. Rows A2-A8 and B2-B9 are in the examples tables of its pull requests.
 // OrbitCase.qml holds what the files for the main window share.
 import QtQuick
 import QtTest
@@ -42,7 +42,11 @@ OrbitCase {
         const all = texts(shown("ratesPanel"))
         compare(all.slice(all.indexOf(expected[0])), expected, tag)
     }
-    function saysAlone(text, tag) { compare(texts(shown("ratesPanel")), ["Check status", text], tag) }
+    // A part of the page without "Check status", and that button and the facts together, wherever it stands.
+    function rest(name) { return labels(shown(name)).filter(label => label.parent !== item("ratesCheck")) }
+    function whole() { return labels(shown("ratesCheck")).concat(rest("ratesPanel")) }
+    function wording(labels) { return labels.map(label => label.text) }
+    function saysAlone(text, tag) { compare(wording(whole()), ["Check status", text], tag) }
     function reads(count) { compare(Array.from(orbit.rateReads()), Array(count).fill("{}")) }
     function answer(body, code = 200, late = false) {
         verify(orbit.ratesAnswer(code, body, late), "a read of the session waits, or a late one")
@@ -236,20 +240,20 @@ OrbitCase {
                 verify(item("ratesCheck").activeFocus && marked(item("ratesCheck")), "reached by Tab, with its mark")
                 keyClick(Qt.Key_Space)
                 settle()
-                compare([win.activeFocusItem.objectName, texts(item("ratesPanel"))], ["menuRates", [said[0], running]])
+                compare([win.activeFocusItem.objectName, wording(whole())], ["menuRates", [said[0], running]])
                 answer(body)
-                const entry = shown("menuRates"), stops = foot.map(shown), panel = shown("ratesPanel"), sizes = labels(panel).map(label => label.font.pixelSize)
-                compare([entry.text, orbit.nameOf(entry), orbit.tabOf(entry), shown("pageTitle").text, texts(panel)], [title, title, "chosen", title, said])
+                const entry = shown("menuRates"), stops = foot.map(shown), panel = shown("ratesPanel"), all = whole(), sizes = all.map(label => label.font.pixelSize)
+                compare([entry.text, orbit.nameOf(entry), orbit.tabOf(entry), shown("pageTitle").text, wording(all)], [title, title, "chosen", title, said])
                 verify(stops.every((stop, i) => orbit.inView(stop) && (!i || at(stop).y >= at(stops[i - 1]).bottom)), "the menu, one below the other")
                 for (const stop of entries.map(item)) {
                     const label = labels(stop)[0]
                     verify(stop.height === 21 && label.contentHeight <= stop.height && label.contentWidth <= label.width, "whole in its entry: " + label.text)
                 }
-                compare(labels(panel).filter(label => label.textFormat !== Text.PlainText || orbit.nameOf(label.parent.contentItem === label ? label.parent : label) !== label.text), [])
+                compare(all.filter(label => label.textFormat !== Text.PlainText || orbit.nameOf(label.parent.contentItem === label ? label.parent : label) !== label.text), [])
                 for (const scale of [1, 1.5]) {
-                    labels(panel).forEach((label, i) => label.font.pixelSize = Math.round(sizes[i] * scale))
+                    all.forEach((label, i) => label.font.pixelSize = Math.round(sizes[i] * scale))
                     readAll("Rates")
-                    const spots = labels(panel).map(at), last = labels(panel).pop(), page = view()
+                    const spots = all.map(at), last = all[all.length - 1], page = view()
                     verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
                     compare(page.contentWidth, page.width, "no scrolling sideways")
                     page.contentY = 0
@@ -264,12 +268,12 @@ OrbitCase {
                         verify(there(), "the whole page is reached by its keys")
                     }
                 }
-                labels(panel).forEach((label, i) => label.font.pixelSize = sizes[i])
+                all.forEach((label, i) => label.font.pixelSize = sizes[i])
             }
         }
         orbit.appearanceModel().appearance = AppearanceModel.System
         settle()
-        compare(texts(item("ratesPanel")), languages.de.slice(2))
+        compare(wording(whole()), languages.de.slice(2))
         reads(5)
     }
 
@@ -283,7 +287,8 @@ OrbitCase {
     readonly property string restart: "The request may have been saved. The server must restart before it can fetch again."
     readonly property string selected: status(facts())
     readonly property var unsure: [choice, fetch, lost, fetch, "Retry"]
-    function above(...expected) { compare(texts(shown("ratesCommands")), expected) }
+    function above(...expected) { compare(wording(rest("ratesCommands")), expected) }
+    function apart(a, b) { return a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x }
     function sends(...expected) { compare(Array.from(orbit.ratesAsked()), expected) }
     function refuse(status, code) { answer(JSON.stringify({code, correlation_id: null}), status) }
     function receipt(outcome, more = {}, late = false) {
@@ -308,18 +313,30 @@ OrbitCase {
         begin("ratesChoose", none)
         above(pick, choice)
         act("ratesChoose", () => receipt("accepted"))
-        compare(texts(item("ratesPanel")), ["Check status", "Please wait…"])
+        saysAlone("Please wait…")
         above(pick, choice, saved)
         answer(status(facts({history: "never_succeeded", fetch_warning: "no_fetch", success_utc_ms: null, fetch_age_ms: null, basis: []})))
         says(words({last: ["No fetch has succeeded yet."], age: "Unknown", days: []})) // 12, 24 and 72 hours
         above(choice, fetch, saved)
-        act("ratesChoose", () => receipt("unchanged"), fetching)
-        above(choice, fetch, "Nothing changed.")
+        // From the top: Check status, the commands, their outcome and the facts. Tab goes the same way.
+        const parts = [item("ratesCheck"), item("ratesChoose"), rest("ratesCommands").pop(), item("ratesPanel")].map(at)
+        verify(parts.every((part, i) => !i || part.y >= parts[i - 1].bottom), "the order of the page")
+        item("ratesCheck").forceActiveFocus(Qt.TabFocusReason)
+        for (const name of ["ratesChoose", "ratesFetch"]) {
+            keyClick(Qt.Key_Tab)
+            compare(win.activeFocusItem.objectName, name)
+        }
+        act("ratesChoose", () => receipt("unchanged"))
+        answer("", 503)
+        for (const [code, ...buttons] of [[503], [200, choice, fetch]]) { // It stays until a good read stood beside it.
+            refresh(code === 200 ? fetching : "", code)
+            above(...buttons, "Nothing changed.")
+        }
         act("ratesFetch", () => receipt("joined", {attempt: "9"}), fetching)
         above(choice, fetch, "Sharing a fetch already in progress.")
         says(words({work: ["Fetching now."]})) // and the scheduled fetch stays
         sends("choose 0", "choose 1", "refresh 1")
-        reads(4)
+        reads(6)
     }
 
     function test_B3_waits() {
@@ -375,6 +392,7 @@ OrbitCase {
     function test_B5_lost_choice() {
         begin("ratesChoose", none)
         orbit.script("negotiate", 0)
+        const spot = at(item("ratesChoose"))
         act("ratesChoose", () => answer("", 0))
         saysAlone(failed)
         above(lost)
@@ -385,6 +403,7 @@ OrbitCase {
         above(lost)
         answer(selected)
         above(choice, fetch, lost, choice, "Retry")
+        verify(apart(at(item("ratesRetry")), spot), "a second tap at Choose does not reach Retry")
         reads(2)
         sends("choose 0")
         act("ratesRetry", () => refuse(409, "conflict"))
@@ -486,7 +505,7 @@ OrbitCase {
         const words = {en: [pick, choice, fetch, saved, restart, lost, "Retry", "Nothing changed.", "Sharing a fetch already in progress.", "Waiting for other work.", "The request has to wait.", "Another request is running."],
                        de: ["Kursquelle wählen", "Frankfurter/EZB wählen", "Kurse abrufen", "Anfrage gespeichert. Prüfen Sie den Stand, um das Ergebnis zu sehen.", "Die Anfrage wurde möglicherweise gespeichert. Der Server kann erst nach einem Neustart wieder Kurse abrufen.",
                             "Keine eindeutige Antwort. Ein erneuter Versuch kann die Anfrage jetzt ausführen.", "Erneut versuchen", "Nichts geändert.", "Ein laufender Abruf wird mitgenutzt.", "Warten auf andere Vorgänge.", "Die Anfrage muss warten.", "Eine andere Anfrage läuft."]}
-        const sent = [], apart = (a, b) => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x
+        const sent = []
         // Presses it twice by the keyboard, which sends one command. The focus goes to the entry of the page.
         const activate = (name, command) => {
             for (let i = 0; i < 12 && !item(name).activeFocus; ++i)
@@ -543,5 +562,26 @@ OrbitCase {
         above(...words.de.slice(1, 4))
         sends(...sent)
         reads(25)
+    }
+
+    // Check status is clicked twice at one point, and a good read comes in between (2108.6).
+    function test_B9_second_click() {
+        open()
+        answer("", 503)
+        for (const language of ["en", "de"]) {
+            choose(language, false)
+            for (const body of [selected, none]) {
+                const spot = at(shown("ratesCheck"))
+                for (const y of [spot.y + 2, spot.bottom - 2]) {
+                    for (const next of [body, ""]) { // the second one is a read at most, and fails
+                        mouseClick(win.contentItem, spot.x + 20, y)
+                        settle()
+                        sends()
+                        answer(next, next ? 200 : 503)
+                    }
+                }
+            }
+        }
+        reads(17)
     }
 }

@@ -363,7 +363,7 @@ struct ReviewPeer : ReviewTransport {
     }
     // Answers the last command, or the cancelled one, with its ID and these other members.
     bool rateReceipt(const QString &others, bool late) {
-        const auto id = rateBody(rateCommands.value(rateCommands.size() - 1))["operation_id"];
+        const auto id = rateBody(rateCommands.value(rateCommands.size() - 1)).value("operation_id");
         const auto body = R"({"operation_id":")" + id.toString() + R"(",)" + others.mid(1);
         return rateAnswer(reply(200, body.toUtf8()), late);
     }
