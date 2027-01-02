@@ -5620,7 +5620,7 @@
       },
       "LogoutResult": {
         "type": "object",
-        "description": "Empty object acknowledging committed revocation of the requesting session (http-api-login-v1 section 3).",
+        "description": "Empty object acknowledging that the sign-in which the operation ends is revoked, the requesting one for a logout (http-api-login-v1 section 3, http-api-own-sessions-v1 section 3).",
         "additionalProperties": false
       },
       "OwnSessionsRequest": {
@@ -5892,7 +5892,7 @@
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotAuthorizedFailure"}}}
       },
       "AccountForbidden": {
-        "description": "403 on a protected route: Origin or CSRF marker refused, or the current permission result is outcome deny or error facts_unavailable (http-api-v1 section 4.1; an unknown fact never permits). No reason is distinguished.",
+        "description": "403 on a protected route: Origin or CSRF marker refused, the current permission result is outcome deny or error facts_unavailable (http-api-v1 section 4.1; an unknown fact never permits), or the selected sign-in is unknown or not one of the account (http-api-own-sessions-v1 section 4). No reason is distinguished.",
         "headers": {
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}

@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <limits>
 #include <sodium.h>
 #include <subathon/server/session_clock.hpp>
@@ -109,10 +108,9 @@ class WorkClock final : public CurrentSessionClock {
 
 // What the unit of an own-session work needs besides the store.
 struct Own {
-    SqliteWorkSession session;          // for the audit row
-    std::shared_ptr<WorkClock> clock;   // its time
-    AccountSessionDigest digest;        // of the request
-    std::shared_ptr<bool> ends_request; // set when the work ends the sign-in that asked
+    SqliteWorkSession session;                                  // for the audit row
+    std::shared_ptr<WorkClock> clock;                           // its time
+    std::shared_ptr<std::optional<AccountSessionDigest>> ended; // the sign-in that the work ends
 };
 
 // Writer thread: the unit over the work's own session. It loads the actor by the request's
@@ -182,7 +180,7 @@ class Unit final : public SessionLifecycleUnit {
         const auto written = store_->revoke_session(expected, revision);
         if (!own_ || written != LifecycleWriteResult::staged)
             return written;
-        *own_->ends_request = expected.digest == own_->digest;
+        *own_->ended = expected.digest;
         return record(expected);
     }
 
@@ -298,16 +296,14 @@ struct Shared {
     Ports ports;
     bool own = false; // list, then end, from `route` on
     bool takes(std::uint32_t r) const { return r == route || (own && r == route + 1); }
-    std::atomic<std::uint64_t> scopes{0}; // writer thread: the read scope ordinal per unit
 };
 // One command: its handle, its service and the ports the service binds through. The
 // work's completion keeps it alive until the command finishes.
 class Operation final : public SessionLifecyclePorts {
   public:
-    Operation(std::shared_ptr<Shared> impl, api_host::CommandHandle handle,
-              const AccountSessionDigest &digest)
-        : impl_(std::move(impl)), handle_(std::move(handle)), digest_(digest),
-          service_(*this, impl_->ports.limits) {}
+    Operation(std::shared_ptr<Shared> impl, api_host::CommandHandle handle)
+        : impl_(std::move(impl)), handle_(std::move(handle)), service_(*this, impl_->ports.limits) {
+    }
     api_host::CommandHandle &handle() { return handle_; }
     const SessionLifecycleService &service() const { return service_; }
     std::pair<SqliteWriter::Work, SqliteWriter::WorkCompletion>
@@ -318,10 +314,10 @@ class Operation final : public SessionLifecyclePorts {
     void complete(const SessionLifecycleCompletion &c) {
         const auto &ports = impl_->ports;
         // First, because it must happen also when nobody gets the answer.
-        if (*ends_request_ && ports.ended &&
+        if (*ended_ && ports.ended &&
             (c.transaction == TransactionOutcome::committed ||
              c.transaction == TransactionOutcome::outcome_unknown))
-            ports.ended(digest_);
+            ports.ended(**ended_);
         const bool page = c.reply && std::holds_alternative<SessionInspectionPage>(*c.reply);
         finish(handle_, page && !ports.current() ? pr::failure(503, "unavailable") : reply(c));
     }
@@ -335,17 +331,15 @@ class Operation final : public SessionLifecyclePorts {
         const auto &ports = impl_->ports;
         if (!ports.clock || !ports.store)
             return {};
-        AccountSessionReadScope scope{};
-        auto ordinal = ++impl_->scopes;
-        for (std::size_t i = 0; i < 8; ++i, ordinal >>= 8)
-            scope.read_scope_ref[i] = std::uint8_t(ordinal & 0xff);
+        AccountSessionReadScope scope;
+        randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
         auto store = ports.store(session, scope);
         if (!store)
             return {};
         auto clock = std::make_shared<WorkClock>(ports.clock->bind(context));
         std::optional<Own> own;
         if (impl_->own)
-            own.emplace(Own{session, clock, digest_, ends_request_});
+            own.emplace(Own{session, clock, ended_});
         return {std::make_unique<Unit>(ports, std::move(store), std::move(own)), clock};
     }
     // None of these works publishes a credential.
@@ -353,8 +347,8 @@ class Operation final : public SessionLifecyclePorts {
 
     std::shared_ptr<Shared> impl_;
     api_host::CommandHandle handle_;
-    const AccountSessionDigest digest_;
-    const std::shared_ptr<bool> ends_request_ = std::make_shared<bool>(false);
+    const std::shared_ptr<std::optional<AccountSessionDigest>> ended_ =
+        std::make_shared<std::optional<AccountSessionDigest>>();
     SessionLifecycleService service_; // after impl_: it binds through this object's ports
 };
 } // namespace
@@ -405,7 +399,7 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
             else
                 command = InspectOwnSessions{actor, {}};
         }
-        operation = std::make_shared<Operation>(impl_, std::move(handle), lookup.digest);
+        operation = std::make_shared<Operation>(impl_, std::move(handle));
         auto [work, completion] = operation->take(operation->service().make_work(
             command, nullptr,
             [operation](SessionLifecycleCompletion c) { operation->complete(c); }));

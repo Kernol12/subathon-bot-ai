@@ -58,9 +58,9 @@ audit ([identity storage](identity-storage-v1.md) D5): the next number, a new ra
 reference, the account as `actor_ref` and as `target_ref`, no `subject_ref`, and the time of the
 request. If the row cannot be written, the sign-in does not end.
 
-When the commit of the end of the sign-in that asks is done or unknown, a check of a StreamElements
-token that it began is forgotten, also if nobody receives the answer. The end of another sign-in does
-not touch it.
+When the commit of an end is done or unknown, a check of a StreamElements token that the **ended**
+sign-in began is forgotten, whichever sign-in asked and also if nobody receives the answer. A check of
+another sign-in goes on.
 
 ## 4. Refusals
 

@@ -49,7 +49,8 @@ struct Ports {
         store;
     // Own sign-ins only. Any thread: whether the published policy is still in force.
     std::function<bool()> current{};
-    // Qt owner: the sign-in that asked has ended, or its end has an unknown outcome.
+    // Qt owner: the sign-in with this digest, whichever one asked for it, has just ended, or its
+    // end has an unknown outcome.
     std::function<void(const AccountSessionDigest &)> ended{};
 };
 
