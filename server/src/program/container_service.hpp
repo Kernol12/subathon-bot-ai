@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <cstdint>
 #include <fcntl.h>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <set>
@@ -21,8 +22,8 @@
 // subathon-server container-service ID (#1498): the service in the container image, which has no
 // shell for the native preflight. main.cpp checks the fixed mounts below before the ordinary start
 // without --deployment. A refusal is exit code 1 and the line "container.refused CATEGORY" without
-// a path. Nothing is repaired or made. One source at two places is refused, but not one source
-// inside another.
+// a path. Nothing is repaired or made. One source at two places is refused, also if the keys or the
+// configuration lie below the data folder. An empty store beside a backup is no new site.
 namespace subathon::server::program::container {
 // What the service sees at one path, which may be a link.
 struct Entry {
@@ -69,6 +70,7 @@ inline const std::string configuration = "/etc/subathon/server/server.json",
         {"runtime", runtime, S_IFDIR | 0700, true, true},
     };
     std::set<std::pair<std::uint64_t, std::uint64_t>> files;
+    bool new_store = false;
     for (const auto &[category, path, mode, mount, writable] : places) {
         for (std::size_t end = 0; end != path.npos; end = path.find('/', end + 1)) {
             const auto above = look(end == 0 ? "/" : path.substr(0, end));
@@ -81,8 +83,13 @@ inline const std::string configuration = "/etc/subathon/server/server.json",
         if (!found || found->mode != mode || found->uid != (release ? 0 : uid) ||
             found->gid != (release ? 0 : gid) || (S_ISREG(mode) && found->links != 1) ||
             found->mount != mount || found->read_only == writable || found->writable != writable ||
-            (path == runtime && !found->empty) || !files.insert(found->file).second)
+            !found->readable || (path == runtime && !found->empty) ||
+            !files.insert(found->file).second)
             return category;
+        if (path == store)
+            new_store = found->empty;
+        if (category == std::string_view("backups") && new_store && !found->empty)
+            return "store";
     }
     return {};
 }
@@ -100,16 +107,28 @@ inline const std::string configuration = "/etc/subathon/server/server.json",
                  {std::uint64_t{info.stx_dev_major} << 32 | info.stx_dev_minor, info.stx_ino},
                  (info.stx_attributes & STATX_ATTR_MOUNT_ROOT) != 0,
                  (system.f_flag & ST_RDONLY) != 0,
-                 ::faccessat(AT_FDCWD, path.c_str(), R_OK | W_OK, AT_EACCESS) == 0,
-                 true, // Inert.
-                 S_ISDIR(info.stx_mode) && QDir(QString::fromStdString(path))
+                 ::faccessat(AT_FDCWD, path.c_str(), W_OK, AT_EACCESS) == 0,
+                 ::faccessat(AT_FDCWD, path.c_str(), S_ISDIR(info.stx_mode) ? R_OK | X_OK : R_OK,
+                             AT_EACCESS) == 0,
+                 !S_ISDIR(info.stx_mode) ? info.stx_size == 0
+                                         : QDir(QString::fromStdString(path))
                                                .isEmpty(QDir::AllEntries | QDir::Hidden |
                                                         QDir::System | QDir::NoDotAndDotDot)};
 }
 
-// Inert: whether `server` or `keys` lies below `data`.
-[[nodiscard]] inline bool below(const std::string &, const std::string &, const std::string &) {
-    return false;
+// Whether the folder `server` or `keys` lies below `data`. A bind mount keeps device and inode.
+// This follows no link and skips a folder that it may not enter. Another failure counts as found.
+[[nodiscard]] inline bool below(const std::string &data, const std::string &server,
+                                const std::string &keys) {
+    using namespace std::filesystem;
+    const auto one = look(server), two = look(keys);
+    std::error_code error;
+    recursive_directory_iterator at(data, directory_options::skip_permission_denied, error), end;
+    for (; one && two && !error && at != end; at.increment(error))
+        if (const auto found = look(at->path());
+            found && S_ISDIR(found->mode) && (found->file == one->file || found->file == two->file))
+            return true;
+    return !one || !two || error;
 }
 
 // The same for this process, and both keys can be used. The key is dropped again. From here on
@@ -118,6 +137,8 @@ inline const std::string configuration = "/etc/subathon/server/server.json",
     ::umask(0077);
     if (const auto category = refusal(::geteuid(), ::getegid(), look); !category.empty())
         return category;
+    if (below("/var/lib/subathon", "/etc/subathon/server", "/etc/subathon/keys"))
+        return "data";
     if (read_backup_public_key(QString::fromStdString(configuration)).status !=
         BackupPublicKeyStatus::usable)
         return "public";
