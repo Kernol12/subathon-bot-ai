@@ -1195,6 +1195,20 @@ class OrbitScenario final : public MilestoneScenario {
         auto result = ported(status, body);
         return peer.deliverReview(late ? peer.previewLate : peer.previewPending, result);
     }
+    // Part B: the same for every decision, while each came alone and nothing else was written.
+    Q_INVOKABLE QStringList sentDecisions() const {
+        const auto &peer = shell->server;
+        QStringList sent;
+        for (const auto &body : peer.decisions)
+            sent << QString::fromUtf8(body);
+        return peer.reviewValid && peer.reviewWrites == peer.decisions ? sent
+                                                                       : QStringList{"invalid"};
+    }
+    Q_INVOKABLE bool decideAnswer(int status, const QString &body, bool late = false) {
+        auto &peer = shell->server;
+        auto result = ported(status, body);
+        return peer.deliverReview(late ? peer.decisionLate : peer.decisionPending, result);
+    }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
     Q_INVOKABLE QString fixLocale(bool fixed) {

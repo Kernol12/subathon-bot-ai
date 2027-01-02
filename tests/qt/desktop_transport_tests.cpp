@@ -623,13 +623,14 @@ class DesktopTransportTests : public QObject {
         Peer peer;
         QVERIFY(peer.start());
         const QStringList known{"api.login.v1", kReview, "api.review-previews.v1"};
+        const QString none(64, '0'), one(64, '1'); // the revisions of the two
         peer.answers = {
             negotiatedWith({known[0], known[1], "api.review-previews.v10", known[2]}),
             loginSuccess(),
             reply(200,
                   heldPage({held("0 1", "cheer", "250"), held("1 2", "cheer", "250")}).toUtf8()),
             reply(200, QString(R"({"items":[%1,%2]})")
-                           .arg(previewReady(), rejectReady({}, true, "1 2"))
+                           .arg(previewReady(), rejectReady({}, true, "1 2").replace(none, one))
                            .toUtf8())};
         DesktopApplication desktop;
         QVERIFY(desktop.connectToServer(peer.origin().toString()));
