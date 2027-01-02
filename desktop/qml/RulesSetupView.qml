@@ -587,8 +587,9 @@ Row {
         // The list comes back after a save, above what is said of it.
         onReadyChanged: if (ready && saveNotice) tell()
         // A refusal is only there with the list, also when it came before it. It stays in view in
-        // another language, which can move it.
-        onLinesChanged: if (outcome.refusal) tell()
+        // another language, which can move it. Another format makes the lines anew with the same text.
+        readonly property string refused: outcome.refusal ? lines.map(line => line.text).join("\n") : ""
+        onRefusedChanged: if (refused) tell()
         // Also that the change can no longer be tried.
         onNoticeChanged: if (switched && notice) tell()
 

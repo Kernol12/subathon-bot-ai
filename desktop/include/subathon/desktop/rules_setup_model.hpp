@@ -217,7 +217,7 @@ class RulesSetupModel final : public QObject {
     bool unstarted() const;
     bool ready() const;    // the draft can be tried, as the page was told
     bool readyNow() const; // and it still can
-    // The only way to tell the page: records what is known of the Start before the signal, since
+    // The way to tell the page of all but a format: records what is known of the Start first, since
     // the page reads everything during it. Without that the trial of the draft ends first, and an
     // outcome from before does not come back.
     void tell();
