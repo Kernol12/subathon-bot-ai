@@ -41,7 +41,7 @@ bool hex(std::string_view text) noexcept {
 // Allocates only for `out`.
 std::optional<BodyCause> read(std::span<const std::byte> body, bool saves, Request *out) {
     using namespace auth_body;
-    enum Member { bits, reference, kind, index, to, operation, expected, definition, all };
+    enum Member { bits, reference, kind, index, to, operation, expected, scope, definition, all };
     constexpr MemberRule rules[all]{{"bits", 1024, 512},
                                     {"configuration_ref", 1024, 512},
                                     {"kind", 1024, 512},
@@ -49,6 +49,7 @@ std::optional<BodyCause> read(std::span<const std::byte> body, bool saves, Reque
                                     {"to", 1024, 512},
                                     {"operation_id", 1024, 512},
                                     {"expected_revision", 1024, 512},
+                                    {"scope", 1024, 512},
                                     {"definition", 4096, 4096}};
     MemberSlot slots[all];
     RootShape root;
@@ -64,11 +65,11 @@ std::optional<BodyCause> read(std::span<const std::byte> body, bool saves, Reque
     };
     char buffers[definition][512];
     std::string_view values[definition];
-    for (const auto member : {bits, reference, kind, index, to, operation, expected}) {
+    for (const auto member : {bits, reference, kind, index, to, operation, expected, scope}) {
         const bool known = saves ? member != bits : member != operation && member != expected;
         if (known && text(member, buffers[member]))
             values[member] = {buffers[member], slots[member].decoded_size};
-        else if (slots[member].present || (known && member != to))
+        else if (slots[member].present || (known && member != to && member != scope))
             return BodyCause::invalid_primitive;
     }
 
@@ -80,18 +81,21 @@ std::optional<BodyCause> read(std::span<const std::byte> body, bool saves, Reque
     const auto revision = saves ? number<std::int64_t>(values[expected]) : std::int64_t{0};
     const auto from = number<std::uint32_t>(values[index]);
     const auto target = moves ? number<std::uint32_t>(values[to]) : std::uint32_t{0};
-    if (form == 4 || slots[to].present != moves || rule.present != defines ||
-        (defines && rule.kind != ValueKind::string) || !hex(values[reference]) || !count ||
-        *count < 1 || *count > 1'000'000 || !from || *from > 4096 || !target || *target > 4096 ||
-        !revision || *revision < 0 || (saves && !hex(values[operation])))
+    const bool live = slots[scope].present;
+    if ((live && values[scope] != "live") || form == 4 || slots[to].present != moves ||
+        rule.present != defines || (defines && rule.kind != ValueKind::string) ||
+        !hex(values[reference]) || !count || *count < 1 || *count > 1'000'000 || !from ||
+        *from > 4096 || !target || *target > 4096 || !revision || *revision < 0 ||
+        (saves && !hex(values[operation])))
         return BodyCause::invalid_primitive;
     if (!out)
         return {};
     const auto ref =
         QByteArray::fromHex({values[reference].data(), qsizetype(values[reference].size())});
-    *out = {*count,   ref.toStdString(), Kind(form),
-            *from,    *target,           std::string(defines ? rule.decoded_size : 0, '\0'),
-            *revision};
+    *out = {*count,     ref.toStdString(),
+            Kind(form), *from,
+            *target,    std::string(defines ? rule.decoded_size : 0, '\0'),
+            *revision,  live};
     if (defines)
         (void)text(definition, out->definition);
     return {};
@@ -212,8 +216,8 @@ void stamp(Value &object, const std::string &version) {
         added.text = version;
     }
 }
-// §6.1: a delta that leaves out its target gets the only one that its unit can have before the
-// first Start, before `fixed` or last. Everything else is left to the file reader.
+// §6.1: a delta that leaves out its target gets the only one that its unit can have,
+// before `fixed` or last. Everything else is left to the file reader.
 void aim(Value &action, const ServerFileConfiguration &current) {
     auto *delta = member(action, "delta");
     const auto *unit = delta ? member(*delta, "unit") : nullptr;

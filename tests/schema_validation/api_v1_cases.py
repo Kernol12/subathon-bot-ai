@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 43,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 45,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3 to 4 (#2069), http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
 http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2 to 3,
 http-api-setup-time-v1 revision 3,
-http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
+http-api-setup-rules-v1 revision 3 to 8 (#1760, #1774, #1761, #1837, #1944),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
@@ -846,6 +846,7 @@ API_V1_CASES = (
     ("trial.number", "SetupTrialRequest", {"bits": 1}, False),
     ("trial.missing", "SetupTrialRequest", {}, False),
     ("trial.extra", "SetupTrialRequest", {"bits": "1", "operation_id": "01"}, False),
+    ("trial.scope", "SetupTrialRequest", {"bits": "1", "scope": "live"}, False),
     ("trial.complete", "SetupTrialResult", _TRIAL, True),
     ("trial.refusal", "SetupTrialResult", _REFUSED, True),
     ("trial.partial", "SetupTrialResult", {**_REFUSED, "matched_rules": "1"}, False),
@@ -976,6 +977,10 @@ API_V1_CASES = (
         ("limited", None), ("fixed", "5"))),
     *((f"draft.{kind}", "SetupRuleDraftRequest", {**_AT, "kind": kind, **more}, True) for kind, more in (
         ("new", {"definition": ""}), ("replace", {"definition": _DRAFT["definition"]}), ("remove", {}), ("move", {"to": "4096"}))),
+    *((f"{name}.{kind}.{scope}", form, {**at, "kind": kind, **more, "scope": scope}, scope == "live")
+      for name, form, at in (("draft_scope", "SetupRuleDraftRequest", _AT), ("save_scope", "SetupRuleSaveRequest", _KEEP_AT))
+      for kind, more in (("new", {"definition": ""}), ("replace", {"definition": ""}), ("remove", {}), ("move", {"to": "1"}))
+      for scope in ("live", "other", None, True)),
     *((f"draft.missing_{name}", "SetupRuleDraftRequest",
        {key: value for key, value in _DRAFT.items() if key != name}, False) for name in _DRAFT),
     *((f"draft.{index}", "SetupRuleDraftRequest", {**request, **change}, False)

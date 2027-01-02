@@ -1,4 +1,4 @@
-# HTTP API — setup milestones v1
+# HTTP API — setup milestones v1, revision 2
 
 [#1834](https://github.com/Kernol12/subathon-bot-ai/issues/1834), part 4a of
 [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598), specification v0.45 §§8 and 16,
@@ -28,7 +28,7 @@ review is pending. After the Start it shows the milestones that the event began 
 
 | Member | Value |
 | --- | --- |
-| `configuration_ref` | The version of the settings in force, OpaqueBytes |
+| `configuration_ref` | The version of the settings in force, OpaqueBytes. After the Start it stays that of the Start, even after rules are saved during the event |
 | `revision` | "0" before the first save, otherwise that of the newest saved milestones |
 | `editable` | True exactly while no timer state is stored |
 | `track_ref` | The track of the server file, OpaqueBytes |
