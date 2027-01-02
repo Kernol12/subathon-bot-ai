@@ -238,9 +238,9 @@ def service(case, image, user, site, mounts=MOUNTS):
         require(found == wanted, f"{case}: other {[name for name in SETTINGS if found[name] != wanted[name]]}")
         yield container
     except BaseException:
-        remove("container", name)
+        clean_up(("container", name))
         raise  # The first error stays the reported one.
-    failed = remove("container", name)
+    failed = clean_up(("container", name))
     require(not failed, "; ".join(failed))
 
 
@@ -379,20 +379,17 @@ def check_service(work, image, user):
     require(snapshot(*fixed, archive.parent) == before, "second start: a fixed file or the backup changed")
 
 
-def remove(kind, name):
-    """Removes a container or an image that may not exist and returns what went wrong."""
-    try:
-        done = run(f"{kind} clean-up", "docker", kind, "rm", "--force", name, code=None)
-    except SystemExit as error:
-        return [str(error)]
-    if done.returncode == 0 or f"no such {kind}".encode() in done.stderr.lower():
-        return []
-    return [f"{kind} clean-up: exit {done.returncode}"]
-
-
-def clean_up(tag):
-    """Removes the container and the image, each also if the other removal fails, and returns what went wrong."""
-    return remove("container", CONTAINER) + remove("image", tag)
+def clean_up(*owned):
+    """Removes each container or image, also if another removal fails, and returns what went wrong."""
+    failed = []
+    for kind, name in owned:
+        try:
+            done = run(f"{kind} clean-up", "docker", kind, "rm", "--force", name, code=None)
+            if done.returncode != 0 and f"no such {kind}".encode() not in done.stderr.lower():
+                failed.append(f"{kind} clean-up: exit {done.returncode}")
+        except SystemExit as error:
+            failed.append(str(error))
+    return failed
 
 
 def main():
@@ -403,6 +400,7 @@ def main():
     os.umask(0o077)
     commit = run("commit", "git", "-C", REPO, "rev-parse", "HEAD").stdout.decode().strip()
     tag, start = f"subathon-check:{commit}", time.monotonic()
+    owned = ("container", CONTAINER), ("image", tag)
     # make-backup refuses a store below /tmp, and the path of the console socket must be short.
     with tempfile.TemporaryDirectory(dir=Path.home()) as folder:
         work = Path(folder)
@@ -424,9 +422,9 @@ def main():
             print(f"offline checks: ok, {time.monotonic() - offline:.1f} s", flush=True)
             check_service(work, image, user)
         except BaseException:
-            clean_up(tag)
+            clean_up(*owned)
             raise  # The first error stays the reported one.
-        failed = clean_up(tag)
+        failed = clean_up(*owned)
         require(not failed, "; ".join(failed))
     print(f"total: {time.monotonic() - start:.1f} s")
 
