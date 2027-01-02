@@ -285,6 +285,7 @@ def read_until(step, process, log, done, deadline):
         require(part and ready[0] is process.stderr, f"{step}: ended or wrote to stdout, {words(log)}")
         log += part
         require(len(log) <= 65536, f"{step}: too much output")
+    require(time.monotonic() <= deadline, f"{step}: too late, {words(log)}")
 
 
 def serve(case, image, user, site, backup):
