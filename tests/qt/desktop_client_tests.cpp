@@ -2967,14 +2967,14 @@ class DesktopClientTests : public QObject {
         for (const auto &[name, text] : {std::pair("de_DE", commas), {"en_US", dots}}) {
             chooseFormat(language, name);
             QCOMPARE(shown(), text);
+            QCOMPARE(QLocale().name(), QStringLiteral("C"));
         }
         // Without a choice the points are again as the system had them at the reply.
         QLocale::setDefault(QLocale(QLocale::German));
         QVERIFY(chooseFormat(language, "de_DE") && chooseFormat(language, ""));
         QCOMPARE(shown(), dots);
-        QLocale::setDefault(QLocale::c());
+        QCOMPARE(QLocale().name(), QStringLiteral("de_DE"));
         QCOMPARE(progress.routes, QByteArrayList{"details"});
-        QCOMPARE(QLocale().name(), QStringLiteral("C"));
     }
 
     // M7 (#501): what does not count as a format. The views then follow the language, as before.

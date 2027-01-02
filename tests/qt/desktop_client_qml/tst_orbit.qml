@@ -566,7 +566,7 @@ TestCase {
         start(path)
         formatIs(0)
         verify(orbit.newProfile([]))
-        start(path)
+        start(orbit.inProfile("preferences.ini"))
         formatIs(0, detected)
         compare(orbit.preferencesFile(), "no file")
     }
