@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// RULES-007 fixture successor list checks (advisor 776.60). Built with
-// SUBATHON_SUCCESSOR_FIXTURE_CATALOG and the real leaf, so sqlite_successor_catalog() is the
-// rules_007 list (successor/successor_fixture_entries.inc).
+// RULES-007 successor list checks (advisor 776.60, #738). Built with the real leaf on the list of
+// domain/, release 1 and the two steps with the synthetic owner tables.
 // The last three cases self-check the revised fakes (776.56, 776.64, 776.65; I776FR-1, moved
 // here under 776.67). They are test infrastructure, not part of the red, and must pass both at
 // stage 1 (where the stub's vn() stops at not_implemented before advancing) and at
@@ -18,9 +17,7 @@
 #include <algorithm>
 #include <tuple>
 
-#ifdef SUBATHON_RULES_007_RELEASES
 #include "v25_entry.hpp"
-#endif
 
 namespace {
 namespace sd = subathon::server::detail;
@@ -34,13 +31,12 @@ QString text(std::string_view value) {
 
 using namespace rules_007;
 
-// Fixture vN as the compiled rules_007 list holds it.
-MigrationStep fixture_step(qsizetype version) {
+// The last step as the compiled list holds it.
+MigrationStep fixture_vn() {
     const auto &compiled = sd::compiled_successor_catalog();
     require(std::holds_alternative<sd::CompiledSuccessorCatalog>(compiled), "List compiles");
-    return std::get<sd::CompiledSuccessorCatalog>(compiled).manifest.steps.at(version - 1);
+    return std::get<sd::CompiledSuccessorCatalog>(compiled).manifest.steps.at(2);
 }
-MigrationStep fixture_vn() { return fixture_step(per_list(3, 25)); }
 
 qint64 head(Scenario &s) { return s.scalar("SELECT max(version) FROM subathon_migration_history"); }
 
@@ -49,13 +45,12 @@ qint64 head(Scenario &s) { return s.scalar("SELECT max(version) FROM subathon_mi
 // so no second (verify-only) advance ever runs.
 void at_vn(Scenario &s) {
     (void)s.vn();
-    if (head(s) == per_list(1, 23))
+    if (head(s) == 1)
         require(s.successor.advance(*s.writer, {}) == ChainRefusal::none,
                 "The fake's L2 advance from v23 succeeds");
-    require(head(s) == per_list(3, 25), "The store is at fixture vN with the writer reopened");
+    require(head(s) == 3, "The store is at fixture vN with the writer reopened");
 }
 
-#ifdef SUBATHON_RULES_007_RELEASES
 // The objects of version 1 on the tables that `owned` names, as an earlier step added them.
 std::vector<Object> release_objects(const std::function<bool(const QString &)> &owned) {
     std::vector<Object> out;
@@ -84,13 +79,11 @@ void advance_from(int from, const QString &stopped, const std::array<qsizetype, 
                 "The owner opens the store");
     };
     const auto expect_open = [&](int version) {
-        bool release = false, rules = true;
-        storage_035_fixture::in_session(writer, [&](const auto &s) {
-            release = sd::CatalogWriterAccess::verified_release(s);
-            rules = sd::CatalogWriterAccess::verified_rules007(s);
-        });
+        bool release = false;
+        storage_035_fixture::in_session(
+            writer, [&](const auto &s) { release = sd::CatalogWriterAccess::verified_release(s); });
         require(
-            storage_035_fixture::head(writer) == version && release == (version != 2) && !rules,
+            storage_035_fixture::head(writer) == version && release == (version != 2),
             QString("Version %1 governs, and only the versions 1 and 3 are releases").arg(version));
         RuleChainHost host(writer, "I", HostPorts{arrivals, actions, milestones, nullptr});
         require(host.start() ==
@@ -109,35 +102,21 @@ void advance_from(int from, const QString &stopped, const std::array<qsizetype, 
     expect_open(3);
     expect_advanced(file.path(), before.tables);
 }
-#endif
 
 class Rules007SuccessorFixture : public QObject {
     Q_OBJECT
   private slots:
-    // K19 (revised baseline 776.79): the rates copy at v24, then vN at v25 by L2, both under the
-    // reserved prefix, accepted by the shipped literal check of the fixture build.
-    // #738: on format 2, release 1 and the two steps with the synthetic tables. The first and the
-    // last version are the releases, each named apart from its entry.
+    // #738: release 1 and the two steps with the synthetic tables. The first and the last version
+    // are the releases, each named apart from its entry.
     void listIsRatesCopyThenVn() {
         const auto &list = sd::sqlite_successor_catalog();
-#ifdef SUBATHON_RULES_007_RELEASES
         expect_rules_list();
-#else
-        QCOMPARE(list.entries.size(), std::size_t{2});
-        QCOMPARE(list.entries[0].version, sd::sqlite_v23_step_data().version + 1);
-        QVERIFY(list.entries[0].id == r7::rates_copy_id);
-        QCOMPARE(list.entries[1].version, sd::sqlite_v23_step_data().version + 2);
-        QVERIFY(list.entries[1].id == r7::vn_id && list.entries[1].id.starts_with("fixture-"));
-#endif
         QVERIFY(sd::check_successor_literals(list));
     }
-    // K19 drift row (V776K-1): the v24 copy under the shipped rates ID, with its full projection,
-    // has the shipped rates v24 step digest, so its statement and projection equal the
-    // production entry byte for byte.
-    // #738: on format 2 no step is the rates entry any more. Its objects are those of release 1
-    // without the tables of the versions 25 to 38, and its statement makes the same table there.
+    // K19 drift row (V776K-1), #738: no step is the rates entry any more. Its objects are those of
+    // release 1 without the tables of the versions 25 to 38, and its statement makes the same table
+    // there.
     void ratesCopyMatchesShippedRatesV24() {
-#ifdef SUBATHON_RULES_007_RELEASES
         const auto expected = scene_publications_v38::history38().at(23);
         QCOMPARE(expected[1].toString(), QString("rate-sync-publications-v1"));
         const QString rates = "subathon_rate_sync_publication_occurrences";
@@ -149,11 +128,9 @@ class Rules007SuccessorFixture : public QObject {
             "history_days|rate_sync_state|setup_sections|timer_adjustments)$");
         for (const auto &o : domain::frozen().objects)
             if (!later.match(QString(o[2].bytes)).hasMatch())
-                step.expected_schema.append({QString(o[0].bytes), QString(o[1].bytes),
-                                             QString(o[2].bytes),
-                                             o[3].type == 'n' ? std::nullopt : std::optional {
-                                                 QString(o[3].bytes)
-                                             }});
+                step.expected_schema.append(
+                    {QString(o[0].bytes), QString(o[1].bytes), QString(o[2].bytes),
+                     o[3].type == 'n' ? std::nullopt : std::optional{QString(o[3].bytes)}});
         QCOMPARE(step.expected_schema.size(), qsizetype{297});
         QCOMPARE(subathon::server::migration_content_sha256(step), expected[2].toByteArray());
         QCOMPARE(expected[2].toByteArray().toHex(),
@@ -162,25 +139,13 @@ class Rules007SuccessorFixture : public QObject {
         QCOMPARE(made.size(), std::size_t{3});
         QVERIFY(1 == std::ranges::count(made,
                                         Object{"table", rates, rates, text(rates_015::statement)}));
-#else
-        auto step = fixture_step(24);
-        QCOMPARE(step.expected_schema.size(), qsizetype{297});
-        step.id = text(sd::rates_v24_identity.id);
-        QCOMPARE(subathon::server::migration_content_sha256(step).toHex(),
-                 QByteArray(sd::rates_v24_identity.step_sha256_hex.data(), 64));
-#endif
     }
-    // K19 drift row (776.84, 776.87, 776.89): the production-side fixture vN identity constant
-    // equals the compiled fixture vN entry: version, ID, and the .toHex() of the step digest
-    // derived in code. Red while the constant is the tests-stage stub.
+    // K19 drift row: the literal identity of the last step equals the compiled one: version, ID,
+    // and the .toHex() of the step digest derived in code.
     void fixtureVnIdentityConstantMatchesDerivedSeal() {
-#ifdef SUBATHON_RULES_007_RELEASES
         const sd::SuccessorIdentity identity{
             3, "fixture-rules-owners",
             "a61b676bd1d67b5f976ade7d8ed92e11e97d3be7db69b0887cd68add5eccdfaf"};
-#else
-        const auto &identity = sd::rules007_fixture_vn_identity;
-#endif
         const auto vn = fixture_vn();
         QCOMPARE(identity.version, vn.version);
         QCOMPARE(text(identity.id), vn.id);
@@ -188,10 +153,9 @@ class Rules007SuccessorFixture : public QObject {
             QByteArray(identity.step_sha256_hex.data(), qsizetype(identity.step_sha256_hex.size())),
             subathon::server::migration_content_sha256(vn).toHex());
     }
-    // The drift gate's reference: the intended RULES-007 statements come first, then the four
-    // synthetic owner tables, and nothing else.
+    // The drift gate's reference: release 1 has each intended RULES-007 statement once, and the
+    // later steps make the four synthetic owner tables and nothing else.
     void statementsAreVnThenSyntheticOwners() {
-#ifdef SUBATHON_RULES_007_RELEASES
         const auto entries = sd::sqlite_successor_catalog().entries;
         QCOMPARE(entries.size(), std::size_t{3});
         QCOMPARE(r7::vn_statements.size(), std::size_t{18});
@@ -210,14 +174,6 @@ class Rules007SuccessorFixture : public QObject {
                 "CREATE TABLE rules007_jobs(job BLOB NOT NULL)",
                 "CREATE TABLE rules007_groups(source BLOB NOT NULL, occurrence BLOB NOT NULL, "
                 "queue_order INTEGER NOT NULL, state INTEGER NOT NULL)"}));
-#else
-        QCOMPARE(sd::sqlite_successor_catalog().entries.size(), std::size_t{2});
-        const auto statements = sd::sqlite_successor_catalog().entries.back().statements;
-        QCOMPARE(statements.size(), r7::vn_statements.size() + r7::synthetic_statements.size());
-        QVERIFY(std::ranges::equal(statements.first(r7::vn_statements.size()), r7::vn_statements));
-        QVERIFY(std::ranges::equal(statements.last(r7::synthetic_statements.size()),
-                                   r7::synthetic_statements));
-#endif
     }
     // L3/L4: the derived digest, prefix, limits and allowance equal the shipped compiler's.
     void shippedCompilerAcceptsTheSeal() {
@@ -225,9 +181,8 @@ class Rules007SuccessorFixture : public QObject {
         QVERIFY2(std::holds_alternative<sd::CompiledSuccessorCatalog>(compiled),
                  "compile_successor_catalog refused the rules_007 fixture list");
         const auto &manifest = std::get<sd::CompiledSuccessorCatalog>(compiled).manifest;
-        QCOMPARE(manifest.steps.size(), per_list<qsizetype>(3, 25));
-        QCOMPARE(manifest.steps.back().id,
-                 per_list(QString("fixture-rules-owners"), text(r7::vn_id)));
+        QCOMPARE(manifest.steps.size(), qsizetype{3});
+        QCOMPARE(manifest.steps.back().id, QString("fixture-rules-owners"));
     }
     // Each entry's projection beyond its predecessor's is exactly what SQLite records for that
     // entry's statements (I776K-11 for the v24 copy).
@@ -239,8 +194,7 @@ class Rules007SuccessorFixture : public QObject {
     void projectionMatchesSqliteSchema() {
         QFETCH(int, entry);
         const auto &entries = sd::sqlite_successor_catalog().entries;
-        QCOMPARE(entries.size(), per_list<std::size_t>(3, 2));
-#ifdef SUBATHON_RULES_007_RELEASES
+        QCOMPARE(entries.size(), std::size_t{3});
         // Version 1 has the objects of the old entry, and the next step adds its own.
         const auto &step = entries[std::size_t(entry) + 1];
         const auto base = entries[std::size_t(entry)].projection;
@@ -253,13 +207,6 @@ class Rules007SuccessorFixture : public QObject {
             statements.assign(r7::vn_statements.begin(), r7::vn_statements.end());
         QCOMPARE(expected.size(), std::size_t(entry == 0 ? 3 : 41));
         statements.insert(statements.end(), step.statements.begin(), step.statements.end());
-#else
-        const auto &step = entries[std::size_t(entry)];
-        const auto statements = step.statements;
-        std::vector<Object> expected;
-        const auto base =
-            entry == 0 ? sd::sqlite_v23_step_data().projection : entries[0].projection;
-#endif
         for (const auto &o : step.projection) {
             const bool in_base = std::ranges::any_of(base, [&](const sd::V23SchemaObject &b) {
                 return b.type == o.type && b.name == o.name && b.table_name == o.table_name &&
@@ -292,16 +239,14 @@ class Rules007SuccessorFixture : public QObject {
     // L2 advance from the v23 base, and the owner's reopen through the hook vn() wires.
     void advanceReachesV25AndReopens() {
         Scenario s;
-        QCOMPARE(head(s), per_list<qint64>(1, 23));
+        QCOMPARE(head(s), qint64(1));
         at_vn(s);
-        QCOMPARE(head(s), per_list<qint64>(3, 25));
-#ifdef SUBATHON_RULES_007_RELEASES
+        QCOMPARE(head(s), qint64(3));
         const auto last = s.path() + ".last";
         s.copy_store(s.path(), last);
         advance_from(1, v23_base(), {6, 661, 412, 4912, 470'676});
         advance_from(2, v23_base(), {6, 661, 414, 4931, 471'217});
         advance_from(3, last, {6, 661, 418, 4974, 472'412});
-#endif
     }
     // 776.64: staged groups get complete seed rows that satisfy every FK, and reset() by
     // milestone marks only that milestone's group.
@@ -336,7 +281,7 @@ class Rules007SuccessorFixture : public QObject {
         Scenario s;
         at_vn(s);
         const auto vn = fixture_vn();
-        QCOMPARE(vn.version, per_list(3, 25));
+        QCOMPARE(vn.version, 3);
         const auto copy = [&](const char *suffix) {
             const auto path = s.path() + suffix;
             s.copy_store(s.path(), path);
@@ -359,33 +304,5 @@ class Rules007SuccessorFixture : public QObject {
 };
 } // namespace
 
-#ifdef SUBATHON_RULES_007_RELEASES
 QTEST_GUILESS_MAIN(Rules007SuccessorFixture)
-#else
-// #738: as a child of the programs on format 2 it writes the stopped v23 store that a Scenario has
-// before its first step, for the state format, document, Main and score track of the arguments.
-int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv);
-    if (argc == 7 && qstrcmp(argv[1], "--export-v23") == 0) {
-        using namespace subathon::core;
-        const auto hex = [&](int i) { return QByteArray::fromHex(argv[i]).toStdString(); };
-        ApplicationStateSnapshot head{
-            "A",
-            {hex(3), QByteArray::fromHex(argv[4])},
-            "W",
-            {TimerLifecycle::Active, CountdownPhase::Main, QByteArray(argv[5]).toLongLong(), 0, false},
-            0,
-            {}};
-        if (qstrcmp(argv[6], "1") == 0)
-            head.balances = {{ApplicationBalanceKind::score, "track-a", 0}};
-        const storage_003_fixture::DisposableFile base;
-        build_v23_base(base, head);
-        Scenario s({}, base.path());
-        s.copy_store(s.path(), QString::fromLocal8Bit(argv[2]));
-        return 0;
-    }
-    Rules007SuccessorFixture tests;
-    return QTest::qExec(&tests, argc, argv);
-}
-#endif
 #include "successor_fixture_tests.moc"

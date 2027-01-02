@@ -305,16 +305,7 @@ std::vector<rules::Arrival> Arrivals::pending(const SqliteWorkSession &s) {
 
 std::vector<rules::Arrival> Arrivals::page_after(const SqliteWorkSession &s,
                                                  core::ReceiptId after) {
-    if (!detail::CatalogWriterAccess::verified_release(s) &&
-        !detail::CatalogWriterAccess::verified_v30(s) &&
-        !detail::CatalogWriterAccess::verified_v31(s) &&
-        !detail::CatalogWriterAccess::verified_v32(s) &&
-        !detail::CatalogWriterAccess::verified_v33(s) &&
-        !detail::CatalogWriterAccess::verified_v34(s) &&
-        !detail::CatalogWriterAccess::verified_v35(s) &&
-        !detail::CatalogWriterAccess::verified_v36(s) &&
-        !detail::CatalogWriterAccess::verified_v37(s) &&
-        !detail::CatalogWriterAccess::verified_v38(s))
+    if (!detail::CatalogWriterAccess::verified_release(s))
         invalid();
     const auto keys = s.execute(
         {"SELECT receipt_id FROM main.subathon_rule_intake INDEXED BY subathon_rule_intake_work "
@@ -334,16 +325,7 @@ std::vector<rules::Arrival> Arrivals::page_after(const SqliteWorkSession &s,
 }
 
 rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id) {
-    if (!detail::CatalogWriterAccess::verified_release(s) &&
-        !detail::CatalogWriterAccess::verified_v30(s) &&
-        !detail::CatalogWriterAccess::verified_v31(s) &&
-        !detail::CatalogWriterAccess::verified_v32(s) &&
-        !detail::CatalogWriterAccess::verified_v33(s) &&
-        !detail::CatalogWriterAccess::verified_v34(s) &&
-        !detail::CatalogWriterAccess::verified_v35(s) &&
-        !detail::CatalogWriterAccess::verified_v36(s) &&
-        !detail::CatalogWriterAccess::verified_v37(s) &&
-        !detail::CatalogWriterAccess::verified_v38(s))
+    if (!detail::CatalogWriterAccess::verified_release(s))
         invalid();
     auto original = resolve_arrival_rule_configuration(s, id);
     if (original.status == ArrivalRuleConfigurationStatus::missing_receipt)

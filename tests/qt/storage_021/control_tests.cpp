@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #738: three programs. Two run the rows of the private v23 rebuild, one of them with the v24
-// controls; both also write stopped v23 stores. With the domain list the file is the program of the
+// #738: three programs. Two run the same rows of the private v23 rebuild; both also write stopped
+// v23 stores, one of them with rate edits. With the domain list the file is the program of the
 // guarded advance on stores of its own with the same rows (guard_cases.hpp).
 #include "owning_port_fixture.hpp"
 #ifdef SUBATHON_RATES_015_V24
-#include "../storage_035/v38_entry.hpp"
+#include "../rates_015/v24_entry.hpp"
 #endif
 
 namespace {
@@ -151,26 +151,10 @@ void owning_port_controls(Fixture &f) {
 #endif
 
 #ifdef SUBATHON_RATES_015_V24
-// RATES-015 (#872), contract rate-sync-publication-v1.md r2: R4-R6 and R14 on the sealed v24 head
-// (rates_015::build_v24) and on the last head of format 1. The other controls run on the domain list
+// RATES-015 (#872), contract rate-sync-publication-v1.md r2: the controls run on the domain list
 // (guard_cases.hpp, #738). R7-R13 are the S24 cells of storage_036.
 namespace v24 = rates_015;
-namespace v38 = scene_publications_v38;
 namespace s35 = storage_035_fixture;
-
-#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
-// The sealed v24 head on the stopped v23 store; the advance of the old list does not stop there.
-void build_head24(Fixture &f) {
-    commit_v23(f);
-    shutdown_writer(f.writer);
-    v24::build_v24(f.file);
-}
-
-void require_v24(const DisposableFile &file) {
-    expect_rows(read_stopped(file, select_history, 25), v24::history24(),
-                "History gains exactly (24, rate-sync-publications-v1, digest)");
-}
-#endif
 
 // I872T-2, populated-upgrade oracle row 1: the reviewed RATES-013 temporary example
 // (rate_override_removal/oracle.hpp) through the shipped owner, at v22 or at version 1 (#738). Introduction O makes
@@ -221,6 +205,7 @@ void seed_rates(SqliteWriter &writer) {
     });
 }
 
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 // R4: a caller cannot pass the versions 23 and 24, and a refused manifest delivers nothing.
 void refuse_caller_manifests(SqliteWriter &owner) {
     auto v1_v23 = compiled_successor();
@@ -245,88 +230,6 @@ void refuse_caller_manifests(SqliteWriter &owner) {
     require(*calls == 0, "No completion of a refused manifest");
 }
 
-#ifndef SUBATHON_SUCCESSOR_DOMAIN_LIST
-// R4, R14 and control (3) on the upgraded store; none of them mutates it.
-void runner_entries(Fixture &f, bool via31) {
-    if (via31) {
-        seed_owning_ports(f);
-        commit_and_stop_v23(f, 131); // 128 donor revisions plus three revisions of plan P.
-        v38::upgrade(f.file);
-    } else
-        build_head24(f);
-    const auto before = f.file.seal();
-    SqliteWriter owner;
-    f.open(owner);
-    refuse_caller_manifests(owner);
-    const auto inspected = migrate(owner, request(MigrationMode::inspect, compiled_successor()));
-    const auto advanced_v22 = migrate(owner, request(MigrationMode::advance, compiled_successor()));
-    const auto host = reference_authority_repository_manifest();
-    const auto at_host = migrate(owner, {MigrationMode::inspect, host, {}, {}});
-    const auto calls = std::make_shared<int>(0);
-    const auto gate = enqueue_successor_advance(owner, {}, [calls](auto) { ++*calls; });
-    QCoreApplication::processEvents();
-    shutdown_writer(owner);
-    require(inspected.reason == MigrationReason::unsupported_version &&
-                advanced_v22.reason == MigrationReason::unsupported_version,
-            "R4: canonical v22 inspect and advance complete with unsupported_version");
-    require(at_host.reason == MigrationReason::unsupported_version &&
-                !(at_host.report && at_host.report->state == CatalogState::current),
-            "R14: the API host's v10 inspection is not current (operation_refused/unavailable)");
-    expect_admission(gate, {StorageError::invalid_options, MigrationReason::resource_limit});
-    require(*calls == 0 && f.file.seal() == before, "No completion; the store is unchanged");
-    if (!via31)
-        require_v24(f.file);
-    else
-        expect_rows(read_stopped(f.file, select_history, 39), v38::history38(),
-                    "Full scene history");
-}
-
-// R5 and R6 on the stopped upgraded store: clock pre-open, guarded clock advance and the
-// private v22/v23 inspections all refuse unsupported_version without mutation; production
-// inspect_v23_pre_open keeps resource_limit.
-void clock_and_private(Fixture &f, bool via31) {
-    if (via31) {
-        seed_owning_ports(f);
-        commit_and_stop_v23(f, 131);
-        v38::upgrade(f.file);
-    } else
-        build_head24(f);
-    const auto before = f.file.seal();
-    const auto probe = probe_stopped(f.file, setup_profile);
-    SqliteWriter owner;
-    f.open(owner);
-    const auto guarded = advance(owner, request(MigrationMode::advance, compiled_successor()),
-                                 {clock_predecessor_version, ClockPredecessor::ready, "A", "K"});
-    shutdown_writer(owner);
-    const auto v22 = inspect_v22_pre_open(f.file.path(), setup_profile);
-    const auto production = inspect_v23_pre_open(f.file.path(), StorageLimits{});
-    require(probe.disposition == ClockPreOpenResult::Disposition::unavailable &&
-                probe.reason == MigrationReason::unsupported_version && !probe.witness,
-            "R5: the clock pre-open probe refuses unsupported_version");
-    require(guarded.migration.reason == MigrationReason::unsupported_version &&
-                guarded.refusal == ClockAdvanceRefusal::none,
-            "R5: the guarded clock advance refuses before changed_basis");
-    require(std::get_if<MigrationReason>(&v22) &&
-                std::get<MigrationReason>(v22) == MigrationReason::unsupported_version &&
-                std::get_if<MigrationReason>(&production) &&
-                std::get<MigrationReason>(production) == MigrationReason::resource_limit &&
-                f.file.seal() == before,
-            "R6: v22 pre-open unsupported_version, production v23 resource_limit, no mutation");
-    expect_v23_inspection(f.file, MigrationReason::unsupported_version);
-    if (!via31)
-        require_v24(f.file);
-    else
-        expect_rows(read_stopped(f.file, select_history, 39), v38::history38(),
-                    "Full scene history");
-}
-
-void v24_controls(auto run) {
-    run("v24 runner and successor entries", [](Fixture &f) { runner_entries(f, false); });
-    run("v32 runner_entries", [](Fixture &f) { runner_entries(f, true); });
-    run("v24 clock and private inspections", [](Fixture &f) { clock_and_private(f, false); });
-    run("v32 clock_and_private", [](Fixture &f) { clock_and_private(f, true); });
-}
-#else
 // I872T-1, R3: the owning_port_controls reads whose result depends on the {23, 24} plan gate,
 // on the v24 store. "100" (reference_exact): plan revision 2 reads only if the exact revision 1
 // anchor is recognized (sqlite_application_plans.cpp:473); the capture's exact initial
@@ -578,7 +481,7 @@ void export_v23(const QString &donor, const QString &kind, const QString &path) 
     if (kind == "rates")
         seed_rates(f.writer);
 #else
-    require(kind != "rates", "The program of the v24 controls makes this store");
+    require(kind != "rates", "The program of RATES-015 makes this store");
 #endif
     commit_and_stop_v23(f, kind == "bare" ? 128 : 131);
     require(QFile::copy(f.file.path(), path), "Write the stopped store");
@@ -747,9 +650,6 @@ int main(int argc, char **argv) {
         qInfo("Passed v23 W1 staging refusal control");
     });
     run("v23 port and reader controls", owning_port_controls);
-#ifdef SUBATHON_RATES_015_V24
-    v24_controls(run);
-#endif
 #endif
     return passed ? 0 : 1;
 }

@@ -6,8 +6,6 @@
 // expected values are literals of their own; the setup takes its statements from the linked list.
 #include "../storage_035/format2/store_digest.hpp"
 
-#include <QProcess>
-
 namespace rules_007 {
 using namespace subathon::server;
 using qt_test_support::require;
@@ -124,12 +122,10 @@ inline void expect_advanced(const QString &path, Tables tables) {
     expect_head(path, 3);
 }
 
-// What a Scenario holds before its first step, by the path of its base: every table of the v23
-// store that the program of format 1 makes of the same head, the digest computed from that store
-// alone, which stays when the store goes, and the literals of the head's state, its Main and its
-// balances.
+// What a Scenario holds before its first step, by the path of its base: the digest over every row,
+// computed from the real v23 store of the same head (#738), and the literals of the head's state,
+// its Main and its balances.
 struct Donor {
-    Tables tables;
     const char *digest;
     QString counts, state, main, balances;
 };
@@ -139,47 +135,26 @@ inline std::map<QString, Donor> &donors() {
 }
 inline void make_donor(const QString &base, const ApplicationStateSnapshot &head) {
     const bool track = !head.balances.empty();
-    const auto hex = [](const auto &text) {
-        return QByteArray(text.data(), qsizetype(text.size())).toHex();
-    };
-    const s3::DisposableFile old;
-    require(QProcess::execute(SUBATHON_RULES_V23_PROGRAM,
-                              {"--export-v23", old.path(), hex(head.envelope.format_ref),
-                               hex(head.envelope.document),
-                               QString::number(head.timer.main_remaining_ms),
-                               QString::number(track)}) == 0,
-            "The producer of the v23 store exits normally");
     const auto *digest = head.envelope.format_ref != "E"
                              ? "9fe4afbca16b0b9e4e4279a2d0f620d109062510844b53d32420d2fc7d5b2f91"
                          : track
                              ? "c5689c42f16edd22aed498044256f8d233b344806de0359901c2544f0691602e"
                              : "1f321d219263390910340a1e6419a4f89f9f276105505308462528a53d79f1e6";
-    const auto tables = domain::contents(old.path());
-    domain::expect_digest(old.path(), tables, digest);
-    donors()[base] = {tables,
-                      digest,
-                      track ? "app_balances 1, " : "",
+    donors()[base] = {digest, track ? "app_balances 1, " : "",
                       head.envelope.format_ref == "E"
                           ? "E 6 acti"
                           : "subathon.internal.application-state.v1 88 SAS1",
-                      track ? "3600000" : "10000",
-                      track ? "A 2 track-a 0" : ""};
+                      track ? "3600000" : "10000", track ? "A 2 track-a 0" : ""};
 }
 inline void expect_before_steps(const QString &path, const QString &base) {
-    const auto &[tables, digest, balance_count, state, main, balances] = donors().at(base);
+    const auto &[digest, balance_count, state, main, balances] = donors().at(base);
     const auto actual = domain::contents(path);
     domain::expect_digest(path, actual, digest);
     expect_head(path, 1); // the columns of the empty tables too
-    require(tables.size() == 108, "The v23 store has its 108 tables");
     QStringList counts;
-    for (const auto &[table, rows] : tables)
-        require(actual.contains(table) && actual.at(table) == rows,
-                QString(table) + " has every row of the v23 store of this head");
-    for (const auto &[table, rows] : actual) {
-        require(rows.empty() || tables.contains(table), QString(table) + " is new and empty");
+    for (const auto &[table, rows] : actual)
         if (!rows.empty())
             counts << QString("%1 %2").arg(table.mid(9)).arg(rows.size());
-    }
     require(counts.join(", ") ==
                 balance_count +
                     "app_head 1, app_operations 1, app_states 3, clock_checkpoint 1, "

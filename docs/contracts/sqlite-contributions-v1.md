@@ -290,6 +290,8 @@ present decision. Corrected citations: plan revision writer `sqlite_application_
 reader `sqlite_plan_reader_p.hpp:386`; refund clause `sqlite_financial_refunds.cpp:1320`.
 v26 is ACCT-012's step (1046.14), and [65]'s `verified_v26` is that step's witness until #730's re-pin renames its own.
 
+> **2 January 2027 (#738):** the v26 witness is history, a release carries the settlement tables. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 **Clarification C1046-L2 (below v26; advisor 1046.15 Q1, corrected by 1046.18).** On a session whose verified catalog head is below 26, a carrier write that carries
 a non-default admission throws `SqliteWorkFailure(WorkError::feature_not_implemented)` before any write, so it writes nothing; a default admission writes as today.
 

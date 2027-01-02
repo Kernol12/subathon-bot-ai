@@ -30,72 +30,31 @@ using host::OpenChain;
 using store::bytes;
 
 bool rules007_identity(const sd::SuccessorEntry &entry) {
-    const auto matches = [&](const sd::SuccessorIdentity &identity) {
-        return entry.version == identity.version && entry.id == identity.id &&
-               entry.step_sha256_hex == identity.step_sha256_hex;
-    };
-    return matches(sd::rules007_v25_identity) || matches(sd::rules007_fixture_vn_identity);
+    const auto &identity = sd::rules007_v25_identity;
+    return entry.version == identity.version && entry.id == identity.id &&
+           entry.step_sha256_hex == identity.step_sha256_hex;
 }
 
-// The compiled list's RULES-007 step (the production v25 entry, or fixture vN in a rules_007
-// fixture build), and whether it is the list's last entry, so its head is current.
-struct Rules007Step {
-    const MigrationStep *step = nullptr;
-    bool last = false;
-};
-Rules007Step rules007_step() {
+// The compiled list's RULES-007 step, the production v25 entry. No list has it any more (#738).
+const MigrationStep *rules007_step() {
     const auto *compiled =
         std::get_if<sd::CompiledSuccessorCatalog>(&sd::compiled_successor_catalog());
     if (!compiled)
-        return {};
-    const auto entries = sd::sqlite_successor_catalog().entries;
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        const auto index = static_cast<qsizetype>(entries[i].version) - 1;
-        if (index >= 0 && index < compiled->manifest.steps.size() && rules007_identity(entries[i]))
-            return {&compiled->manifest.steps[index], i + 1 == entries.size()};
+        return nullptr;
+    for (const auto &entry : sd::sqlite_successor_catalog().entries) {
+        const auto index = static_cast<qsizetype>(entry.version) - 1;
+        if (index >= 0 && index < compiled->manifest.steps.size() && rules007_identity(entry))
+            return &compiled->manifest.steps[index];
     }
-    return {};
+    return nullptr;
 }
 
-// [65] §6 step 1: the verified head must be one of RULES-007, v26, v27, v28, v29, v30, v31, v32,
-// v33, v34, v35, v36, v37, v38, a release of format 2 and match the last entry in the successor
-// list. Each later step adds its own exact witness.
+// [65] §6 step 1: the verified head must be a release of format 2 and match the last entry in the
+// successor list.
 bool current_head(const SqliteWorkSession &session) {
-    if (sd::CatalogWriterAccess::verified_rules007(session))
-        return rules007_step().last;
-    const sd::SuccessorIdentity *head = nullptr;
-    if (const auto *release = sd::CatalogWriterAccess::verified_release(session))
-        head = release;
-    else if (sd::CatalogWriterAccess::verified_v26(session))
-        head = &sd::acct012_v26_identity;
-    else if (sd::CatalogWriterAccess::verified_v27(session))
-        head = &sd::access001a_v27_identity;
-    else if (sd::CatalogWriterAccess::verified_v28(session))
-        head = &sd::api882_v28_identity;
-    else if (sd::CatalogWriterAccess::verified_v29(session))
-        head = &sd::twitch963_v29_identity;
-    else if (sd::CatalogWriterAccess::verified_v30(session))
-        head = &sd::rule_intake_v30_identity;
-    else if (sd::CatalogWriterAccess::verified_v31(session))
-        head = &sd::overlay_v31_identity;
-    else if (sd::CatalogWriterAccess::verified_v32(session))
-        head = &sd::scene_v32_identity;
-    else if (sd::CatalogWriterAccess::verified_v33(session))
-        head = &sd::history_v33_identity;
-    else if (sd::CatalogWriterAccess::verified_v34(session))
-        head = &sd::rate_state_v34_identity;
-    else if (sd::CatalogWriterAccess::verified_v35(session))
-        head = &sd::setup_sections_v35_identity;
-    else if (sd::CatalogWriterAccess::verified_v36(session))
-        head = &sd::restore_review_v36_identity;
-    else if (sd::CatalogWriterAccess::verified_v37(session))
-        head = &sd::timer_adjustments_v37_identity;
-    else if (sd::CatalogWriterAccess::verified_v38(session))
-        head = &sd::scene_publications_v38_identity;
-    else
-        return false;
+    const auto *head = sd::CatalogWriterAccess::verified_release(session);
     const auto entries = sd::sqlite_successor_catalog().entries;
-    return !entries.empty() && entries.back().version == head->version &&
+    return head && !entries.empty() && entries.back().version == head->version &&
            entries.back().id == head->id && entries.back().step_sha256_hex == head->step_sha256_hex;
 }
 
@@ -1063,10 +1022,10 @@ RuleChainHost::~RuleChainHost() = default;
 // delegate ([65], 730.9): the port applies every entry above the head; after an applied advance
 // the writer's owner reopens the writer (#943 r5 §8 row 1, I776FR-5).
 ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
-    const auto step = rules007_step();
-    if (!step.step)
+    const auto *step = rules007_step();
+    if (!step)
         return ChainRefusal::invalid_manifest;
-    return port.advance(state_->writer, *step.step);
+    return port.advance(state_->writer, *step);
 }
 
 namespace {
@@ -2321,12 +2280,7 @@ chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
         // A committed handover is no longer pending. On exact selection after
         // reopen, verify its original claim before returning the stored history.
         if (dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals) &&
-            (sd::CatalogWriterAccess::verified_release(s) ||
-             sd::CatalogWriterAccess::verified_v30(s) || sd::CatalogWriterAccess::verified_v31(s) ||
-             sd::CatalogWriterAccess::verified_v32(s) || sd::CatalogWriterAccess::verified_v33(s) ||
-             sd::CatalogWriterAccess::verified_v34(s) || sd::CatalogWriterAccess::verified_v35(s) ||
-             sd::CatalogWriterAccess::verified_v36(s) || sd::CatalogWriterAccess::verified_v37(s) ||
-             sd::CatalogWriterAccess::verified_v38(s))) {
+            sd::CatalogWriterAccess::verified_release(s)) {
             using connector_intake::owner::Credit;
             const auto credit =
                 connector_intake::owner::credit_for(s, receipt, bytes(st.installation));

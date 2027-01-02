@@ -4,6 +4,9 @@ Corrections to [rule-chain-state-v1.md](rule-chain-state-v1.md) (RULES-007, [#77
 that later tasks make. This file exists because the contract would exceed 300 lines with them. Each
 correction is numbered after the contract's own [1]–[64] and is reviewed in the owning task's packet.
 
+> **2 January 2027 (#738):** the format-1 witnesses and the rules_007 fixture programs in [65] to [68] are history.
+> The head of §6 step 1 is the last release. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 ## [65] — §6 step 1 and `advance()` at the v26 head (730.6, 730.9)
 
 Owner: SESSION-016 [#730](https://github.com/Kernol12/subathon-bot-ai/issues/730), Tier A, in its v26 re-pin packet

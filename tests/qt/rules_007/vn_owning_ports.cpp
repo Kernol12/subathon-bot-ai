@@ -3,9 +3,8 @@
 
 #include "../storage_021/owning_port_fixture.hpp"
 #include "fakes.hpp"
-#ifdef SUBATHON_RULES_007_RELEASES
+
 #include "../storage_021/guard_stores.hpp"
-#endif
 
 namespace {
 // #941 R3 (rate-sync-publication-v1.md l.143; rule-chain-state-v1.md §3.4 R6): with the plan
@@ -54,12 +53,11 @@ const std::pair<const char *, std::vector<Step>> rows[] = {
       {"exact-dependent initial revision", e100, refuses(3, capture_port, 1)}}},
 };
 
-// The seeded v23 store and its exact variants, built as owning_port_controls builds them, then
-// each advanced to fixture vN through the #943 admission over the rules_007 list (L2).
+// The seeded version 1 and its exact variants, built as owning_port_controls builds them, then
+// each advanced to the last version through the #943 admission over the list of domain/ (L2).
 struct VnSeeded {
     std::array<DisposableFile, store_count> files;
     VnSeeded() {
-#ifdef SUBATHON_RULES_007_RELEASES
         // #738: version 1 with W1, capture A, plan P and the three holds, from the program of the
         // guard. The old v23 store with the same rows is only compared with it.
         pinned_donor = qEnvironmentVariable("STORAGE_021_DONOR");
@@ -70,14 +68,6 @@ struct VnSeeded {
                 "The producer of version 1 exits normally");
         expect_first(seeded, Kind::owning);
         const auto verify = exact_rows(1);
-#else
-        Fixture f(qEnvironmentVariable("STORAGE_021_DONOR"));
-        seed_owning_ports(f);
-        commit_v23(f);
-        shutdown_writer(f.writer);
-        const auto &seeded = f.file;
-        const auto verify = verify_exact;
-#endif
         seeded.copy_to(files[legacy]);
         seeded.copy_to(files[e100]);
         install_exact(files[e100], 1, true);
@@ -92,22 +82,14 @@ struct VnSeeded {
             const auto before = rules_007::picture(file.path());
             SqliteWriter writer;
             require(writer.open(file.path(), setup_profile) == StorageError::none,
-                    "Open the seeded v23 store");
+                    "Open the seeded store");
             require(rules_007::picture(file.path()) == before, "The open changes nothing");
-#ifdef SUBATHON_RULES_007_RELEASES
             expect_contents(file.path(), Kind::owning, &file != &files[legacy]);
-#endif
             rules_007::FakeSuccessorCatalog successor;
             require(successor.advance(writer, {}) == rules_007::ChainRefusal::none,
                     "The seeded store advances to fixture vN through the #943 admission");
-#ifdef SUBATHON_RULES_007_RELEASES
             require(successor.applied == 2, "Both later steps");
             rules_007::expect_advanced(file.path(), before.tables);
-#else
-            expect_rows(
-                read_stopped(file, "SELECT max(version) FROM subathon_migration_history", 1),
-                {{integer(25)}}, "The seeded store is at fixture vN (v25, K19)");
-#endif
         }
     }
 };

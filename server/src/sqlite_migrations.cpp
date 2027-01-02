@@ -473,14 +473,10 @@ class MigrationExecution final {
         }
         if (head != admitted) {
             CatalogWriterAccess::successor_drift(session_);
-            const auto first =
-                request_.manifest.catalog_format == 1
-                    ? static_cast<qint32>(detail::sqlite_v22_catalog().steps.size()) + 1
-                    : 1;
             if (state_.successor->fresh && head > 0 && head < request_.manifest.steps.size())
                 throw MigrationFailure(MigrationReason::feature_not_implemented);
-            throw MigrationFailure(head < first ? MigrationReason::unsupported_version
-                                                : MigrationReason::catalog_mismatch);
+            throw MigrationFailure(head < 1 ? MigrationReason::unsupported_version
+                                            : MigrationReason::catalog_mismatch);
         }
         return head;
     }

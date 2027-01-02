@@ -7,21 +7,12 @@
 // the production literals.
 #include "sqlite_catalog_inspection.hpp"
 #include "sqlite_successor_catalog.hpp"
-#include "sqlite_v22_catalog.hpp"
 
-// #738: the temporary old list of tests/qt/storage_035/old is the list of format 1 as it shipped.
-// It shares the statements and projections below, and reserved IDs stay refused as in the program.
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-#error "The old list needs both definitions (K22 of sqlite-successor-catalog-v1.md)"
-#endif
-#undef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-#endif
 // #738: the domain list of tests/qt/storage_035/format2/domain is release 1 as shipped, built from
 // the statements and projections below, and then only reserved IDs (K23).
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 #ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-#error "The domain list needs the fixture definition and excludes the old list (K23)"
+#error "The domain list needs the fixture definition (K23)"
 #endif
 #include "successor_fixture_entries.inc"
 #undef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
@@ -627,24 +618,11 @@ bool check(const SuccessorCatalog &list) {
     QSet<QString> ids;
     QCryptographicHash prefix(QCryptographicHash::Sha256);
     int version = 0;
-    if (list.catalog_format == 1) {
-        const auto &v23 = sqlite_v23_step_data();
-        for (const auto &step : sqlite_v22_catalog().steps) {
-            const auto raw = digest(step.content_sha256_hex);
-            if (raw.isEmpty())
-                return false;
-            ids.insert(text(step.id));
-            prefix.addData(raw);
-        }
-        const auto v23_raw = digest(v23.step_sha256_hex);
-        if (v23_raw.isEmpty())
-            return false;
-        ids.insert(text(v23.id));
-        prefix.addData(v23_raw);
-        version = v23.version;
-    } else if (list.catalog_format != 2 || list.entries.empty() || !list.fresh) {
+    // The plain list of the suites on stores of versions 1 to 23, only for recognition: no step.
+    if (list.catalog_format == 1)
+        return list.entries.empty() && list.releases.empty() && !list.fresh;
+    if (list.catalog_format != 2 || list.entries.empty() || !list.fresh)
         return false;
-    }
     for (const auto &entry : list.entries) {
         const auto id = text(entry.id);
         if (entry.version != ++version || !valid_id(id, 128) || ids.contains(id) ||
@@ -799,7 +777,6 @@ std::array<V23SchemaObject, 408> v38_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-#ifndef SUBATHON_SUCCESSOR_OLD_LIST
 // The rows that a new store starts with, as the versions 5, 11 and 17 of format 1 wrote them.
 constexpr std::string_view release_seeds[]{
     "INSERT INTO subathon_receipt_allocator(singleton,last_allocated) VALUES (1,NULL)",
@@ -822,7 +799,6 @@ std::array<std::string_view, 195> release_statements(const std::array<V23SchemaO
     std::ranges::copy(release_seeds, statements.begin() + 191);
     return statements;
 }
-#endif
 
 // The production list: release 1, the one step of catalog format 2 (#738). Its projection is that
 // of v38, built from the steps of format 1. Version 2 appends one entry with its ordered
@@ -844,9 +820,6 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p36 = v36_projection(p35);
     static const auto p37 = v37_projection(p36);
     static const auto p38 = v38_projection(p37);
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-#include "successor_fixture_entries.inc"
-#else
     static const auto statements = release_statements(p38);
     static const SuccessorEntry entries[]{
         {release_v1_identity.version, release_v1_identity.id, statements, p38,
@@ -864,7 +837,6 @@ const SuccessorCatalog &production_catalog() noexcept {
                                           2,
                                           releases};
 #endif
-#endif
     return catalog;
 }
 #endif
@@ -877,11 +849,11 @@ const SuccessorCatalog &sqlite_successor_catalog() noexcept { return fixture_suc
 const SuccessorCatalog &sqlite_successor_catalog() noexcept { return production_catalog(); }
 #endif
 
-// L4: a known format; consecutive versions from 24, or from 1 in a nonempty format-2 list with a
-// fresh allowance; IDs valid and unique against the earlier versions and each other, the
-// prefix chain over the literal digests, canonical projection order and the reserved prefix
-// (refused in production, required in the fixture build, K23 for the domain list). A strict subset
-// of compilation.
+// L4: the plain list of format 1 without a step, or a nonempty format-2 list with a fresh allowance
+// and consecutive versions from 1; IDs valid and unique against the earlier versions and each
+// other, the prefix chain over the literal digests, canonical projection order and the reserved
+// prefix (refused in production, required in the fixture build, K23 for the domain list). A strict
+// subset of compilation.
 bool check_successor_literals(const SuccessorCatalog &list) noexcept {
     try {
         return check(list);

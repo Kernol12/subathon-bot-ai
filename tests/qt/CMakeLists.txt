@@ -2,7 +2,7 @@ include("${PROJECT_SOURCE_DIR}/cmake/AcceptanceRegistration.cmake")
 
 # #738: builds the source of a suite a second time, with its libraries, labels and time limit. The
 # definition leaves only the functions on old stores in the second program; the first has all others.
-# storage_035/plain or storage_035/old links the second one to its list.
+# storage_035/plain links the second one to its list.
 function(subathon_add_old_store_suite target name source)
     get_target_property(libraries ${target} LINK_LIBRARIES)
     get_test_property(${name}.suite LABELS labels)
@@ -972,38 +972,24 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
             "${PROJECT_SOURCE_DIR}/server/src" storage_021)
     endforeach()
     subathon_link_domain_catalog(server_storage_035_rates_domain)
-    # The fixture rows on the populated list of catalog format 2 (#738), and on the list of two
-    # entries after v23 the program of the last three rows on the witnesses of format 1, which also
-    # makes the v23 store that the first one is compared with. Each defines the macro for its own list (943.2, K18) and
-    # compiles the real leaf itself, ahead of the archives, so the production leaf member is never
-    # linked (B3, the 943.5 real-leaf link check): no stub, whole-archive or allow-multiple.
-    foreach(list IN ITEMS "" _v25)
-        string(REPLACE _ - suffix "${list}")
-        subathon_add_qt_suite(server_storage_035_fixture${list}
-            NAME storage-035-fixture${suffix}
-            SOURCES storage_035/fixture_main.cpp storage_035/fixture_lifecycle_tests.cpp
-                "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
-                storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
-            LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
-                subathon_sqlite_v23_rebuild_support Qt6::Sql
-            LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
-        target_compile_definitions(server_storage_035_fixture${list} PRIVATE
-            SUBATHON_SUCCESSOR_FIXTURE_CATALOG
-            SUBATHON_GUARD_PROGRAM="$<TARGET_FILE:server_storage_021_guard>"
-            SUBATHON_FIXTURE_V25_PROGRAM="$<TARGET_FILE:server_storage_035_fixture_v25>")
-        # The writer-lifecycle rows build their populated v23 store from the donor.
-        set_tests_properties(storage-035-fixture${suffix}.suite PROPERTIES
-            FIXTURES_REQUIRED storage_021_donor
-            ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
-    endforeach()
-    target_sources(server_storage_035_fixture PRIVATE storage_035/fixture_list_tests.cpp)
+    # The fixture rows on the populated list of catalog format 2 (#738). The program defines the
+    # macro for its own list (943.2, K18) and compiles the real leaf itself, ahead of the archives, so
+    # the production leaf member is never linked (B3, the 943.5 real-leaf link check): no stub,
+    # whole-archive or allow-multiple. Its first store comes from the program of the guard.
+    subathon_add_qt_suite(server_storage_035_fixture
+        NAME storage-035-fixture
+        SOURCES storage_035/fixture_main.cpp storage_035/fixture_lifecycle_tests.cpp
+            storage_035/fixture_list_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_fixture PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG
+        SUBATHON_GUARD_PROGRAM="$<TARGET_FILE:server_storage_021_guard>")
     target_include_directories(server_storage_035_fixture PRIVATE storage_035/populated
         "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
-    add_dependencies(server_storage_035_fixture server_storage_035_fixture_v25
-        server_storage_021_guard)
-    target_compile_definitions(server_storage_035_fixture_v25 PRIVATE SUBATHON_FIXTURE_V25_LIST)
-    target_include_directories(server_storage_035_fixture_v25 PRIVATE
-        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035)
+    add_dependencies(server_storage_035_fixture server_storage_021_guard)
 
     # K21: a separate leaf with a sealed projection that disagrees with its DDL.
     subathon_add_qt_suite(server_storage_035_mismatch
@@ -1146,8 +1132,8 @@ if(SUBATHON_BUILD_STORAGE_047_STAGE1)
     endif()
 endif()
 
-# RATES-015 (#872): the STORAGE-021 controls with R4-R6 and R14 at v24 (SUBATHON_RATES_015_V24). The
-# controls (1)-(3) and R1-R3 run in rates-015.guard (#738). The S24 reader cells (R7-R13) run in storage-036-readers-domain and the
+# RATES-015 (#872): the STORAGE-021 controls of the program that makes the stores with rate edits
+# (SUBATHON_RATES_015_V24). The controls (1)-(3) and R1-R6 run in rates-015.guard (#738). The S24 reader cells (R7-R13) run in storage-036-readers-domain and the
 # 872.18 rows in storage-035, which compile the v24 rows unconditionally.
 option(SUBATHON_BUILD_RATES_015_STAGE1 "Build the RATES-015 v24 controls" OFF)
 if(SUBATHON_BUILD_RATES_015_STAGE1)
@@ -1212,15 +1198,6 @@ if(SUBATHON_BUILD_RATES_016_STAGE1)
         message(FATAL_ERROR "RATES-016 requires the STORAGE-035 stage options")
     endif()
     add_subdirectory(rates_016)
-endif()
-
-# SESSION-016 (#730) tests stage PR1: v26 catalog and RULES-007 host rows (default OFF, not in CI).
-option(SUBATHON_BUILD_SESSION_016_STAGE1 "Build the SESSION-016 v26 tests (intentional red)" OFF)
-if(SUBATHON_BUILD_SESSION_016_STAGE1)
-    if(NOT SUBATHON_BUILD_STORAGE_035_STAGE1)
-        message(FATAL_ERROR "SESSION-016 requires the STORAGE-021 and STORAGE-035 stage options")
-    endif()
-    add_subdirectory(session_016)
 endif()
 
 # ACCESS-001a (#1387, default OFF; the CI qt job turns it on): the v27 migration rows A1-A8.
@@ -1473,4 +1450,3 @@ endif()
 
 # #738: last, because it links programs of the folders above.
 add_subdirectory(storage_035/plain)
-add_subdirectory(storage_035/old)

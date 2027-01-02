@@ -91,6 +91,8 @@ content (magic, tags, truncation, trailing bytes, order, links) is `invalid_reta
 
 ## 4. Reader dispatch
 
+> **2 January 2027 (#738):** the relation witness is the release now. K25 of [sqlite-successor-catalog-v1.md](sqlite-successor-catalog-v1.md) says what holds now.
+
 **Relation witness.** A private predicate `detail::rate_sync_relation(session)` in
 `server/src/sqlite_successor_readers.hpp` returns `CatalogWriterAccess::verified_v24(session)`. It names
 exact heads only; a later step that keeps the relation appends its own exact head in its own change,

@@ -10,16 +10,10 @@ corrected by K18.
   (`docs/contracts/rule-chain-state-v1.md` §3), followed by four test-only synthetic owner
   tables (`rules007_*`). The fakes write their state there inside the RULES-007 unit's own
   transaction.
-- `successor_fixture_entries.inc` is the list itself. `sqlite_successor_entries.cpp`
-  includes it only under `SUBATHON_SUCCESSOR_FIXTURE_CATALOG`. That macro is set only on the
-  `rules_007` targets (and on #943's own `server_storage_035_fixture`).
-  - It holds two `fixture-` entries (K19): `fixture-rates-v24`, a copy of the RATES-015 entry whose
-    statement is `rates_015::statement` and whose digest the drift row checks against the shipped
-    `rates_v24_identity`, then fixture vN at v25 by L2.
-  - Its digest, prefix, limits and allowance are derived in code from shipped data. None is
-    a handwritten seal.
-  - `successor_fixture_tests.cpp` checks the list against the shipped compiler and against
-    SQLite's own schema.
+
+The list of format 1 that stood here (`fixture-rates-v24` and fixture vN at v25, K18 to K20) is
+retired (#738, K25). The programs use the list of `../domain`, release 1 and two steps with the
+synthetic tables. `../successor_fixture_tests.cpp` still checks these statements against release 1.
 
 The production list and every production target are unchanged.
 
@@ -51,17 +45,6 @@ reviewed:
   the milestone index above equivalent without the ordinal (V776F-4).
 - **"Rows are insert-only" (§3) is not enforced in the DDL.** There are no triggers. The
   RULES-007 owner code must enforce it.
-
-## Stale shipped comments (I776F-4)
-
-Two comments in shipped code still say that only `server_storage_035_fixture` defines
-`SUBATHON_SUCCESSOR_FIXTURE_CATALOG`:
-
-- `server/src/sqlite_successor_entries.cpp:5`
-- `server/CMakeLists.txt:120-121`
-
-776.60 (6) forbids editing shipped #943 code in this step. #776's implementation stage fixes
-both comments to name K18.
 
 ## Drift gate (776.60 (3)), recorded at this step
 

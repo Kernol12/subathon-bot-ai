@@ -318,15 +318,7 @@ std::optional<ExactRow> validate_revision(const std::string &ref, const Captured
 } // namespace
 bool sqlite_row_values::exact_plan_schema(const SqliteWorkSession &session) {
     using Catalog = detail::CatalogWriterAccess;
-    return Catalog::verified_v23(session) || Catalog::verified_v24(session) ||
-           Catalog::verified_rules007(session) || Catalog::verified_v26(session) ||
-           Catalog::verified_v27(session) || Catalog::verified_v28(session) ||
-           Catalog::verified_v29(session) || Catalog::verified_v30(session) ||
-           Catalog::verified_v31(session) || Catalog::verified_v32(session) ||
-           Catalog::verified_v33(session) || Catalog::verified_v34(session) ||
-           Catalog::verified_v35(session) || Catalog::verified_v36(session) ||
-           Catalog::verified_v37(session) || Catalog::verified_v38(session) ||
-           Catalog::verified_release(session);
+    return Catalog::verified_v23(session) || Catalog::verified_release(session);
 }
 const QString sqlite_row_values::checked_format =
     "CASE WHEN valuation_format=0 AND (typeof(exact_format_ref)<>'null' OR "

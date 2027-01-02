@@ -460,16 +460,7 @@ std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, 
 }
 
 bool custody_available(const SqliteWorkSession &s) {
-    return server::detail::CatalogWriterAccess::verified_release(s) ||
-           server::detail::CatalogWriterAccess::verified_v30(s) ||
-           server::detail::CatalogWriterAccess::verified_v31(s) ||
-           server::detail::CatalogWriterAccess::verified_v32(s) ||
-           server::detail::CatalogWriterAccess::verified_v33(s) ||
-           server::detail::CatalogWriterAccess::verified_v34(s) ||
-           server::detail::CatalogWriterAccess::verified_v35(s) ||
-           server::detail::CatalogWriterAccess::verified_v36(s) ||
-           server::detail::CatalogWriterAccess::verified_v37(s) ||
-           server::detail::CatalogWriterAccess::verified_v38(s);
+    return server::detail::CatalogWriterAccess::verified_release(s);
 }
 
 // `stored` is set when this receipt is the original and gets its custody row.

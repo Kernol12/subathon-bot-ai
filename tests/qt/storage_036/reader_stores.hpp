@@ -12,7 +12,6 @@
 #include "fake_ops02_update_hold.hpp"
 #include "owner_checks.hpp"
 #include "sqlite_successor_catalog.hpp"
-#include "../rates_015/v24_entry.hpp"
 #include "sqlite_terminal_partition.hpp"
 #include "sqlite_v23_rebuild.hpp"
 
@@ -34,8 +33,8 @@ namespace tp = subathon::server::terminal_partition;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 using Owned = std::unique_ptr<s3::DisposableFile>;
 
-// RATES-015 (#872) R7-R13: derive() builds S24, the sealed v24, from S23. The routing suite (#738)
-// has the cells S22, S23 and S24 on the versions 1, 2 and 3 of the domain list (domain_stores.hpp).
+// RATES-015 (#872) R7-R13 (#738): the routing suite has the cells S22, S23 and S24 on the versions
+// 1, 2 and 3 of the domain list (domain_stores.hpp).
 namespace st {
 enum Id { P, S22, S23, S24, Fa22, Fa23, Fb22, Fb23, Fc22, Fc23, H21, D, U, I, count };
 constexpr int routed = S24;
@@ -113,35 +112,6 @@ void advance_v23(const s3::DisposableFile &file) {
     s3::expect_v23_inspection(file, MigrationReason::none);
 }
 
-// 776.95: the production advance no longer stops at 24 (RULES-007 v25), so S24 is built from
-// the sealed v24 statement and history row (rates_015::build_v24); its cells reopen it through
-// the shipped writer as before.
-void advance_v24(const s3::DisposableFile &file) { rates_015::build_v24(file); }
-
-// U (C872-3, by the 03.9 pattern of #872): the history gains every sealed successor entry,
-// then one unknown row past the highest, so U stays an unsupported head as entries land.
-void append_past_list(const s3::DisposableFile &file) {
-    int version = 23;
-    detached(file.path(), [&](QSqlQuery &q) {
-        const auto insert = [&](const QString &id, const QByteArray &digest) {
-            require(q.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
-                    "Prepare one appended history row");
-            q.addBindValue(version);
-            q.addBindValue(id);
-            q.addBindValue(digest);
-            require(q.exec() && q.numRowsAffected() == 1, "Append one history row");
-        };
-        for (const auto &entry : sd::sqlite_successor_catalog().entries) {
-            require(entry.version == ++version, "Sealed successor entries are consecutive");
-            insert(QString::fromUtf8(entry.id.data(), qsizetype(entry.id.size())),
-                   QByteArray::fromHex(QByteArray(entry.step_sha256_hex.data(),
-                                                  qsizetype(entry.step_sha256_hex.size()))));
-        }
-        ++version;
-        insert(QStringLiteral("unknown-future-head"), QByteArray(32, '\0'));
-    });
-}
-
 constexpr auto forged_step1 =
     "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE version=1";
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
@@ -171,21 +141,6 @@ Stores derive_below_v24(Owned p) {
     out[st::S23] = copy_of(*out[st::S22]);
     advance_v23(*out[st::S23]);
     forge(out, std::move(p));
-    return out;
-}
-
-// All stores of one family, from the stopped populated v21 store P (§4).
-Stores derive(Owned p) {
-    auto out = derive_below_v24(std::move(p));
-    out[st::S24] = copy_of(*out[st::S23]);
-    advance_v24(*out[st::S24]);
-    out[st::D] = copy_of(*out[st::S22]); // catalog_mismatch
-    alter(*out[st::D], "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
-                       "WHERE version=22");
-    out[st::U] = copy_of(*out[st::S23]); // unsupported_version
-    append_past_list(*out[st::U]);
-    out[st::I] = copy_of(*out[st::S22]); // schema_mismatch: one family table's DDL
-    alter(*out[st::I], "ALTER TABLE subathon_milestone_groups ADD COLUMN drift INTEGER", false);
     return out;
 }
 
@@ -384,7 +339,7 @@ struct ReaderStores {
     std::unique_ptr<predecessor::Populated> e;
     std::array<std::unique_ptr<live::Fixture>, 2> fins;
     // How a family's stores come from its P; the suites of #738 set their own before build_*().
-    Stores (*derived)(Owned) = derive;
+    Stores (*derived)(Owned) = derive_below_v24;
     std::array<Stores, base_count> stores;
     std::vector<ReaderEntry> entries;
 

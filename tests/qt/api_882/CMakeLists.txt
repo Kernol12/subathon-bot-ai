@@ -18,10 +18,9 @@ foreach(part IN ITEMS repeat overflow) # Each has one row below head 28 (#738).
     subathon_add_old_store_suite(server_api_882_${part} api-882-${part} ${part}_tests.cpp)
 endforeach()
 
-# #738: the step rows on four lists. The heads of format 1 run on the temporary old list
-# (storage_035/old), the fresh stores on the shipped one, the advances on the domain list and the
-# stores below holds and audit on the plain list (storage_035/plain).
-foreach(list IN ITEMS "" _release _domain _plain)
+# #738: the step rows on three lists. The fresh stores run on the shipped one, the advances on the
+# domain list and the stores below holds and audit on the plain list (storage_035/plain).
+foreach(list IN ITEMS _release _domain _plain)
     string(REPLACE _ - suffix "${list}")
     subathon_add_qt_suite(server_api_882_step${list}
         NAME api-882-step${suffix} SOURCES step_tests.cpp

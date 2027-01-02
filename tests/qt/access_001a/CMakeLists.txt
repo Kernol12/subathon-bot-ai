@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ACCESS-001a (#1387): the v27 migration rows A1-A8 of docs/contracts/identity-storage-v1.md §9
-# on real SQL, one QtTest method per row. The stores on the old list come from the empty-v22 route
-# of storage_035/w1_heads.hpp, so the suites need no donor. #738: the same source on three lists.
-# A1 and A6 run on the temporary old list (storage_035/old), A2, A4 and A5 on the shipped one and
-# A3, A7 and A8 on the domain list.
-foreach(list IN ITEMS "" _release _domain)
+# on real SQL, one QtTest method per row. #738: the same source on two lists. A2, A4 and A5 run on
+# the shipped one and A3, A7 and A8 on the domain list.
+foreach(list IN ITEMS _release _domain)
     string(REPLACE _ - suffix "${list}")
     subathon_add_qt_suite(server_access_001a_storage${list}
         NAME access-001a${suffix} SOURCES storage_tests.cpp

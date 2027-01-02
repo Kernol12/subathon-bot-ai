@@ -1185,9 +1185,8 @@ class Storage035FreshStoreTests final : public QObject {
                 require(!sd::CatalogWriterAccess::verified_v22(session) &&
                             !sd::CatalogWriterAccess::verified_v23(session),
                         "verified_v22 and verified_v23 are false");
-                require(sd::CatalogWriterAccess::verified_release(session) &&
-                            !sd::CatalogWriterAccess::verified_v38(session),
-                        "Release 1 has its own witness and not that of v38");
+                require(sd::CatalogWriterAccess::verified_release(session),
+                        "Release 1 has its own witness");
             });
             expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
                       "W1 initial staging at the fresh head");

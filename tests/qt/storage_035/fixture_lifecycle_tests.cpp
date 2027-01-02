@@ -6,8 +6,7 @@
 // E19 latch checks and E19's lost-ROLLBACK-acknowledgement row.
 // #738: the list is the populated one of catalog format 2 (populated/list.hpp, N = 3). Its first
 // store has the 128 plans of STORAGE-021 and the clock checkpoint and evidence of W1, from the
-// program of the guard. server_storage_035_fixture_v25 makes the v23 store that it is compared with
-// and keeps the three rows on the witnesses of format 1 (SUBATHON_FIXTURE_V25_LIST). The rows run
+// program of the guard, checked with a digest of the real v23 store of the same rows. The rows run
 // through the real successor admission and the writer lifecycle. Expected figures come from
 // contract r5 and derive_b.py's per-head schedules (B5), never from a run.
 #include "../storage_047/latch_fixture.hpp"
@@ -50,13 +49,8 @@ namespace domain = storage_035_domain;
 namespace populated = storage_035_populated;
 // E17 (K21): allowance minus schedule. Statements peak at version 1, rows and bytes at 3.
 constexpr Reading left_at[]{{0, 0, 5, 1'420, 196}, {2, 0, 3, 921, 196}, {5, 0, 0, 0, 196}};
-#ifdef SUBATHON_FIXTURE_V25_LIST
-constexpr qint32 first = 23; // the head below the two fixture steps
-constexpr auto digest_a = fixture_a_digest, digest_b = fixture_b_digest;
-#else
 constexpr qint32 first = 1;
 constexpr auto digest_a = populated::digest_2, digest_b = populated::digest_3;
-#endif
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 
@@ -89,6 +83,7 @@ class Raw final {
             for (int i = 0; i < query.record().count(); ++i)
                 rows.back().append(query.value(i));
         }
+        require(!query.lastError().isValid(), "Read every row: " + query.lastError().text());
         return rows;
     }
     void append(int version, const QString &id, const QByteArray &digest) {
@@ -154,39 +149,6 @@ std::variant<SqliteBundleInitialDisposition, WorkError> stage_w1(SqliteWriter &w
     return *staged;
 }
 
-// E12's populated v23 store: the pinned v22 donor, W1's clock checkpoint and evidence, then
-// the real private rebuild.
-void build_populated_v23(const QString &path) {
-    require(QFile::copy(qEnvironmentVariable("STORAGE_035_DONOR"), path),
-            "Copy the stopped STORAGE-021 v22 donor");
-    {
-        SqliteWriter writer;
-        require(writer.open(path, s3::setup_profile) == StorageError::none, "Open v22");
-        const auto staged = stage_w1(writer);
-        require(std::get_if<SqliteBundleInitialDisposition>(&staged) &&
-                    std::get<SqliteBundleInitialDisposition>(staged) ==
-                        SqliteBundleInitialDisposition::inserted,
-                "W1 stages the clock checkpoint at v22");
-        s3::shutdown_writer(writer);
-    }
-    auto witness = sd::inspect_v22_pre_open(path, s3::setup_profile);
-    require(std::holds_alternative<sd::V22PreOpenWitness>(witness), "Authenticate the v22 store");
-    SqliteWriter writer;
-    require(writer.open(path, s3::setup_profile) == StorageError::none, "Open v22");
-    s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
-                           return sd::enqueue_v23_rebuild(std::get<sd::V22PreOpenWitness>(witness),
-                                                          FakeOps02UpdateHoldIssuer::issue(),
-                                                          sd::V23RebuildAccess::acquire(writer), {},
-                                                          {}, std::move(done));
-                       }),
-                       23, 1);
-    s3::shutdown_writer(writer);
-    const auto rows = dump(path);
-    require(rows.at("subathon_clock_checkpoint").size() == 1 &&
-                !rows.at("subathon_clock_evidence").isEmpty(),
-            "The v23 store holds a clock checkpoint and evidence rows");
-}
-
 // Version 1 in the empty `file` by SQL alone: release 1 of domain_advance.hpp under the reserved
 // ID, with the four seeds of a new store or, in their place, with every business row of the stopped
 // `donor`. The comparison has each rowid, storage class and byte, and both tables' columns.
@@ -240,9 +202,8 @@ struct Store {
 };
 
 SqlRows history_to(qint32 last) {
-    auto rows = first == 23 ? s3::history23()
-                            : SqlRows{{s3::integer(1), QString(populated::id_1),
-                                       s3::blob(QByteArray::fromHex(populated::digest_1))}};
+    SqlRows rows{{s3::integer(1), QString(populated::id_1),
+                  s3::blob(QByteArray::fromHex(populated::digest_1))}};
     if (last > first)
         rows.append({s3::integer(first + 1), QString(fixture_a_id),
                      s3::blob(QByteArray::fromHex(digest_a))});
@@ -330,8 +291,7 @@ class Storage035FixtureLifecycleTests final : public QObject {
         in_session(s.writer, [&](const auto &session) {
             using Access = sd::CatalogWriterAccess;
             governing = Access::governing(session);
-            authority = Access::verified_release(session) || Access::verified_v24(session) ||
-                        Access::verified_rules007(session) || sd::rate_sync_relation(session) ||
+            authority = Access::verified_release(session) || sd::rate_sync_relation(session) ||
                         sd::routed_successor(session);
         });
         require(governing && !authority,
@@ -341,60 +301,35 @@ class Storage035FixtureLifecycleTests final : public QObject {
   private slots:
     void initTestCase() {
         row([this] {
-#ifdef SUBATHON_FIXTURE_V25_LIST
-            build_populated_v23(first_.path());
-#else
-            // The program of the guard makes version 1 with a clock. The v23 store that the other
-            // program makes from the STORAGE-021 donor is only compared with it.
-            const s3::DisposableFile h1, v23;
-            require(QProcess::execute(SUBATHON_GUARD_PROGRAM,
-                                      {"--export-h1", "clock", h1.path()}) == 0 &&
-                        QProcess::execute(SUBATHON_FIXTURE_V25_PROGRAM,
-                                          {"--write-v23", v23.path()}) == 0,
-                    "The producers of both stores exit normally");
+            // The program of the guard makes version 1 with a clock.
+            const s3::DisposableFile h1;
+            require(
+                QProcess::execute(SUBATHON_GUARD_PROGRAM, {"--export-h1", "clock", h1.path()}) == 0,
+                "The producer of version 1 exits normally");
             write_first(first_, &h1);
-            const auto seal = v23.seal();
-            const auto now = domain::contents(first_.path()), old = domain::contents(v23.path());
-            require(old.size() == 108, "The v23 store has its 108 tables");
-            // Computed from the v23 store alone, so that it stays when that store goes (#738).
-            constexpr auto digest =
-                "17c70971276fb59570255fbc07f013eca72a42c04b842db8ef8f2ba3be0e0900";
-            domain::expect_digest(v23.path(), old, digest);
-            domain::expect_digest(first_.path(), now, digest);
+            // Computed from the real v23 store with the same rows alone (#738).
+            domain::expect_digest(
+                first_.path(), domain::contents(first_.path()),
+                "17c70971276fb59570255fbc07f013eca72a42c04b842db8ef8f2ba3be0e0900");
             require(domain::Observer(first_.path()).rows(domain::schema) == domain::whole_schema(1),
                     "The whole schema of the release, the columns of empty tables too");
-            for (const auto &[table, own] : old) {
-                const auto columns = "SELECT * FROM pragma_table_info('" + QString(table) + "')";
-                require(now.contains(table) && now.at(table) == own &&
-                            Raw(first_.path()).run(columns) == Raw(v23.path()).run(columns),
-                        QString(table) + " has the columns and every row of the v23 store");
-            }
-            for (const auto &[table, own] : now)
-                require(own.empty() || old.contains(table), QString(table) + " is new and empty");
-            const auto rows = dump(first_.path()), donor = dump(v23.path());
-            require(v23.seal() == seal, "The v23 store keeps its bytes");
-            // The seven settings of dump() are outside the digest. The last has no row in a build
-            // without it.
-            const SqlRows settings{{0}, {0}, {"wal"}, {4096}, {0}, {"UTF-8"}};
-            for (const auto *of : {&donor, &rows})
-                require(of->at("settings").first(6) == settings && of->at("settings").size() <= 7,
-                        "The fixed settings");
-            require(rows.at("settings") == donor.at("settings") &&
-                        rows.at("subathon_clock_checkpoint").size() == 1 &&
+            const auto rows = dump(first_.path());
+            // The seven settings of dump() are outside the digest. The last is that of a new file,
+            // which has no row in a build without it.
+            const s3::DisposableFile untouched;
+            const auto seventh = Raw(untouched.path()).run("PRAGMA main.default_cache_size");
+            require(seventh.size() <= 1, "One default cache size, or none");
+            const auto settings = SqlRows{{0}, {0}, {"wal"}, {4096}, {0}, {"UTF-8"}} + seventh;
+            require(rows.at("settings") == settings, "The fixed settings");
+            require(rows.at("subathon_clock_checkpoint").size() == 1 &&
                         !rows.at("subathon_clock_evidence").isEmpty(),
-                    "The settings of v23, a clock checkpoint and evidence rows");
-#endif
+                    "A clock checkpoint and evidence rows");
             const bool cache = !Raw(first_.path()).run("PRAGMA main.default_cache_size").isEmpty();
             qInfo().noquote() << "default_cache_size:"
                               << (cache ? "available" : "unavailable (pragma returns no row)");
         });
     }
 
-#ifdef SUBATHON_FIXTURE_V25_LIST
-  private:
-#else
-  private slots:
-#endif
     void e10_forged_v2_row() {
         row([this] {
             const auto s = store(1, true);
@@ -417,7 +352,7 @@ class Storage035FixtureLifecycleTests final : public QObject {
     void e12_populated_v1_crosses_both_entries() {
         row([this] {
             const auto s = store();
-            // The open copy is the master that initTestCase compared with the v23 store.
+            // The open copy is the master that initTestCase checked.
             require(domain::contents(s->path()) == domain::contents(first_.path()),
                     "The open changes no row of the checked store");
             const auto before = dump(s->path());
@@ -436,68 +371,6 @@ class Storage035FixtureLifecycleTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_FIXTURE_V25_LIST
-  private slots:
-#else
-  private:
-#endif
-    // RATES-015 (#872), advisor 872.24: E13's fixture v24 store is governing at head 24, but
-    // its entry is fixture-successor-a-v1, not the sealed rates v24 identity, so the v24
-    // witness and the reader routing it feeds stay false (872.23).
-    void rates_015_fixture_v24_is_not_routed() {
-        row([this] {
-            const auto s = store(24);
-            require(head(s->writer) == 24, "The fixture v24 store is governing at head 24");
-            bool witness = true, routed = true;
-            in_session(s->writer, [&](const auto &session) {
-                witness = sd::CatalogWriterAccess::verified_v24(session);
-                routed = sd::routed_successor(session);
-            });
-            require(!witness, "verified_v24 is false for the fixture identity at 24");
-            require(!routed, "routed_successor is false for the fixture identity at 24");
-        });
-    }
-
-    // RULES-007 (#776) K19, I776K-4: E13's advanced fixture v25 store is governing at head 25,
-    // but its entry is fixture_b_id, not the RULES-007 identity, so the reader routing stays
-    // false. Part (a) adds verified_rules007 to routed_successor; a head-only witness
-    // (head == 25) would route this store and fail the row.
-    void rules_007_fixture_v25_is_not_routed() {
-        row([this] {
-            const auto s = store(24);
-            s3::expect_current(advance(s->writer), 25, 1);
-            s->open();
-            require(head(s->writer) == 25, "The advanced fixture store is governing at head 25");
-            bool routed = true, witness = true;
-            in_session(s->writer, [&](const auto &session) {
-                routed = sd::routed_successor(session);
-                witness = sd::CatalogWriterAccess::verified_rules007(session); // 776.89
-            });
-            require(!routed, "routed_successor is false for the fixture identity at 25");
-            require(!witness, "verified_rules007 is false for the fixture identity at 25");
-        });
-    }
-
-    // RULES-007 (#776) K19 (776.84, 776.89): verified_rules007 is false at storage-035's
-    // governing fixture v24 head (fixture-successor-a-v1). Labelled control, as the rates v24
-    // row in the production suite.
-    void rules_007_witness_false_at_fixture_v24() {
-        row([this] {
-            const auto s = store(24);
-            require(head(s->writer) == 24, "The fixture v24 store is governing at head 24");
-            bool witness = true;
-            in_session(s->writer, [&](const auto &session) {
-                witness = sd::CatalogWriterAccess::verified_rules007(session);
-            });
-            require(!witness, "verified_rules007 is false for the fixture identity at 24");
-        });
-    }
-
-#ifdef SUBATHON_FIXTURE_V25_LIST
-  private:
-#else
-  private slots:
-#endif
     // #738, K19: the same numbers as in the domain list, where H1 to H3 are routed. This list names
     // no release, so its governing stores give no rate, no rule and no reader authority.
     void k19_verified_rules007_false_at_governing_v1() {
@@ -1046,9 +919,6 @@ class Storage035FixtureLifecycleTests final : public QObject {
     }
 #endif
 };
-
-// The producer mode of fixture_main.cpp: the populated v23 store at `path`, stopped.
-void write_populated_v23(const QString &path) { build_populated_v23(path); }
 
 int run_fixture_lifecycle_tests(int argc, char **argv) {
     Storage035FixtureLifecycleTests tests;

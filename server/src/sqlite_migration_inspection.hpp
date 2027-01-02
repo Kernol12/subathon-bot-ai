@@ -81,40 +81,6 @@ class CatalogWriterAccess final {
     using DequeueCheck = std::function<bool(qint32 governing_head)>;
     [[nodiscard]] static bool verified_v22(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v23(const SqliteWorkSession &);
-    // RATES-015's exact v24 witness (#943 L5, 872.23): head 24 authenticated as the sealed
-    // rates entry's ID and digest (rates_v24_identity), never a fixture identity at 24.
-    [[nodiscard]] static bool verified_v24(const SqliteWorkSession &);
-    // RULES-007's witness (#776 K19, 776.79, 776.84): the verified head's entry in
-    // sqlite_successor_catalog() has the ID and step digest of a RULES-007 identity (the
-    // production entry or rules007_fixture_vn_identity). Defined in sqlite_writer.cpp.
-    [[nodiscard]] static bool verified_rules007(const SqliteWorkSession &);
-    // The exact v26 witness ([65], #943 L5): the verified head's list entry carries
-    // acct012_v26_identity, ACCT-012's v26 step (1046.14; sqlite-contributions-v1.md C1046-L).
-    // Defined in sqlite_writer.cpp. #730's re-pin renames its own SESSION-016 witness.
-    [[nodiscard]] static bool verified_v26(const SqliteWorkSession &);
-    // The exact v27 witness (#943 L5): the verified head's list entry carries
-    // access001a_v27_identity, ACCESS-001a's v27 step (identity-storage-v1.md). Defined in
-    // sqlite_writer.cpp.
-    [[nodiscard]] static bool verified_v27(const SqliteWorkSession &);
-    // The exact v28 witness (#943 L5): the verified head's list entry carries
-    // api882_v28_identity, API-882's v28 step (connector-intake-holds-v1.md). Defined in
-    // sqlite_writer.cpp.
-    [[nodiscard]] static bool verified_v28(const SqliteWorkSession &);
-    // The exact v29 witness (#943 L5): the verified head's list entry carries
-    // twitch963_v29_identity, #963's v29 step (twitch-management-audit-v1.md §7). Defined in
-    // sqlite_writer.cpp.
-    [[nodiscard]] static bool verified_v29(const SqliteWorkSession &);
-    // #1470: exact v30 rule-intake custody identity (L5).
-    [[nodiscard]] static bool verified_v30(const SqliteWorkSession &);
-    // #484: exact v31 overlay grant identity (L5).
-    [[nodiscard]] static bool verified_v31(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v32(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v33(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v34(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v35(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v36(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v37(const SqliteWorkSession &);
-    [[nodiscard]] static bool verified_v38(const SqliteWorkSession &);
     // #738: the identity in SuccessorCatalog::releases that the verified head of a format-2 list
     // has exactly, else nullptr. Every such release has every relation of v38 (L5).
     [[nodiscard]] static const SuccessorIdentity *verified_release(const SqliteWorkSession &);
