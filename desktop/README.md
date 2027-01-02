@@ -22,16 +22,13 @@ lines that Qt cannot read and all but one value of a repeated key are dropped. U
 line counts as one without a choice. If the file cannot be written, the choice lasts until the program closes,
 and a notice at the top of the page says so until a later save of the same choice works.
 
-Numbers and dates have a format of their own (#501), chosen in the list beside the language: "Default", "English (US)"
-or "German (Germany)", closed as `1.5` and `1,5`. It applies at once, whatever the language, and is kept in the same
-file as `formatLocale=en_US` or `formatLocale=de_DE`, and as an empty value after "Default". "Default", and any other
-value or spelling in the file, leaves each view its usual format: the points of milestones that of the system, a tip in
-a rule and the durations on the page Time a point, everything else here the language. A format that cannot be saved
-lasts for the session, with the same notice. It follows: the guided setup with its trial and the maximum below the dial,
-the milestones, saved and in progress, and what is only read on the pages Time and Rules. Support, refunds, time debt,
-the restored event, overlay links and exchange rates do not yet. Inputs take and show what they did before, and dates
-typed as `2027-03-15`, times of day, UTC times, counts, percentages and amounts with a base unit look the same in every
-format. What is saved, calculated or shown on stream does not depend on it.
+The list beside the language chooses the format of numbers and dates (#501): "Default", "English (US)" or "German
+(Germany)", closed as `1.5` and `1,5`. It applies at once and is kept in the same file as `formatLocale=en_US`, `de_DE` or
+empty. "Default", or any other value there, leaves the points of milestones to the system, a tip in a rule and the durations
+on the page Time with a point, and the rest to the language. The guided setup with its trial, the maximum below the dial, the
+milestones and what is only read on the pages Time and Rules follow it. Support, refunds, time debt, the restored event,
+overlay links and exchange rates do not yet. Inputs, typed dates, times of day, UTC times, counts, percentages and amounts
+with a base unit stay as they are, and nothing that is saved, calculated or shown on stream depends on it.
 
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
 `assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
