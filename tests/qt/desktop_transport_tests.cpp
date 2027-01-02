@@ -618,6 +618,58 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
     }
 
+    // #1677 A1: several previews in one read, and only once a person asks for them.
+    void ReviewA1_several() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const QStringList known{"api.login.v1", kReview, "api.review-previews.v1"};
+        peer.answers = {
+            negotiatedWith({known[0], known[1], "api.review-previews.v10", known[2]}),
+            loginSuccess(),
+            reply(200,
+                  heldPage({held("0 1", "cheer", "250"), held("1 2", "cheer", "250")}).toUtf8()),
+            reply(200, QString(R"({"items":[%1,%2]})")
+                           .arg(previewReady(), rejectReady({}, true, "1 2"))
+                           .toUtf8())};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.connection()->capabilities(), known);
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        auto *review = desktop.review();
+        review->enter();
+        QVERIFY(QTest::qWaitFor([&] { return review->rows().size() == 2; }, 2000));
+        QVERIFY(QMetaObject::invokeMethod(review, "startMany"));
+        review->openPreview(0); // what the page does not offer now does nothing
+        review->previewReject(1);
+        for (const bool rejects : {true, false})
+            QVERIFY(QMetaObject::invokeMethod(review, "pick", Q_ARG(int, rejects ? 1 : 0),
+                                              Q_ARG(bool, rejects)));
+        QVERIFY(QMetaObject::invokeMethod(review, "previewMany"));
+        for (const int row : {0, 1}) {
+            const auto answered = [&] {
+                const auto pick = review->property("picks").toList().value(row).toMap();
+                return !pick["detail"].toList().isEmpty();
+            };
+            QVERIFY(QTest::qWaitFor(answered, 2000));
+        }
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 4); // no decision
+        QCOMPARE(peer.requests[2].line, "POST /api/v1/review/list HTTP/1.1");
+        const auto &r = peer.requests.at(3);
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/review/previews HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        const auto wanted =
+            QJsonDocument::fromJson(R"({"items":[{"contribution_id":"0","receipt_id":"1",)"
+                                    R"("intent":"accept"},{"contribution_id":"1",)"
+                                    R"("receipt_id":"2","intent":"reject"}]})");
+        QCOMPARE(QJsonDocument::fromJson(r.body), wanted);
+        QCOMPARE(r.body.count(':'), 7); // no member twice
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
     // #2114 W: the credited support is read by POST too, and not before its page is entered.
     void CreditedW_read() {
         Peer peer;

@@ -381,6 +381,14 @@ struct ReviewPeer : ReviewTransport {
         reviewValid &= alone(authorization);
         previewPending = std::move(completion);
     }
+    // #1677: and of several at once.
+    QStringList manyPreviews;
+    void previewSeveral(const QByteArray &authorization, const QByteArray &body,
+                        Completion completion) {
+        manyPreviews << QString::fromUtf8(body);
+        reviewValid &= alone(authorization);
+        previewPending = std::move(completion);
+    }
     void decideReview(const QByteArray &authorization, const QByteArray &body,
                       Completion completion) override {
         decisions << QByteArray(body.constData(), body.size());
