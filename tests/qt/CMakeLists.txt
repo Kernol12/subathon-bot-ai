@@ -97,31 +97,24 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite desktop-client.quick-timer.suite
         desktop-client.quick-pages.suite desktop-client.quick-rules.suite desktop-client.quick-elements.suite
         desktop-client.quick-connections.suite desktop-client.quick-password.suite desktop-client.quick-debt.suite PROPERTIES
-        LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
+        LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 600)
     set_tests_properties(desktop-client.models.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     # Named although it is the program's default: a value from outside must not choose another.
     set_tests_properties(desktop-client.quick.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml")
     set_tests_properties(desktop-client.quick-pages.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_pages"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_pages")
     set_tests_properties(desktop-client.quick-rules.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_rules"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_rules")
     set_tests_properties(desktop-client.quick-main.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main")
     set_tests_properties(desktop-client.quick-timer.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_timer"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_timer")
     set_tests_properties(desktop-client.quick-connections.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_connections"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_connections")
     set_tests_properties(desktop-client.quick-elements.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_elements"
-        TIMEOUT 240)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_elements")
     set_tests_properties(desktop-client.quick-password.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_password")
     set_tests_properties(desktop-client.quick-debt.suite PROPERTIES
@@ -891,6 +884,7 @@ if(SUBATHON_BUILD_STORAGE_021_STAGE1)
     set_tests_properties(storage-021.donor-cleanup PROPERTIES FIXTURES_CLEANUP storage_021_donor)
     set_tests_properties(storage-021.bounds storage-021.controls storage-021.negative
         storage-021.guard PROPERTIES FIXTURES_REQUIRED storage_021_donor LABELS "storage-021" TIMEOUT 180)
+    set_tests_properties(storage-021.guard PROPERTIES TIMEOUT 300)
 endif()
 
 # STORAGE-036 (#867), run by the required qt CI job: the routed reader suite

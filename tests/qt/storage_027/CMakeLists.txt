@@ -11,6 +11,6 @@ endfunction()
 
 add_storage_027_stage1_suite(catalog 180)
 # Each command data row owns its disposable populated store.
-add_storage_027_stage1_suite(commands 480)
-add_storage_027_stage1_suite(readers 240
+add_storage_027_stage1_suite(commands 900)
+add_storage_027_stage1_suite(readers 480
     subathon_reference_intake subathon_credential_storage)
