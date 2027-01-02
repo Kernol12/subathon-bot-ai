@@ -58,7 +58,8 @@ class MilestoneViewModel final : public QObject {
     MilestoneViewModel(Clock &wake, std::function<Time()> now,
                        std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~MilestoneViewModel() override;
-    // The language of the dates; the points keep the number format of the system.
+    // The dates follow the format of the preferences file, else the language. The points follow
+    // that format, else the system as it is at each reply.
     void setLanguageModel(LanguageModel &language);
     void bind(ConnectionModel &connection, LoginModel &login, MilestoneTransport &transport);
     void detach();
@@ -79,7 +80,8 @@ class MilestoneViewModel final : public QObject {
     Clock &wake_;
     std::function<Time()> now_;
     std::function<QTimeZone()> zone_;
-    QLocale locale_;
+    QLocale locale_; // of the dates
+    std::optional<QLocale> numbers_;
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     MilestoneTransport *transport_ = nullptr;
