@@ -365,21 +365,21 @@ Column {
                     host: card
                     word: "review.recorded"
                 }
-                // In a selection a press on a direction also empties the history of the rate field, so that Undo
-                // never brings back a rate of the other one.
+                // A rate field appears only after a press on a direction. That press also empties its history, so that
+                // Undo never brings back a rate of the other direction or of an earlier card.
                 Check {
                     id: direct
                     objectName: visible ? "reviewDirect" + card.tail : ""
                     host: card
                     word: "review.direct"
-                    onClicked: if (panel.selecting) rate.wipe()
+                    onClicked: rate.wipe()
                 }
                 Check {
                     id: inverse
                     objectName: visible ? "reviewInverse" + card.tail : ""
                     host: card
                     word: "review.inverse"
-                    onClicked: if (panel.selecting) rate.wipe()
+                    onClicked: rate.wipe()
                 }
                 OrbitField {
                     id: rate
