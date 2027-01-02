@@ -2494,6 +2494,10 @@ jobs:
           sudo systemctl status --no-pager subathon-edge.service subathon-server.service || true
           sudo journalctl -b --no-pager -o short-precise -u subathon-edge.service -u subathon-server.service || true
           stat -c '%n %u:%g %a %F' / /opt /opt/subathon /etc /run || true
+      - name: Check the offline backup image (#1498)
+        # Uses the release installed above. The image stays on this runner.
+        timeout-minutes: 5
+        run: python3 -B tests/deployment_001/check_docker_image.py
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:

@@ -174,6 +174,16 @@ QByteArrayList savedKeys(const QString &path) {
             savedValue(bytes, "other")};
 }
 
+// #501, F1-F4: a preferences file with the format of numbers and dates beside the other keys, and
+// what TimeRig::at says for the contract's example "G end" with the hard end in these words.
+QByteArray formatSeed(const QByteArray &language, const QByteArray &format) {
+    return "[General]\nlanguage=" + language + "\nformatLocale=" + format +
+           "\nappearance=dark\nother=keep\n";
+}
+QString timeEndAs(const QString &moment) {
+    return "offered | 1:00 | 2027-03-15 | 19:00 | " + moment + " | true | 0:02 | false | true";
+}
+
 // #1762: a first read on its way, and what TimeRig::at says for the contract's examples G and N.
 const QString kTimeOpen = "in, 1, offered | time.loading";
 const QString kTimeG = "offered | 1:00 | true | 0:02 | false | true";
@@ -2681,6 +2691,138 @@ class DesktopClientTests : public QObject {
         QCOMPARE(AppearanceModel(Qt::ColorScheme::Light, path).appearance(), Appearance::System);
     }
 #endif
+
+    // F1 (#501): English words with the German decimal sign in the guided setup and its trial.
+    void formatInGuidedSetup() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        const auto seed = formatSeed("en", "de_DE");
+        QVERIFY(seedFile(path, seed));
+        SetupRig r; // before the model from the file, whose translator has to win
+        const auto language = LanguageModel::fromPreferences("de", path);
+        QCOMPARE(language->language(), QStringLiteral("en"));
+        QCOMPARE(fileBytes(path), seed);
+        r.guide.setLanguageModel(*language);
+        auto setup = QJsonDocument::fromJson(setupSample().body).object();
+        setup["timer_initial_ms"] = "3600000";
+        setup["timer_maximum_ms"] = "3610250";
+        QVERIFY(r.first(reply(200, QJsonDocument(setup).toJson())));
+        auto trial = QJsonDocument::fromJson(trialSample().body).object();
+        trial["bits"] = "100";
+        trial["matched_rules"] = "1";
+        trial["main_delta_ms"] = "10250";
+        trial["main_after_ms"] = "3610250";
+        trial["score_delta_micro_points"] = "-1000010";
+        trial["limited"] = false;
+        QVERIFY(r.trial(reply(200, QJsonDocument(trial).toJson())));
+        const auto figures = [&r] {
+            const auto status = r.guide.status(), result = r.guide.result();
+            QStringList said;
+            for (auto key : {"initial", "maximum", "maximumMs"})
+                said << status[key].toString();
+            for (auto key : {"bits", "matched", "change", "after", "score"})
+                said << result[key].toString();
+            return said.join(" | ");
+        };
+        for (const auto &[words, no] : {std::pair("en", "No"), {"de", "Nein"}, {"en", "No"}}) {
+            QVERIFY(language->setLanguage(words));
+            QCOMPARE(figures(), "1:00:00 | 1:00:10,250 | 3610250 | 100 | 1 | +0:00:10,250 | "
+                                "1:00:10,250 | -1,00001");
+            const auto limited = r.guide.result()["limited"].toString().toLatin1();
+            QCOMPARE(qtTrId(limited.constData()), no);
+            QCOMPARE(savedKeys(path), QByteArrayList({words, "dark", "keep"}));
+            QCOMPARE(savedValue(fileBytes(path), "formatLocale"), QByteArray("de_DE"));
+            QVERIFY(r.validSetup && r.get.sent == 1 && r.postTrial.sent == 1);
+        }
+    }
+
+    // F2 (#501): German words with English dates on the page Time, saved and typed.
+    void formatInTime() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        QVERIFY(seedFile(path, formatSeed("de", "en_US")));
+        const auto language = LanguageModel::fromPreferences("de_DE", path);
+        TimeRig r;
+        r.model.setLanguageModel(*language);
+        QCOMPARE(r.begin(), kTimeOpen);
+        const QString moment = "15 March 2027, 19:00 (UTC+0)";
+        QCOMPARE(r.next(timeReply("G end")), timeEndAs(moment));
+        r.model.edit();
+        QCOMPARE(r.rest(), "[2027-03-15][19:00] " + moment + " | grace [0:02] fresh");
+        const QString typed =
+            "[1970-01-01][00:00] 1 January 1970, 00:00 (UTC+0) | grace [0:02] fresh";
+        QCOMPARE(r.typeEnd("1970-01-01", "00:00"), typed);
+        for (auto words : {"en", "de"}) {
+            QVERIFY(language->setLanguage(words));
+            QCOMPARE(r.at(), timeEndAs(moment));
+            QCOMPARE(r.rest(), typed);
+        }
+        QVERIFY(r.timeValid && r.timeReads == 1 && r.timeSaves.isEmpty());
+    }
+
+    // F3 (#501): the live progress takes its points and dates from the file, not from the system.
+    void formatInLiveProgress() {
+        const auto restore = qScopeGuard([before = QLocale()] { QLocale::setDefault(before); });
+        QLocale::setDefault(QLocale::c());
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        QVERIFY(seedFile(path, formatSeed("en", "de_DE")));
+        const auto language = LanguageModel::fromPreferences("en_US", path);
+        TimerRig r(detailsCapabilities());
+        ProgressPeer progress;
+        FakeClock poll;
+        MilestoneViewModel model(
+            poll, [&poll] { return poll.now(); }, [] { return QTimeZone(QTimeZone::UTC); });
+        model.setLanguageModel(*language);
+        model.bind(r.connection, r.login, progress);
+        r.signIn();
+        auto body = QJsonDocument::fromJson(example("milestone-details.json")).object();
+        auto interval = body["interval"].toObject();
+        interval["earned_micro_points"] = "500500000";
+        body["interval"] = interval;
+        body["score_micro_points"] = "1500500000";
+        body["remaining_micro_points"] = "499500000";
+        QVERIFY(progress.answer(reply(200, QJsonDocument(body).toJson())));
+        const auto shown = [&model] {
+            const auto display = model.display();
+            QStringList said;
+            for (auto key : {"score", "previous", "next", "remaining", "fill"})
+                said << display[key].toString();
+            for (auto key : {"names", "times"})
+                said << display[key].toStringList().join(';');
+            return said.join(" | ");
+        };
+        for (auto words : {"en", "de"}) {
+            QVERIFY(language->setLanguage(words));
+            QCOMPARE(shown(), "1500,5 | 1000 | 2000 | 499,5 | 500500 | Karaoke <3; | "
+                              "1. Januar 1970, 00:00;");
+        }
+        QCOMPARE(progress.routes, QByteArrayList{"details"});
+        QCOMPARE(QLocale().name(), QStringLiteral("C"));
+    }
+
+    // F4 (#501): an unknown format counts as none and stays in the file.
+    void unknownFormat() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        const auto seed = formatSeed("en", "de_BAD");
+        QVERIFY(seedFile(path, seed));
+        const auto language = LanguageModel::fromPreferences("de", path);
+        TimeRig r;
+        r.model.setLanguageModel(*language);
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G end")), timeEndAs("15 March 2027, 19:00 (UTC+0)"));
+        QCOMPARE(fileBytes(path), seed);
+        QVERIFY(language->setLanguage("de"));
+        QCOMPARE(r.at(), timeEndAs("15. März 2027, 19:00 (UTC+0)"));
+        QCOMPARE(savedKeys(path), QByteArrayList({"de", "dark", "keep"}));
+        QCOMPARE(savedValue(fileBytes(path), "formatLocale"), QByteArray("de_BAD"));
+        QVERIFY(r.timeValid && r.timeReads == 1 && r.timeSaves.isEmpty());
+    }
 
     // #1801, #1817: the whole texts about StreamElements as an optional service (C1), the check of
     // a token (V1) and a refused connection (C3).

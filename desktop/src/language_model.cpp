@@ -21,6 +21,13 @@ QString initialLanguage(const QString &detectedLocale, const std::optional<QStri
                                                                  : QStringLiteral("en");
 }
 
+// Only these two spellings count. QLocale itself would make something of every text.
+std::optional<QLocale> savedFormat(const QString &name) {
+    if (name == u"en_US" || name == u"de_DE")
+        return QLocale(name);
+    return std::nullopt;
+}
+
 } // namespace
 
 LanguageModel::LanguageModel(const QString &detectedLocale, std::optional<QString> savedLanguage,
@@ -33,6 +40,7 @@ std::unique_ptr<LanguageModel> LanguageModel::fromPreferences(const QString &det
                                                               const QString &path) {
     auto model = std::make_unique<LanguageModel>(detectedLocale,
                                                  readPreference(path, QStringLiteral("language")));
+    model->formatLocale_ = savedFormat(readPreference(path, QStringLiteral("formatLocale")));
     model->preferences_ = path; // only now, so that starting saves nothing
     return model;
 }
