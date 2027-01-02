@@ -416,6 +416,9 @@ only a helper and allowing a later commit. It includes the assertion's source
 location. The common completion helper waits on a condition and returns the actual
 writer result; suites retain their own typed error assertions and timeouts.
 
+The time limit of a test entry is only an emergency stop for a program that hangs, and it
+says nothing about speed. Set it to at least twice the longest time measured alone.
+
 The 13 existing SQL warning policies are installed in each suite's `init()` as
 well as setup. Qt clears warning patterns after each test function, so installing
 them only in `initTestCase` does not guard later slots. Keep expected warnings

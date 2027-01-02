@@ -18,6 +18,7 @@ set_tests_properties(api-006-policy.suite PROPERTIES TIMEOUT 600)
 target_include_directories(server_api_006_policy PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
 target_link_libraries(server_api_006_policy PRIVATE subathon_sqlite_successor_advance)
 subathon_add_old_store_suite(server_api_006_policy api-006-policy policy_tests.cpp)
+set_tests_properties(api-006-policy-old-store.suite PROPERTIES TIMEOUT 900)
 add_api_006_suite(phase)
 # #1002: the D1-D11 disjointness rows of the PR #1080 contract.
 add_api_006_suite(disjointness)
