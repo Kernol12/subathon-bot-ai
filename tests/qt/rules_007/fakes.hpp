@@ -120,17 +120,24 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
             require(query.exec() && query.numRowsAffected() == 1, "Rewrite the vN history row");
         }
         QSqlDatabase::removeDatabase("rules007_changed_vn");
-        const auto check = qScopeGuard([&stopped_copy, before = picture(stopped_copy)] {
+        const auto stopped = picture(stopped_copy);
+        const auto check = qScopeGuard([&stopped_copy, before = stopped] {
             if (picture(stopped_copy) != before)
                 qFatal("The run changes no file, row, object, header or history of the copy");
         });
         SqliteWriter writer;
         require(writer.open(stopped_copy, {}) == StorageError::none, "Open the changed copy");
+        require(picture(stopped_copy) == stopped, "The open changes nothing of the copy");
         auto result = std::make_shared<std::optional<MigrationResult>>();
         const auto admitted = sqlite_detail::testing::SuccessorAdvanceFixture::enqueue(
             writer, {}, [result](MigrationResult r) { *result = std::move(r); });
-        if (admitted.reason != MigrationReason::none) // Refused at admission: no completion.
+        if (admitted.reason != MigrationReason::none) { // Refused at admission: no completion.
+            require(picture(stopped_copy) == stopped, "Nor does the refusal beside its writer");
+            storage_003_fixture::shutdown_writer(writer);
+            QCoreApplication::processEvents();
+            require(!*result, "The refused admission completes nothing, the shutdown included");
             return admitted.reason;
+        }
         require(admitted.error == StorageError::none, "Successor admission without a reason");
         // Accepted: the copy is at the list head, so the run is verify-only; wait for it.
         require(QTest::qWaitFor([result] { return result->has_value(); }, 60000),

@@ -309,6 +309,33 @@ class Scenario {
 #endif
         return advanced == ChainRefusal::none ? host->start() : advanced;
     }
+    // #738, on the releases of format 2 alone: right before the step, after the arrival of "R", the
+    // v23 store of this head, receipt 2 with its attempt, the allocator at 2, and nothing else.
+    void expect_arrival() const {
+#ifdef SUBATHON_RULES_007_RELEASES
+        const auto row = [](const QByteArray &cells) { // the type and the bytes; I is receipt 2
+            frozen_v38::Row out;
+            for (const auto &c : cells.split(' '))
+                out.push_back(c == "I" ? frozen_v38::Cell{'b', QByteArray(7, '\0') + '\2'}
+                                       : frozen_v38::Cell{c.at(0), c.sliced(1)});
+            return out;
+        };
+        const auto actual = domain::contents(path());
+        auto expected = donors().at(v23_base()).tables;
+        expected.at("subathon_receipts")
+            .push_back(row("i2 I btwitch baccount bevent bid-R bcheer i1 n n n n n n n n n i1000 "
+                           "bconnection barrival-cfg bctx"));
+        expected.at("subathon_receipt_attempts")
+            .push_back(row("i2 I i1 bcheer i1 n n n n n n n n n i1000 bconnection barrival-cfg "
+                           "bctx i0"));
+        expected.at("subathon_receipt_allocator") = {row("i1 i1 I")};
+        QStringList wrong;
+        for (const auto &[table, rows] : actual) // those of the release alone are empty
+            wrong += frozen_v38::compare_rows(QString(table) + " row ", rows, expected[table]);
+        require(wrong.isEmpty() && actual == expected,
+                "The arrival adds its receipt and attempt alone: " + wrong.join(", "));
+#endif
+    }
     ChainRefusal restart(std::optional<ChainStoreLimits> l = {}) {
         host.reset();
         writer.reset();

@@ -210,6 +210,7 @@ void expect_first(const DisposableFile &file, Kind kind) {
     open(writer, file.path());
     require(image(file.path()) == before, "The open changes nothing");
     expect_contents(file.path(), kind);
+    expect_contents(old.path(), kind); // seed_rates writes both, so equality alone proves no value
     Observer now(file.path()), then(old.path());
     for (const auto &[table, unused] : rows)
         require(before.tables.contains(table), QString(table) + " is in the release");
@@ -288,6 +289,14 @@ void expect_contents(const QString &path, Kind kind, bool exact) {
                                                           "rate_occurrences 3, rate_revisions 5");
     expected += exact ? ", valuation_snapshots 1" : "";
     require(counts.join(", ") == expected, "The rows of every table: " + counts.join(", "));
+    if (kind == Kind::rates) { // and the original value of each override, O and O2 removed since
+        expect("SELECT concat_ws(' after ',snapshot_ref,parent_ref) FROM subathon_rate_revisions "
+               "ORDER BY rowid",
+               "E, S after E, T after S, R after T, U after R");
+        expect("SELECT concat_ws(' ',override_ref,revision_ref,CAST(substr(body,24+"
+               "length(override_ref),4) AS TEXT)) FROM subathon_rate_occurrences ORDER BY rowid",
+               "O S 1.25, Q T 0.50, O2 R 1.50");
+    }
     const bool bare = kind == Kind::bare || kind == Kind::clock; // No receipt but that of the plans
     if (kind != Kind::bare) {
         expect("SELECT concat_ws(' ',h.token,format_ref,document,configuration_ref,lifecycle,phase,"
