@@ -14,6 +14,7 @@
 #include "v28_entry.hpp"
 #include "w1_heads.hpp"
 #include <subathon/server/sqlite_delivery_catalog.hpp>
+#include <subathon/server/sqlite_milestone_interruption.hpp>
 #include <subathon/server/sqlite_permission_graph.hpp>
 
 #include "../support/fresh_head_fixture.hpp"
@@ -1190,9 +1191,24 @@ class Api882StepTests final : public QObject {
         row([] {
             s3::DisposableFile next, other;
             build_empty_v22(next);
+            const auto at_22 = next.seal();
             const auto past = s3::probe_stopped(next, s3::setup_profile);
-            require(past.reason == MigrationReason::unsupported_version && !past.witness,
+            require(past.disposition == sd::ClockPreOpenResult::Disposition::unavailable &&
+                        past.reason == MigrationReason::unsupported_version && !past.witness &&
+                        next.seal() == at_22,
                     "R5: the clock probe refuses v22, one step past its manifest");
+            {
+                SqliteWriter writer;
+                require(writer.open(next.path(), s3::setup_profile) == StorageError::none,
+                        "Open v22 for the public reader");
+                const auto inspected = s3::migrate(
+                    writer, s3::request(MigrationMode::inspect,
+                                        milestone_slot_interruption_repository_manifest()));
+                s3::shutdown_writer(writer);
+                require(inspected.reason == MigrationReason::unsupported_version &&
+                            !inspected.report && next.seal() == at_22,
+                        "R4: the public v21 reader refuses v22 and changes nothing");
+            }
             rebuild_v23(next);
             domain::write_first(other.path());
             const std::pair<const s3::DisposableFile *, MigrationReason> stores[]{

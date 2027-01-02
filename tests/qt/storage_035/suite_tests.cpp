@@ -22,6 +22,7 @@
 #include "../storage_035/v38_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "format2/domain_advance.hpp"
+#include "format2/format2_literals.hpp"
 #include "frozen_v38_compare.hpp"
 #include "populated/list.hpp"
 #include "successor_fixture_digests.hpp"
@@ -113,6 +114,19 @@ EntrySpec entry_a(std::string_view id, std::string_view digest, std::string_view
     return {24,        id,
             {table_a}, {{"table", "fixture_successor_a", "fixture_successor_a", table_a}},
             digest,    prefix};
+}
+
+// The same statement as the one step of catalog format 2, each ID sealed by the separate script.
+constexpr sd::SealedSuccessorLimits one_step_seal{{1, 22, 4, 623}, {12, 187, 16, 3'652}};
+constexpr sd::SuccessorAllowance one_step_fresh{15, 187, 10, 1'849};
+VariantList one_step(std::string_view id, std::string_view digest, std::string_view prefix) {
+    using namespace storage_035_format2;
+    return {
+        {{1, id, {table_a}, {history_index, a_table, header_table, history_table}, digest, prefix}},
+        one_step_seal,
+        {},
+        2,
+        one_step_fresh};
 }
 
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
@@ -730,6 +744,34 @@ class Storage035SuiteTests final : public QObject {
             require(sd::check_successor_literals(control.catalog),
                     "check_successor_literals accepts the re-sealed non-reserved control");
             shipped_list_gate(control.catalog, one_entry_seal);
+        });
+        row([] {
+            const auto reserved = one_step(
+                fixture_a_id, "6ba01ae4740cf1b4da83adbfcf31b9bb8d8b8be77cbf27352ed5e1aebfb1e957",
+                "3b158795110a23d864b122e1c42b692360c9db882fb05ea47cad050a9a706c1b");
+            const auto control =
+                one_step("successor-control-a-v1",
+                         "c747d6adef86f05c96147fcec7eaf83eacb7ecd97088775d838b041605c1041a",
+                         "7c61b2063ee52470b7bcff1a7f1a48e38d779fad41e52ab63e2f6b8f434a52ea");
+            for (const auto *list : {&reserved.catalog, &control.catalog}) {
+                require_literal_digests(*list);
+                const auto raw = QByteArray::fromHex(literal(list->entries[0].step_sha256_hex));
+                require(QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex() ==
+                            literal(list->entries[0].prefix_sha256_hex),
+                        "The prefix is the SHA-256 of the one raw digest");
+            }
+            require(!sd::check_successor_literals(reserved.catalog),
+                    "The production check refuses a fixture- ID");
+            const auto refused = sd::compile_successor_catalog(reserved.catalog);
+            const auto *reason = std::get_if<MigrationReason>(&refused);
+            require(reason && *reason == MigrationReason::invalid_manifest,
+                    "A fixture- ID compiles to invalid_manifest");
+            require(sd::check_successor_literals(control.catalog),
+                    "check_successor_literals accepts the re-sealed non-reserved control");
+            const auto compiled = sd::compile_successor_catalog(control.catalog);
+            shipped_list_gate(control.catalog, one_step_seal, &compiled);
+            const auto &fresh = std::get<sd::CompiledSuccessorCatalog>(compiled).fresh;
+            require(fresh && same(*fresh, one_step_fresh), "The sealed fresh allowance");
         });
     }
 

@@ -89,6 +89,7 @@ class Raw final {
             for (int i = 0; i < query.record().count(); ++i)
                 rows.back().append(query.value(i));
         }
+        require(!query.lastError().isValid(), "Read every row: " + query.lastError().text());
         return rows;
     }
     void append(int version, const QString &id, const QByteArray &digest) {
@@ -373,12 +374,14 @@ class Storage035FixtureLifecycleTests final : public QObject {
                 require(own.empty() || old.contains(table), QString(table) + " is new and empty");
             const auto rows = dump(first_.path()), donor = dump(v23.path());
             require(v23.seal() == seal, "The v23 store keeps its bytes");
-            // The seven settings of dump() are outside the digest. The last has no row in a build
-            // without it.
-            const SqlRows settings{{0}, {0}, {"wal"}, {4096}, {0}, {"UTF-8"}};
+            // The seven settings of dump() are outside the digest. The last is that of a new file,
+            // which has no row in a build without it.
+            const s3::DisposableFile untouched;
+            const auto seventh = Raw(untouched.path()).run("PRAGMA main.default_cache_size");
+            require(seventh.size() <= 1, "One default cache size, or none");
+            const auto settings = SqlRows{{0}, {0}, {"wal"}, {4096}, {0}, {"UTF-8"}} + seventh;
             for (const auto *of : {&donor, &rows})
-                require(of->at("settings").first(6) == settings && of->at("settings").size() <= 7,
-                        "The fixed settings");
+                require(of->at("settings") == settings, "The fixed settings");
             require(rows.at("settings") == donor.at("settings") &&
                         rows.at("subathon_clock_checkpoint").size() == 1 &&
                         !rows.at("subathon_clock_evidence").isEmpty(),
