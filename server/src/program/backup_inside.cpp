@@ -42,13 +42,15 @@ bool ready_to_start(const SqliteWorkSession &session, const std::string &install
            detail::LiveClockStore::sound(session, installation, effective->timer.timer_ref, {});
 }
 
-// After it: the retained configuration, which snapshot::check has compared with its rules.
+// After it: the retained configuration, which snapshot::check has compared with its rules. A live
+// save needs a started event (#1944).
 bool started(const SqliteWorkSession &session, const std::string &installation,
              const ApplicationStateSnapshot &state, const ServerFileConfiguration &bound) {
     const detail::LiveConfig clock{bound.configuration_ref, bound.timer.config};
     const auto sections = revisions_in_force(session, installation, bound);
+    const auto *start = state.timer.lifecycle != core::TimerLifecycle::Ready ? &bound : nullptr;
     return state.configuration_ref == bound.configuration_ref && sections &&
-           read_live_rules(session, installation, &bound, sections->rules).has_value() &&
+           read_live_rules(session, installation, start, sections->rules).has_value() &&
            detail::LiveClockStore::sound(session, installation, bound.timer.timer_ref, &clock,
                                          state.balances);
 }

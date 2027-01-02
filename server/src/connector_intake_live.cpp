@@ -613,6 +613,8 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             admission = IntakeAdmission::audit_only;
     }
     auto support = request.captured ? *request.captured : inputs.capture(item);
+    if (inputs.bind_arrival && !request.slot)
+        inputs.bind_arrival(support.arrival);
     if (!exact_agrees(support, item.facts.money))
         return refused(session, Status::invalid_input);
     if (admission == IntakeAdmission::creation_eligible_verified_support) {
@@ -1573,8 +1575,8 @@ IntakeResult overflow_unit(const SqliteWorkSession &session, const OwnerInputs &
         return refused(session, Status::conflict);
     if (!holds::available(session))
         return refused(session, Status::unavailable); // CD-4: no hold below v28
-    const holds::Overflow overflow{input.identity, input.payment, input.currency, input.amount,
-                                   input.arrival};
+    holds::Overflow overflow{input.identity, input.payment, input.currency, input.amount,
+                             input.arrival};
     // A.2: key ownership; only this overflow's equal values replay, keeping the first arrival.
     switch (holds::overflow_at(session, scope, input.key, &overflow)) {
     case holds::AtKey::free:
@@ -1603,6 +1605,8 @@ IntakeResult overflow_unit(const SqliteWorkSession &session, const OwnerInputs &
     // A.6: H4 step 5, a received identity.
     if (holds::received(session, input.identity))
         return refused(session, Status::conflict);
+    if (inputs.bind_arrival)
+        inputs.bind_arrival(overflow.arrival);
     switch (holds::write_overflow(session, scope, input.key, overflow)) {
     case holds::Write::limit:
         return refused(session, Status::limit_exceeded);

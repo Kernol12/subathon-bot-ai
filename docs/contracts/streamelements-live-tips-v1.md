@@ -1,5 +1,6 @@
 # StreamElements live tips v1 (#1587, #1577)
 
+Revision 12 binds a new live tip to the rules in force when stored (#1944).
 Revision 11: #1967 lets the owner accept such a tip at a rate entered by hand for it alone.
 Revision 10: #1576 lets the owner accept a tip that waits for a rate, at the recorded rate in force.
 Revision 9: #1847 lets the owner resume an interrupted first credit.
@@ -11,7 +12,8 @@ Revision 5: #1971 also compares the columns of the plan of a reopened converted 
 a payment with rates from a source without pages.
 Revision 4: #1962 compares a reopened converted chain with its plan, and #1847 lets the owner list
 and reject held tips. It says how a tip from the live StreamElements connection reaches the ledger and is
-credited by the rules of the server file. The wire of `streamelements_astro.hpp`, the storage
+credited by the rules recorded at its receipt. Both its rule comparisons and its configuration use
+the rules in force on the writer when that receipt is stored. The wire of `streamelements_astro.hpp`, the storage
 schema, the configuration version and the stored activation stay as they are. No console command and
 no provider call is added. The mapping without credit (#1078) and `deliver` (#1392) stay for calls
 that name no cut.

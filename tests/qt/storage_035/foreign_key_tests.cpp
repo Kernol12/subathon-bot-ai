@@ -157,6 +157,12 @@ void last_step(bool parent) {
     require(image(s.path()) == expected &&
                 (parent || (s.file.seal() == seal && picture(s.path()) == stopped)),
             "The reopen changes nothing");
+    QCoreApplication::processEvents();
+    require(*log == (parent ? committed : appended) && deliveries == 1 && commits == parent,
+            QString("After the shutdowns still 1 delivery and %1 commits, not %2 and %3")
+                .arg(int(parent))
+                .arg(deliveries)
+                .arg(commits));
 }
 } // namespace
 
@@ -185,14 +191,15 @@ class Storage035ForeignKeyTests final : public QObject {
             const auto log = std::make_shared<QList<Probe>>();
             int hooks = 0;
             const auto hook = [&hooks](auto...) { ++hooks; };
-            refuse(blank.path(),
-                   {StorageError::invalid_options, MigrationReason::unsupported_version},
-                   [&](auto done) {
-                       return Fixture::enqueue(writer, recording(log), done, hook, hook);
-                   });
+            const auto calls = refuse(
+                blank.path(), {StorageError::invalid_options, MigrationReason::unsupported_version},
+                [&](auto done) {
+                    return Fixture::enqueue(writer, recording(log), done, hook, hook);
+                });
             s3::shutdown_writer(writer);
-            require(log->isEmpty() && hooks == 0 && blank.file.seal() == seal,
-                    "No probe, no hook and the same stopped file");
+            QCoreApplication::processEvents();
+            require(log->isEmpty() && hooks == 0 && *calls == 0 && blank.file.seal() == seal,
+                    "No probe, no hook, no completion and the same stopped file");
             seed(s, true);
             s.open();
             s3::expect_current(advance(s.writer, hook, {recording(log), {}, hook}), 2, 1);

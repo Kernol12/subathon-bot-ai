@@ -84,7 +84,8 @@ std::shared_ptr<const intake::StartupProfile> profile(const Registration &regist
     // not part of them).
     const auto retained = intake::encode_cut(intake::CutObservation{
         {}, first_cut(registration.generation), intake::Endpoint::inclusive});
-    // NewSide only routes the tip to its receipt; the empty proof keeps it audit only (1078.3).
+    // NewSide routes the tip to its receipt. Without the live proof, to_item() stays audit only
+    // (1078.3).
     const auto qualify = [registration, retained](const QByteArray &cut,
                                                   const intake::LiveItemEnvelope &item) {
         const auto &selection = item.selection;
