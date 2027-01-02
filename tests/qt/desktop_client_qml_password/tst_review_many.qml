@@ -230,6 +230,39 @@ OrbitCase {
         asks(count, pair(twice[0], "accept"))
     }
 
+    // 1677.10: an attempt that is open after all stops the next preview until its row is removed.
+    function test_A4_interrupted() {
+        const rows = [cheer(0), cheer(1)]
+        open(rows)
+        select("accept", "accept")
+        press("reviewSelection")
+        answer(body(ready(rows[0], "accept", start), pair(rows[1], "accept", {status: "needs_resume", blockers: null, award: null, expected_revision: null})))
+        choosing([w.notice], rows, picked("accept", startSaid), picked("accept", ["Acceptance was interrupted."]))
+        verify(!item("reviewSelection").enabled && !item("reviewPickReject1").enabled && item("reviewUnpick1").enabled)
+        press("reviewUnpick1")
+        choosing([], rows, picked("accept"), picked())
+        verify(!item("reviewPickAccept1").enabled && win.activeFocusItem.visible && win.activeFocusItem.enabled && orbit.inView(win.activeFocusItem))
+        press("reviewSelection")
+        asks(2, pair(rows[0], "accept"))
+    }
+
+    // 1677.10: no selection beside a single preview that is on its way or a decision without a clear answer.
+    function test_A4_busy() {
+        open([cheer(0)])
+        press("reviewRejection0")
+        verify(!shown("reviewMany").enabled, "a preview waits")
+        verify(orbit.rejectAnswer())
+        settle()
+        verify(item("reviewMany").enabled)
+        type("reviewReason", "checked")
+        press("reviewReject")
+        verify(orbit.decisionAnswer(503))
+        press("reviewRefresh")
+        list([cheer(0)])
+        shown("reviewRetry")
+        verify(!shown("reviewMany").enabled, "a decision has no clear answer")
+    }
+
     function test_A5_left() {
         const rows = [cheer(0), cheer(1)], good = body(ready(rows[0], "accept", start), ready(rows[1], "reject", then))
         let count = 0
