@@ -136,6 +136,24 @@ OrbitCase {
         settle()
         compare([win.activeFocusItem.objectName, orbit.inView(win.activeFocusItem)], [next ?? name, true])
     }
+    function on(name, when = "now") {
+        compare(win.activeFocusItem.objectName, name)
+        verify(orbit.inView(win.activeFocusItem) && marked(win.activeFocusItem), "in view and with its mark: " + name + ", " + when)
+    }
+    // How much of it neither the window nor a parent cuts off.
+    function seen(part) {
+        let {x, y, right, bottom} = at(part)
+        for (let up = part.parent; up; up = up.parent) {
+            if (up.clip || up === win.contentItem) {
+                const edge = at(up)
+                x = Math.max(x, edge.x)
+                y = Math.max(y, edge.y)
+                right = Math.min(right, edge.right)
+                bottom = Math.min(bottom, edge.bottom)
+            }
+        }
+        return {width: right - x, height: bottom - y}
+    }
     // The page says exactly this in both languages and themes. With the page keys all of it can be read, each label and input of its own, also half as large again.
     function whole(said, inputs, each = () => {}) {
         const panel = shown("reviewPanel"), flick = view(), parts = () => labels(panel).concat(inputs.map(item)), sizes = parts().map(part => part.font.pixelSize), resize = scale => parts().forEach((part, i) => part.font.pixelSize = Math.round(sizes[i] * scale))
@@ -156,7 +174,7 @@ OrbitCase {
                     for (let y = -1; flick.contentY > y; keyClick(Qt.Key_PageDown), settle()) {
                         y = flick.contentY
                         compare(orbit.survey(win.contentItem).problems, "", language + " at " + y)
-                        parts().filter(part => !drawn.has(part) && at(part).bottom > 6 && at(part).y < win.height - 6 && ["", "out of view"].includes(orbit.look(part))).forEach(part => drawn.add(part))
+                        parts().filter(part => !drawn.has(part) && seen(part).width >= part.width - 1 && seen(part).height >= 6 && ["", "out of view"].includes(orbit.look(part))).forEach(part => drawn.add(part))
                     }
                     compare(parts().filter(part => !drawn.has(part)).map(part => part.text), [], "each of them was drawn on the way down")
                 }
@@ -508,7 +526,7 @@ OrbitCase {
             const [row, intent, expected_revision, reason, more] = each, body = JSON.parse(text)
             const wanted = pair(row, intent, Object.assign({expected_revision, reason, operation_id: body.operation_id}, more))
             compare(Object.keys(Object.assign({}, wanted, body)).filter(name => JSON.stringify(wanted[name]) !== JSON.stringify(body[name]) || text.split('"' + name + '":').length !== 2), [], "decision " + i)
-            verify(/^([0-9a-f]{2}){1,113}$/.test(body.operation_id) && ids.add(body.operation_id).size === last + 1, "a new operation")
+            verify(typeof body.operation_id === "string" && /^([0-9a-f]{2}){1,113}$/.test(body.operation_id) && ids.add(body.operation_id).size === last + 1, "a new operation")
         })
     }
     function reads(count) { compare(orbit.reviewReads(), Array(count).fill('{"after_receipt_id":null}').join(" ")) }
@@ -577,6 +595,22 @@ OrbitCase {
         list([rows[1]])
         says(w.many, ...after, ...join([rows[1]], () => w.openers))
         wrote(0, first, second, third)
+        // The last card of a report that is longer than the window keeps the focus in sight, whatever is answered or read.
+        const four = [0, 1, 2, 3].map(i => cheer(i))
+        press("reviewRefresh")
+        list(four)
+        select(...four.map(() => "reject"))
+        propose(...four.map(row => ready(row, "reject", null)))
+        confirm("reject")
+        use(["reviewStep1", "reviewStep2", "reviewStep3"])
+        for (const row of four) {
+            decide(decided(row, "reject"))
+            on("reviewStep3", "after answer " + (Number(row.contribution_id) + 1))
+        }
+        wrote(3, ...four.map(row => [row, "reject", mark(row), "spam"]))
+        says(...report(four, four.map(() => "reject"), four.map(() => [w.done.reject])), w.wait)
+        list([])
+        on("reviewStep3", "after the list")
     }
 
     function test_B2_stops() {
@@ -647,6 +681,13 @@ OrbitCase {
                 verify(!item("reviewMany").enabled)
                 press("reviewPreview2")
                 verify(!item("reviewRetry").enabled && hidden("reviewReason"), "an open card locks it")
+                press("reviewCalculate")
+                verify(orbit.previewAnswer())
+                settle()
+                type("reviewReason", "fine")
+                verify(!item("reviewAccept").enabled, "a ready card is locked too")
+                win.review.accept()
+                wrote(before + 2)
                 press("reviewClose")
             } else {
                 verify(!item("reviewRetry").enabled && !item("reviewRefresh").enabled, "no server")
@@ -718,6 +759,33 @@ OrbitCase {
             settle()
             says(...unclear)
             again(...report(rows, sides, [startGiven, [w.unsent]]), w.again)
+            // It ends a retry that is out as well, here and after the page was left.
+            for (const away of [false, true]) {
+                const page = away ? alone : unclear
+                begin()
+                decide(failure("unavailable"), 503)
+                if (away) {
+                    press("menuTimer")
+                    press("menuReview")
+                    list(rows)
+                }
+                press("reviewRetry")
+                wrote(count++ - 1, one, "again")
+                const before = orbit.reviewReads()
+                press("signOut")
+                says(...page) // and waits for nothing
+                verify(!item("reviewRetry").enabled)
+                decide(good(), status, true)
+                says(...page)
+                compare(orbit.reviewReads(), before)
+                verify(orbit.signOutReply(503), "the sign-out is still on its way")
+                settle()
+                press("reviewRetry")
+                wrote(++count - 3, one, "again", "again")
+                decide(good())
+                says(...(away ? startGiven : [...report(rows, sides, [startGiven, [w.unsent]]), w.again]), w.wait)
+                list(rows)
+            }
         }
         begin()
         regain(single)
@@ -831,17 +899,22 @@ OrbitCase {
         item("reviewAcceptReason").forceActiveFocus(Qt.TabFocusReason)
         Array.from("fine").forEach(key => keyClick(key))
         keyClick(Qt.Key_Tab)
+        on("reviewRejectReason")
         Array.from("spam").forEach(key => keyClick(key))
         use(["reviewConfirmReady"], "reviewStep0")
+        on("reviewStep0")
         use([])
         wrote(0, one)
         compare(orbit.nameOf(item("reviewStep0")), "1. Accept: Twitch Cheer, Bits 250, Name <b>A</b>, " + w.arrival + " " + arrived + ", Please wait…")
         decide(failure("unavailable"), 503)
+        on("reviewStep0")
         use([])
         use(["reviewRetry"], "reviewStep0", Qt.Key_Backtab)
+        on("reviewStep0")
         use([])
         wrote(0, one, "again")
         decide(failure("unavailable"), 503)
+        on("reviewStep0")
         use(["reviewRetry", "reviewRefresh"], "menuReview", Qt.Key_Backtab)
         list(left)
         whole(w => [w.many, w.unsure.accept, w.retry.accept, ...report(rows, sides, [[w.unclear], w.blocked, [w.unsent]], w), ...join(left, () => w.openers, w)], [])
@@ -849,6 +922,7 @@ OrbitCase {
         decide(decided(rows[0], "accept", "0", "0", "0", "0"))
         list(left)
         saidIn(w => [w.many, ...report(rows, sides, [credit("0:00:00", "0:00:00", "0:00:00", "0", w), w.blocked, [w.unsent]], w), w.again, ...join(left, () => w.openers, w)])
+        on("reviewStep0")
         use([])
         // A result in view stays there in another language, here in the colours of the system.
         const name = () => labels(shown("reviewPanel")).find(label => label.text === "<b>A</b>")
