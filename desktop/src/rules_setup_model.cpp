@@ -167,7 +167,7 @@ void RulesSetupModel::bind(ConnectionModel &connection, LoginModel &login,
     if (guided)
         connect(guided, &GuidedSetupModel::changed, this, &RulesSetupModel::startChanged);
     if (timer)
-        connect(timer, &TimerViewModel::changed, this, &RulesSetupModel::startChanged);
+        connect(timer, &TimerViewModel::observed, this, &RulesSetupModel::startChanged);
     // Login forwards each connection change, including renegotiation.
     connect(login_, &LoginModel::changed, this, &RulesSetupModel::sessionChanged);
     sessionChanged();
@@ -308,7 +308,7 @@ void RulesSetupModel::tell() {
     emit changed();
 }
 
-// The others read on their own and say it more often than it changes. The timer counts only where
+// Both pages read on their own and say it more often than it changes. The timer counts only where
 // it lets the owner change something.
 void RulesSetupModel::startChanged() {
     const auto editable = time_ ? time_->display().value("editable") : QVariant();
@@ -353,13 +353,15 @@ void RulesSetupModel::sessionChanged() {
     const auto session = login_ ? login_->session() : 0;
     const bool renewed = std::exchange(trySession_, session) != session;
     if (std::exchange(connected_, connected) && connected) {
+        const QPointer self(this);
         // The same owner signed in again: the rules stay, but a trial does not go on.
         if (renewed) {
             beginTrial();
             update(true); // since a save holds the reads back
-        } else if (told_ != phase()) {
-            tell(); // a sign-out began or failed
         }
+        // A sign-out began or failed, or the timer counts for another session now.
+        if (self)
+            startChanged();
         return;
     }
     // Without the server the page stays as long as the same session can come back.
@@ -378,6 +380,9 @@ void RulesSetupModel::sessionChanged() {
         emit offeredChanged(); // which can open the page
     if (self && generation == generation_)
         start(keep);
+    // With another offer what is known of the event can mean something else.
+    if (self && available())
+        startChanged();
 }
 
 void RulesSetupModel::enter() {
