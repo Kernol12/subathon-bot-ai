@@ -4,6 +4,7 @@
 #include "rules_setup_json.hpp"
 #include "subathon/desktop/guided_setup_model.hpp"
 #include "subathon/desktop/time_setup_model.hpp"
+#include "subathon/desktop/timer_view_model.hpp"
 
 #include <QJsonArray>
 #include <QUuid>
@@ -18,6 +19,7 @@ const QString kSaving = QStringLiteral("time.saving");
 const QString kSaved = QStringLiteral("time.saved");
 const QString kUnsure = QStringLiteral("time.unsure");
 const QString kSaveConflict = QStringLiteral("rules.save_conflict");
+const QString kLiveConflict = QStringLiteral("rules.live_conflict");
 const QString kInForce = QStringLiteral("rules.in_force");
 const QString kSelection = QStringLiteral("rules.edit_selection");
 const QString kTriggers = QStringLiteral("rules.edit_triggers");
@@ -41,6 +43,7 @@ QString textProblem(const QString &text, bool name) {
 struct RulesSetupModel::Draft {
     rules_json::Rules base;
     rules_json::Edit edit;    // what submit() tries, with what is typed
+    Phase phase;              // it was begun in, and only counts in
     QString changeId;         // of beginChange()
     bool amounts = false;     // it is about these
     bool stale = false;       // the settings are others now, or were in between
@@ -151,17 +154,20 @@ void RulesSetupModel::setLanguageModel(LanguageModel &language) {
 
 void RulesSetupModel::bind(ConnectionModel &connection, LoginModel &login,
                            RulesSetupTransport &transport, TimeSetupModel *time,
-                           GuidedSetupModel *guided) {
+                           GuidedSetupModel *guided, TimerViewModel *timer) {
     detach();
     connection_ = &connection;
     login_ = &login;
     transport_ = &transport;
     time_ = time;
     guided_ = guided;
+    timer_ = timer;
     if (time)
         connect(time, &TimeSetupModel::changed, this, &RulesSetupModel::startChanged);
     if (guided)
         connect(guided, &GuidedSetupModel::changed, this, &RulesSetupModel::startChanged);
+    if (timer)
+        connect(timer, &TimerViewModel::observed, this, &RulesSetupModel::startChanged);
     // Login forwards each connection change, including renegotiation.
     connect(login_, &LoginModel::changed, this, &RulesSetupModel::sessionChanged);
     sessionChanged();
@@ -240,8 +246,11 @@ void RulesSetupModel::detach() {
         disconnect(time_, nullptr, this, nullptr);
     if (guided_)
         disconnect(guided_, nullptr, this, nullptr);
+    if (timer_)
+        disconnect(timer_, nullptr, this, nullptr);
     time_.clear();
     guided_.clear();
+    timer_.clear();
     login_ = nullptr;
     const QPointer self(this);
     sessionChanged();
@@ -254,6 +263,10 @@ bool RulesSetupModel::available() const {
            connection_->hasCapability("api.setup-rules.v1");
 }
 
+bool RulesSetupModel::offersLive() const {
+    return available() && connection_->hasCapability("api.live-rules.v1");
+}
+
 bool RulesSetupModel::unstarted() const {
     if (started_ || !available())
         return false;
@@ -263,43 +276,92 @@ bool RulesSetupModel::unstarted() const {
     return guided_ && guided_->status().value("start") == "guided.open";
 }
 
+// A timer that is waiting for a review or has no clock gives no read at all.
+RulesSetupModel::Phase RulesSetupModel::phase() const {
+    if (unstarted())
+        return Phase::Before;
+    if (!started_ || !offersLive())
+        return Phase::Unknown;
+    const auto timer = timer_ ? timer_->lifecycleOf(login_->session()) : std::nullopt;
+    if (timer == TimerLifecycle::Finished)
+        return Phase::Finished;
+    // Nothing more is begun during a sign-out.
+    return timer == TimerLifecycle::Active && login_->signOutId() != u"overlay.running"
+               ? Phase::Live
+               : Phase::Waiting;
+}
+
 QVariantMap RulesSetupModel::said(const rules_json::Trigger &trigger) const {
     return {{"nameId", trigger.nameId},
             {"condition", rules_json::display(trigger.condition, locale_, format_)}};
 }
 
-bool RulesSetupModel::ready() const { return draft_ && fresh() && !draft_->stale && noStart_; }
-bool RulesSetupModel::readyNow() const { return ready() && unstarted(); }
+bool RulesSetupModel::ready() const {
+    return draft_ && fresh() && !draft_->stale && told_ == draft_->phase;
+}
+bool RulesSetupModel::readyNow() const { return ready() && phase() == told_; }
 
 void RulesSetupModel::tell() {
-    noStart_ = unstarted();
-    if (draft_ && !noStart_)
+    told_ = phase();
+    if (draft_ && told_ != draft_->phase)
         dropTrial();
     emit changed();
 }
 
-// Both pages read on their own and say it more often than it changes.
+// Both pages read on their own and say it more often than it changes. The timer counts only where
+// it lets the owner change something.
 void RulesSetupModel::startChanged() {
     const auto editable = time_ ? time_->display().value("editable") : QVariant();
+    const auto timer =
+        timer_ && offersLive() ? timer_->lifecycleOf(login_->session()) : std::nullopt;
     const bool started = started_ || (editable.isValid() && !editable.toBool()) ||
-                         (guided_ && guided_->status().value("start") == "guided.done");
+                         (guided_ && guided_->status().value("start") == "guided.done") ||
+                         (timer && *timer != TimerLifecycle::Ready);
     const bool before = std::exchange(started_, started);
-    if (noStart_ != unstarted() || before != started)
+    if (started && offersLive() && !std::exchange(crossed_, true))
+        return cross();
+    if (told_ != phase() || before != started)
         tell();
+}
+
+// Ends all that was read and tried before, also with the same settings. A change stays to be looked
+// at and discarded, never to be sent. Only a save that was sent still gets its answer, for which
+// the new read waits.
+void RulesSetupModel::cross() {
+    if (saving() && !draft_->out)
+        endSave();
+    bits_.clear();
+    ++entry_;
+    ++generation_;
+    rules_.reset();
+    status_ = open_ ? "time.loading" : "";
+    nextPoll_ = now_();
+    trialId_.clear();
+    dropTrial();
+    if (std::exchange(pending_, false))
+        transport_->cancelRules();
+    update(true);
 }
 
 void RulesSetupModel::sessionChanged() {
     if (!login_ || login_->state() != LoginModel::State::SignedIn)
-        started_ = false;
+        started_ = crossed_ = false;
     const bool connected = available();
+    // Without the offer a change for the running event is over, also once the offer is back.
+    if (connected && draft_ && draft_->phase == Phase::Live && !offersLive())
+        draft_->stale = true;
     const auto session = login_ ? login_->session() : 0;
     const bool renewed = std::exchange(trySession_, session) != session;
     if (std::exchange(connected_, connected) && connected) {
+        const QPointer self(this);
         // The same owner signed in again: the rules stay, but a trial does not go on.
         if (renewed) {
             beginTrial();
             update(true); // since a save holds the reads back
         }
+        // A sign-out began or failed, or the timer counts for another session now.
+        if (self)
+            startChanged();
         return;
     }
     // Without the server the page stays as long as the same session can come back.
@@ -318,6 +380,9 @@ void RulesSetupModel::sessionChanged() {
         emit offeredChanged(); // which can open the page
     if (self && generation == generation_)
         start(keep);
+    // With another offer what is known of the event can mean something else.
+    if (self && available())
+        startChanged();
 }
 
 void RulesSetupModel::enter() {
@@ -467,12 +532,16 @@ QVariantList RulesSetupModel::rules() const {
 
 QString RulesSetupModel::trialId() const {
     if (draft_ && fresh() && !ready())
-        return started_               ? "time.locked"
-               : saveId() == kInForce ? ""
-               : draft_->stale        ? "rules.draft_stale"
-                                      : "time.unavailable";
-    return fresh() || (!rules_ && (trialId_ == kChanged || trialId_ == kConflict)) ? trialId_
-                                                                                   : QString();
+        return started_ && !live()                          ? "time.locked"
+               : started_ && draft_->phase == Phase::Before ? "rules.live_start"
+               : saveId() == kInForce                       ? ""
+               : draft_->stale                              ? "rules.draft_stale"
+               : live()                                     ? waitId()
+                                                            : "time.unavailable";
+    if (!fresh() && (rules_ || (trialId_ != kChanged && trialId_ != kConflict)))
+        return {};
+    return trialId_ == kConflict && draft_ && draft_->phase == Phase::Live ? kLiveConflict
+                                                                           : trialId_;
 }
 
 QVariantMap RulesSetupModel::trial() const {
@@ -482,7 +551,16 @@ QVariantMap RulesSetupModel::trial() const {
                                                      : QVariantMap();
 }
 
-bool RulesSetupModel::canInsert() const { return !draft_ && fresh() && noStart_; }
+bool RulesSetupModel::live() const { return told_ >= Phase::Live; }
+QString RulesSetupModel::waitId() const {
+    return told_ == Phase::Waiting    ? "rules.live_wait"
+           : told_ == Phase::Finished ? "timer.status.finished"
+                                      : "";
+}
+
+bool RulesSetupModel::canInsert() const {
+    return !draft_ && fresh() && (told_ == Phase::Before || told_ == Phase::Live);
+}
 bool RulesSetupModel::canSwitch() const { return canInsert() && place() >= 0; }
 
 QVariantMap RulesSetupModel::draft() const {
@@ -494,7 +572,9 @@ QVariantMap RulesSetupModel::draft() const {
                       {"name", rule.name},
                       {"enabled", rule.enabled != (edit.kind == rules_json::Edit::Switch)},
                       {"ready", ready()},
-                      {"frozen", started_ || draft_->stale}};
+                      {"frozen", draft_->stale || told_ == Phase::Finished ||
+                                     (started_ && (!live() || draft_->phase == Phase::Before))},
+                      {"live", draft_->phase == Phase::Live}};
     if (!draft_->changeId.isEmpty()) {
         QStringList names;
         const auto proposed = rules_json::proposed(draft_->base, edit);
@@ -616,9 +696,10 @@ void RulesSetupModel::beginChange(const QString &what) {
 }
 
 void RulesSetupModel::begin(const rules_json::Edit &edit, const QString &what) {
-    if (trying_ || !unstarted())
+    const auto now = phase();
+    if (trying_ || (now != Phase::Before && now != Phase::Live))
         return;
-    draft_.reset(new Draft{*rules_, edit, what});
+    draft_.reset(new Draft{*rules_, edit, now, what});
     if (what.isEmpty() && edit.rule) {
         draft_->amounts = true;
         for (const auto &change : std::as_const(edit.rule->changes))
@@ -898,7 +979,8 @@ void RulesSetupModel::submit() {
         request.problem = "guided.bad_bits";
     else if (draft_ && right)
         request = rules_json::switchRequest(draft_->base, draft_->edit, bits_,
-                                            login_->authorizationValue(), transport_->host());
+                                            login_->authorizationValue(), transport_->host(),
+                                            draft_->phase == Phase::Live);
     trying_ = right && request.problem.isEmpty();
     if (trying_)
         saveId_.clear();
@@ -911,7 +993,7 @@ void RulesSetupModel::submit() {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
-    // What says that the event has not started can be too old by now.
+    // What says that the event has not started or runs can be too old by now.
     if (draft_ && !readyNow()) {
         dropTrial();
         return update(true);
@@ -973,7 +1055,11 @@ QString RulesSetupModel::saveId() const {
     if (draft_ && draft_->unsure && fresh() && draft_->sentEdit == draft_->edit &&
         rules_->configuration == draft_->sent->configuration)
         return kInForce;
-    return started_ && saveId_ == kSaveConflict ? QString() : saveId_; // no more retry
+    if (saveId_ != kSaveConflict || !draft_)
+        return saveId_;
+    return draft_->phase == Phase::Live ? kLiveConflict
+           : started_ && !live()        ? QString() // no more retry
+                                        : saveId_;
 }
 
 void RulesSetupModel::save() {
@@ -987,9 +1073,9 @@ void RulesSetupModel::save() {
                        draft_->sentEdit == draft_->edit;
     const auto operation =
         again ? draft_->operation : QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
-    const auto [body, problem] =
-        rules_json::saveRequest(draft_->base, draft_->edit, *trial_, operation,
-                                login_->authorizationValue(), transport_->host());
+    const auto [body, problem] = rules_json::saveRequest(
+        draft_->base, draft_->edit, *trial_, operation, login_->authorizationValue(),
+        transport_->host(), draft_->phase == Phase::Live);
     saveId_ = problem.isEmpty() ? kSaving : problem;
     draft_->out = false;
     if (!saving())
@@ -1007,7 +1093,7 @@ void RulesSetupModel::save() {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
-    // The event can have started by now, or what the trial was accepted with is too old.
+    // The event can have started or ended by now, or what the trial was accepted with is too old.
     if (!trial_ || !readyNow()) {
         saveId_.clear();
         return lapse();

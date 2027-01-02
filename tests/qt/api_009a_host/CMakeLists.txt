@@ -388,7 +388,7 @@ if(SUBATHON_BUILD_API_1527_HOST_TESTS)
         subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
-    foreach(row plain W01 W02 W03 W04 W05 W06 W07 W08 W09)
+    foreach(row plain W01 W02 W03 W04 W05 W06 W07 W08 W09 W10 W11 W12 W13 W16 W17 W18)
         if(row STREQUAL "plain")
             add_test(NAME api-1527-host.plain COMMAND ${target} T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 T12)
         else()
@@ -495,7 +495,7 @@ if(SUBATHON_BUILD_API_982_HOST_TESTS)
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
     foreach(row E02 E03 E04 E05 E06 E07 E08 E09 E10 E11 E12 E13 E14 E15 E16 E17
-            E18 E19 E20 E21 E22 E23 E24 O1 O2 O3 O4 O5 O6 O7 O8 O9)
+            E18 E19 E20 E21 E22 E23 E24 E25 O1 O2 O3 O4 O5 O6 O7 O8 O9)
         add_test(NAME api-982-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-982-host.${row} PROPERTIES
             LABELS "api-982-host;acceptance;qt;server;loopback" TIMEOUT 240

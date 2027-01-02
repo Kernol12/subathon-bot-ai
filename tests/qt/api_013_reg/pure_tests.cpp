@@ -247,7 +247,8 @@ class Api013RegPureTests final : public QObject {
                                                      "api.support-refund.v1",
                                                      "api.rates.v1",
                                                      "api.review-previews.v1",
-                                                     "api.live-rules.v1"};
+                                                     "api.live-rules.v1",
+                                                     "api.setup-trial-kinds.v1"};
         const std::vector<std::string_view> actual(api_negotiation::registry.begin(),
                                                    api_negotiation::registry.end());
         QCOMPARE(actual.size(), expected.size());

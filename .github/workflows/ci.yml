@@ -3204,7 +3204,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-982-host$' "$@"
           }
           count="$(run_overlay_reads -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 32 || { echo "Expected 32 overlay read tests, found $count"; exit 1; }
+          test "$count" = 33 || { echo "Expected 33 overlay read tests, found $count"; exit 1; }
           run_overlay_reads --no-tests=error --output-on-failure
       - name: Run owner overlay links (#1649)
         if: github.event_name != 'pull_request'
@@ -3262,7 +3262,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1527-host$' "$@"
           }
           count="$(run_setup_trial -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 10 || { echo "Expected 10 setup trial tests, found $count"; exit 1; }
+          test "$count" = 17 || { echo "Expected 17 setup trial tests, found $count"; exit 1; }
           run_setup_trial --no-tests=error --output-on-failure
       - name: Run owner provider status (#978)
         if: github.event_name != 'pull_request'
