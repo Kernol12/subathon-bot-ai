@@ -1185,6 +1185,14 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE QStringList refundPreviews() const { return shell->server.refundPreviews; }
     // Part 3B: the same for every recording.
     Q_INVOKABLE QStringList refundRecords() const { return shell->server.refundRecords; }
+    // #1677: what every preview of several sent, and the answer to the one that waits or to the
+    // cancelled one, as in creditAnswer.
+    Q_INVOKABLE QStringList manyPreviews() const { return shell->server.manyPreviews; }
+    Q_INVOKABLE bool manyAnswer(int status, const QString &body, bool late = false) {
+        auto &peer = shell->server;
+        auto result = ported(status, body);
+        return peer.deliverReview(late ? peer.previewLate : peer.previewPending, result);
+    }
     // #1991: whether numbers and dates are written in English whatever the machine says, which
     // SUBATHON_QUICK_LOCALE simulates. Returns its locale, before that or once it is back (#1998).
     Q_INVOKABLE QString fixLocale(bool fixed) {

@@ -49,6 +49,7 @@ Column {
     Label {
         objectName: entry.name + "Label"
         width: entry.width
+        textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: entry.label
         font.pixelSize: 14
@@ -99,6 +100,7 @@ Column {
     Label {
         visible: text.length > 0
         width: entry.width
+        textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: entry.problem
         color: palette.linkVisited

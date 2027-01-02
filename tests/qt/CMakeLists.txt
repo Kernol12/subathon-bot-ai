@@ -83,7 +83,8 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     # One program, nine entries, none near the time limit: the pages (#1785), the page Rules (#1983), the
     # main screen's cases (#1602), those of the page Timer (#1905), the Twitch card of Connections (#1707),
     # its StreamElements card (#1905), the question for the password (#1723) and the time debt (#2069) have
-    # folders of their own, all others stay in desktop_client_qml.
+    # folders of their own, all others stay in desktop_client_qml. The folder of the password question also
+    # holds the page for several decisions (#1677).
     add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-pages.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-rules.suite COMMAND desktop_client_quick)
