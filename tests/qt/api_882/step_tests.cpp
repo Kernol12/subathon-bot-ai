@@ -4,11 +4,10 @@
 // commit itself. Expected values come from the contract and v28_entry.hpp's independently derived
 // literals, never from a run. SQL text, names and version tokens are compared as whole tokens, with
 // near-miss probes. The #963 rows M1, M2 and M4 (twitch-management-audit-v1.md §7, Correction C4)
-// use twitch_001/v29_entry.hpp's independently derived literals. Four programs share the rows
-// (#738): T01, T04, T12, S1 and M1 pin the heads 28 to 38 of format 1 on the temporary old list,
-// with stores built outside the writer on an empty v23 store (776.95). The fresh stores run on the
-// shipped release 1, the advances and refusals on the versions 1 to 3 of the domain list, and the
-// stores below holds and audit and the two inspections on the plain list.
+// use twitch_001/v29_entry.hpp's independently derived literals. Three programs share the rows
+// (#738); T01, T12, S1, M1 and the v29 form of T04 left with the list of format 1. The fresh stores
+// run on the shipped release 1, the advances and refusals on the versions 1 to 3 of the domain
+// list, and the stores below holds and audit and the two inspections on the plain list.
 #include "../session_016/v26_entry.hpp"
 #include "../storage_035/format2/domain_advance.hpp"
 #include "v28_entry.hpp"
@@ -131,8 +130,7 @@ QString q(std::string_view value) { return rates_015::qtext(value); }
     rows.removeIf([](const QStringList &r) { return !v29::v29_table(r[2].mid(2)); });
     return rows;
 }
-// The 371 objects of v30: `rows` without exactly the literal objects of the later steps. T12
-// compares them and the 366 of v29 with stores that were built step by step.
+// The 371 objects of v30: `rows` without exactly the literal objects of the later steps.
 [[maybe_unused]] QList<QStringList> at_v30(const QList<QStringList> &rows) {
     return v31::without_v31(v32::without_v32(v33::without_v33(v34::without_v34(
         v35::without_v35(v36::without_v36(v37::without_v37(v38::without_v38(rows))))))));
@@ -246,20 +244,7 @@ const QString attempts_query =
 class Api882StepTests final : public QObject {
     Q_OBJECT
 
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    s3::DisposableFile empty_v22_, empty_v23_, v27_, v28_;
-
-    // Build a stopped predecessor without depending on the production tail.
-    void build_v29(Store &s) {
-        v28_.copy_to(s.file);
-        session_016_v26::apply_step(s.file, std::array{v29::statement}, 29, v29::id, v29::digest);
-    }
-
-    void build_v30(Store &s) {
-        build_v29(s);
-        session_016_v26::apply_step(s.file, v30::statements, 30, v30::id, v30::digest);
-    }
-#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // A store of version 1 or 2, built outside the writer, with its ordinary writer open.
     static std::unique_ptr<Store> opened(int version) {
         auto s = std::make_unique<Store>();
@@ -295,22 +280,6 @@ class Api882StepTests final : public QObject {
 #endif
 
   private slots:
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    void initTestCase() {
-        row([this] {
-            build_empty_v22(empty_v22_);
-            empty_v22_.copy_to(empty_v23_);
-            rebuild_v23(empty_v23_);
-            empty_v23_.copy_to(v27_);
-            rates_015::build_v24(v27_);
-            acct_012_v26::build_v25(v27_);
-            access_001a_v27::build_v26(v27_);
-            v28::build_v27(v27_);
-            v27_.copy_to(v28_);
-            v29::build_v28(v28_);
-        });
-    }
-#endif
 
 #ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     void M02_fresh_overlay() {
@@ -401,24 +370,6 @@ class Api882StepTests final : public QObject {
     }
 #endif
 
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    void t01_custody_tail() {
-        row([] {
-            const auto entries = production().entries;
-            require(entries.size() == 15, "Fourteen predecessors and the scene-publication step");
-            const auto &e = entries[6];
-            require(e.version == 30, "The seventh entry is version 30");
-            require(e.version != 29, "The seventh entry is not the audit predecessor");
-            require(e.version != 31, "The seventh entry is not one past v30");
-            require(e.id == v30::id && e.step_sha256_hex == v30::digest &&
-                        e.prefix_sha256_hex == v30::prefix,
-                    "Exact custody identity and prefix");
-            require(std::ranges::equal(e.statements, v30::statements),
-                    "The two custody statements match #1466 in order");
-        });
-    }
-#endif
-
 #ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     void t02_full_projection() {
         row([] {
@@ -430,50 +381,6 @@ class Api882StepTests final : public QObject {
             require(at_v30(projected).size() == 371 &&
                         at_v30(projected) == at_v30(frozen_catalog()),
                     "All 371 v30 projection rows match the independent store");
-        });
-    }
-#endif
-
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    void t04_populated_v29_advance() {
-        row([this] {
-            Store s;
-            build_v29(s);
-            s.open();
-            require(head(s.writer) == 29, "The predecessor is authenticated at v29");
-            seed_legacy(s.writer);
-            const auto before = catalog(s.path());
-            const auto receipts = Raw(s.path()).rows(receipts_query);
-            const auto attempts = Raw(s.path()).rows(attempts_query);
-            const auto result = advance(s.writer);
-            if (s.writer.enqueue_work({}, {}) != StorageError::not_open)
-                s3::shutdown_writer(s.writer);
-            s3::expect_current(result, 38, 9);
-            const auto after = v33::without_v33(v34::without_v34(v35::without_v35(
-                v36::without_v36(v37::without_v37(v38::without_v38(catalog(s.path())))))));
-            require(v30::without_v30(v31::without_v31(v32::without_v32(after))) == before,
-                    "All 366 old objects survive");
-            Raw raw(s.path());
-            require(raw.rows(receipts_query) == receipts && raw.rows(attempts_query) == attempts,
-                    "Receipt and attempt bytes survive the step");
-            require(raw.rows("SELECT * FROM subathon_rule_intake").isEmpty(), "No backfill");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 39), v38::history38(),
-                            "Exactly one custody append followed by one grant append");
-            SqliteWriter next;
-            require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
-                        head(next) == 38,
-                    "Reopening the upgrade authenticates v38");
-            const auto inspected =
-                s3::migrate(next, s3::request(MigrationMode::inspect, s3::compiled_successor()));
-            require(inspected.reason == MigrationReason::unsupported_version,
-                    "R4: v22 inspection refuses v38");
-            s3::shutdown_writer(next);
-            require(s3::probe_stopped(s.file, s3::setup_profile).reason ==
-                        MigrationReason::unsupported_version,
-                    "R5: the clock probe refuses v38");
-            const auto donor = sd::inspect_v22_pre_open(s.path(), s3::setup_profile);
-            require(std::get<MigrationReason>(donor) == MigrationReason::unsupported_version,
-                    "R6: v38 is not a rebuild donor");
         });
     }
 #endif
@@ -566,194 +473,6 @@ class Api882StepTests final : public QObject {
     }
 #endif
 
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    void t12_exact_witness() {
-        row([this] {
-            using A = sd::CatalogWriterAccess;
-            // verified_v33 to verified_v37, then verified_v38.
-            const auto latest = [](SqliteWriter &writer) {
-                std::array<bool, 6> holds{};
-                in_session(writer, [&](const auto &s) {
-                    holds = {A::verified_v33(s),
-                             A::verified_v34(s),
-                             A::verified_v35(s),
-                             A::verified_v36(s),
-                             A::verified_v37(s),
-                             []<class Access>(const auto &session) {
-                                 if constexpr (requires { Access::verified_v38(session); })
-                                     return Access::verified_v38(session);
-                                 else
-                                     return false;
-                             }.template operator()<A>(s)};
-                });
-                return holds;
-            };
-            const auto witnesses = [&](SqliteWriter &writer) {
-                std::array<bool, 11> result{};
-                in_session(writer, [&](const auto &s) {
-                    result = {A::verified_v22(s),
-                              A::verified_v23(s),
-                              A::verified_v24(s),
-                              A::verified_rules007(s),
-                              A::verified_v26(s),
-                              A::verified_v27(s),
-                              A::verified_v28(s),
-                              A::verified_v29(s),
-                              A::verified_v30(s),
-                              A::verified_v31(s),
-                              []<class Access>(const auto &session) {
-                                  if constexpr (requires { Access::verified_v32(session); })
-                                      return Access::verified_v32(session);
-                                  else
-                                      return false;
-                              }.template operator()<A>(s)};
-                });
-                const auto next = latest(writer);
-                require(std::ranges::count(result, true) + std::ranges::count(next, true) == 1,
-                        "Exactly one witness holds at each head");
-                return result;
-            };
-            Store old, current;
-            build_v29(old);
-            old.open();
-            require(witnesses(old.writer) == std::array{false, false, false, false, false, false,
-                                                        false, true, false, false, false},
-                    "Only verified_v29 holds at the audit step");
-            s3::shutdown_writer(old.writer);
-            const auto frozen = at_v30(frozen_catalog());
-            require(v30::without_v30(frozen) == catalog(old.path()),
-                    "The 366 frozen objects of v29 are those of the built v29 store");
-            build_v30(current);
-            current.open();
-            require(witnesses(current.writer) == std::array{false, false, false, false, false,
-                                                            false, false, false, true, false,
-                                                            false},
-                    "Only verified_v30 holds at the custody step");
-            require(Fixture::recognition_charge(current.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 408, 4677, 434609},
-                    "Exact v30 recognition charge");
-            require(host_start(current.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses the authenticated v30");
-            s3::shutdown_writer(current.writer);
-            require(frozen == catalog(current.path()),
-                    "The 371 frozen objects of v30 are those of the built v30 store");
-            session_016_v26::apply_step(current.file, v31::statements, 31, v31::id, v31::digest);
-            Store overlay;
-            current.file.copy_to(overlay.file);
-            overlay.open();
-            require(witnesses(overlay.writer) == std::array{false, false, false, false, false,
-                                                            false, false, false, false, true,
-                                                            false},
-                    "Only verified_v31 holds on the overlay store");
-            require(Fixture::recognition_charge(overlay.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 413, 4732, 438344},
-                    "Exact v31 recognition charge");
-            require(host_start(overlay.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses v31");
-            s3::shutdown_writer(overlay.writer);
-            session_016_v26::apply_step(overlay.file, v32::statements, 32, v32::id, v32::digest);
-            Store scene;
-            overlay.file.copy_to(scene.file);
-            scene.open();
-            require(witnesses(scene.writer) == std::array{false, false, false, false, false, false,
-                                                          false, false, false, false, true},
-                    "Only verified_v32 holds at the scene step");
-            require(Fixture::recognition_charge(scene.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 419, 4799, 443519},
-                    "Exact v32 recognition charge");
-            s3::shutdown_writer(scene.writer);
-            v34::build_v33(scene.file, 32);
-            Store days;
-            scene.file.copy_to(days.file);
-            days.open();
-            require(witnesses(days.writer) == std::array<bool, 11>{} &&
-                        latest(days.writer) == std::array{true, false, false, false, false, false},
-                    "Only verified_v33 holds at the past-day step");
-            require(Fixture::recognition_charge(days.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 428, 4902, 450488},
-                    "Exact v33 recognition charge");
-            require(host_start(days.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses v33");
-            s3::shutdown_writer(days.writer);
-            v35::build_v34(days.file, 33);
-            Store rate;
-            days.file.copy_to(rate.file);
-            rate.open();
-            require(witnesses(rate.writer) == std::array<bool, 11>{} &&
-                        latest(rate.writer) == std::array{false, true, false, false, false, false},
-                    "Only verified_v34 holds at the rate-state step");
-            require(Fixture::recognition_charge(rate.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 431, 4933, 451857},
-                    "Exact v34 recognition charge");
-            const auto at34 = gates(rate.writer);
-            require(at34.routed && at34.rate_sync && at34.carriers,
-                    "The exact-head gates hold on the authenticated v34 store");
-            require(host_start(rate.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses v34");
-            s3::shutdown_writer(rate.writer);
-            v36::build_v35(rate.file, 34);
-            Store sections;
-            rate.file.copy_to(sections.file);
-            sections.open();
-            require(witnesses(sections.writer) == std::array<bool, 11>{} &&
-                        latest(sections.writer) ==
-                            std::array{false, false, true, false, false, false},
-                    "Only verified_v35 holds at the setup-section step");
-            require(Fixture::recognition_charge(sections.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 434, 4964, 454032},
-                    "Exact v35 recognition charge");
-            const auto at35 = gates(sections.writer);
-            require(at35.routed && at35.rate_sync && at35.carriers,
-                    "The exact-head gates hold on the authenticated v35 store");
-            require(host_start(sections.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses v35");
-            s3::shutdown_writer(sections.writer);
-            v37::build_v36(sections.file, 35);
-            Store restores;
-            sections.file.copy_to(restores.file);
-            restores.open();
-            require(witnesses(restores.writer) == std::array<bool, 11>{} &&
-                        latest(restores.writer) ==
-                            std::array{false, false, false, true, false, false},
-                    "Only verified_v36 holds at the restore-review step");
-            require(Fixture::recognition_charge(restores.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 437, 4995, 456683},
-                    "Exact v36 recognition charge");
-            const auto at36 = gates(restores.writer);
-            require(at36.routed && at36.rate_sync && at36.carriers,
-                    "The exact-head gates hold on the authenticated v36 store");
-            require(host_start(restores.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses v36");
-            s3::shutdown_writer(restores.writer);
-            v38::build_v37(restores.file, 36);
-            Store corrections;
-            restores.file.copy_to(corrections.file);
-            corrections.open();
-            require(witnesses(corrections.writer) == std::array<bool, 11>{} &&
-                        latest(corrections.writer) ==
-                            std::array{false, false, false, false, true, false},
-                    "Only verified_v37 holds at the timer-adjustment step");
-            require(Fixture::recognition_charge(corrections.writer) ==
-                        std::array<qsizetype, 5>{10, 1009, 444, 5074, 466876},
-                    "Exact v37 recognition charge");
-            const auto at37 = gates(corrections.writer);
-            require(at37.routed && at37.rate_sync && at37.carriers,
-                    "The exact-head gates hold on the authenticated v37 store");
-            require(host_start(corrections.writer) == rc::ChainRefusal::unsupported_version,
-                    "RULES-007 refuses v37");
-            s3::expect_current(advance(corrections.writer), 38, 1);
-            corrections.open();
-            require(witnesses(corrections.writer) == std::array<bool, 11>{} &&
-                        latest(corrections.writer) ==
-                            std::array{false, false, false, false, false, true},
-                    "Only verified_v38 holds at the scene-publication step");
-            require(host_start(corrections.writer) == rc::ChainRefusal::none,
-                    "RULES-007 accepts the authenticated tail");
-            s3::shutdown_writer(corrections.writer);
-        });
-    }
-#endif
-
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     void t19_host_refuses_v32() {
         row([] {
@@ -834,33 +553,6 @@ class Api882StepTests final : public QObject {
                 seed_legacy(s->writer);
             domain::advance(s->writer, s->path(), via);
             twitch_audit_rows::x1_session_configure(s->path());
-        });
-    }
-#endif
-
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    // S1: the production list holds v24-v38; its fifth entry is v28 with the #882 ID, the
-    // derived digest and prefix and the four §4 statements byte for byte (index-based since #963;
-    // M1 pins the v29 entry).
-    void s1_production_entry_is_v28() {
-        row([] {
-            const auto &entries = production().entries;
-            require(entries.size() == 15, "The production list holds v24 through v38");
-            const auto &e = entries[4];
-            require(e.version == 28, "The fifth entry is version 28");
-            require(e.version != 27, "Near miss: the fifth entry is not version 27");
-            require(e.version != 29, "Near miss: the fifth entry is not version 29");
-            const auto id = q(e.id);
-            require(id == q(v28::id), "The entry ID is connector-intake-holds-v1");
-            require(id != q(v28::id) + "_x", "Near miss: the ID is not the suffixed ID");
-            require(id != q(v28::id).toUpper(), "Near miss: the ID is not the upper-case ID");
-            require(!id.isEmpty(), "Near miss: the ID is not empty");
-            require(q(e.step_sha256_hex) == q(v28::digest), "The step digest is the derived one");
-            require(q(e.prefix_sha256_hex) == q(v28::prefix), "The prefix is the derived one");
-            require(e.statements.size() == 4, "The entry has the four §4 statements");
-            for (std::size_t i = 0; i < 4; ++i)
-                require(q(e.statements[i]) == q(v28::statements[i]),
-                        QString("Statement %1 is the contract's, byte for byte").arg(i + 1));
         });
     }
 #endif
@@ -1044,51 +736,6 @@ class Api882StepTests final : public QObject {
     }
 #endif
 
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    // M1 (#963 §7, Correction C4; K17): the production list's sixth entry is v29 with the #963
-    // ID, the derived digest and prefix and the C4 statement byte for byte, and the list carries
-    // the derived v38 seal and fresh allowance (storage_035 E01 and X06 recompute both).
-    void m1_production_entry_is_v29() {
-        row([] {
-            const auto &entries = production().entries;
-            require(entries.size() == 15, "The production list holds v24 through v38");
-            const auto &e = entries[5];
-            require(e.version == 29, "The sixth entry is version 29");
-            require(e.version != 28, "Near miss: the sixth entry is not version 28");
-            require(e.version != 30, "Near miss: the sixth entry is not version 30");
-            const auto id = q(e.id);
-            require(id == q(v29::id), "The entry ID is twitch-management-audit-v1");
-            require(id != q(v29::id) + "_x", "Near miss: the ID is not the suffixed ID");
-            require(id != q(v29::id).toUpper(), "Near miss: the ID is not the upper-case ID");
-            require(!id.isEmpty(), "Near miss: the ID is not empty");
-            require(q(e.step_sha256_hex) == q(v29::digest), "The step digest is the derived one");
-            require(q(e.prefix_sha256_hex) == q(v29::prefix), "The prefix is the derived one");
-            require(e.statements.size() == 1, "The entry has the one C4 statement");
-            require(q(e.statements[0]) == q(v29::statement),
-                    "The statement is C4's, byte for byte");
-            const auto &m = production().sealed.migration;
-            const auto &a = production().sealed.allowance;
-            const auto &ms = v38::seal.migration;
-            const auto &as = v38::seal.allowance;
-            require(m.versions == ms.versions && m.id_bytes == ms.id_bytes &&
-                        m.schema_objects == ms.schema_objects &&
-                        m.manifest_utf8_bytes == ms.manifest_utf8_bytes,
-                    "The sealed limits are {38, 55, 408, 5,024,409}");
-            require(a.statements == as.statements &&
-                        a.statement_utf8_bytes == as.statement_utf8_bytes &&
-                        a.result_rows == as.result_rows &&
-                        a.result_value_bytes == as.result_value_bytes,
-                    "The sealed allowance is {81, 3,564, 898, 952,522}");
-            const auto &f = production().fresh;
-            require(f && f->statements == v38::fresh.statements &&
-                        f->statement_utf8_bytes == v38::fresh.statement_utf8_bytes &&
-                        f->result_rows == v38::fresh.result_rows &&
-                        f->result_value_bytes == v38::fresh.result_value_bytes,
-                    "The fresh allowance is {250, 8,804, 451, 476,284}");
-        });
-    }
-#endif
-
 #ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     // M2 (#963 §7 "Fresh stores and advance", X20): the fresh store of release 1 holds the empty
     // audit relation with C4 as its stored SQL and its key's autoindex with NULL SQL, two objects.
@@ -1148,8 +795,7 @@ class Api882StepTests final : public QObject {
     }
 #endif
 
-#if defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG) && !defined(SUBATHON_SUCCESSOR_OLD_LIST) &&        \
-    !defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#if defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG) && !defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
     // T21 and T22 below their relations: on a real v21 store every gate is closed, and on v16 and
     // v21, which have no audit relation, a management unit rolls back without a write (M6).
     void t21_below_holds() {

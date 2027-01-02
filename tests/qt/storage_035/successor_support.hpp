@@ -209,7 +209,7 @@ inline bool canonical_less(const sd::V23SchemaObject &a, const sd::V23SchemaObje
 }
 
 // One entry of a variant list. Strings refer to literals; each projection is every earlier and this
-// entry's objects (L1), in format 1 on top of the sealed v23 projection.
+// entry's objects (L1).
 struct EntrySpec {
     int version;
     std::string_view id;
@@ -221,16 +221,12 @@ struct EntrySpec {
 class VariantList final {
   public:
     // `reorder`, when given, edits the last entry's built projection (943.8's swapped pair).
-    // Format 2 (#738) starts from no objects and may carry a fresh seal.
+    // Format 2 (#738) starts from no objects and carries a fresh seal.
     VariantList(std::vector<EntrySpec> specs, sd::SealedSuccessorLimits sealed,
                 std::function<void(std::vector<sd::V23SchemaObject> &)> reorder = {},
-                qint32 format = 1, std::optional<sd::SuccessorAllowance> fresh = {})
+                qint32 format = 2, std::optional<sd::SuccessorAllowance> fresh = {})
         : specs_(std::move(specs)) {
         std::vector<sd::V23SchemaObject> current;
-        if (format == 1) {
-            const auto base = sd::sqlite_v23_step_data().projection;
-            current.assign(base.begin(), base.end());
-        }
         projections_.reserve(specs_.size());
         for (const auto &spec : specs_) { // reserved: each entry's span stays valid
             current.insert(current.end(), spec.added.begin(), spec.added.end());
@@ -283,26 +279,22 @@ inline void shipped_list_gate(
                            .arg(static_cast<int>(*reason))
                            .arg(stub_note(*reason)));
     const auto &compiled = std::get<sd::CompiledSuccessorCatalog>(outcome);
-    const auto n = expected.migration.versions, base = qsizetype(list.catalog_format == 1 ? 23 : 0);
+    const auto n = expected.migration.versions;
     const auto &steps = compiled.manifest.steps;
     require(steps.size() == n && compiled.hashes.size() == n &&
-                static_cast<qsizetype>(list.entries.size()) == n - base &&
+                static_cast<qsizetype>(list.entries.size()) == n &&
                 compiled.manifest.supported_starting_versions.size() == n + 1,
             "The compiled manifest holds v1..vN");
     QCryptographicHash prefix(QCryptographicHash::Sha256);
     for (qsizetype i = 0; i < n; ++i) {
         const auto digest = migration_content_sha256(steps[i]);
-        const auto *entry = i >= base ? &list.entries[static_cast<std::size_t>(i - base)] : nullptr;
-        const QByteArray sealed = entry    ? literal(entry->step_sha256_hex)
-                                  : i < 22 ? QByteArray(s3::step_digests[i])
-                                           : QByteArray(s3::v23_digest);
+        const auto &entry = list.entries[static_cast<std::size_t>(i)];
         require(steps[i].version == i + 1 && digest == compiled.hashes[i] &&
-                    digest.toHex() == sealed,
+                    digest.toHex() == literal(entry.step_sha256_hex),
                 QString("Step %1 recomputes to its sealed digest").arg(i + 1));
         prefix.addData(digest);
-        if (entry)
-            require(prefix.result().toHex() == literal(entry->prefix_sha256_hex),
-                    QString("Entry %1 prefix equals its literal").arg(i + 1));
+        require(prefix.result().toHex() == literal(entry.prefix_sha256_hex),
+                QString("Entry %1 prefix equals its literal").arg(i + 1));
     }
     require(same(compiled.limits, list.sealed.migration) &&
                 same(compiled.limits, expected.migration),

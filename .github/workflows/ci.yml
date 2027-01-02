@@ -1016,8 +1016,8 @@ jobs:
           # #738: every entry without the label storage-035-format once, the classes of each program in their order, each with both Qt hooks.
           expected = {"storage-035-rates.suite": ("215", "319", "70"), "storage-035-rates-plain.suite": ("3", "3", "3"),
                       "storage-035-rates-domain.suite": ("4", "4", "4"), "storage-035.suite": ("8", "167", "9"),
-                      "storage-035-old-store.suite": ("14",), "storage-035-domain.suite": ("19", "3"),
-                      "storage-035-fixture.suite": ("12", "34"), "storage-035-fixture-v25.suite": ("5",),
+                      "storage-035-old-store.suite": ("4",), "storage-035-domain.suite": ("19", "3"),
+                      "storage-035-fixture.suite": ("12", "34"),
                       "storage-035-mismatch.suite": ("3",), "storage-035-foreign-key.suite": ("5",)}
           cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
           for name, passed in expected.items():
@@ -1071,8 +1071,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #1387, #738: each suite exactly once, rows A1-A8 on their list plus both Qt hooks.
-          expected = {"access-001a.suite": "4", "access-001a-release.suite": "5", "access-001a-domain.suite": "5"}
+          # #1387, #738: each suite exactly once, rows A2-A5, A7 and A8 on their list plus both Qt hooks.
+          expected = {"access-001a-release.suite": "5", "access-001a-domain.suite": "5"}
           cases = ET.parse("build/sqlite-reference-capture-debug/access-001a-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1098,8 +1098,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           # #882: each suite exactly once, every reviewed invocation plus both Qt hooks. #963 adds
-          # the step rows M1 and M2. #738 runs the step rows on four lists.
-          expected = {"api-882-step.suite": "7", "api-882-step-release.suite": "11",
+          # the step row M2. #738 runs the step rows on three lists.
+          expected = {"api-882-step-release.suite": "11",
                       "api-882-step-domain.suite": "18", "api-882-step-plain.suite": "5",
                       "api-882-repeat.suite": "24", "api-882-overflow.suite": "34",
                       "api-882-repeat-old-store.suite": "3", "api-882-overflow-old-store.suite": "3",
@@ -1614,7 +1614,7 @@ jobs:
           ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error \
             --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rates-015.xml"
           python3 "$RUNNER_TEMP/named_rows.py" "$RUNNER_TEMP/rates-015.xml" storage-021.donor-setup= \
-            storage-021.donor-cleanup= rates-015.controls=31:9b03c816292be6b2 rates-015.guard=13:4d549b7117894d99
+            storage-021.donor-cleanup= rates-015.controls=27:9922ad878dbc27cf rates-015.guard=13:4d549b7117894d99
           python3 "$RUNNER_TEMP/named_rows.py" "$RUNNER_TEMP/storage-021.xml" storage-021.donor-setup= \
             storage-021.donor-cleanup= storage-021.bounds= storage-021.typed-copy= storage-021.spill-evidence= \
             storage-021.controls=27:9922ad878dbc27cf storage-021.negative=8:ad74cc5ec60942c0 storage-021.guard=27:ab74bda5cdb5e590

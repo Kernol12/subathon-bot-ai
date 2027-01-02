@@ -5,9 +5,8 @@
 // built-projection check. The writer lifecycle rows are B2 (943.4). This executable's link is B3's
 // member-selection check (943.5). The rows run against the real compiler and the real leaf,
 // compiled into this executable with the macro. Seals come from the author's script (derive.py
-// (#1523)) over shipped literals, never a run. Four of the five E05 variants extend the three small
-// steps of format2_literals.hpp, the fifth the two entries of format 1. Their digests and seals
-// come from a script of the same kind.
+// (#1523)) over shipped literals, never a run. The four E05 variants extend the three small steps
+// of format2_literals.hpp. Their digests and seals come from a script of the same kind.
 #include "format2/domain_advance.hpp"
 #include "format2/format2_literals.hpp"
 #include "populated/list.hpp"
@@ -27,24 +26,6 @@ namespace populated = storage_035_populated;
 // that build it.
 constexpr sd::SealedSuccessorLimits fixture_seal{{3, 32, 411, 821'829}, {17, 196, 834, 944'192}};
 constexpr sd::SuccessorAllowance fixture_fresh{214, 8'804, 419, 472'119};
-
-// The two entries of format 1 after v23, only for the E05 variant `statements`.
-EntrySpec spec_a() {
-    return {24,
-            fixture_a_id,
-            {fixture_a_table},
-            {fixture_a_object},
-            fixture_a_digest,
-            fixture_a_prefix};
-}
-EntrySpec spec_b() {
-    return {25,
-            fixture_b_id,
-            {fixture_b_table, fixture_b_index},
-            {fixture_b_objects[0], fixture_b_objects[1]},
-            fixture_b_digest,
-            fixture_b_prefix};
-}
 
 // The populated list with its last entry changed by `edit`; every other literal is kept.
 std::unique_ptr<VariantList>
@@ -115,12 +96,11 @@ std::vector<EntrySpec> format_2_specs() {
             spec(steps[2], {b_table, b_index})};
 }
 
-// One re-sealed cap variant: only the last step changes. With `fresh` it extends the three steps of
-// format 2, which always carry a fresh allowance, otherwise the two entries of the fixture list.
+// One re-sealed cap variant of the three steps of format 2: only the last step changes.
 struct CapVariant {
     const char *name;
     sd::SealedSuccessorLimits seal;
-    std::optional<sd::SuccessorAllowance> fresh;
+    sd::SuccessorAllowance fresh;
     std::string_view digest, prefix;
     void (*edit)(Generated &, EntrySpec &last);
 };
@@ -129,20 +109,15 @@ struct CapVariant {
 std::vector<std::unique_ptr<VariantList>> build(Generated &g, std::span<const CapVariant> caps) {
     std::vector<std::unique_ptr<VariantList>> lists;
     for (const auto &cap : caps) {
-        auto specs = cap.fresh ? format_2_specs() : std::vector{spec_a(), spec_b()};
+        auto specs = format_2_specs();
         cap.edit(g, specs.back());
         specs.back().digest = cap.digest;
         specs.back().prefix = cap.prefix;
-        lists.push_back(std::make_unique<VariantList>(std::move(specs), cap.seal, nullptr,
-                                                      cap.fresh ? 2 : 1, cap.fresh));
+        lists.push_back(
+            std::make_unique<VariantList>(std::move(specs), cap.seal, nullptr, 2, cap.fresh));
         const auto &catalog = lists.back()->catalog;
         require_literal_digests(catalog);
         QCryptographicHash prefix(QCryptographicHash::Sha256);
-        if (!cap.fresh) {
-            for (const auto *digest : s3::step_digests)
-                prefix.addData(QByteArray::fromHex(digest));
-            prefix.addData(QByteArray::fromHex(s3::v23_digest));
-        }
         for (const auto &entry : catalog.entries) {
             prefix.addData(QByteArray::fromHex(literal(entry.step_sha256_hex)));
             require(prefix.result().toHex() == literal(entry.prefix_sha256_hex),
@@ -287,19 +262,13 @@ class Storage035FixtureListTests final : public QObject {
     }
 
     // C943-2: one re-sealed variant per cap (943.1). Its digest and seal equal the derived values,
-    // so the refusal comes from the cap. In format 2 a fresh store needs four statements more
-    // than the advance, so only `statements` on format 1 reaches the limit of the advance (#738).
-    // The width binds both allowances.
+    // so the refusal comes from the cap. A list of format 2 always carries a fresh allowance, and a
+    // fresh store needs four statements more than the advance, so the fresh one reaches the limit
+    // first (#738). The width binds both allowances.
     void e05_each_cap_exceeded() {
         row([] {
             Generated g;
             const CapVariant caps[]{
-                {"statements",
-                 {{25, 55, 297, 2'398'234}, {257, 197, 650, 703'152}},
-                 std::nullopt,
-                 "e7ab62f23245ccdcf857a0c42ed32b78ebaf0bca72f80869289fa65d7e6e8392",
-                 "7deb296b59f03b2ff0386396efa94a712d85c0dd9731079742622aec3d75c8f5",
-                 [](Generated &gen, EntrySpec &b) { gen.none(b, 240); }},
                 {"fresh statements",
                  {{3, 32, 8, 13'093}, {253, 196, 28, 7'188}},
                  sd::SuccessorAllowance{257, 196, 16, 3'617},
@@ -337,12 +306,6 @@ class Storage035FixtureListTests final : public QObject {
         row([] {
             Generated g;
             const CapVariant caps[]{
-                {"statements",
-                 {{25, 55, 297, 2'398'191}, {256, 197, 650, 703'152}},
-                 std::nullopt,
-                 "4cc7e83f3b8883ca5c16c9baaa2a05e928cca2e4564b69237121e2d1fe28fa2b",
-                 "29958de7eafe0c38cd3dfeac0571231ef692e2cfe90959a0e2477c27fc986c39",
-                 [](Generated &gen, EntrySpec &b) { gen.none(b, 239); }},
                 {"fresh statements",
                  {{3, 32, 8, 13'050}, {252, 196, 28, 7'188}},
                  sd::SuccessorAllowance{256, 196, 16, 3'617},
@@ -379,9 +342,8 @@ class Storage035FixtureListTests final : public QObject {
                     continue;
                 }
                 shipped_list_gate(list, caps[i].seal, &result);
-                const auto &fresh = compiled->fresh, &expected = caps[i].fresh;
-                require(expected ? fresh && same(*fresh, *expected) : !fresh,
-                        QString("%1: the exact fresh allowance, or none").arg(caps[i].name));
+                require(compiled->fresh && same(*compiled->fresh, caps[i].fresh),
+                        QString("%1: the exact fresh allowance").arg(caps[i].name));
             }
             require(refused.isEmpty(), "Refused at exact cap: " + refused.join(", "));
         });

@@ -6,19 +6,9 @@
 // sqlite_successor_entries.cpp); the implementation adds 943.9's direct real-preflight row.
 // E16, E26 and the v1-v22 preflight control pin shipped behaviour. Expected figures come
 // from the author's script over the shipped literals (B5), never from a run.
-// E00, E01, E14 and E38 are the K17 revisions for the production list: 872.18 (#872, v24)
-// and 776.95 (#776, RULES-007's v25 at N = 25), then ACCT-012's v26 at N = 26 (1046.14),
-// ACCESS-001a's v27 at N = 27 (#1387, 1387.1), API-882's v28 at N = 28 (#882, 882.11) and
-// #963's v29 at N = 29 (K17). With #445,
-// the production advance runs to 38 (open_v38).
 // #738: this file is built three times. The shipped list of catalog format 2 has the release rows,
 // E33 and E34, the domain list (-domain) the advance, its fence and W1 on release 1 and two later
-// versions, and the program -old-store the rows on the list of format 1.
-#include "../access_001a/v27_entry.hpp"
-#include "../acct_012/v26_entry.hpp"
-#include "../api_882/v28_entry.hpp"
-#include "../rates_015/v24_entry.hpp"
-#include "../rules_007/v25_entry.hpp"
+// versions, and the program -old-store two rows on stores of the versions 22 and 23 (plain list).
 #include "../storage_035/v38_entry.hpp"
 #include "fake_ops02_update_hold.hpp"
 #include "format2/domain_advance.hpp"
@@ -46,21 +36,6 @@ namespace domain = storage_035_domain;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
-constexpr MigrationAdmission unsupported{StorageError::invalid_options,
-                                         MigrationReason::unsupported_version};
-namespace v25 = rules_007_v25;
-namespace v26 = acct_012_v26;
-namespace v27 = access_001a_v27;
-namespace v28 = api_882_v28;
-namespace v29 = twitch_963_v29;
-namespace v30 = rule_intake_v30;
-namespace v31 = overlay_v31;
-namespace v32 = scene_v32;
-namespace v33 = history_v33;
-namespace v34 = rate_state_v34;
-namespace v35 = setup_sections_v35;
-namespace v36 = restore_review_v36;
-namespace v37 = timer_adjustments_v37;
 namespace v38 = scene_publications_v38;
 // Release 1, derived by a separate script from the frozen objects, the seeds and the ID: 212,349
 // bytes of projection and 184,023 of SQL, two inspections of 412 rows and 470,676 bytes.
@@ -105,28 +80,22 @@ QString donor() { return qEnvironmentVariable("STORAGE_035_DONOR"); }
     s3::authenticate_stopped_v23(file);
 }
 
-// The E33 entry: the fixture list's v24 table under a reserved and a non-reserved ID.
-constexpr std::string_view table_a =
-    "CREATE TABLE fixture_successor_a(id INTEGER PRIMARY KEY, label TEXT NOT NULL)";
-constexpr sd::SealedSuccessorLimits one_entry_seal{{24, 55, 295, 2'230'570},
-                                                   {14, 187, 644, 701'310}};
-EntrySpec entry_a(std::string_view id, std::string_view digest, std::string_view prefix) {
-    return {24,        id,
-            {table_a}, {{"table", "fixture_successor_a", "fixture_successor_a", table_a}},
-            digest,    prefix};
-}
-
-// The same statement as the one step of catalog format 2, each ID sealed by the separate script.
+// The E33 step: the fixture table as the one step of catalog format 2, under a reserved and a
+// non-reserved ID, each sealed by the separate script.
 constexpr sd::SealedSuccessorLimits one_step_seal{{1, 22, 4, 623}, {12, 187, 16, 3'652}};
 constexpr sd::SuccessorAllowance one_step_fresh{15, 187, 10, 1'849};
 VariantList one_step(std::string_view id, std::string_view digest, std::string_view prefix) {
     using namespace storage_035_format2;
-    return {
-        {{1, id, {table_a}, {history_index, a_table, header_table, history_table}, digest, prefix}},
-        one_step_seal,
-        {},
-        2,
-        one_step_fresh};
+    return {{{1,
+              id,
+              {fixture_a_table},
+              {history_index, a_table, header_table, history_table},
+              digest,
+              prefix}},
+            one_step_seal,
+            {},
+            2,
+            one_step_fresh};
 }
 
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
@@ -157,25 +126,6 @@ class Storage035SuiteTests final : public QObject {
     std::unique_ptr<Store> open_v23() {
         auto store = std::make_unique<Store>();
         v23_.copy_to(store->file);
-        store->open();
-        return store;
-    }
-    // 776.95: the sealed v24 head built on a stopped copy of the v23 store (the production
-    // advance now continues to v25), then opened through the shipped writer.
-    std::unique_ptr<Store> open_v24() {
-        auto store = std::make_unique<Store>();
-        v23_.copy_to(store->file);
-        rates_015::build_v24(store->file);
-        store->open();
-        // open() succeeds even when recognition refuses, so the head is required (N776C-1).
-        require(head(store->writer) == 24, "The built v24 store is recognized at head 24");
-        return store;
-    }
-    // K17: the v23 copy advanced once to N = 38, then reopened by the same writer, which the
-    // committed advance closed (#943 §8).
-    std::unique_ptr<Store> open_v38() {
-        auto store = open_v23();
-        s3::expect_current(advance(store->writer), 38, 15);
         store->open();
         return store;
     }
@@ -249,17 +199,11 @@ class Storage035SuiteTests final : public QObject {
         routed_refuses(*s, "K", where);
     }
 
-    // A stopped store with one more history row, the next version with the ID and the 32-byte
-    // digest of another list: v25 as the rules_007 fixture vN (C776T-2), or version 3 as the
-    // populated list has it. A recognition that accepts that identity would pass the admission.
+    // A stopped version 2 with one more history row, version 3 with the ID and the 32-byte digest
+    // of the populated list. A recognition that accepts that identity would pass the admission.
     std::unique_ptr<Store> forged() {
-#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
         auto s = open_at(2);
         const sd::SuccessorIdentity other{3, fixture_b_id, storage_035_populated::digest_3};
-#else
-        auto s = open_v24();
-        const auto &other = sd::rules007_fixture_vn_identity;
-#endif
         s3::shutdown_writer(s->writer);
         const auto version = QString::number(other.version), id = text(other.id);
         const auto digest = QByteArray::fromHex(literal(other.step_sha256_hex));
@@ -294,128 +238,6 @@ class Storage035SuiteTests final : public QObject {
         row([this] { build_v23(v23_); });
         row([this] { build_empty_v22(empty_v22_); });
 #endif
-    }
-
-#ifdef SUBATHON_OLD_STORE_CASES
-  private slots:
-#else
-  private:
-#endif
-    void e00_production_list_is_v24_and_v25() {
-        row([] {
-            require_not_stub(production());
-            const auto &entries = production().entries;
-            require(
-                entries.size() >= 7 && entries[0].version == 24 && entries[0].id == rates_015::id &&
-                    entries[0].step_sha256_hex == rates_015::digest &&
-                    entries[0].prefix_sha256_hex == rates_015::prefix && entries[1].version == 25 &&
-                    entries[1].id == v25::id && entries[1].step_sha256_hex == v25::digest &&
-                    entries[1].prefix_sha256_hex == v25::prefix && entries[2].version == 26 &&
-                    entries[2].id == v26::id && entries[2].step_sha256_hex == v26::digest &&
-                    entries[2].prefix_sha256_hex == v26::prefix && entries[3].version == 27 &&
-                    entries[3].id == v27::id && entries[3].step_sha256_hex == v27::digest &&
-                    entries[3].prefix_sha256_hex == v27::prefix && entries[4].version == 28 &&
-                    entries[4].id == v28::id && entries[4].step_sha256_hex == v28::digest &&
-                    entries[4].prefix_sha256_hex == v28::prefix && entries[5].version == 29 &&
-                    entries[5].id == v29::id && entries[5].step_sha256_hex == v29::digest &&
-                    entries[5].prefix_sha256_hex == v29::prefix && entries[6].version == 30 &&
-                    entries[6].id == v30::id && entries[6].step_sha256_hex == v30::digest &&
-                    entries[6].prefix_sha256_hex == v30::prefix,
-                "The first seven entries are the sealed v24 through v30 "
-                "entries");
-            require(entries.size() == 15, "Fifteen successors through the scene publications");
-            const auto &e = entries[7];
-            require(e.version == 31 && e.version != 30 && e.version != 32 && e.id == v31::id &&
-                        e.step_sha256_hex == v31::digest && e.prefix_sha256_hex == v31::prefix &&
-                        std::ranges::equal(e.statements, v31::statements),
-                    "M01: exact overlay step and ordered statements");
-            const auto &scene = entries[8];
-            require(scene.version == 32 && scene.id == v32::id &&
-                        scene.step_sha256_hex == v32::digest &&
-                        scene.prefix_sha256_hex == v32::prefix &&
-                        std::ranges::equal(scene.statements, v32::statements),
-                    "Exact scene step and ordered statements");
-            const auto &days = entries[9];
-            require(days.version == 33 && days.id == v33::id &&
-                        days.step_sha256_hex == v33::digest &&
-                        days.prefix_sha256_hex == v33::prefix &&
-                        std::ranges::equal(days.statements, v33::statements),
-                    "Exact past-day step and ordered statements");
-            const auto &rate = entries[10];
-            require(rate.version == 34 && rate.id == v34::id &&
-                        rate.step_sha256_hex == v34::digest &&
-                        rate.prefix_sha256_hex == v34::prefix &&
-                        std::ranges::equal(rate.statements, v34::statements),
-                    "Exact rate-state step and ordered statement");
-            const auto &sections = entries[11];
-            require(sections.version == 35 && sections.id == v35::id &&
-                        sections.step_sha256_hex == v35::digest &&
-                        sections.prefix_sha256_hex == v35::prefix &&
-                        std::ranges::equal(sections.statements, v35::statements),
-                    "Exact setup-section step and ordered statement");
-            const auto &restores = entries[12];
-            require(restores.version == 36 && restores.id == v36::id &&
-                        restores.step_sha256_hex == v36::digest &&
-                        restores.prefix_sha256_hex == v36::prefix &&
-                        std::ranges::equal(restores.statements, v36::statements),
-                    "Exact restore-review step and ordered statement");
-            const auto &corrections = entries[13];
-            require(corrections.version == 37 && corrections.id == v37::id &&
-                        corrections.step_sha256_hex == v37::digest &&
-                        corrections.prefix_sha256_hex == v37::prefix &&
-                        std::ranges::equal(corrections.statements, v37::statements),
-                    "Exact timer-adjustment step and ordered statements");
-            const auto &last = entries.back();
-            require(last.version == 38 && last.id == v38::id &&
-                        last.step_sha256_hex == v38::digest &&
-                        last.prefix_sha256_hex == v38::prefix &&
-                        std::ranges::equal(last.statements, v38::statements),
-                    "Exact scene-publication tail and ordered statements");
-        });
-    }
-
-    void e01_shipped_list_gate() {
-        row([] {
-            require_not_stub(production());
-            // N = 38 recognizes the heads 22 to 38 and admits 23 to 38, 38 verify-only (L5).
-            shipped_list_gate(production(), v38::seal);
-            shipped_list_gate(production(), v38::seal, &sd::compiled_successor_catalog());
-        });
-    }
-
-    void e06_production_gate() {
-        row([this] {
-            SqliteWriter closed; // never opened: the open store is the file witness
-            const auto s = open_v23();
-            const MigrationAdmission gate{StorageError::invalid_options,
-                                          MigrationReason::resource_limit};
-            refuse(s->path(), gate,
-                   [&](auto done) { return sd::enqueue_successor_advance(closed, {}, done); });
-            refuse(s->path(), gate, [&](auto done) {
-                const auto admission = sd::enqueue_successor_advance(s->writer, {}, done);
-                require(s->writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
-                            StorageError::none,
-                        "Same owner turn, before any event: ordinary work is admitted (no fence)");
-                return admission;
-            });
-            (void)head(s->writer); // no fence remains
-        });
-    }
-
-    // The live v23 reservation alone, until its code goes (B27).
-    void e08_live_v23_reservation() {
-        row([this] {
-            const auto s = open_v23();
-            {
-                const auto lease = sd::V23RebuildAccess::acquire(s->writer);
-                require(s->writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
-                            StorageError::busy,
-                        "The v23 reservation is live");
-                refuse(s->path(), busy,
-                       [&](auto done) { return Fixture::enqueue(s->writer, {}, done); });
-            }
-            (void)head(s->writer); // no fence remains
-        });
     }
 
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
@@ -460,7 +282,7 @@ class Storage035SuiteTests final : public QObject {
             require(sd::ContributionReviewWriterAccess::acquire(s->writer), "Review is active");
             refuse(s->path(), busy, admit);
             sd::ContributionReviewWriterAccess::release(s->writer);
-            // B27: the live fence of a real advance, which stays when the v23 reservation goes.
+            // B27: the live fence of a real advance.
             const auto done = std::make_shared<QList<MigrationResult>>();
             expect_admission(admit([done](auto value) { done->append(std::move(value)); }), {});
             require(s->writer.enqueue_work([calls](auto) { return QVariant(++*calls); },
@@ -477,67 +299,6 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_OLD_STORE_CASES
-  private slots:
-#else
-  private:
-#endif
-    void e09_unadmitted_heads() {
-        row([] {
-            Store v22;
-            require(QFile::copy(donor(), v22.path()), "Copy the exact v22 donor");
-            v22.open();
-            require(head(v22.writer) == 22, "The exact v22 donor is recognized at head 22");
-            // Head 0 with 21 history rows: the shipped v1-v21 prefix.
-            Store v21;
-            {
-                auto manifest = s3::compiled_successor();
-                manifest.steps.removeLast();
-                manifest.supported_starting_versions.removeLast();
-                SqliteWriter writer;
-                require(writer.open(v21.path(), s3::setup_profile) == StorageError::none,
-                        "Open a fresh store");
-                s3::expect_current(
-                    s3::migrate(writer, s3::request(MigrationMode::advance, manifest)), 21, 21);
-                s3::shutdown_writer(writer);
-            }
-            v21.open();
-            require(head(v21.writer) == 0, "A 21-row store is recognized at head 0");
-            refuse(v22.path(), unsupported,
-                   [&](auto done) { return Fixture::enqueue(v22.writer, {}, done); });
-            refuse(v21.path(), unsupported,
-                   [&](auto done) { return Fixture::enqueue(v21.writer, {}, done); });
-        });
-    }
-
-    void e14_verify_only_production_list() {
-        row([this] {
-            const auto s = open_v38();
-            std::optional<sd::SuccessorMeterReading> reading;
-            const auto read = [&reading](auto value) { reading = value; };
-            s3::expect_current(advance(s->writer, read), 38, 0);
-            require(reading && reading->statement_utf8_bytes == 3'564,
-                    "The reading's width equals the sealed 3,564");
-            require(
-                reading->statements == 69 && reading->bindings == 0 && reading->rows == 0 &&
-                    reading->values == 0,
-                QString(
-                    "v38 remaining statements/bindings/rows/bytes %1/%2/%3/%4, expected 69/0/0/0")
-                    .arg(reading->statements)
-                    .arg(reading->bindings)
-                    .arg(reading->rows)
-                    .arg(reading->values));
-            require(head(s->writer) == 38, "The writer stays open at head 38");
-            s3::expect_rows(history(s->writer), v38::history38(), "Verify-only appends nothing");
-            (void)s3::owner_pragmas(s->writer, probe_batch); // a WriteBatch is admitted and runs
-        });
-    }
-
-#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
-  private slots:
-#else
-  private:
-#endif
     // Control: the A4 append text stays refused as ordinary work and as a batch.
     void e16_append_text_refused_at_v1() {
         row([this] {
@@ -583,17 +344,6 @@ class Storage035SuiteTests final : public QObject {
 #else
   private:
 #endif
-    void e26_caller_v23_manifest() {
-        row([this] {
-            const auto s = open_v23();
-            refuse(s->path(), {StorageError::invalid_options, MigrationReason::invalid_manifest},
-                   [&](auto done) {
-                       return SqliteMigrationRunner::enqueue(
-                           s->writer, s3::request(MigrationMode::advance, manifest_v23()), done);
-                   });
-        });
-    }
-
     void e27_recognition_charge() {
         row([this] {
             const auto s = open_v23();
@@ -725,27 +475,6 @@ class Storage035SuiteTests final : public QObject {
 
     void e33_reserved_prefix_refused_in_production_build() {
         row([] {
-            const VariantList reserved({entry_a(fixture_a_id, fixture_a_digest, fixture_a_prefix)},
-                                       one_entry_seal);
-            const VariantList control(
-                {entry_a("successor-control-a-v1",
-                         "2b3a2ebd8f4fc541d502265571597a2d1ca58e0ab640096d0426be5af5bedafe",
-                         "f5a198bf1d1bd084117993e379373ad3a713a49e0dad839d1c0597bcb858eb66")},
-                one_entry_seal);
-            require_literal_digests(reserved.catalog);
-            require_literal_digests(control.catalog);
-            require(!sd::check_successor_literals(reserved.catalog),
-                    "The production check refuses a fixture- ID");
-            const auto refused = sd::compile_successor_catalog(reserved.catalog);
-            const auto *reason = std::get_if<MigrationReason>(&refused);
-            require(reason && *reason == MigrationReason::invalid_manifest,
-                    QString("A fixture- ID compiles to invalid_manifest%1")
-                        .arg(reason ? stub_note(*reason) : QString()));
-            require(sd::check_successor_literals(control.catalog),
-                    "check_successor_literals accepts the re-sealed non-reserved control");
-            shipped_list_gate(control.catalog, one_entry_seal);
-        });
-        row([] {
             const auto reserved = one_step(
                 fixture_a_id, "6ba01ae4740cf1b4da83adbfcf31b9bb8d8b8be77cbf27352ed5e1aebfb1e957",
                 "3b158795110a23d864b122e1c42b692360c9db882fb05ea47cad050a9a706c1b");
@@ -828,28 +557,7 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
-#ifdef SUBATHON_OLD_STORE_CASES
-  private slots:
-#else
-  private:
-#endif
-    // RULES-007 (#776) K19 (776.84, 776.89): verified_rules007 is false at the governing
-    // production rates v24 head. Labelled control: a witness that accepts by head range
-    // (head >= 24) or any verified successor entry fails it.
-    void k19_verified_rules007_false_at_production_rates_v24() {
-        row([this] {
-            const auto s = open_v24();
-            bool governing = false, witness = true;
-            in_session(s->writer, [&](const auto &session) {
-                governing = sd::CatalogWriterAccess::governing(session);
-                witness = sd::CatalogWriterAccess::verified_rules007(session);
-            });
-            require(governing && !witness,
-                    "verified_rules007 is false at the governing rates v24 head");
-        });
-    }
-
-#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private slots:
 #else
   private:
@@ -920,7 +628,7 @@ class Storage035SuiteTests final : public QObject {
         row([this] { staged_refuses(2); });
     }
 #ifdef SUBATHON_KEYED_RECOVERY_WRITER_BASELINE
-#if defined(SUBATHON_OLD_STORE_CASES) || defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
   private slots:
 #else
   private:

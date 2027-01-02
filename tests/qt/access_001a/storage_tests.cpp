@@ -2,12 +2,10 @@
 // ACCESS-001a (#1387, Part 1 under advisor 1387.1): the v27 migration rows A1-A8 of
 // docs/contracts/identity-storage-v1.md §9 on real SQL. Expected values come from the contract
 // (§3 DDL, §5 identity, §6 gates, §7 paths), never from a run. Stores: the production fresh-store
-// entry on an empty file, and for the old list v26, v27 and v28 heads built outside the
-// writer on an empty v23 store (776.95: build_v24, build_v25, build_v26, then api_882's build_v27
-// and #963's build_v28). SQL text, names and version tokens are compared as whole tokens; each
-// compared token has near-miss probes, one assertion each. Three programs share the rows (#738):
-// A1 and A6 pin the heads of format 1 on the temporary old list, A2, A4 and A5 run on the shipped
-// release 1, and A3, A7 and A8 on the three versions of the domain list.
+// entry on an empty file. SQL text, names and version tokens are compared as whole tokens; each
+// compared token has near-miss probes, one assertion each. Two programs share the rows (#738): A2,
+// A4 and A5 run on the shipped release 1, and A3, A7 and A8 on the three versions of the domain
+// list. A1 and A6 pinned heads of format 1 and left with its list.
 #include "../api_882/v28_entry.hpp"
 #include "../storage_035/format2/domain_advance.hpp"
 #include "v27_entry.hpp"
@@ -25,17 +23,6 @@
 namespace {
 using namespace storage_035_fixture;
 namespace v27 = access_001a_v27;
-namespace v28 = api_882_v28;
-namespace v29 = twitch_963_v29;
-namespace v30 = rule_intake_v30;
-namespace v31 = overlay_v31;
-namespace v32 = scene_v32;
-namespace v33 = history_v33;
-namespace v34 = rate_state_v34;
-namespace v35 = setup_sections_v35;
-namespace v36 = restore_review_v36;
-namespace v37 = timer_adjustments_v37;
-namespace v38 = scene_publications_v38;
 namespace domain = storage_035_domain;
 
 // A disposable store and its ordinary writer, closed before the file goes.
@@ -144,7 +131,7 @@ const QStringList autoindexes{"sqlite_autoindex_subathon_identity_directory_1",
 
 // The exact-head gates of §6 on one owner-thread session.
 struct Gates {
-    bool routed = false, rate_sync = false, carriers = false, v26 = false, v27 = false;
+    bool routed = false, rate_sync = false, carriers = false;
 };
 [[maybe_unused]] Gates gates(SqliteWriter &writer) {
     Gates g;
@@ -152,8 +139,6 @@ struct Gates {
         g.routed = sd::routed_successor(s);
         g.rate_sync = sd::rate_sync_relation(s);
         g.carriers = subathon::server::sqlite_row_values::settlement_carriers(s);
-        g.v26 = sd::CatalogWriterAccess::verified_v26(s);
-        g.v27 = sd::CatalogWriterAccess::verified_v27(s);
     });
     return g;
 }
@@ -169,73 +154,8 @@ struct Gates {
 class Access001aStorageTests final : public QObject {
     Q_OBJECT
 
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    s3::DisposableFile empty_v22_, empty_v23_, v26_, v27_, v28_;
-
-    std::unique_ptr<Store> open_v26() {
-        auto s = std::make_unique<Store>();
-        v26_.copy_to(s->file);
-        s->open();
-        return s;
-    }
-    // K17 (882.11): head-27 coverage through the built v27 store.
-    std::unique_ptr<Store> open_v27() {
-        auto s = std::make_unique<Store>();
-        v27_.copy_to(s->file);
-        s->open();
-        return s;
-    }
-    // K17 (#963): head-28 coverage through the built v28 store.
-    std::unique_ptr<Store> open_v28() {
-        auto s = std::make_unique<Store>();
-        v28_.copy_to(s->file);
-        s->open();
-        return s;
-    }
-#endif
-
   private slots:
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    void initTestCase() {
-        row([this] {
-            build_empty_v22(empty_v22_);
-            empty_v22_.copy_to(empty_v23_);
-            rebuild_v23(empty_v23_);
-            empty_v23_.copy_to(v26_);
-            rates_015::build_v24(v26_);
-            acct_012_v26::build_v25(v26_);
-            v27::build_v26(v26_);
-            v26_.copy_to(v27_);
-            v28::build_v27(v27_);
-            v27_.copy_to(v28_);
-            v29::build_v28(v28_);
-        });
-    }
-
-    // A1: the production list's fourth entry is v27 with the I1-I3 literals and the §3
-    // statements (index-based since #882; api_882 S1 pins the v28 entry).
-    void a1_production_entry_is_v27() {
-        row([] {
-            const auto &entries = production().entries;
-            require(entries.size() == 15, "The production list holds v24 through v38 (P1)");
-            const auto &e = entries[3];
-            require(e.version == 27, "The fourth entry is version 27");
-            require(e.version != 26, "Near miss: the fourth entry is not version 26");
-            require(e.version != 28, "Near miss: the fourth entry is not version 28");
-            const auto id = q(e.id);
-            require(id == q(v27::id), "The entry ID is identity-enrollment-storage-v1");
-            require(id != q(v27::id) + "_x", "Near miss: the ID is not the suffixed ID");
-            require(id != q(v27::id).toUpper(), "Near miss: the ID is not the upper-case ID");
-            require(!id.isEmpty(), "Near miss: the ID is not empty");
-            require(q(e.step_sha256_hex) == q(v27::digest), "The step digest is I2");
-            require(q(e.prefix_sha256_hex) == q(v27::prefix), "The prefix is I3");
-            require(e.statements.size() == 5, "The entry has the five §3 statements");
-            for (std::size_t i = 0; i < 5; ++i)
-                require(q(e.statements[i]) == q(v27::statements[i]),
-                        QString("Statement %1 is the contract's, byte for byte").arg(i + 1));
-        });
-    }
-#elif !defined(SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+#ifndef SUBATHON_SUCCESSOR_FIXTURE_CATALOG
     // A2: the fresh store reaches release 1 with its history row and the §3/§5 schema objects.
     void a2_fresh_store_at_27() {
         row([] {
@@ -248,7 +168,10 @@ class Access001aStorageTests final : public QObject {
                 const auto name = q(v27::tables[i]);
                 require(raw.rows("SELECT type,tbl_name,sql FROM sqlite_schema WHERE name='" + name +
                                  "'") ==
-                            QList<QStringList>{{"t:table", "t:" + name, lit(v27::statements[i])}},
+                            QList<QStringList>{
+                                { "t:table",
+                                  "t:" + name,
+                                  lit(v27::statements[i]) }},
                         name + " is one table whose stored SQL is its §3 statement");
                 name_probes(raw, name);
             }
@@ -594,52 +517,7 @@ class Access001aStorageTests final : public QObject {
     }
 #endif
 
-#ifdef SUBATHON_SUCCESSOR_OLD_LIST
-    // A6: the exact-head gates hold at N (38 since #445), at a built 28, at a built 27 and at a
-    // built 26; each witness holds only at its head.
-    void a6_exact_head_gates() {
-        row([this] {
-            Store s;
-            (void)fresh(s);
-            s.open();
-            require(head(s.writer) == 38, "The fresh store is at head 38");
-            const auto at38 = gates(s.writer);
-            require(at38.routed, "routed_successor holds at 38");
-            require(at38.rate_sync, "rate_sync_relation holds at 38");
-            require(at38.carriers, "settlement_carriers holds at 38");
-            require(!at38.v27, "verified_v27 is false at 38");
-            require(!at38.v26, "verified_v26 is false at 38");
-            s3::shutdown_writer(s.writer);
-            const auto built28 = open_v28();
-            require(head(built28->writer) == 28, "The built v28 store is at head 28");
-            const auto at28 = gates(built28->writer);
-            require(at28.routed, "routed_successor holds at 28");
-            require(at28.rate_sync, "rate_sync_relation holds at 28");
-            require(at28.carriers, "settlement_carriers holds at 28");
-            require(!at28.v27, "verified_v27 is false at 28");
-            require(!at28.v26, "verified_v26 is false at 28");
-            s3::shutdown_writer(built28->writer);
-            const auto built27 = open_v27();
-            require(head(built27->writer) == 27, "The built v27 store is at head 27");
-            const auto at27 = gates(built27->writer);
-            require(at27.routed, "routed_successor holds at 27");
-            require(at27.rate_sync, "rate_sync_relation holds at 27");
-            require(at27.carriers, "settlement_carriers holds at 27");
-            require(at27.v27, "verified_v27 holds at 27");
-            require(!at27.v26, "verified_v26 is false at 27");
-            s3::shutdown_writer(built27->writer);
-            const auto built = open_v26();
-            require(head(built->writer) == 26, "The built v26 store is at head 26");
-            const auto at26 = gates(built->writer);
-            require(at26.routed, "routed_successor holds at 26");
-            require(at26.rate_sync, "rate_sync_relation holds at 26");
-            require(at26.carriers, "settlement_carriers holds at 26");
-            require(at26.v26, "verified_v26 holds at 26");
-            require(!at26.v27, "verified_v27 is false at 26");
-            s3::shutdown_writer(built->writer);
-        });
-    }
-#elif defined(SUBATHON_SUCCESSOR_DOMAIN_LIST)
+#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
     // A7: the RULES-007 host starts only on the last version of the list: an authentic version 1 is
     // unsupported_version, the fresh version 3 starts (W3).
     void a7_rule_chain_host_head() {
@@ -659,13 +537,17 @@ class Access001aStorageTests final : public QObject {
     }
 
     // A8: recognition at each version within the unchanged caps. Each version is its own release
-    // identity, the gates of §6 are open there, and no witness of format 1 holds.
+    // identity, and the gates of §6 are open there.
     void a8_recognition_charge() {
         row([] {
             domain::require_seals(domain::sealed, domain::fresh);
             for (const auto &want :
                  {sd::release_v1_identity, sd::SuccessorIdentity{2, domain::id_2, domain::digest_2},
-                  sd::SuccessorIdentity{3, domain::id_3, domain::digest_3}}) {
+                  sd::SuccessorIdentity {
+                      3,
+                      domain::id_3,
+                      domain::digest_3
+                  }}) {
                 Store s;
                 if (want.version == 3)
                     (void)fresh(s);
@@ -675,7 +557,7 @@ class Access001aStorageTests final : public QObject {
                 require(head(s.writer) == want.version, "The store is at its version");
                 domain::require_recognition(s.writer, want.version);
                 const auto g = gates(s.writer);
-                require(g.routed && g.rate_sync && g.carriers && !g.v26 && !g.v27,
+                require(g.routed && g.rate_sync && g.carriers,
                         QString("The gates at version %1").arg(want.version));
                 in_session(s.writer, [&want](const auto &session) {
                     const auto *own = sd::CatalogWriterAccess::verified_release(session);
