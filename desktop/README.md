@@ -161,7 +161,8 @@ change in it, says so and shows none of it. Leaving the page, a refused read and
 Below the list the owner can try all of the rules with a number of Bits (#418): the server says what
 they would do with such a cheer, and nothing live changes. Each press sends one trial, which is never
 repeated by itself. Its result, or why there is none, goes with the rules it was made with: once the
-settings change it is gone, and the page says so. Before the first Start the owner can also try the
+settings change it is gone, and the page says so. Before the first Start, and with `api.live-rules.v1`
+also while the event runs (#1944), the owner can also try the
 selected rule switched on or off (#1826): the server says whether it would take this change and what
 all of the rules would then do. In the same way the owner can edit the time and points of all
 actions of the selected rule, or give a rule without one its first action (#1837). An amount that
@@ -204,7 +205,14 @@ owner discards it. A seen Start holds for the whole session. A change that the s
 accepted in a trial can be saved (#1827). Each press sends one save, which is never repeated by
 itself. Only the server's confirmation counts as saved, and only a new read shows what is in force.
 Without a clear answer the page says so and keeps the change: tried and saved again it goes out with
-the same ID, unless the settings or the change are others by then.
+the same ID, unless the settings, their revision or the change are others by then.
+While the event runs, in the main time or the grace period and also while paused, a change needs a
+current read of the timer. Without one, as during a recovery review, and after the end the page says
+why nothing can be changed and keeps the entries. The Start ends every trial from before it, also
+with the same settings: such a change can only be read and discarded. A saved change applies to
+support that the server records from then on. Earlier support keeps its rules, also while it is held.
+The trial always begins with the initial time and zero points, never with the running timer.
+Milestones, custom events and the limits of the time cannot be changed during the event.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,

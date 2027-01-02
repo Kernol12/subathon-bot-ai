@@ -220,16 +220,6 @@ struct SizedRule {
     }
 };
 
-// #1944: the last argument says how the timer stands. Without it the page is bound as before.
-template <class Model> void bindLive(Model &model, DraftRig &r, RulesSetupTransport &port) {
-    if constexpr (requires {
-                      model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
-                  })
-        model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
-    else
-        model.bind(r.connection, r.login, port, &r.time, &r.guide);
-}
-
 QByteArray loginBody() { return compactExample("login-request.json"); }
 
 // #1187 D03: the owner-setup public guard (OS l.47-49): X-Subathon-CSRF exactly one `1`,
@@ -1503,7 +1493,7 @@ class DesktopTransportTests : public QObject {
         DraftRig r(names);
         QCOMPARE(r.connection.capabilities(),
                  (QStringList{"api.login.v1", kRules, names[0], names[1], names[3]}));
-        bindLive(r.model, r, port);
+        r.model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
         peer.answers = {rulesReply("G"), draftReply("G off"), saveReply("saved 7273"),
                         rulesReply("G saved")};
         r.signIn();

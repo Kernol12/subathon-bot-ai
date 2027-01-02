@@ -577,21 +577,11 @@ const QString kCopied =
                    "[<b>A</b>\ne\u0301] #1 Alpha #2 Alpha #3 Beta / 100");
 // #1944: the rules changed while the event runs. Rows LM1-LM6 are M1-M6 of the brief's table.
 const QString kLive = "api.live-rules.v1", kClock = "api.timer-lifecycle.v1";
-// The last argument says how the timer stands. Without it the page is bound as before.
-template <class Model> void bindLive(Model &model, DraftRig &r) {
-    RulesSetupTransport &port = r;
-    if constexpr (requires {
-                      model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
-                  })
-        model.bind(r.connection, r.login, port, &r.time, &r.guide, &r.timer);
-    else
-        model.bind(r.connection, r.login, port, &r.time, &r.guide);
-}
 struct LiveRig : DraftRig {
     SignOutPeer leaving;
     explicit LiveRig(const QStringList &offers = {kTime, kClock, kLive}) : DraftRig(offers) {
         login.bindSignOut(leaving);
-        bindLive(model, *this);
+        model.bind(connection, login, *this, &time, &guide, &timer);
     }
     // Answers the next read of the timer, which starts at the latest one second later.
     bool clock(const TransportResult &sample) {

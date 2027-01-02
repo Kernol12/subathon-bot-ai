@@ -122,6 +122,12 @@ bool TimerViewModel::current() const {
            connection_.hasCapability("api.timer-lifecycle.v1") && fresh();
 }
 
+std::optional<TimerLifecycle> TimerViewModel::lifecycleOf(quint64 session) const {
+    if (!current() || goodSession_ != session)
+        return std::nullopt;
+    return projector_.view().sample->lifecycle;
+}
+
 // One wake covers animation, expiry and polling. A delayed wake skips missed intervals.
 void TimerViewModel::update() {
     const auto now = now_();
@@ -221,6 +227,7 @@ void TimerViewModel::acceptRead(const HttpReply &reply, Kind kind) {
 
     // Freshness follows receipt. The local projection follows the first identical observation.
     lastGood_ = now_();
+    goodSession_ = session_;
     if (observationUtcMs_ != observation->utcMs ||
         projector_.view().sample != observation->sample) {
         observationUtcMs_ = observation->utcMs;

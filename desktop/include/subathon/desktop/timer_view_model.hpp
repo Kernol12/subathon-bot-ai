@@ -79,6 +79,8 @@ class TimerViewModel final : public QObject {
     TimerStatusView view() const;
     bool visible() const;
     QString statusId() const;
+    // What the last read under this sign-in says, only as long as a command could be based on it.
+    std::optional<TimerLifecycle> lifecycleOf(quint64 session) const;
     QString phaseId() const;
     QStringList reasonIds() const;
     QString countdownText() const;
@@ -161,6 +163,8 @@ class TimerViewModel final : public QObject {
     bool needsRead_ = false;
     quint64 generation_ = 0;
     quint64 session_ = 0; // the one the last request was sent with
+    // That of the last good read.
+    quint64 goodSession_ = 0;
     std::optional<Kind> pending_;
     std::optional<Attempt> attempt_;
     QString readError_;
