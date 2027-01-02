@@ -104,8 +104,8 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
     int reopened = 0;
     // Presents `changed` to successor recognition (776.65, as #943 E31/E10): the stopped copy's
     // vN history row is rewritten to the changed step's ID and digest outside the writer, and
-    // the successor reason on a writer opened on the copy is returned: the admission's refusal,
-    // or the accepted (verify-only) run's completion reason.
+    // the successor reason on a writer opened on the copy is returned: the admission's refusal, or
+    // none after an accepted (verify-only) run.
     static MigrationReason recognize(const QString &stopped_copy, const MigrationStep &changed) {
         {
             auto db = QSqlDatabase::addDatabase("QSQLITE", "rules007_changed_vn");
@@ -143,8 +143,9 @@ class FakeSuccessorCatalog final : public SuccessorCatalogPort {
         require(QTest::qWaitFor([result] { return result->has_value(); }, 60000),
                 "The verify-only successor run completes");
         const auto &r = **result;
-        if (r.reason != MigrationReason::none)
-            return r.reason;
+        // sqlite-successor-catalog-v1 §7 item 6: a changed copy never gets this far.
+        require(r.reason == MigrationReason::none,
+                "The admission refuses a changed copy, not its run");
         // `none` only with the committed verify-only report at the copy's head (V776FR-2).
         require(r.work.transaction == TransactionOutcome::committed &&
                     r.work.error == WorkError::none && r.report &&

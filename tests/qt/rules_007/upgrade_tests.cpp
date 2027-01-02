@@ -5,14 +5,26 @@
 #include "chain_state_cases.hpp"
 
 namespace {
-// The store is still `whole`: beside its writer, after the shutdown and after the restart. The
-// shutdown moves what this writer `wrote` from the WAL to the main file; the rest stays equal.
+// The store is still `whole`: beside its writer, after the regular shutdown and after the restart.
+// The shutdown moves what this writer `wrote` from the WAL to the main file; the rest stays equal,
+// the lasting settings of the file included.
 bool still(Scenario &s, decltype(picture({})) whole, [[maybe_unused]] bool wrote = false) {
     const bool open = picture(s.path()) == whole;
+#ifdef SUBATHON_RULES_007_RELEASES
+    const auto settings = [&s] {
+        return Observer(s.path()).rows(
+            "SELECT * FROM pragma_user_version,pragma_application_id,pragma_page_size");
+    };
+    const auto set = settings();
+#endif
     s.host.reset();
+    storage_003_fixture::shutdown_writer(*s.writer);
+    QCoreApplication::processEvents();
     s.writer.reset();
     const auto now = picture(s.path());
 #ifdef SUBATHON_RULES_007_RELEASES
+    if (settings() != set)
+        return false;
     if (wrote && now.files[1].isEmpty())
         whole.files = now.files;
 #endif

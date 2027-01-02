@@ -293,9 +293,11 @@ void expect_contents(const QString &path, Kind kind, bool exact) {
         expect("SELECT concat_ws(' after ',snapshot_ref,parent_ref) FROM subathon_rate_revisions "
                "ORDER BY rowid",
                "E, S after E, T after S, R after T, U after R");
-        expect("SELECT concat_ws(' ',override_ref,revision_ref,CAST(substr(body,24+"
-               "length(override_ref),4) AS TEXT)) FROM subathon_rate_occurrences ORDER BY rowid",
-               "O S 1.25, Q T 0.50, O2 R 1.50");
+        // The four length bytes too, so a longer decimal with the same first characters fails.
+        expect("SELECT concat_ws(' ',override_ref,revision_ref,hex(substr(body,20+"
+               "length(override_ref),4)),CAST(substr(body,24+length(override_ref),4) AS TEXT)) "
+               "FROM subathon_rate_occurrences ORDER BY rowid",
+               "O S 00000004 1.25, Q T 00000004 0.50, O2 R 00000004 1.50");
     }
     const bool bare = kind == Kind::bare || kind == Kind::clock; // No receipt but that of the plans
     if (kind != Kind::bare) {
