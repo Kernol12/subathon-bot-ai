@@ -4865,6 +4865,16 @@
       }
     },
     {
+      "id": "review.again",
+      "description": "Above the list, after the confirmation of several items stopped with some of them not sent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Preview the remaining items again before deciding."},
+        "de": {"text": "Prüfen Sie die übrigen Einträge erneut, bevor Sie entscheiden."}
+      }
+    },
+    {
       "id": "review.author_grant",
       "description": "On a preview of held support: the author of a rule may not give a right that the rule gives.",
       "parameters": {},
@@ -4922,6 +4932,16 @@
       "translations": {
         "en": {"text": "A server limit was reached."},
         "de": {"text": "Eine Servergrenze wurde erreicht."}
+      }
+    },
+    {
+      "id": "review.confirm_ready",
+      "description": "Button below the previewed items: accepts or rejects every one that is ready.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Confirm ready items"},
+        "de": {"text": "Bereite Einträge bestätigen"}
       }
     },
     {
@@ -5315,6 +5335,16 @@
       }
     },
     {
+      "id": "review.ready",
+      "description": "On a previewed item that can be confirmed, and while it waits for its turn.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Ready to confirm"},
+        "de": {"text": "Bereit zur Bestätigung"}
+      }
+    },
+    {
       "id": "review.reason",
       "description": "Label of the text that the owner enters for an acceptance.",
       "parameters": {},
@@ -5555,6 +5585,16 @@
       }
     },
     {
+      "id": "review.skip",
+      "description": "On a previewed item that the confirmation leaves out. The reason follows.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This item will be skipped."},
+        "de": {"text": "Dieser Eintrag wird übersprungen."}
+      }
+    },
+    {
       "id": "review.smaller",
       "description": "Above the held support: the server gave no preview of the selected items, and the list was read again.",
       "parameters": {},
@@ -5632,6 +5672,16 @@
       "translations": {
         "en": {"text": "Remove from selection"},
         "de": {"text": "Aus Auswahl entfernen"}
+      }
+    },
+    {
+      "id": "review.unsent",
+      "description": "In the report on an item whose decision was not sent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not sent. The sequence stopped earlier."},
+        "de": {"text": "Nicht gesendet. Der Vorgang wurde vorher angehalten."}
       }
     },
     {

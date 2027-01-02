@@ -9,7 +9,8 @@ import QtQuick.Controls.Basic
 // there, and accepts it with a reason. A second button opens the same card to reject the support, also
 // with a reason. A decision without a clear answer locks every other write until its retry has one,
 // and an open card locks that retry. Instead of a card up to five can be selected for one preview,
-// which shows below each of them what the server says.
+// which shows below each of them what the server says. What is ready there is confirmed by one button
+// below the cards, with a reason for each side. A report then says of each what became of it.
 Column {
     id: panel
     objectName: "reviewPanel"
@@ -28,6 +29,12 @@ Column {
             return
         shut.forceActiveFocus() // first, so that no button goes away with the focus
         shut.clicked()
+    }
+
+    // For the names of a control or a part: a place, a side and these lines in one text.
+    function spoken(at, side, lines) {
+        const parts = lines.map(each => (each.caption ? qsTrId(each.caption) + " " : "") + (each.word ? qsTrId(each.word) : each.text))
+        return (at + 1) + ". " + qsTrId("review." + side) + ": " + parts.join(", ")
     }
 
     Connections {
@@ -168,7 +175,10 @@ Column {
             enabled: visible && !!panel.model?.canRetry && !locked.visible
             text: qsTrId(panel.model?.retryId ?? "review.retry_accept")
             Accessible.description: locked.visible ? locked.text : ""
-            onClicked: panel.model.retry()
+            onClicked: {
+                steps.itemAt(0)?.forceActiveFocus(Qt.TabFocusReason) // It is locked until the answer.
+                panel.model.retry()
+            }
         }
         Line {
             id: locked
@@ -177,6 +187,44 @@ Column {
             anchors.verticalCenter: parent.verticalCenter
             text: qsTrId("review.retry_locked")
         }
+    }
+    // The report of a confirmation. While its decisions are on their way nothing else on the page takes
+    // the focus, and here a second press does nothing.
+    Repeater {
+        id: steps
+        model: panel.model?.report.length ?? 0
+        onItemRemoved: (index, step) => {
+            if (step.focus)
+                panel.abandoned()
+        }
+        OrbitCard {
+            id: step
+            required property int index
+            readonly property var row: panel.model?.report[index]
+            objectName: "reviewStep" + index
+            width: panel.width
+            slim: true
+            activeFocusOnTab: true
+            border.width: activeFocus ? 2 : 1
+            border.color: activeFocus ? palette.highlight : palette.midlight
+            Accessible.role: Accessible.StaticText
+            Accessible.focusable: true
+            Accessible.name: row ? panel.spoken(index, row.side, row.lines) : ""
+            Line {
+                width: parent.width
+                text: step.row ? (step.index + 1) + ". " + qsTrId("review." + step.row.side) : ""
+                font.bold: true
+            }
+            Repeater {
+                model: step.row?.lines ?? []
+                delegate: Fact {}
+            }
+        }
+    }
+    Line {
+        width: parent.width
+        visible: !!panel.model?.previewAgain
+        text: qsTrId("review.again")
     }
     Line {
         width: parent.width
@@ -506,6 +554,52 @@ Column {
                     }
                 }
             }
+        }
+    }
+    // One reason for all that is ready on this side. It goes away with the preview, also from its history.
+    Repeater {
+        model: 2
+        OrbitField {
+            id: why
+            required property int index
+            readonly property var side: panel.model?.reasons[index]
+            name: !visible ? "" : index ? "reviewRejectReason" : "reviewAcceptReason"
+            visible: !!side?.asks
+            width: panel.width
+            label: qsTrId(index ? "review.reject_reason" : "review.reason")
+            problem: side?.bad ? qsTrId("review.reason_invalid") : ""
+            onEdited: panel.model.setReason(text, index === 1)
+            onVisibleChanged: {
+                if (visible)
+                    return
+                wipe()
+                if (input.focus) {
+                    input.focus = false
+                    panel.abandoned()
+                }
+            }
+        }
+    }
+    // At the right edge, so that it and the retry at the left one never stand at the same place.
+    Choice {
+        id: together
+        objectName: "reviewConfirmReady"
+        anchors.right: parent.right
+        primary: true
+        visible: !!panel.model?.reasons.some(side => side.asks)
+        enabled: visible && panel.model.canConfirmMany
+        text: qsTrId("review.confirm_ready")
+        Accessible.description: {
+            if (!visible)
+                return ""
+            const chosen = panel.model.picks.map((pick, row) => ({pick, row})).filter(each => each.pick.side)
+            return chosen.map((each, at) => each.pick.ready ? panel.spoken(at, each.pick.side, panel.model.rows[each.row].slice(0, 4)) : "").filter(text => text).join("\n")
+        }
+        onClicked: {
+            focus = false
+            panel.model.confirmMany()
+            const next = steps.itemAt(0) ?? together
+            next.forceActiveFocus(Qt.TabFocusReason)
         }
     }
 }

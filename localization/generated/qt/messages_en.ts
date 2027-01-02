@@ -2432,6 +2432,11 @@
       <extracomment>Before what the server credited for held support.</extracomment>
       <translation>Support accepted</translation>
     </message>
+    <message id="review.again">
+      <source>Preview the remaining items again before deciding.</source>
+      <extracomment>Above the list, after the confirmation of several items stopped with some of them not sent.</extracomment>
+      <translation>Preview the remaining items again before deciding.</translation>
+    </message>
     <message id="review.author_grant">
       <source>The rule author cannot grant this right.</source>
       <extracomment>On a preview of held support: the author of a rule may not give a right that the rule gives.</extracomment>
@@ -2461,6 +2466,11 @@
       <source>A server limit was reached.</source>
       <extracomment>On a preview of held support: a limit of the server.</extracomment>
       <translation>A server limit was reached.</translation>
+    </message>
+    <message id="review.confirm_ready">
+      <source>Confirm ready items</source>
+      <extracomment>Button below the previewed items: accepts or rejects every one that is ready.</extracomment>
+      <translation>Confirm ready items</translation>
     </message>
     <message id="review.conflict">
       <source>The server declined this acceptance. Preview the support again if it is still listed.</source>
@@ -2657,6 +2667,11 @@
       <extracomment>What is wrong with a rate typed by hand.</extracomment>
       <translation>Enter a positive number of up to 256 digits, with a decimal point if needed and no thousands separators.</translation>
     </message>
+    <message id="review.ready">
+      <source>Ready to confirm</source>
+      <extracomment>On a previewed item that can be confirmed, and while it waits for its turn.</extracomment>
+      <translation>Ready to confirm</translation>
+    </message>
     <message id="review.reason">
       <source>Reason for accepting</source>
       <extracomment>Label of the text that the owner enters for an acceptance.</extracomment>
@@ -2777,6 +2792,11 @@
       <extracomment>Why a tip is held: the server is set to have payments reviewed.</extracomment>
       <translation>Payment needs review.</translation>
     </message>
+    <message id="review.skip">
+      <source>This item will be skipped.</source>
+      <extracomment>On a previewed item that the confirmation leaves out. The reason follows.</extracomment>
+      <translation>This item will be skipped.</translation>
+    </message>
     <message id="review.smaller">
       <source>No preview available. Try fewer items.</source>
       <extracomment>Above the held support: the server gave no preview of the selected items, and the list was read again.</extracomment>
@@ -2816,6 +2836,11 @@
       <source>Remove from selection</source>
       <extracomment>Button on selected held support: takes it out of the selection.</extracomment>
       <translation>Remove from selection</translation>
+    </message>
+    <message id="review.unsent">
+      <source>Not sent. The sequence stopped earlier.</source>
+      <extracomment>In the report on an item whose decision was not sent.</extracomment>
+      <translation>Not sent. The sequence stopped earlier.</translation>
     </message>
     <message id="review.unsupported">
       <source>The server cannot calculate this credit.</source>
