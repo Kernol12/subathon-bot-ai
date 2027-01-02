@@ -22,7 +22,13 @@ Column {
     signal turned()
     readonly property bool selecting: !!panel.model?.many
     spacing: 14
-    Keys.onEscapePressed: event => panel.selecting ? shut.clicked() : event.accepted = false
+    Keys.onEscapePressed: event => {
+        event.accepted = panel.selecting
+        if (!panel.selecting)
+            return
+        shut.forceActiveFocus() // first, so that no button goes away with the focus
+        shut.clicked()
+    }
 
     Connections {
         target: panel.model
@@ -359,17 +365,21 @@ Column {
                     host: card
                     word: "review.recorded"
                 }
+                // In a selection a press on a direction also empties the history of the rate field, so that Undo
+                // never brings back a rate of the other one.
                 Check {
                     id: direct
                     objectName: visible ? "reviewDirect" + card.tail : ""
                     host: card
                     word: "review.direct"
+                    onClicked: if (panel.selecting) rate.wipe()
                 }
                 Check {
                     id: inverse
                     objectName: visible ? "reviewInverse" + card.tail : ""
                     host: card
                     word: "review.inverse"
+                    onClicked: if (panel.selecting) rate.wipe()
                 }
                 OrbitField {
                     id: rate
@@ -382,12 +392,7 @@ Column {
                     onEdited: panel.selecting ? panel.model.setRate(text, card.index) : panel.model.rate = text
                     Connections {
                         target: panel.model
-                        // Without a rate the field of a selected card also forgets what it held, so that Undo never
-                        // brings it back for another direction.
-                        function onCardChanged() {
-                            const typed = panel.model.many ? panel.model.picks[card.index]?.rate : panel.model.rate
-                            panel.model.many && !typed ? rate.wipe() : rate.text = typed
-                        }
+                        function onCardChanged() { rate.text = panel.model.many ? panel.model.picks[card.index]?.rate ?? "" : panel.model.rate }
                     }
                 }
                 Repeater {
