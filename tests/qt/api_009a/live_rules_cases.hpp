@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1944: rows L01 to L20, L23 and L35 of sqlite-setup-sections-v1.md §5, which start_tests.cpp runs
-// on the real program. Nothing in the program calls the save yet, so the rows queue it themselves
-// and complete it as a route will. What is stored and in force is compared with
+// on the real program. The rows queue the save themselves and complete it as the route of the
+// setup rules does. What is stored and in force is compared with
 // live_rules_fixture.hpp.
 #pragma once
 #include "../support/restart_store_copy.hpp"

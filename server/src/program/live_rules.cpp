@@ -76,9 +76,19 @@ read_live_rules(const SqliteWorkSession &session, const std::string &installatio
     return live;
 }
 
-RulesSave Program::stage_live_rules(const SqliteWorkSession &session, const RulesChange &change,
-                                    const RulesCheck &check,
-                                    std::unique_ptr<const LiveRules> &next) {
+std::optional<std::int64_t> Program::rules_revision(const SqliteWorkSession &session) const {
+    const auto *start = configuration();
+    const auto sections = start ? revisions_in_force(session, installation_, *start) : std::nullopt;
+    if (!sections)
+        return {};
+    const auto stored = read_live_rules(session, installation_, start, sections->rules);
+    if (!stored || !same(stored->get(), live_.get()))
+        return {};
+    return live_ ? live_->revision : sections->rules;
+}
+
+RulesSave Program::check_live_base(const SqliteWorkSession &session, const std::string &reference,
+                                   std::optional<std::int64_t> expected, RulesBase &base) {
     if (const auto off = unavailable()) {
         const bool ready = *off == detail::LiveUnavailable::not_started &&
                            !SqliteApplicationBundleStore(session).read_state();
@@ -86,20 +96,16 @@ RulesSave Program::stage_live_rules(const SqliteWorkSession &session, const Rule
     }
     // The store still holds what this run has in force.
     const auto &start = *configuration();
-    const auto sections = revisions_in_force(session, installation_, start);
-    if (!sections || !retains(session, start))
+    const auto revision = rules_revision(session);
+    if (!revision || !retains(session, start))
         return RulesSave::unavailable;
     const auto cut =
         detail::LiveClockStore::editable(session, installation_, start.timer.timer_ref,
                                          {start.configuration_ref, start.timer.config});
-    const auto stored = read_live_rules(session, installation_, &start, sections->rules);
-    if (!cut || !stored || !same(stored->get(), live_.get()))
+    if (!cut)
         return RulesSave::unavailable;
 
-    const auto &current = live_ ? live_->file : start;
-    const auto revision = live_ ? live_->revision : sections->rules;
-    if (change.configuration_ref != current.configuration_ref ||
-        change.expected_revision != revision)
+    if (reference != rules()->configuration_ref || expected.value_or(*revision) != *revision)
         return RulesSave::conflict;
     const auto projected = project(cut->head);
     const auto *now = std::get_if<detail::LiveCut>(&projected);
@@ -108,20 +114,32 @@ RulesSave Program::stage_live_rules(const SqliteWorkSession &session, const Rule
         return RulesSave::unavailable;
     if (now->advanced.lifecycle != core::TimerLifecycle::Active)
         return RulesSave::conflict;
-    if (revision == std::numeric_limits<std::int64_t>::max() || now->utc_ms < 0 ||
-        change.account_ref.empty() || change.account_ref.size() > 4096)
+    if (*revision == std::numeric_limits<std::int64_t>::max() || now->utc_ms < 0)
         return RulesSave::unavailable;
+    base = {*revision, now->utc_ms};
+    return RulesSave::staged;
+}
 
+RulesSave Program::stage_live_rules(const SqliteWorkSession &session, const RulesChange &change,
+                                    const RulesCheck &check,
+                                    std::unique_ptr<const LiveRules> &next) {
+    RulesBase base;
+    if (const auto state =
+            check_live_base(session, change.configuration_ref, change.expected_revision, base);
+        state != RulesSave::staged)
+        return state;
+    if (change.account_ref.empty() || change.account_ref.size() > 4096)
+        return RulesSave::unavailable;
     RulesCandidate candidate;
     if (const auto checked = check(candidate); checked != RulesSave::staged)
         return checked;
     // Everything is allocated before the first write. Only the document of the candidate is used.
-    auto live = build(start, revision + 1, candidate.document);
+    auto live = build(*configuration(), base.revision + 1, candidate.document);
     if (!live || !candidate.settings ||
         candidate.settings->file_document != live->file.file_document)
         return RulesSave::unavailable;
     append_live_rules(session, installation_, live->revision, candidate.document,
-                      change.account_ref, now->utc_ms);
+                      change.account_ref, base.utc_ms);
     const bool conflicts = retain_server_file(session, live->file).has_value();
     const auto context = conflicts ? RetainDisposition::conflict
                                    : SqliteRetainedContextStore(session).retain(context_of(*live));

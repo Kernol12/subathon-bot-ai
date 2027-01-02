@@ -25,6 +25,7 @@ struct Request {
     std::size_t index{0}, to{0};       // `to` only with a move
     std::string definition;            // only with insert and replace, not yet read
     std::int64_t expected_revision{0}; // only of a save
+    bool live{false};                  // for the running event
 };
 // The closed body of §6.1, or of §7.1 for a save. The checks run before the credentials and keep
 // nothing. The id of a save is checked and dropped.

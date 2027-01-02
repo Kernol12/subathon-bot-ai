@@ -119,6 +119,19 @@ class Program final {
     // event. Null without one: then those of configuration(), which no such save changes. Ask as
     // there.
     const LiveRules *live_rules() const { return live_.get(); }
+    // The settings whose rules are in force: those of the newest live save, otherwise
+    // configuration(). Ask as there.
+    const ServerFileConfiguration *rules() const { return live_ ? &live_->file : configuration(); }
+    // The revision of rules(). nullopt: the store holds anything else. Read only.
+    [[nodiscard]] std::optional<std::int64_t> rules_revision(const SqliteWorkSession &) const;
+    // Every check of the state before one change during the event, for a trial and for a save
+    // (http-api-setup-rules-v1.md §6.5). `staged`: the change may start from rules(), and `base`
+    // gets their revision and the time of this sample. A trial expects no revision. Read only.
+    struct RulesBase {
+        std::int64_t revision{0}, utc_ms{0};
+    };
+    [[nodiscard]] RulesSave check_live_base(const SqliteWorkSession &, const std::string &reference,
+                                            std::optional<std::int64_t> expected, RulesBase &base);
     // One save on the caller's unit, by an owner that the caller has checked. Its time is that of
     // the projected timer, so `change.utc_ms` is not read. `check` runs once, after every check of
     // the state and before any write. Only with `staged` it sets `next`; any other result wrote

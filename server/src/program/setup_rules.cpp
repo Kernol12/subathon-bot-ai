@@ -55,7 +55,8 @@ struct Dispatcher::Operation {
     std::optional<rule_draft::Candidate> changed{}; // the settings to run, or `reply`
     std::int64_t revision = 0;                      // of the saved rules that `changed` starts from
     bool saves = false;                             // the change is saved, and `reply` is ready
-    std::unique_ptr<const ServerFileConfiguration> next{}; // of a staged save
+    std::unique_ptr<const ServerFileConfiguration> next{}; // of a staged save before the Start
+    std::unique_ptr<const LiveRules> live{};               // of one during the event
     milestone::Access access = milestone::Access::unavailable;
     api_negotiation::Reply reply{};
 };
@@ -92,14 +93,20 @@ RulesSave Dispatcher::check(Operation &op, const SqliteWorkSession &session,
 }
 
 milestone::Access Dispatcher::change(Operation &op, SqliteWorkContext &context,
-                                     const SqliteWorkSession &session, const std::string &author,
-                                     const ServerFileConfiguration &file) const {
+                                     const SqliteWorkSession &session,
+                                     const std::string &author) const {
     const auto &request = *op.draft;
+    auto &program = ports_.program;
+    // One turn: no save can come between the check and the rules. A change before the Start never
+    // starts from the rules of a live save.
+    const auto *file = request.live ? program.rules() : program.configuration();
+    if (!file)
+        return milestone::Access::unavailable;
     RulesSave result;
     if (op.saves) {
-        op.revision = request.expected_revision; // save_rules has compared it before the check
+        op.revision = request.expected_revision; // either save has compared it before the check
         const auto prepare = [&](RulesCandidate &out) {
-            const auto checked = check(op, session, author, file);
+            const auto checked = check(op, session, author, *file);
             if (checked == RulesSave::staged) {
                 // The reply is ready before the write, like the settings.
                 op.reply = saved(*op.changed, op.revision + 1);
@@ -110,15 +117,29 @@ milestone::Access Dispatcher::change(Operation &op, SqliteWorkContext &context,
             }
             return checked;
         };
-        result = save_rules(
-            session, ports_.installation, file,
-            {request.configuration_ref, request.expected_revision, author, ports_.utc(context)},
-            prepare, op.next);
-    } else if (const auto base = refused_base(session, file, request.configuration_ref, op.revision,
-                                              op.revision)) {
-        result = *base;
+        RulesChange change{request.configuration_ref, request.expected_revision, author, {}};
+        if (request.live) {
+            result = program.stage_live_rules(session, change, prepare, op.live);
+        } else {
+            change.utc_ms = ports_.utc(context);
+            result = save_rules(session, ports_.installation, *file, change, prepare, op.next);
+        }
     } else {
-        result = check(op, session, author, file);
+        if (request.live) {
+            Program::RulesBase base;
+            result = program.check_live_base(session, request.configuration_ref, {}, base);
+            op.revision = base.revision;
+        } else {
+            const auto stored = revisions_in_force(session, ports_.installation, *file);
+            if (!stored)
+                return milestone::Access::unavailable;
+            op.revision = stored->rules;
+            result =
+                refused_base(session, *file, request.configuration_ref, op.revision, op.revision)
+                    .value_or(RulesSave::staged);
+        }
+        if (result == RulesSave::staged)
+            result = check(op, session, author, *file);
     }
     if (result == RulesSave::conflict)
         op.reply = public_reply::failure(409, "conflict");
@@ -153,19 +174,13 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
         [this, op](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
             op->access = ports_.owner(context, session, op->command.lookup, [&](const auto &actor) {
-                // One turn: no save can come between the check and the rules.
-                const auto *file = ports_.configuration();
-                if (file && op->saves) // it reads the sections itself
-                    return change(*op, context, session, actor.account_ref, *file);
-                const auto saved =
-                    file ? revisions_in_force(session, ports_.installation, *file) : std::nullopt;
-                if (!saved)
-                    return milestone::Access::unavailable;
-                op->revision = saved->rules;
                 if (op->draft)
-                    return change(*op, context, session, actor.account_ref, *file);
+                    return change(*op, context, session, actor.account_ref);
+                // One turn: no save can come between the check and the rules.
+                if (!ports_.program.rules_revision(session))
+                    return milestone::Access::unavailable;
                 if (!op->bits)
-                    op->reply = reply(*file);
+                    op->reply = reply(*ports_.program.rules());
                 return milestone::Access::permit;
             });
             session.commit();
@@ -173,14 +188,15 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
         },
         [this, op](SqliteWorkResult work) {
             // First of all, also when the pin has changed: a committed save is in force.
-            ports_.publish(work, std::move(op->next));
+            ports_.program.publish_live_rules(work, std::move(op->live));
+            ports_.program.publish(work, std::move(op->next));
             // Composed only together with its capability.
             const auto answer = milestone::complete(
                 work, op->access, ports_.current(), [] { return true; },
                 [&] {
                     if (op->changed)
                         return accepted(*op->changed, op->draft->bits, op->revision);
-                    return op->bits ? setup::try_rules(*ports_.configuration(), *op->bits)
+                    return op->bits ? setup::try_rules(*ports_.program.rules(), *op->bits)
                                     : std::move(op->reply);
                 });
             if (answer)

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 43,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 45,
 http-api-timer-commands-v1 revision 2, http-api-milestone-progress-v1 revision 4 (#1793),
 http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3 to 4 (#2069), http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
 http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2 to 3,
 http-api-setup-time-v1 revision 3,
-http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
+http-api-setup-rules-v1 revision 3 to 8 (#1760, #1774, #1761, #1837, #1944),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 5,
