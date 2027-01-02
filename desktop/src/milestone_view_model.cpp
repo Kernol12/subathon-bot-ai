@@ -34,7 +34,8 @@ MilestoneViewModel::~MilestoneViewModel() { cancel(); }
 
 void MilestoneViewModel::setLanguageModel(LanguageModel &language) {
     const auto refresh = [this, &language] {
-        locale_ = QLocale(language.language());
+        numbers_ = language.formatLocale();
+        locale_ = numbers_.value_or(QLocale(language.language()));
         emit changed();
     };
     connect(&language, &LanguageModel::languageChanged, this, refresh);
@@ -158,7 +159,7 @@ void MilestoneViewModel::complete(const TransportResult &result, bool details) {
         nextPoll_ = received + 1s;
     if (reply->status == 401) // for an earlier session: it tells nothing about the state
         return update();
-    sample_ = milestone_json::decode(*reply, QLocale(), details);
+    sample_ = milestone_json::decode(*reply, numbers_.value_or(QLocale()), details);
     if (sample_) {
         expires_ = received + 3001ms;
         status_.clear();

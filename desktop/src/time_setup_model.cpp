@@ -170,7 +170,7 @@ TimeSetupModel::~TimeSetupModel() { cancel(); }
 
 void TimeSetupModel::setLanguageModel(LanguageModel &language) {
     const auto refresh = [this, &language] {
-        locale_ = QLocale(language.language());
+        locale_ = language.formatLocale().value_or(QLocale(language.language()));
         emit changed();
     };
     connect(&language, &LanguageModel::languageChanged, this, refresh);

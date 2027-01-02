@@ -22,6 +22,16 @@ lines that Qt cannot read and all but one value of a repeated key are dropped. U
 line counts as one without a choice. If the file cannot be written, the choice lasts until the program closes,
 and a notice at the top of the page says so until a later save of the same choice works.
 
+Numbers and dates can have a format of their own (#501). Close the program, write `formatLocale=de_DE` or
+`formatLocale=en_US` under `[General]` in that file, on Linux usually `~/.config/subathon-desktop/preferences.ini`,
+and open it again: the line is read once at the start. English words with `de_DE` show `0:00:10,250` and
+`15. März 2027`, German words with `en_US` show `0:00:10.250` and `15 March 2027`. Three views follow it: the guided
+setup with its trial and the maximum below the dial, the live progress of the milestones with the dates at which they
+were reached, and on the page Time the month and the day mark of the hard end, but not the durations. The others do
+not yet, and no page offers the choice. Without the line, or with any other value or spelling, every view stays as it
+was. Remove the line to return to that. The program never sets this line itself, and what is typed, saved or shown on
+stream does not depend on it.
+
 The program draws its text with the built-in Noto Sans Regular and Bold (#2049), embedded under `:/fonts` from
 `assets/fonts/noto-sans/`. Emphasised text asks for Bold. If another version of Noto Sans is installed on the computer,
 Qt may use that one. Codes and commands keep a fixed-width font of the system, which also supplies the signs that Noto
