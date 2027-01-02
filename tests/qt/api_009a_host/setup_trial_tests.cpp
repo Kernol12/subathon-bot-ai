@@ -250,8 +250,10 @@ struct TrialRig : AssemblyRig {
 void tries(const QByteArray &file, const std::vector<Sample> &samples) {
     TrialRig r;
     r.openFile(file);
-    for (const auto &one : samples)
-        REPLY(r.trial(one.request()).bytes, one.reply());
+    for (const auto &one : samples) {
+        r.quiet(one.request(), one.reply());
+        QVERIFY(!QTest::currentTestFailed());
+    }
     const auto request = samples.front().request(), reply = samples.front().reply();
     r.quiet(request, reply);
     QVERIFY(!QTest::currentTestFailed() && r.startTimer());
@@ -512,8 +514,7 @@ class SetupTrialTests final : public QObject {
         r.openFile(tipFile("CAD"));
         const auto unknown =
             ok_reply(R"({"simulated":true,"disposition":"not_simulated","reason":"missing_fact"})");
-        REPLY(r.trial('{' + tip("4.20") + '}').bytes, unknown);
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 3; ++i) {
             r.quiet('{' + tip("4.20") + '}', unknown);
             QVERIFY(!QTest::currentTestFailed());
         }
