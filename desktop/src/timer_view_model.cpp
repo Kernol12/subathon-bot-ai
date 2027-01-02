@@ -111,7 +111,10 @@ void TimerViewModel::sessionChanged() {
     commandMessage_.clear();
     attempt_.reset();
     nextPoll_ = now_();
-    emit changed();
+    const QPointer self(this);
+    observe();
+    if (self)
+        emit changed();
 }
 
 bool TimerViewModel::fresh() const { return lastGood_ && now_() - *lastGood_ <= kFresh; }
@@ -120,6 +123,20 @@ bool TimerViewModel::fresh() const { return lastGood_ && now_() - *lastGood_ <= 
 bool TimerViewModel::current() const {
     return connected_ && !needsRead_ && login_.state() == LoginModel::State::SignedIn &&
            connection_.hasCapability("api.timer-lifecycle.v1") && fresh();
+}
+
+std::optional<TimerLifecycle> TimerViewModel::lifecycleOf(quint64 session) const {
+    if (!current() || goodSession_ != session)
+        return std::nullopt;
+    return projector_.view().sample->lifecycle;
+}
+
+void TimerViewModel::observe() {
+    std::optional<std::pair<TimerLifecycle, quint64>> now;
+    if (const auto lifecycle = lifecycleOf(goodSession_))
+        now.emplace(*lifecycle, goodSession_);
+    if (std::exchange(observation_, now) != now)
+        emit observed();
 }
 
 // One wake covers animation, expiry and polling. A delayed wake skips missed intervals.
@@ -147,7 +164,10 @@ void TimerViewModel::update() {
                 self->update();
         });
     }
-    emit changed();
+    const QPointer self(this);
+    observe();
+    if (self)
+        emit changed();
 }
 
 void TimerViewModel::dispatch(Kind kind) {
@@ -198,6 +218,12 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
         // A disposition never supplies state. Reconcile even after a refusal or lost reply.
         nextPoll_ = now_();
     } else if (reply) {
+        // The last read can have run out without a wake. That is told before the new one hides it.
+        const QPointer self(this);
+        const auto generation = generation_;
+        observe();
+        if (!self || generation != generation_)
+            return;
         if (reply->status != 401) // that one is for an earlier session
             acceptRead(*reply, kind);
         if (now_() >= nextPoll_)
@@ -221,6 +247,7 @@ void TimerViewModel::acceptRead(const HttpReply &reply, Kind kind) {
 
     // Freshness follows receipt. The local projection follows the first identical observation.
     lastGood_ = now_();
+    goodSession_ = session_;
     if (observationUtcMs_ != observation->utcMs ||
         projector_.view().sample != observation->sample) {
         observationUtcMs_ = observation->utcMs;

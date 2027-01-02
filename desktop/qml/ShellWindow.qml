@@ -270,11 +270,16 @@ Window {
             access.focusSignIn()
     }
 
+    // Whether what had the focus is gone. Who has gone on to another place meanwhile stays there.
+    function stranded() {
+        const at = activeFocusItem ?? stop
+        return !at?.visible || at === contentItem || at === scroll
+    }
+
     // Once the page has settled after a change of the restored event: the focus of what went away moves on, and
     // what this session has not read yet is read, once.
     function followRestore() {
-        const at = activeFocusItem ?? stop
-        if (!at?.visible || at === contentItem || at === scroll)
+        if (stranded())
             passFocus()
         if (page === "restore" && access.connected && login.signOutId !== "overlay.running" && !restore.statusId && !restore.canCheck)
             restore.enter()
@@ -794,7 +799,7 @@ Window {
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.rulesSetup
-                onAbandoned: if (scroll.focus) Qt.callLater(() => rulesPage.takeFocus() || window.passFocus())
+                onAbandoned: if (scroll.focus) Qt.callLater(() => window.stranded() && (rulesPage.takeFocus() || window.passFocus()))
                 onAnnounced: item => Qt.callLater(window.tell, item)
             }
             RulesSetupView.Trial {

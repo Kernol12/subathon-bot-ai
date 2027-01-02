@@ -4678,6 +4678,41 @@
         "text": "kleiner als"
       }
     },
+    "rules.live_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Änderung abgelehnt. Prüfen Sie vor einem neuen Versuch die aktuellen Regeln und den Timer."
+      }
+    },
+    "rules.live_notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nach dem Speichern gelten die neuen Regeln nur für Unterstützung, die der Server ab dann erfasst. Für früher erfasste Unterstützung gelten die bisherigen Regeln weiter, auch wenn sie noch auf Prüfung wartet."
+      }
+    },
+    "rules.live_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Event hat begonnen. Verwerfen Sie diesen Entwurf und testen Sie Ihre Änderung erneut mit den aktuellen Regeln."
+      }
+    },
+    "rules.live_trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server prüft Ihre Änderung und testet einen Cheer mit der Anfangszeit und null Punkten. Der Test lässt Meilensteine und andere Ereignisse aus. Er speichert nichts und sendet nichts an Twitch oder den Chat."
+      }
+    },
+    "rules.live_wait": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie können die Regeln derzeit nicht ändern. Prüfen Sie den Timer."
+      }
+    },
     "rules.main_expired": {
       "parameters": {},
       "plural": null,
