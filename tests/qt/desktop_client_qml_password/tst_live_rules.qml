@@ -125,6 +125,30 @@ PageCase {
         compare([orbit.drafts(), orbit.ruleSaves()], [Array(2).fill("100 " + rule + " off"), []])
     }
 
+    // R1944D-2: the owner goes on before the focus that the rules left behind is passed on. Nothing takes it back.
+    function test_Q3_elsewhere_data() { return [{tag: "menu", name: "menuServer"}, {tag: "page", name: "setupToggle"}] }
+    function test_Q3_elsewhere(row) {
+        open({timer: "running", setup: 1})
+        send()
+        accept()
+        orbit.rules("hold")
+        use("rulesSave")
+        compare(win.activeFocusItem.objectName, "rulesBits")
+        verify(orbit.ruleSaveAnswer("409 conflict"))
+        let passed = false
+        Qt.callLater(() => passed = true) // after what the answer has put off
+        if (row.tag === "page")
+            win.picked = "server"
+        const target = shown(row.name)
+        target.forceActiveFocus(Qt.TabFocusReason)
+        verify(target.activeFocus && !passed, "the owner was faster")
+        tryVerify(() => passed)
+        settle()
+        compare(win.activeFocusItem.objectName, row.name)
+        read("live G")
+        compare([win.activeFocusItem.objectName, hidden("rulesPanel")], [row.name, row.tag === "page"])
+    }
+
     // Page by page down to the end: all of it is legible, drawn whole and beside nothing else.
     function readThrough(expected, why) {
         const flick = view(), panel = shown("rulesTrial")
@@ -197,6 +221,8 @@ PageCase {
         settle()
         compare([card(), rulesTexts()], [[said.en.conflict], [timeWords.en.loading]])
         focused("without rules")
+        compare([win.activeFocusItem.text, orbit.nameOf(win.activeFocusItem)], Array(2).fill(timeWords.en.loading))
+        verify(orbit.framePixels(win.activeFocusItem, ink) > 0, "the waiting line shows its focus")
         read("live G")
         for (const language of ["de", "en"]) {
             choose(language)

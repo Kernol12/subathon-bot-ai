@@ -7012,6 +7012,66 @@ class DesktopClientTests : public QObject {
         QCOMPARE(saveAt(late), kOffG + " / 100 / guided.trial_unavailable /  // ");
     }
 
+    // R1944D-1: the next read comes before anything has said that the last one was too old.
+    void RulesLM2_expired() {
+        for (const bool pending : {false, true}) {
+            LiveRig r;
+            QCOMPARE(liveDraft(r), "");
+            QVERIFY(pending || r.draftAnswer(draftReply("G off")));
+            r.wake.advance(ms(1000)); // the next read is out
+            r.wake.advance(ms(2000));
+            r.wake.cancel();
+            QCOMPARE(r.next(rulesReply("G")), kShownG);
+            QVERIFY(r.model.canSave() != pending && r.model.trying() == pending);
+            r.wake.advance(ms(1));
+            QCOMPARE(r.wake.now(), ms(3001));
+            QVERIFY(r.wire.read(active()));
+            QCOMPARE(saveAt(r), kOffG + " / 100 /  /  // ");
+            r.model.save();
+            QCOMPARE(r.saves.size(), 0);
+            QCOMPARE(r.draftsLate.size(), pending ? 1 : 0);
+            QCOMPARE(sendDraft(r, 2), "");
+            QCOMPARE(liveSave(r).size(), 32);
+        }
+    }
+
+    // R1944D-3: a countdown moves with every frame, and the page Rules asks nothing for that.
+    void RulesLM2_frames() {
+        LiveRig r;
+        FakeClock poll;
+        int asked = 0, frames = 0;
+        TimeSetupModel time{poll,
+                            [&] {
+                                ++asked;
+                                return poll.now();
+                            },
+                            [] { return QTimeZone(QTimeZone::UTC); }};
+        r.time.detach();
+        time.bind(r.connection, r.login, r);
+        r.model.bind(r.connection, r.login, r, &time, &r.guide, &r.timer);
+        QCOMPARE(r.open(), "");
+        QVERIFY(r.model.canSwitch() && r.timer.countdownText() == u"1:00:00");
+        connect(&r.timer, &TimerViewModel::changed, &r.timer, [&] { ++frames; });
+        const int before = asked;
+        for (int i = 0; i < 10; ++i)
+            r.wake.advance(ms(50));
+        QCOMPARE(r.timer.countdownText(), "0:59:59");
+        QCOMPARE(frames, 10);
+        QCOMPARE(asked, before);
+    }
+
+    // The server offers the change only later, while the timer runs already.
+    void RulesLM2_offered() {
+        LiveRig r({kTime, kClock});
+        QCOMPARE(r.open(), "");
+        QVERIFY(r.clock(active()) && !r.model.canInsert());
+        r.offer({kRules, kLive});
+        QVERIFY(!r.model.canInsert());
+        QVERIFY(r.clock(active()) && !r.model.canInsert());
+        QVERIFY(r.rulesAnswer(rulesReply("G")));
+        QCOMPARE(liveTry(r), "");
+    }
+
     // Whoever says first that the event has started ends all that was read and tried before. Only
     // a save that was sent still gets its own answer.
     void RulesLM3_started() {
@@ -7325,7 +7385,10 @@ class DesktopClientTests : public QObject {
                 return saveAt(r) == kOffG + " / 100 /  /  // " + unsure ? "" : saveAt(r);
             if (saveAt(r) != "absent / saved" + empty)
                 return saveAt(r);
-            signIn([&r] { r.signIn(); });
+            signIn([&r] { r.login.signIn(QString(8, 'v'), QString(8, 'p')); });
+            const auto name = QJsonDocument::fromJson(r.server.calls.last().body)["username"];
+            if (name != QString(8, 'v'))
+                return "the same account";
             r.model.enter();
             return r.clock(active()) && r.rulesAnswer(g) && saveAt(r) == kSavedG + empty &&
                            r.model.canSwitch() && r.drafts.size() == 1 && r.saves.size() == save

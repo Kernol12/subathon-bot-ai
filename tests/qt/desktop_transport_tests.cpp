@@ -1518,8 +1518,16 @@ class DesktopTransportTests : public QObject {
         QVERIFY(!ruleSaveId(peer.requests[2].body, change, "0").isEmpty());
         const QByteArrayList routes{"GET /api/v1/setup/rules", "POST /api/v1/setup/rules/draft",
                                     "POST /api/v1/setup/rules/save", "GET /api/v1/setup/rules"};
+        // Every field of a request, each once: what reference HTTP counts, and nothing else.
+        const QByteArrayList read{"accept",        "accept-encoding", "accept-language",
+                                  "authorization", "connection",      "host",
+                                  "user-agent"};
+        auto written = read;
+        written << "content-length" << "content-type";
+        std::ranges::sort(written);
         for (int i = 0; i < routes.size(); ++i) {
             auto request = peer.requests[i];
+            QCOMPARE(request.fields.keys(), routes[i].startsWith("GET") ? read : written);
             if (routes[i].startsWith("GET")) {
                 QVERIFY(request.body.isEmpty() && !request.fields.contains("content-type"));
                 request.fields.insert("content-type", "application/json"); // the rest as for a POST
