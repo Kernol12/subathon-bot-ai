@@ -686,14 +686,17 @@ struct RulesRig : AssemblyRig {
     }
     // The newest live row with its time and its account, which is the only one, and the read.
     bool inForce(const After &next, const QByteArray &revision, const QByteArray &utc) {
-        const auto row =
-            value("SELECT revision||' '||saved_utc_ms||' '||hex(account_ref)||' '||document FROM "
-                  "subathon_setup_sections WHERE section='live_rules' ORDER BY revision DESC "
-                  "LIMIT 1");
-        const auto owner = value("SELECT hex(account_ref) FROM subathon_accounts").toByteArray();
-        const bool stored =
-            same("live row", row.toString().toStdString(),
-                 (revision + ' ' + utc + ' ' + owner + ' ' + next.section).toStdString());
+        const QString newest = " FROM subathon_setup_sections WHERE section='live_rules' ORDER BY "
+                               "revision DESC LIMIT 1";
+        const auto row = value("SELECT revision||' '||saved_utc_ms||' '||document" + newest);
+        bool stored = same("live row", row.toString().toStdString(),
+                           (revision + ' ' + utc + ' ' + next.section).toStdString());
+        // No message shows an account.
+        if (value("SELECT hex(account_ref)" + newest).toByteArray() !=
+            value("SELECT hex(account_ref) FROM subathon_accounts").toByteArray()) {
+            qInfo("live row: a different account");
+            stored = false;
+        }
         return same("read", rules(), ok_reply(next.shown.toStdString())) && stored;
     }
     // The dry run and the setup trial of 100 Bits.

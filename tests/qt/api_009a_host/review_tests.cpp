@@ -958,7 +958,7 @@ class Review1330 final : public QObject {
                        bytes_of(payload(r.wire(request("GET", "/api/v1/setup/rules", r.auth())))))
                 .object();
         };
-        const auto base = rules()["configuration_ref"];
+        const QJsonValue base = rules()["configuration_ref"];
         const auto change = json(
             "{'rule_ref':'737562','name':'Subscription or cheer',"
             "'description':'One minute per qualifying event','enabled':true,'priority':'0',"
