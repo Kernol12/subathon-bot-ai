@@ -36,12 +36,28 @@ subathon_add_qt_suite(server_storage_003_w1_writer
 target_compile_definitions(server_storage_003_w1_writer PRIVATE
     SUBATHON_STORAGE_003_IMPLEMENTED_W1)
 
+# #738: a program on the domain list (release_store.hpp). The fixture owner defines every symbol of
+# the checkpoint owner in the archives of the guard, so the linker never extracts that member.
+function(storage_003_on_release)
+    foreach(target IN LISTS ARGN)
+        subathon_link_domain_catalog(${target})
+        target_include_directories(${target} PRIVATE
+            "${PROJECT_SOURCE_DIR}/server/src" "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
+    endforeach()
+endfunction()
+storage_003_on_release(server_storage_003_stage1_writer server_storage_003_w1_writer
+    server_storage_003_w1_open_admission server_storage_003_w1_admission_supplement)
+foreach(target server_storage_003_w1_open_admission server_storage_003_w1_admission_supplement)
+    target_link_libraries(${target} PRIVATE subathon_sqlite_successor_advance)
+endforeach()
+
 option(SUBATHON_BUILD_STORAGE_033_STAGE1 "Build the STORAGE-033 local acceptance baseline" OFF)
 if(SUBATHON_BUILD_STORAGE_033_STAGE1)
     subathon_add_qt_suite(server_storage_033_stage1
         NAME storage-033-stage1 SOURCES ../storage_033/writer_policy_tests.cpp
         LIBRARIES subathon_storage_003_fixture_owner subathon_contribution_review
         LABELS "storage-033;acceptance;qt;server;intentional-red" TIMEOUT 240)
+    storage_003_on_release(server_storage_033_stage1)
 endif()
 
 option(SUBATHON_BUILD_STORAGE_033_LEXER_TESTS "Build local STORAGE-033 lexer unit tests" OFF)
@@ -106,6 +122,8 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
             subathon_storage_003_w2_w4_writer subathon_contribution_review
         LABELS "storage-003-w2-w4;acceptance;qt;server" TIMEOUT 240)
 
+    storage_003_on_release(server_storage_003_w2_w4 server_storage_003_w2_w4_probes)
+
     # #949: every direct head writer follows the clock slot at v22+; the Qt SQL CI job runs
     # it. It reuses STORAGE-036's populated stores and STORAGE-035's
     # successor advance, linked like storage-036-readers (tests/qt/CMakeLists.txt:525-541).
@@ -148,4 +166,7 @@ if(SUBATHON_BUILD_STORAGE_003_W2_W5)
     target_compile_definitions(server_storage_003_head_writers PRIVATE
         SUBATHON_STORAGE_003_W2_W5_TEST_ACCESS)
     subathon_add_domain_suite(server_storage_003_head_writers storage-003-head-writers)
+    # #738: after the copy, the first program goes on the same list with the rows of v22 and v23.
+    subathon_link_domain_catalog(server_storage_003_head_writers)
+    target_compile_definitions(server_storage_003_head_writers PRIVATE SUBATHON_HEAD_WRITERS_EARLIER)
 endif()

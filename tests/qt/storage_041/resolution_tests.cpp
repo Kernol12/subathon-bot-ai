@@ -316,19 +316,10 @@ class Storage041Resolution : public QObject {
     }
     void x40_store_without_slot() {
         row([] {
-            // Main's v22 head trigger (subathon_clock_head_insert) admits no head without a
-            // slot, so the slotless v22 store here has neither.
+            // The head trigger (subathon_clock_head_insert) admits no head without a slot, so the
+            // slotless release here has neither.
             s3::DisposableFile file;
-            file.create_blank();
-            {
-                const auto witness =
-                    s3::candidate(file, {0, detail::ClockPredecessor::blank, {}, {}});
-                SqliteWriter migrator;
-                require(migrator.open(file.path(), s3::profile(s3::blank_advance)) ==
-                            StorageError::none,
-                        "Migration writer opens the blank file");
-                s3::expect_guarded_v22_advance(migrator, s3::compiled_successor(), witness);
-            }
+            s3::create_release(file);
             const auto before = file.seal();
             auto out = std::make_shared<std::optional<Outcome>>();
             {

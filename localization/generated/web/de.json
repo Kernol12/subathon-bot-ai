@@ -429,6 +429,34 @@
         "text": "Den von StreamElements genannten Kanal speichern?"
       }
     },
+    "format.de": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Deutsch (Deutschland)"
+      }
+    },
+    "format.default": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Standard"
+      }
+    },
+    "format.label": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zahlen und Daten"
+      }
+    },
+    "format.us": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Englisch (USA)"
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,

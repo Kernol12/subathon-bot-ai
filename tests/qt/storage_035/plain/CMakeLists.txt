@@ -15,10 +15,10 @@ function(subathon_link_plain_catalog)
 endfunction()
 
 subathon_link_plain_catalog(
-    rates_012_stage1 server_acct_009_stage1 server_api_002_routes server_api_006_disjointness
+    rates_012_stage1 server_acct_009_stage1 server_api_006_disjointness
     server_api_006_phase server_api_006_streamelements_intake server_api_006_twitch_intake
     server_api_029_stage1 server_api_030_stage1 server_api_031_stage1 server_api_036_intake
-    server_application_service_acceptance server_config_1305_store server_config_1417
+    server_application_service_acceptance
     server_contribution_review_acceptance server_keyed_recovery_writer
     server_milestone_006_slice2_commands server_milestone_006_slice2_owner
     server_milestone_006_slice2_settlement server_milestone_006_slice3_application
@@ -26,8 +26,8 @@ subathon_link_plain_catalog(
     server_milestone_006_slice4_disclosure server_milestone_006_slice5_replace
     server_milestone_006_slice6_hold server_milestone_006_stage1_store
     server_milestone_group_decisions_acceptance server_milestone_group_restart_acceptance
-    server_modifier_005_stage1 server_se_setup_1375_console server_session_018_echo
-    server_session_018_start server_sqlite_account_sessions_acceptance
+    server_modifier_005_stage1 server_se_setup_1375_console
+    server_sqlite_account_sessions_acceptance
     server_sqlite_application_bundle_acceptance server_sqlite_application_hold_acceptance
     server_sqlite_application_plans_acceptance server_sqlite_contributions_acceptance
     server_sqlite_credential_catalog_acceptance server_sqlite_credentials_acceptance
@@ -42,23 +42,22 @@ subathon_link_plain_catalog(
     server_sqlite_reference_authority_acceptance server_sqlite_reference_capture_acceptance
     server_sqlite_retained_context_acceptance server_sqlite_work_acceptance
     server_sqlite_writer_acceptance server_sqlite_writer_ownership_regression
-    server_storage_003_stage1_catalog server_storage_003_stage1_writer
-    server_storage_003_w1_admission_supplement server_storage_003_w1_open_admission
-    server_storage_003_w1_writer server_storage_003_w2_w4 server_storage_003_w2_w4_probes
+    server_storage_003_stage1_catalog
+
     server_storage_021_stage1_bounds server_storage_021_stage1_controls
-    server_storage_021_stage1_negative server_storage_025_clock server_storage_025_financial
+    server_storage_021_stage1_negative server_storage_025_financial
     server_storage_025_heap_playback server_storage_025_heap_witness server_storage_025_intake
     server_storage_025_interruption server_storage_025_large_value server_storage_025_milestone
     server_storage_025_writer server_storage_026_stage1_catalog
     server_storage_026_stage1_receipts server_storage_026_stage1_transitions
     server_storage_027_stage1_catalog server_storage_027_stage1_commands
-    server_storage_027_stage1_readers server_storage_033_stage1 server_storage_041_admission
-    server_storage_041_resolution server_storage_047_latch server_storage_836_runtime
-    server_storage_836_store sqlite_live_financial_refunds_tests
+    server_storage_027_stage1_readers
+    server_storage_047_latch
+    sqlite_live_financial_refunds_tests
     server_sqlite_migration_acceptance server_twitch_001_sqlite_store_old_store
     server_api_006_streamelements_hold_old_store server_api_882_overflow_old_store
     server_api_882_repeat_old_store server_api_006_policy_old_store
-    server_storage_036_readers server_storage_003_head_writers server_api_882_step_plain
+    server_storage_036_readers server_api_882_step_plain
     server_storage_035_rates_plain server_rates_009_plan_store server_rates_016_codec_plain)
 # Its vector rows read the independent literals of v38_entry.hpp, which needs no library.
 if(TARGET server_sqlite_migration_acceptance)

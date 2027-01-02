@@ -14,7 +14,7 @@
     </message>
     <message id="appearance.save_failed">
       <source>This choice could not be saved. It lasts until the program closes.</source>
-      <extracomment>Notice at the top of the page after the chosen theme or language could not be saved.</extracomment>
+      <extracomment>Notice at the top of the page after the chosen theme, language or format of numbers and dates could not be saved.</extracomment>
       <translation>This choice could not be saved. It lasts until the program closes.</translation>
     </message>
     <message id="appearance.system">
@@ -301,6 +301,26 @@
       <source>Save the channel shown by StreamElements?</source>
       <extracomment>StreamElements token card, the check: question whether to save another channel.</extracomment>
       <translation>Save the channel shown by StreamElements?</translation>
+    </message>
+    <message id="format.de">
+      <source>German (Germany)</source>
+      <extracomment>Format of numbers and dates: as in Germany, whatever the language.</extracomment>
+      <translation>German (Germany)</translation>
+    </message>
+    <message id="format.default">
+      <source>Default</source>
+      <extracomment>Format of numbers and dates: no choice, so that each view keeps its usual one.</extracomment>
+      <translation>Default</translation>
+    </message>
+    <message id="format.label">
+      <source>Numbers and dates</source>
+      <extracomment>Accessible name of the choice of the format of numbers and dates.</extracomment>
+      <translation>Numbers and dates</translation>
+    </message>
+    <message id="format.us">
+      <source>English (US)</source>
+      <extracomment>Format of numbers and dates: as in the United States, whatever the language.</extracomment>
+      <translation>English (US)</translation>
     </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>

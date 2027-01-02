@@ -95,7 +95,7 @@ PageCase {
 
     // The end passes between the read and the Continue, all by keyboard.
     function test_B1_keyboard() {
-        const walk = ["menuRestore", "signOut", "appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice", "restoreGo", "restoreCheck"]
+        const walk = ["menuRestore", "signOut", "appearanceSystem", "appearanceLight", "appearanceDark", "formatChoice", "languageChoice", "restoreGo", "restoreCheck"]
         open()
         check("reading", w => [w.wait])
         answer("M")

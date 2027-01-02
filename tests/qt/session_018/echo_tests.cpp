@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-018 (#1297) rows E1-E10: establish_keyed_review_authority on a disposable v22 store.
+// SESSION-018 (#1297) rows E1-E10: establish_keyed_review_authority on a disposable release.
 // One method per row of the #1297 examples table; expected values come from that table, the
 // contract header (server/include/subathon/server/timer_command_authority.hpp) and core's
 // comparison (bound_to_review, core/src/downtime_recovery.cpp), never from the implementation.

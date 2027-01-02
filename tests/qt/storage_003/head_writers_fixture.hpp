@@ -4,17 +4,13 @@
 // built as STORAGE-036's F1 family (storage_036/reader_stores.hpp:689-750) and carried at
 // v21 to "ready to resolve": the ordinary hold is closed by the linked resolution and the
 // timer is Finished, because the 867.5 probe refuses Active predecessors. The stopped store
-// is then advanced by the shipped paths to v22 and v23 or, on the domain list (#738), brought to
-// its versions 1, 2 and 3 (storage_036/domain_stores.hpp); none has a slot. A slotted variant adds
+// is then brought to the versions 1, 2 and 3 of the domain list (#738,
+// storage_036/domain_stores.hpp); none has a slot. A slotted variant adds
 // one slot and its kind-0 root on a separate connection. Every slot and root literal is encoded
 // here field by field from the contract, never read from product output. T2 (H2) reuses this
 // fixture.
 #include "../storage_035/successor_support.hpp"
-#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 #include "../storage_036/domain_stores.hpp"
-#else
-#include "../storage_036/reader_stores.hpp"
-#endif
 #include "sqlite_clock_follow_p.hpp"
 
 #include <algorithm>
@@ -231,10 +227,10 @@ inline void expect_reusable(SqliteWriter &writer) {
 }
 
 // The held-refund family: the fixture that owns the hold and the authority, the H1
-// command, and the stopped slotless stores: v22 and v23, or version 2 of the domain list (u24) and
-// version 3 that one advance made from version 1 (u25).
+// command, and the stopped slotless stores: the versions 1 (u22) and 2 (u23) of the domain list, or
+// version 2 (u24) and version 3 that one advance made from version 1 (u25).
 struct Family {
-#ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
+#ifndef SUBATHON_HEAD_WRITERS_EARLIER
     MigrationResult advance_report;
     Owned u24, u25;
     void stop(Owned p) {
@@ -247,10 +243,10 @@ struct Family {
 #else
     Owned u22, u23;
     void stop(Owned p) {
-        u22 = std::move(p);
-        advance_v22(*u22);
-        u23 = copy_of(*u22);
-        advance_v23(*u23);
+        u22 = release_store(p.get());
+        expect_domain_head(*u22, 1);
+        u23 = second_store(*u22);
+        expect_domain_head(*u23, 2);
     }
 #endif
     std::unique_ptr<live::Fixture> fin;

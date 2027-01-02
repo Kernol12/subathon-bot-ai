@@ -26,7 +26,7 @@
     },
     {
       "id": "appearance.save_failed",
-      "description": "Notice at the top of the page after the chosen theme or language could not be saved.",
+      "description": "Notice at the top of the page after the chosen theme, language or format of numbers and dates could not be saved.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -602,6 +602,46 @@
       "translations": {
         "en": {"text": "Save the channel shown by StreamElements?"},
         "de": {"text": "Den von StreamElements genannten Kanal speichern?"}
+      }
+    },
+    {
+      "id": "format.de",
+      "description": "Format of numbers and dates: as in Germany, whatever the language.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "German (Germany)"},
+        "de": {"text": "Deutsch (Deutschland)"}
+      }
+    },
+    {
+      "id": "format.default",
+      "description": "Format of numbers and dates: no choice, so that each view keeps its usual one.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Default"},
+        "de": {"text": "Standard"}
+      }
+    },
+    {
+      "id": "format.label",
+      "description": "Accessible name of the choice of the format of numbers and dates.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Numbers and dates"},
+        "de": {"text": "Zahlen und Daten"}
+      }
+    },
+    {
+      "id": "format.us",
+      "description": "Format of numbers and dates: as in the United States, whatever the language.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "English (US)"},
+        "de": {"text": "Englisch (USA)"}
       }
     },
     {

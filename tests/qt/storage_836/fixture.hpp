@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #836 STORAGE-003 live clock store fixture (rows: EXAMPLES.md). F0 is the storage_041 store
-// (tests/qt/storage_041/fixture.hpp): a disposable v22 store advanced by the guarded production
-// advance, its W1 initial unit and the slot document of the row. Every stored literal (SAS1
+// (tests/qt/storage_041/fixture.hpp): a disposable store of release 1 on the domain
+// list, its W1 initial unit and the slot document of the row. Every stored literal (SAS1
 // state, slot document, root envelope) is encoded here field by field from the grammars, never
 // produced by the code under test. Expected values come from EXAMPLES.md, derived by hand
 // from core's timer and pause rules.
@@ -382,6 +382,8 @@ template <typename Body> void commit_unit(s41::Store &store, const char *unit, B
     require(result.transaction == TransactionOutcome::committed && result.error == WorkError::none,
             QString("%1: acknowledged COMMIT").arg(unit));
 }
+// On a fresh store, and compared at the end: the rows of the spec, and those of the source units
+// from the reviewed SAS1 seed. Where both name a table, no unit writes there and the spec counts.
 inline void seed_sources(s41::Store &store) {
     commit_unit(store, "Context and receipt unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
@@ -413,6 +415,9 @@ inline void seed_sources(s41::Store &store) {
         session.commit();
         return 1;
     });
+    auto added = store.seeded_rows();
+    added.merge(storage_003_fixture::sas1_rows());
+    storage_003_fixture::expect_added(store.file(), added);
 }
 
 // The five fact ports of w2::Ports with the row's clock segments and F0's configuration. The

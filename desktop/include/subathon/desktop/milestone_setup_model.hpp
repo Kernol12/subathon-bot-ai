@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/login_model.hpp"
 
 #include <QPointer>
@@ -62,6 +63,8 @@ class MilestoneSetupModel final : public QObject {
     };
     MilestoneSetupModel(Clock &wake, std::function<Time()> now);
     ~MilestoneSetupModel() override;
+    // The saved points follow its chosen format, else the system as it is at each reply.
+    void setLanguageModel(LanguageModel &language);
     void bind(ConnectionModel &connection, LoginModel &login, MilestoneSetupTransport &transport,
               const Sources &sources = {});
     void detach();
@@ -113,6 +116,7 @@ class MilestoneSetupModel final : public QObject {
 
     Clock &wake_;
     std::function<Time()> now_;
+    std::optional<QLocale> numbers_;
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     MilestoneSetupTransport *transport_ = nullptr;

@@ -5,6 +5,7 @@
 // the closure fence must refuse through the writer, never commit or disclose.
 // The frozen W2–W4 runner and its helpers stay unchanged; the seed below repeats
 // its typed SAS1 seed through the same shipped owners.
+#include "release_store.hpp"
 #include "w2_w4_observer.hpp"
 
 #include <subathon/server/application_service.hpp>
@@ -20,23 +21,16 @@ using Transaction = TransactionOutcome;
 template <typename Body> void commit_unit(const DisposableFile &file, const char *unit, Body body) {
     SqliteWriter writer;
     require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
-            QString("%1: writer opens the authentic v22 store").arg(unit));
+            QString("%1: writer opens the release").arg(unit));
     const auto result = qt_test_support::run_work(writer, body, timeout_ms);
     require(result.transaction == Transaction::committed && result.error == WorkError::none,
             QString("%1: acknowledged COMMIT").arg(unit));
 }
 
-// The frozen W2–W4 seed: blank v22 store, the SAS1 initial unit and the three
+// The frozen W2–W4 seed: release 1, the SAS1 initial unit and the three
 // source units, each committed by its shipped owner.
 void seed(const DisposableFile &file) {
-    file.create_blank();
-    {
-        const auto witness = candidate(file, {0, detail::ClockPredecessor::blank, {}, {}});
-        SqliteWriter migrator;
-        require(migrator.open(file.path(), profile(blank_advance)) == StorageError::none,
-                "Migration writer opens the blank disposable file");
-        expect_guarded_v22_advance(migrator, compiled_successor(), witness);
-    }
+    create_release(file);
     commit_unit(file, "Initial SAS1 unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
         const auto staged = detail::stage_clock_checkpoint_initial(
@@ -72,6 +66,7 @@ void seed(const DisposableFile &file) {
         session.commit();
         return 1;
     });
+    expect_added(file, sas1_rows());
 }
 
 struct Outcome {

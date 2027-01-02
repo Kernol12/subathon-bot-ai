@@ -1170,8 +1170,11 @@ OrbitCase {
         const list = page([tip(), tip(0, {}, {contribution_id: "2", receipt_id: "2"})]), said = text => texts(shown("creditsPanel")).includes(text)
         const state = () => [controls.filter(name => !hidden(name)).length, orbit.checkedOf(item("refundStop")), item("refundConfirm").enabled, said(small[small.length - 2])]
         const reach = name => {
-            for (let i = 0; i < 12 && !item(name).activeFocus; ++i)
+            for (let i = 0, limit = 12; i < limit && !item(name).activeFocus; ++i) {
                 keyClick(Qt.Key_Tab)
+                if (item("formatChoice").activeFocus)
+                    limit = 13
+            }
             verify(item(name).activeFocus && marked(item(name)), "reached by Tab, with its mark: " + name)
             usual()
         }

@@ -113,8 +113,25 @@ MilestoneFill fill(quint64 numerator, quint64 denominator) {
 }
 } // namespace
 
-std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale,
-                                       bool details) {
+void write(MilestoneSample &sample, const QLocale &locale) {
+    auto &[shown, score, targets, usual] = sample;
+    const auto k = shown.reached;
+    shown.score = signedPoints(score, locale);
+    shown.targets.clear();
+    for (const auto target : std::as_const(targets))
+        shown.targets.append(signedPoints(target, locale));
+    if (k)
+        shown.previous = shown.targets[k - 1];
+    if (k && targets[k - 1] > score)
+        shown.deficit = points(gap(targets[k - 1], score), locale);
+    if (k < targets.size()) {
+        shown.next = shown.targets[k];
+        shown.remaining = points(gap(targets[k], score), locale);
+    }
+}
+
+std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale, bool details,
+                                       MilestoneSample *sample) {
     const auto body = bodyOf(reply);
     if (!body ||
         !hasExactMembers(*body, {"track_ref", "score_micro_points", "milestones", "completed_count",
@@ -130,12 +147,12 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
         *count > static_cast<quint64>(entries.size()))
         return std::nullopt;
 
-    MilestoneDisplay result;
+    MilestoneSample all{.score = *score};
+    auto &[result, points, targets, usual] = all;
     QStringList members{"milestone_ref", "target_micro_points"};
     if (details)
         members << "name" << "reached_utc_ms";
     QSet<QString> refs;
-    QList<qint64> targets;
     for (const auto &entry : entries) {
         const auto object = entry.toObject();
         const auto ref = object.value("milestone_ref").toString();
@@ -165,23 +182,14 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
     for (qsizetype i = 0; i < times.size(); ++i)
         if (times[i].has_value() != (i < k && times[0].has_value()))
             return std::nullopt;
-    result.score = signedPoints(*score, locale);
-    for (const auto target : targets)
-        result.targets.append(signedPoints(target, locale));
     result.reached = static_cast<int>(k);
     result.count = QString::number(k) + "/" + QString::number(targets.size());
     if (*deficit != (k && targets[k - 1] > *score ? gap(targets[k - 1], *score) : 0))
         return std::nullopt;
-    if (*deficit)
-        result.deficit = points(*deficit, locale);
-    if (k)
-        result.previous = signedPoints(targets[k - 1], locale);
     if (hasNext) {
         const auto left = distance(remaining);
         if (!left || targets[k] <= *score || *left != gap(targets[k], *score))
             return std::nullopt;
-        result.next = signedPoints(targets[k], locale);
-        result.remaining = points(*left, locale);
     } else if (!remaining.isNull()) {
         return std::nullopt;
     }
@@ -206,6 +214,9 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
     } else {
         result.positionId = k ? "scene.track.position.all_completed" : "scene.track.position.empty";
     }
+    write(all, locale);
+    if (sample)
+        *sample = all;
     return result;
 }
 

@@ -217,7 +217,7 @@ class RulesSetupModel final : public QObject {
     bool unstarted() const;
     bool ready() const;    // the draft can be tried, as the page was told
     bool readyNow() const; // and it still can
-    // The only way to tell the page: records what is known of the Start before the signal, since
+    // The way to tell the page of all but a format: records what is known of the Start first, since
     // the page reads everything during it. Without that the trial of the draft ends first, and an
     // outcome from before does not come back.
     void tell();
@@ -255,7 +255,9 @@ class RulesSetupModel final : public QObject {
     Clock &wake_;
     std::function<Time()> now_;
     std::function<QTimeZone()> askZone_;
-    QLocale locale_{QLocale::English};
+    const QLocale &reading() const { return format_ ? *format_ : locale_; }
+    QLocale locale_{QLocale::English}; // of the inputs
+    std::optional<QLocale> format_;    // instead of it for what is only read
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     RulesSetupTransport *transport_ = nullptr;

@@ -1,36 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "constraint_specimen.hpp"
+#include "release_store.hpp"
 
 namespace {
 using namespace storage_003_fixture;
 
 enum class Admission { batch, work, advance };
 
-void authenticate_drift(const DisposableFile &file, bool index_drift) {
-    SqliteReader reader;
-    require(reader.open(file.path()) == StorageError::none, "Open an independent drift reader");
+// What one open reads of a store {attempts, SQL bytes, rows, cells, value bytes}. The digest stops
+// after the history: two calls of 94 bytes, one row, one cell and 10 bytes less. The index adds one
+// row of 12 cells and 352 bytes.
+using Reading = std::array<qsizetype, 5>;
+constexpr Reading clean{6, 661, 412, 4912, 470'676}, digest_stop{4, 567, 411, 4911, 470'666},
+    index_stop{4, 567, 412, 4923, 471'018};
 
-    auto history = expected_history(22);
-    if (!index_drift) {
-        auto digest = history.back().back().toByteArray();
-        digest[0] = char(static_cast<unsigned char>(digest.at(0)) ^ 1);
-        history.back().back() = blob(digest);
-    }
-    const auto actual_history = reader.read({select_history, {}}, 23);
-    require(actual_history.error == StorageError::none, "Read the complete drift history");
-    expect_rows(actual_history.rows, history, "Exact production prefix and selected v22 digest");
-
-    const auto index =
-        reader.read({"SELECT tbl_name,sql FROM main.sqlite_schema WHERE type='index' "
-                     "AND name='subathon_test_v22_drift' LIMIT 2",
-                     {}},
-                    2);
-    require(index.error == StorageError::none, "Read the independently added index");
-    const SqlRows expected_index{
-        {QStringLiteral("subathon_clock_evidence"),
-         QStringLiteral("CREATE INDEX subathon_test_v22_drift ON subathon_clock_evidence(kind)")}};
-    expect_rows(index.rows, index_drift ? expected_index : SqlRows{},
-                "Only the index-drift specimen has the added index");
+// Opens the store and asks the guard on this writer why it refuses the store.
+void open_drifted(SqliteWriter &owner, const DisposableFile &file, bool index_drift,
+                  const std::function<void()> &called) {
+    namespace s35 = storage_035_fixture;
+    require(owner.open(file.path(), setup_profile) == StorageError::none,
+            "The drifted release opens for diagnosis");
+    require(s35::Fixture::recognition_charge(owner) == (index_drift ? index_stop : digest_stop),
+            "The exact reading up to the drift");
+    const auto hook = [called](const auto &...) {
+        called();
+        return false;
+    };
+    s35::refuse(file.path(),
+                {StorageError::invalid_options, index_drift ? MigrationReason::schema_mismatch
+                                                            : MigrationReason::catalog_mismatch},
+                [&](auto done) {
+                    const auto delivered = [done, called](MigrationResult result) {
+                        called();
+                        done(std::move(result));
+                    };
+                    return s35::Fixture::enqueue(owner, hook, delivered, hook, called);
+                });
 }
 
 struct Attempt {
@@ -61,47 +65,25 @@ class Storage003W1OpenAdmissionTests final : public QObject {
         QFETCH(bool, index_drift);
         QFETCH(int, entry);
         check([=] {
-            const auto manifest = compiled_successor();
-            DisposableFile source;
-            source.create_blank();
-            const auto witness = candidate(source, {0, detail::ClockPredecessor::blank, {}, {}});
-            DisposableFile backup;
-            source.copy_to(backup);
-            {
-                SqliteWriter owner;
-                require(owner.open(source.path(), profile(blank_advance)) == StorageError::none,
-                        "Open the admitted blank owner");
-                expect_guarded_v22_advance(owner, manifest, witness);
-            }
-            {
-                SqliteWriter owner;
-                require(owner.open(source.path(), profile(successor_inspect)) == StorageError::none,
-                        "Reopen the intact successor for exact catalog inspection");
-                expect_current(migrate(owner, request(MigrationMode::inspect, manifest)), 22, 0);
-            }
-
             DisposableFile file;
-            source.copy_to(file);
+            create_release(file);
             {
-                ConstraintSpecimen specimen(file);
-                specimen.drift(index_drift ? ConstraintSpecimen::Drift::index22
-                                           : ConstraintSpecimen::Drift::digest22);
+                SqliteWriter owner;
+                require(owner.open(file.path(), setup_profile) == StorageError::none &&
+                            storage_035_fixture::Fixture::recognition_charge(owner) == clean,
+                        "The exact reading of the intact release");
             }
-            authenticate_drift(file, index_drift);
+            drift_release(file, index_drift);
             const auto seal = file.seal();
 
             const auto reason =
                 index_drift ? MigrationReason::schema_mismatch : MigrationReason::catalog_mismatch;
-            const auto charge = index_drift ? successor_index_stop : successor_history_stop;
             const auto attempt = std::make_shared<Attempt>();
             MigrationAdmission admission{StorageError::none, MigrationReason::none};
             StorageError expected = StorageError::none;
             {
                 SqliteWriter owner;
-                require(owner.open(file.path(), profile(charge)) == StorageError::none,
-                        "Drifted v22 opens for catalog diagnosis");
-                expect_migration_rollback(migrate(owner, request(MigrationMode::inspect, manifest)),
-                                          reason);
+                open_drifted(owner, file, index_drift, [attempt] { attempt->completion = true; });
 
                 switch (static_cast<Admission>(entry)) {
                 case Admission::batch:
@@ -122,9 +104,10 @@ class Storage003W1OpenAdmissionTests final : public QObject {
                     break;
                 case Admission::advance:
                     expected = StorageError::invalid_options;
+                    auto command = request(MigrationMode::advance, compiled_successor());
+                    command.cancel = [attempt](auto) { return attempt->body = true; };
                     admission = SqliteMigrationRunner::enqueue(
-                        owner, request(MigrationMode::advance, manifest),
-                        [attempt](auto) { attempt->completion = true; });
+                        owner, std::move(command), [attempt](auto) { attempt->completion = true; });
                     break;
                 }
 
@@ -133,7 +116,8 @@ class Storage003W1OpenAdmissionTests final : public QObject {
                             QTest::qWaitFor([attempt] { return attempt->drained; }, 10000),
                         "Shutdown drains the writer before checking admission and callbacks");
             }
-            require(file.seal() == seal, "Before-open and after-shutdown database seals match");
+            require(file.seal() == seal && !QFileInfo::exists(file.path() + "-journal"),
+                    "Before-open and after-shutdown database seals match");
             require(admission.error == expected,
                     QString("Inspection-only synchronous admission: expected %1, got %2")
                         .arg(static_cast<int>(expected))
@@ -147,34 +131,16 @@ class Storage003W1OpenAdmissionTests final : public QObject {
 
     void inspectionOnlyRefusesIdleOwnerWork() {
         check([] {
-            const auto manifest = compiled_successor();
             DisposableFile file;
-            file.create_blank();
-            const auto witness = candidate(file, {0, detail::ClockPredecessor::blank, {}, {}});
-            DisposableFile backup;
-            file.copy_to(backup);
-            {
-                SqliteWriter owner;
-                require(owner.open(file.path(), profile(blank_advance)) == StorageError::none,
-                        "Open the admitted blank owner");
-                expect_guarded_v22_advance(owner, manifest, witness);
-            }
-            {
-                ConstraintSpecimen specimen(file);
-                specimen.drift(ConstraintSpecimen::Drift::digest22);
-            }
-            authenticate_drift(file, false);
+            create_release(file);
+            drift_release(file, false);
             const auto seal = file.seal();
 
             bool ran = false;
             SqliteWorkResult result{};
             {
                 SqliteWriter owner;
-                require(owner.open(file.path(), profile(successor_history_stop)) ==
-                            StorageError::none,
-                        "Digest-drifted v22 opens for catalog diagnosis");
-                expect_migration_rollback(migrate(owner, request(MigrationMode::inspect, manifest)),
-                                          MigrationReason::catalog_mismatch);
+                open_drifted(owner, file, false, [&ran] { ran = true; });
                 result = owner.run_idle_owner_work([&](auto context) {
                     ran = true;
                     const auto session = context.begin();
@@ -199,7 +165,8 @@ class Storage003W1OpenAdmissionTests final : public QObject {
                         .arg(static_cast<int>(result.error))
                         .arg(ran));
             require(!ran, "Inspection-only admission never invokes the idle work body");
-            require(file.seal() == seal, "Inspection-only idle work leaves the store unchanged");
+            require(file.seal() == seal && !QFileInfo::exists(file.path() + "-journal"),
+                    "Inspection-only idle work leaves the store unchanged");
         });
     }
 };
