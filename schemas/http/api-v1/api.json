@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 27 to 45 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927, #1677, #1944); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 46 (#1849, #1874, #1847, #1959, #1576, #1960, #1967, #1877, #1986, #1588, #2029, #2069, #1927, #1677, #1944, #1680); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and its read, milestone progress and details reads, timer lifecycle and outstanding debt, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, credited support, reported refunds, exchange rates, setup time, setup rules, setup milestones, overlay scene, scene link, scene command and review after restore families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -2566,8 +2566,8 @@
     "/api/v1/setup/trial": {
       "post": {
         "operationId": "runSetupTrial",
-        "summary": "Try one synthetic cheer against the configured rules",
-        "description": "Owner-only projection with api.setup-trial.v1. No operation_id or fresh authentication. See docs/contracts/http-api-setup-trial-v1.md.",
+        "summary": "Try one synthetic event against the configured rules",
+        "description": "Owner-only projection with api.setup-trial.v1, and with api.setup-trial-kinds.v1 for a body with a kind. No operation_id or fresh authentication. See docs/contracts/http-api-setup-trial-v1.md.",
         "security": [
           {"DesktopAccountSession": []},
           {"BrowserAccountSession": []}
@@ -2581,7 +2581,7 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": {"$ref": "#/components/schemas/SetupTrialRequest"}
+              "schema": {"$ref": "#/components/schemas/GuidedTrialRequest"}
             }
           }
         },
@@ -4428,6 +4428,34 @@
           "bits": {"type": "string", "pattern": "^(?:[1-9][0-9]{0,5}|1000000)(?![\\s\\S])"}
         }
       },
+      "GuidedTrialRequest": {
+        "description": "The Bits or one of four samples, for the setup trial alone. An amount has at most 256 digits before and after the point together and an exponent of at most 256 in absolute value, which are documented obligations.",
+        "oneOf": [
+          {"$ref": "#/components/schemas/SetupTrialRequest"},
+          {
+            "type": "object", "additionalProperties": false, "required": ["kind", "tier"],
+            "properties": {"kind": {"const": "new_subscription"}, "tier": {"enum": ["1000", "2000", "3000"]}}
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["kind", "tier"],
+            "properties": {"kind": {"const": "reported_resub"}, "tier": {"enum": ["1000", "2000", "3000"]}}
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["kind", "tier", "gift_count"],
+            "properties": {
+              "kind": {"const": "gift_bundle"}, "tier": {"enum": ["1000", "2000", "3000"]},
+              "gift_count": {"$ref": "#/components/schemas/SetupTrialRequest/properties/bits"}
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["kind", "amount"],
+            "properties": {
+              "kind": {"const": "tip"},
+              "amount": {"type": "string", "maxLength": 512, "pattern": "^(?=[^eE]*[1-9])(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\\s\\S])"}
+            }
+          }
+        ]
+      },
       "SetupTrialResult": {
         "oneOf": [
           {
@@ -4453,6 +4481,30 @@
               "disposition": {"const": "not_simulated"},
               "reason": {"enum": ["limit_reached", "missing_fact", "unsupported_rule"]}
             }
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["simulated", "kind", "matched_rules", "main_delta_ms", "main_after_ms",
+                         "score_delta_micro_points", "limited", "not_covered"],
+            "properties": {
+              "simulated": {"const": true},
+              "kind": {"type": "string"},
+              "tier": {"enum": ["1000", "2000", "3000"]},
+              "gift_count": {"$ref": "#/components/schemas/SetupTrialRequest/properties/bits"},
+              "amount": {"$ref": "#/components/schemas/GuidedTrialRequest/oneOf/4/properties/amount"},
+              "reporting_currency": {"$ref": "#/components/schemas/SetupStatus/properties/reporting_currency"},
+              "matched_rules": {"$ref": "#/components/schemas/SetupStatus/properties/rule_count"},
+              "main_delta_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              "main_after_ms": {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              "score_delta_micro_points": {"$ref": "#/components/schemas/MilestoneMicroPoints"},
+              "limited": {"type": "boolean"},
+              "not_covered": {"$ref": "#/components/schemas/SetupTrialResult/oneOf/0/properties/not_covered"}
+            },
+            "oneOf": [
+              {"properties": {"kind": {"enum": ["new_subscription", "reported_resub"]}, "gift_count": false, "amount": false, "reporting_currency": false}, "required": ["tier"]},
+              {"properties": {"kind": {"const": "gift_bundle"}, "amount": false, "reporting_currency": false}, "required": ["tier", "gift_count"]},
+              {"properties": {"kind": {"const": "tip"}, "tier": false, "gift_count": false}, "required": ["amount", "reporting_currency"]}
+            ]
           }
         ]
       },
