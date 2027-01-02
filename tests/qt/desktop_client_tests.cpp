@@ -5962,7 +5962,7 @@ class DesktopClientTests : public QObject {
                    " No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No, Points " + points + " > " +
                    points + " | 2. Beta: Off // [Save]";
         };
-        const QString typed = "page.time -0.40 rules.ms | rules.points 0,000001";
+        const QString typed = kListTime + " | rules.points 0,000001";
         for (const QString name : {"de_DE", "en_US"}) {
             DraftRig r;
             r.model.setLanguageModel(language);
