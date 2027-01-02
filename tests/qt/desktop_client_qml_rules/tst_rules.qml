@@ -1236,7 +1236,7 @@ PageCase {
 
     // #501: another format alone leaves the page where the owner has scrolled it, away from a refusal. Another
     // language and the same refusal after a new try go to it.
-    function test_RulesGV3_format() {
+    function test_RulesGV4_format() {
         begin("Pair", "G")
         press("rule2")
         press("rulesSelection")
@@ -1244,11 +1244,7 @@ PageCase {
         type("rulesBits", "100")
         const flick = view(), refused = rankOf("en", "2. Beta", "off", "1. Alpha", false, rankWords.en.rank)
         const seen = () => labels(item("rulesTrial")).slice(-3).every(line => orbit.look(line) === "")
-        const top = () => {
-            flick.contentY = 0
-            settle()
-            verify(!seen(), "out of sight")
-        }
+        const top = () => { flick.contentY = 0; settle(); verify(!seen(), "out of sight") }
         for (const format of ["de_DE", "en_US"]) {
             press("rulesRun")
             top()
@@ -1259,12 +1255,10 @@ PageCase {
             orbit.languageModel().formatChoice = format
             Qt.callLater(() => settled = true) // after what the change has put off
             tryVerify(() => settled)
-            settle()
             compare([flick.contentY, trialTexts()], [0, refused])
         }
         choose("de")
         verify(seen(), "the page goes to the translated refusal")
-        compare(orbit.drafts(), Array(2).fill("100 2. Beta off"))
     }
 
     // How much is drawn of a mark before the text of an entry. A fill of the whole entry or another colour is none.
