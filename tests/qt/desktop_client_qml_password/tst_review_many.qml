@@ -372,6 +372,9 @@ OrbitCase {
                 for (const scale of [1, 1.5]) {
                     resize(scale)
                     settle()
+                    for (let i = 0; i < 12; ++i)
+                        keyClick(Qt.Key_PageUp)
+                    settle()
                     const spots = labels(panel).concat(item("reviewRate2")).map(at), drawn = new Set()
                     verify(spots.every((a, i) => spots.slice(i + 1).every(b => a.bottom <= b.y || b.bottom <= a.y || a.right <= b.x || b.right <= a.x)), "no text over another")
                     compare([flick.contentWidth, flick.contentY], [flick.width, 0], "no scrolling sideways")
@@ -382,9 +385,6 @@ OrbitCase {
                         seen.drawn.forEach(text => drawn.add(text))
                     }
                     compare(said.filter(text => !drawn.has(text)), [], "every text was drawn on the way down")
-                    for (let i = 0; i < 12; ++i)
-                        keyClick(Qt.Key_PageUp)
-                    settle()
                 }
                 resize(1)
                 settle()
