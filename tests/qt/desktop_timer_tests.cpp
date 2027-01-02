@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QMetaEnum>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <initializer_list>
@@ -425,6 +426,20 @@ struct DebtRig : test::SignOutPeer, CorrectionRig {
         return all.join(' ').simplified();
     }
 };
+
+// #501, F1 and F2: lets the model follow the chosen format, and says whether it can.
+template <class Model> bool follow(Model &model, LanguageModel &language) {
+    if constexpr (requires { model.setLanguageModel(language); }) {
+        model.setLanguageModel(language);
+        return true;
+    }
+    return false;
+}
+// What tells a page that this property has changed.
+QMetaMethod signalOf(const QObject &model, const char *property) {
+    const auto *meta = model.metaObject();
+    return meta->property(meta->indexOfProperty(property)).notifySignal();
+}
 
 } // namespace
 
@@ -1945,6 +1960,77 @@ class DesktopTimerTests : public QObject {
         QVERIFY(f.tell("1", test::active({{"main_ms", "0"}, {"awaiting_confirmation", true}})));
         QCOMPARE(f.timer.statusId(), "timer.status.awaiting_confirmation");
         QCOMPARE(f.lines, (QStringList{"2562047788015:12:55,807", "0:00:01", "0:00:00,001"}));
+    }
+
+    // #501 part B2a, F1 and F2: a format chosen while something is shown changes only its spelling.
+    void F1_theChosenFormatOfACorrection() {
+        const auto paused = [](const char *mainMs) {
+            return test::active({{"main_ms", mainMs}, {"pause_reasons", QJsonArray{"manual"}}});
+        };
+        DebtRig f;
+        LanguageModel language("en_US", std::nullopt);
+        const bool bound = follow(f.timer, language);
+        QVERIFY(f.tell("7", paused("100"), kHeld) && f.ask("removeTime", "0:00:00.150"));
+        QCOMPARE(f.owed() + ' ' + f.shown(), "0:00:00.007 Question -0:00:00.150 - - - -");
+        const auto countdown = f.timer.countdownText();
+        QSignalSpy debt(&f.timer, signalOf(f.timer, "debt"));
+        QSignalSpy amounts(&f.timer, signalOf(f.timer, "correctionAmounts"));
+        language.setFormatChoice("de_DE");
+        QCOMPARE(f.owed(), "0:00:00,007");
+        QVERIFY(bound && debt.count() && amounts.count());
+        QCOMPARE(f.shown(), "Question -0:00:00,150 - - - -");
+        QCOMPARE(f.timer.countdownText(), countdown);
+        QVERIFY(f.wire.calls.size() == 1 && f.confirm("CarryTimeDebt"));
+        const auto id = f.sent("-150", kHeld, {}, "carry_time_debt");
+        const auto body = f.wire.calls.last().body;
+        QVERIFY(!id.isEmpty() && f.wire.calls.size() == 2);
+        QVERIFY(f.wire.answer(test::unknownOutcome()));
+        QVERIFY(f.tell("7", paused("100"), kHeldNewer));
+        language.setFormatChoice("en_US");
+        QCOMPARE(f.shown(), "Unconfirmed -0:00:00.150 - - - -");
+        QVERIFY(f.wire.calls.size() == 3 && f.act("retryCorrection"));
+        QVERIFY(f.wire.calls.size() == 4 && f.wire.calls.last().body == body);
+        QVERIFY(f.wire.answer(corrected("-150 -100 0 50 0 0")));
+        language.setFormatChoice("de_DE");
+        QCOMPARE(f.shown(), "Recorded -0:00:00,150 -0:00:00,100 - - -");
+        QCOMPARE(f.added() + ' ' + f.owed(), "0:00:00,050 0:00:00,007");
+        QVERIFY(f.tell("57", paused("0"), kHeldNewer) && f.wire.calls.size() == 5);
+        QCOMPARE(f.owed(), "0:00:00,057");
+        language.setFormatChoice("");
+        QCOMPARE(f.shown(), "Recorded -0:00:00.150 -0:00:00.100 - - -");
+        QCOMPARE(f.added() + ' ' + f.owed(), "0:00:00.050 0:00:00.057");
+        // Without a choice the debt is spelled as it is read, and the receipt as it came.
+        const auto german = useLocale(QLocale::German);
+        QCOMPARE(f.added() + ' ' + f.owed(), "0:00:00.050 0:00:00,057");
+    }
+
+    void F2_theChosenFormatOfARestoredEvent() {
+        test::RestoreRig rig;
+        LanguageModel language("en_US", std::nullopt);
+        const bool bound = follow(rig.model, language);
+        const auto english =
+            test::restoreFacts("active main 0:01:30.500 0:02:00.250 waiting false");
+        const QString german =
+            "1. Januar 1970, 05:45:02 (UTC+5:45) active main 0:01:30,500 "
+            "0:02:00,250 waiting false timer.reason.manual,timer.reason.schedule "
+            "1. Januar 1970, 05:45:01 (UTC+5:45) "
+            "1. Januar 1970, 05:46 (UTC+5:45) false";
+        QVERIFY(rig.enter());
+        QVERIFY(rig.answer(200, test::restoreM({"90000", "90500", "120000", "120250"})));
+        rig.model.ask();
+        QCOMPARE(test::restoreLine(rig.model.facts()), english);
+        QSignalSpy facts(&rig.model, signalOf(rig.model, "facts"));
+        language.setFormatChoice("de_DE");
+        QCOMPARE(test::restoreLine(rig.model.facts()), german);
+        QVERIFY(bound && facts.count());
+        // Without a choice it is again as the system had it at the reply.
+        QLocale::setDefault(QLocale(QLocale::German));
+        language.setFormatChoice("");
+        QCOMPARE(test::restoreLine(rig.model.facts()), english);
+        QCOMPARE(rig.state(), "facts asking check offered 1 0 1 1");
+        QVERIFY(rig.send());
+        language.setFormatChoice("de_DE");
+        QCOMPARE(rig.state(), "overlay.running offered pending 1 1 1 1");
     }
 
   private:

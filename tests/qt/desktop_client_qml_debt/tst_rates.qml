@@ -389,6 +389,49 @@ OrbitCase {
         sends(...sent, "refresh 20")
     }
 
+    // F4 (#501): another format changes the spelling of the facts and of the kept outcome, and nothing else.
+    function test_B4_format() {
+        const body = status(facts({requests: "1234", uncertain: "1001", fetch_age_ms: "3600001", last_failure: {attempt: "8", utc_ms: "-82800000"}})), held = "The request has to wait."
+        const west = (clock, date) => date + ", " + clock + " (UTC-5)", after = (caption, all = texts(shown("ratesPanel"))) => all[all.indexOf(caption) + 1]
+        // The whole page in New York, and the outcome, whose zone is the one of its answer.
+        const both = (first, last, before, decimal, group) => {
+            says(words({last: ["Last successful fetch", west("19:00:01", last + " 2026")], age: "1:00:00" + decimal + "001 · Within limit", work: ["Last failed attempt", west("20:00", before + " 1969")],
+                        slot: west("05:00", first), earliest: west("05:02", first), days: [[first + " · Within limit", west("19:00:01", last + " 2026")]], usage: ["1" + group + "234", "1" + group + "001"]}))
+            above(choice, fetch, held, "The source asked us to wait.", "Earliest allowed", moment("15:47", first))
+        }
+        const german = () => both("1. Januar 2027", "31. Dezember", "30. Dezember", ",", "."), english = () => both("1 January 2027", "31 December", "30 December", ".", ",")
+        const format = name => { orbit.languageModel().formatChoice = name; settle() }
+        begin("ratesFetch")
+        act("ratesFetch", () => refuse(503, "outcome_unknown"), body)
+        keyClick(Qt.Key_PageDown)
+        settle()
+        const place = () => [view().contentY, win.activeFocusItem.objectName], before = place()
+        verify(before[0] > 0)
+        compare(after("This server’s usage"), "1,234")
+        format("de_DE")
+        compare(after("This server’s usage"), "1.234")
+        compare([after("Of those, delivery uncertain"), after("Age at last check")], ["1.001", "1:00:00,001 · Within limit"])
+        compare(place(), before)
+        above(choice, fetch, restart, lost, fetch, "Retry")
+        reads(2)
+        sends("refresh 1")
+        act("ratesRetry", () => receipt("held", {cause: "provider_wait", attempt: "9", eligible_utc_ms: utc(36120000)}))
+        orbit.newYork()
+        for (const [name, date] of [["en_US", "1 January 2027"], ["de_DE", "1. Januar 2027"]]) {
+            format(name)
+            saysAlone("Please wait…")
+            compare(after("Earliest allowed", wording(rest("ratesCommands"))), moment("15:47", date))
+        }
+        answer(body)
+        german()
+        for (const [name, shows] of [["en_US", english], ["de_DE", german], ["", english]]) {
+            format(name)
+            shows()
+        }
+        reads(3)
+        sends("refresh 1", "again")
+    }
+
     function test_B5_lost_choice() {
         begin("ratesChoose", none)
         orbit.script("negotiate", 0)

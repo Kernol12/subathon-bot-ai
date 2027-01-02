@@ -5,6 +5,7 @@
 #include "desktop_overlay_links_fixture.hpp"
 
 #include <QDateTime>
+#include <QSignalSpy>
 #include <QTest>
 
 using namespace subathon::desktop;
@@ -91,6 +92,32 @@ class DesktopOverlayLinksTests : public QObject {
         QVERIFY(r.read(at(QString::number(std::numeric_limits<qint64>::min()))));
         QCOMPARE(r.at(), "active replace revoke on");
         QCOMPARE(r.row()["changed"].toString(), "");
+    }
+
+    // F3 (#501): the same moment in the chosen format, which wins over the language.
+    void M01_format() {
+        OverlayRig r;
+        r.signIn();
+        const QDateTime local(QDate(2026, 12, 24), QTime(19, 16));
+        const auto timer = with(linkState("timer", "active 4"), "changed_utc_ms",
+                                QString::number(local.toMSecsSinceEpoch()));
+        QVERIFY(r.read(linkStates(QJsonArray{timer, linkState("progress", "none")})));
+        const auto *meta = r.model.metaObject();
+        QSignalSpy rows(&r.model, meta->property(meta->indexOfProperty("rows")).notifySignal());
+        for (const auto &[format, language, date, clock] :
+             {std::tuple("de_DE", "en", "24.12.", "19:16"),
+              {"en_US", "en", "12/24/", "7:16"},
+              {"en_US", "de", "12/24/", "7:16"},
+              {"", "de", "24.12.", "19:16"}}) {
+            rows.clear();
+            r.language.setFormatChoice(format);
+            QVERIFY(r.language.setLanguage(language));
+            const auto shown = r.row()["changed"].toString();
+            QVERIFY2(shown.contains(date) && shown.contains(clock), qPrintable(shown));
+            QVERIFY(rows.count());
+        }
+        QCOMPARE(r.at() + ' ' + r.row()["revision"].toString(), "active replace revoke on 4");
+        QVERIFY(r.linkValid && r.linkCalls.size() == 1);
     }
 
     void M01_badReads_data() {

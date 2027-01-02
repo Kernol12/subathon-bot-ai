@@ -108,6 +108,16 @@ PageCase {
         tabTo("restoreGo")
         key(Qt.Key_Space, "restoreCancel")
         check("ask", w => [...clock(w), w.ask, w.cancel, w.confirm], "restoreCancel")
+        // Another format of the dates (#501), and back, is no news of the page.
+        keyClick(Qt.Key_PageDown)
+        settle()
+        const place = () => [view().contentY, win.activeFocusItem.objectName, hidden("restoreConfirm")], before = place()
+        verify(before[0] > 0)
+        for (const format of ["de_DE", ""]) {
+            orbit.languageModel().formatChoice = format
+            settle()
+            compare(place(), before)
+        }
         key(Qt.Key_Escape, "restoreGo")
         check("kept", w => [...clock(w), w.go, w.check], "restoreGo")
         sent("1")
