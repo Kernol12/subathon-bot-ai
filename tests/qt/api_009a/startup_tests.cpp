@@ -873,8 +873,8 @@ class ProgramTests final : public QObject {
         });
     }
 
-    // #1498: container-service checks its mounts before the ordinary start. Each row changes one
-    // fact of the good site.
+    // #1498: container-service checks its mounts before the ordinary start. Each row
+    // changes the good site, all but M10 by one fact.
     void M_containerSite_data() {
         QTest::addColumn<ContainerChange>("change");
         QTest::addColumn<uid_t>("uid");
@@ -904,7 +904,8 @@ class ProgramTests final : public QObject {
         add("M10-new-store-and-lock", "", [](auto &site) { // An interrupted first start.
             auto &store = site.at("/var/lib/subathon/state/store.sqlite");
             store.empty = site.at("/var/lib/subathon/state/backups").empty = true;
-            site["/var/lib/subathon/state/store.sqlite.lock"] = store;
+            auto &lock = site["/var/lib/subathon/state/store.sqlite.lock"] = store;
+            lock.file.second = site.size();
         });
         add("M11-unreadable-configuration", "configuration",
             [](auto &site) { site.at("/etc/subathon/server/server.json").readable = false; });
@@ -934,6 +935,14 @@ class ProgramTests final : public QObject {
         QVERIFY(!container::below(at("data"), at("server"), at("keys")));
         QVERIFY(container::below(at("data"), at("server"), at("data/state/input")));
         QVERIFY(container::below(at("data"), at("data/state/input"), at("keys")));
+        QVERIFY(QFile::link(site.filePath("keys"), site.filePath("data/link"))); // Not followed.
+        QVERIFY(!container::below(at("data"), at("server"), at("keys")));
+        // This folder can be listed, but what it holds cannot be looked up.
+        QVERIFY(QDir(site.path()).mkpath("data/closed/inside"));
+        QCOMPARE(::chmod(at("data/closed").c_str(), 0400), 0);
+        const bool refused = container::below(at("data"), at("server"), at("keys"));
+        QCOMPARE(::chmod(at("data/closed").c_str(), 0700), 0);
+        QVERIFY(refused);
     }
 
     void A11_drain() {
