@@ -117,18 +117,23 @@ inline const std::string configuration = "/etc/subathon/server/server.json",
 }
 
 // Whether the folder `server` or `keys` lies below `data`. A bind mount keeps device and inode.
-// This follows no link and skips a folder that it may not enter. Another failure counts as found.
+// This follows no link. Only a folder that cannot be listed is skipped. Everything else that cannot
+// be looked up counts as found.
 [[nodiscard]] inline bool below(const std::string &data, const std::string &server,
                                 const std::string &keys) {
     using namespace std::filesystem;
-    const auto one = look(server), two = look(keys);
+    struct stat one{}, two{}, found{};
+    if (::lstat(server.c_str(), &one) != 0 || ::lstat(keys.c_str(), &two) != 0)
+        return true;
+    const auto is = [&found](const struct stat &input) {
+        return found.st_dev == input.st_dev && found.st_ino == input.st_ino;
+    };
     std::error_code error;
     recursive_directory_iterator at(data, directory_options::skip_permission_denied, error), end;
-    for (; one && two && !error && at != end; at.increment(error))
-        if (const auto found = look(at->path());
-            found && S_ISDIR(found->mode) && (found->file == one->file || found->file == two->file))
+    for (; !error && at != end; at.increment(error))
+        if (::lstat(at->path().c_str(), &found) != 0 || is(one) || is(two))
             return true;
-    return !one || !two || error;
+    return bool(error);
 }
 
 // The same for this process, and both keys can be used. The key is dropped again. From here on
