@@ -58,8 +58,8 @@ folders above `SITE`. Every folder in it has mode 0700 and belongs to this accou
 | `keys/` | `/etc/subathon/keys`, read-only | `credential.key` 0400 |
 | `data/` with `state/`, `state/backups/` and `assets/` | `/var/lib/subathon` | `state/store.sqlite` 0600 |
 
-Make the site **once**, with the installed release, the [server file](../README.md#server-file) and the
-[public backup key](../README.md#public-backup-key-on-the-server) `SBK1-...`:
+Make the site **once**, with the installed release and its [library paths](../native/README.md#builder-handoff), your
+[server file](../README.md#server-file) and the [public backup key](../README.md#public-backup-key-on-the-server):
 
 ```sh
 umask 077 && mkdir SITE && cd SITE && mkdir -p server keys data/assets data/state/backups &&
