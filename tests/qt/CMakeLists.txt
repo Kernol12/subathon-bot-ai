@@ -1200,10 +1200,14 @@ if(SUBATHON_BUILD_RATES_009_STAGE2)
     target_compile_definitions(server_rates_009_plan_store PRIVATE
         STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json"
         RATES_009_DONOR="${storage_021_donors}/v22-1024.sqlite")
-    # #738: P1-P8 and P10-P19 on the domain list, without the donor; all others on the plain list.
+    # #738: P9 on the plain list, all others on the domain list without the donor. The program of the
+    # guard writes their two stopped stores of release 1.
     subathon_add_domain_suite(server_rates_009_plan_store rates-009-plan-store)
     target_link_libraries(server_rates_009_plan_store_domain PRIVATE subathon_rule_chain_state
         subathon_sqlite_contributions)
+    target_compile_definitions(server_rates_009_plan_store_domain PRIVATE
+        SUBATHON_GUARD_PROGRAM="$<TARGET_FILE:server_storage_021_guard>")
+    add_dependencies(server_rates_009_plan_store_domain server_storage_021_guard)
     set_tests_properties(rates-009-plan-store.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor)
 endif()
 

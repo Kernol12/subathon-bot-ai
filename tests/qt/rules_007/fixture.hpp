@@ -310,17 +310,41 @@ class Scenario {
         return advanced == ChainRefusal::none ? host->start() : advanced;
     }
     // #738, on the releases of format 2 alone: right before the step, after the arrival of "R", the
-    // v23 store of this head, receipt 2 with its attempt, the allocator at 2, and nothing else.
+    // v23 store of this head, receipt 2 with its attempt, the allocator at 2, and nothing else. The
+    // same without that store: both receipts and attempts as literals, and the fixed digest of the
+    // start once the second of each is taken away in memory. A row in any other table changes it.
     void expect_arrival() const {
 #ifdef SUBATHON_RULES_007_RELEASES
-        const auto row = [](const QByteArray &cells) { // the type and the bytes; I is receipt 2
+        // The type and the bytes; I is the ID of receipt `id`.
+        const auto row = [](const QByteArray &cells, char id = 2) {
             frozen_v38::Row out;
             for (const auto &c : cells.split(' '))
-                out.push_back(c == "I" ? frozen_v38::Cell{'b', QByteArray(7, '\0') + '\2'}
+                out.push_back(c == "I" ? frozen_v38::Cell{'b', QByteArray(7, '\0') + id}
                                        : frozen_v38::Cell{c.at(0), c.sliced(1)});
             return out;
         };
         const auto actual = domain::contents(path());
+        const auto expect = [&actual](const char *table, const frozen_v38::Rows &rows) {
+            const auto wrong =
+                frozen_v38::compare_rows(QString(table) + " row ", actual.at(table), rows);
+            require(wrong.isEmpty() && actual.at(table) == rows, wrong.join(", "));
+        };
+        expect("subathon_receipts",
+               {row("i1 I bseed baccount bevent bid-seed-origin bcheer i1 n n n n n n n n n i1000 "
+                    "bconnection barrival-cfg bctx",
+                    1),
+                row("i2 I btwitch baccount bevent bid-R bcheer i1 n n n n n n n n n i1000 "
+                    "bconnection barrival-cfg bctx")});
+        expect(
+            "subathon_receipt_attempts",
+            {row("i1 I i1 bcheer i1 n n n n n n n n n i1000 bconnection barrival-cfg bctx i0", 1),
+             row("i2 I i1 bcheer i1 n n n n n n n n n i1000 bconnection barrival-cfg bctx i0")});
+        expect("subathon_receipt_allocator", {row("i1 i1 I")});
+        auto start = actual;
+        start.at("subathon_receipts").pop_back();
+        start.at("subathon_receipt_attempts").pop_back();
+        start.at("subathon_receipt_allocator") = {row("i1 i1 I", 1)};
+        domain::expect_digest(path(), start, donors().at(v23_base()).digest);
         auto expected = donors().at(v23_base()).tables;
         expected.at("subathon_receipts")
             .push_back(row("i2 I btwitch baccount bevent bid-R bcheer i1 n n n n n n n n n i1000 "
