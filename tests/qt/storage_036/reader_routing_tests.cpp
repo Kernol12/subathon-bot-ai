@@ -14,13 +14,15 @@
 // reach that state through the shipped owner (867.5).
 // E7 (rate overrides) is tests PR 2 (867.10), with V867T-4.
 //
-// #738: the same source is two programs. storage-036-readers has the plain list and the stores that
-// v21 to v23 make: P, the forged heads and H21. storage-036-readers-domain has the domain list and
+// #738: the same source is two programs. storage-036-readers has the plain list, P, the forged heads
+// and H21. Its S22 and S23 are P with one and two more history rows, not stores of those versions,
+// only copied for the forgeries, never opened. storage-036-readers-domain has the domain list and
 // the other tags with their old names, S22 now on version 1, S23 on 2, S24 on 3, D and I on 1 and
 // U on 3 (domain_stores.hpp).
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
 #include "domain_stores.hpp"
 #else
+#include "../storage_035/v38_entry.hpp"
 #include "reader_stores.hpp"
 #endif
 
@@ -44,8 +46,47 @@ void expect_refused_open(const s3::DisposableFile &file, MigrationReason reason)
 constexpr int routed_stores[]{st::P,    st::Fa22, st::Fa23, st::Fb22,
                               st::Fb23, st::Fc22, st::Fc23, st::H21};
 
-// Each forged store differs from its intact v22 or v23 store in exactly the named rows.
+// Each row of a stopped store as quote() spells it, by table, without the header and the history.
+std::map<QString, SqlRows> business(const s3::DisposableFile &file) {
+    std::map<QString, SqlRows> out;
+    const auto read = [&file](const QString &sql) { return s3::read_stopped(file, sql, 2048); };
+    for (const auto &table : read("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT "
+                                  "IN ('subathon_catalog','subathon_migration_history')")) {
+        const auto name = table[0].toString();
+        QStringList cells{"rowid"};
+        for (const auto &column : read("SELECT name FROM pragma_table_info('" + name + "')"))
+            cells << "quote(" + column[0].toString() + ')';
+        out[name] = read("SELECT " + cells.join(',') + " FROM " + name + " ORDER BY rowid");
+    }
+    return out;
+}
+
+// The stores of one family from the stopped P: S22 and S23 by the frozen history rows alone.
+Stores derive_artificial(Owned p) {
+    Stores out;
+    const auto history = scene_publications_v38::history38();
+    for (const auto &[top, last] : {std::pair{st::S22, 22}, {st::S23, 23}}) {
+        out[top] = copy_of(*p);
+        detached(out[top]->path(), [&](QSqlQuery &q) {
+            for (int i = 21; i < last; ++i) {
+                require(q.prepare("INSERT INTO subathon_migration_history VALUES(?,?,?)"),
+                        "Prepare one frozen history row");
+                for (const auto &cell : history[i])
+                    q.addBindValue(cell);
+                require(q.exec() && q.numRowsAffected() == 1, "Append one frozen history row");
+            }
+        });
+    }
+    forge(out, std::move(p));
+    return out;
+}
+
+// Each artificial store is P with the history of its version, and each forged store differs from it
+// in exactly the named rows.
 void expect_forged(const Stores &made) {
+    const auto &p = *made.at(st::P);
+    const auto rows_of_p = business(p);
+    require(rows_of_p.size() > 50, "P has the tables of the application");
     const auto header = [](const s3::DisposableFile &file) {
         return s3::read_stopped(file, "SELECT * FROM subathon_catalog", 2);
     };
@@ -58,7 +99,9 @@ void expect_forged(const Stores &made) {
         const auto history = top == st::S22 ? s3::expected_history(22) : s3::history23();
         s3::expect_rows(s3::read_stopped(intact, s3::select_history, 24), history,
                         "Intact history");
-        require(header(intact) == own, "Intact header");
+        require(header(intact) == own && objects(intact) == objects(p) &&
+                    business(intact) == rows_of_p,
+                "The header, and every object and row of P");
         const int fa = top == st::S22 ? st::Fa22 : st::Fa23;
         auto rows = history; // The high tail stays above 21 rows.
         rows.remove(1, history.size() - 21);
@@ -69,8 +112,9 @@ void expect_forged(const Stores &made) {
             const auto &file = *made.at(store);
             s3::expect_rows(s3::read_stopped(file, s3::select_history, 24), expected,
                             QString("History of ") + store_names[store]);
-            require(header(file) == name && objects(file) == objects(intact),
-                    QString("Header and schema of ") + store_names[store]);
+            require(header(file) == name && objects(file) == objects(intact) &&
+                        business(file) == rows_of_p,
+                    QString("Header, schema and rows of ") + store_names[store]);
         }
     }
     require(header(*made.at(st::H21)) == foreign, "Header of H21");
@@ -89,7 +133,7 @@ class Storage036ReaderRoutingTests final : public QObject, ReaderStores {
 #ifdef SUBATHON_SUCCESSOR_DOMAIN_LIST
             derived = derive_domain;
 #else
-            derived = derive_below_v24;
+            derived = derive_artificial;
 #endif
             build_a();
             build_g();

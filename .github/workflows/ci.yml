@@ -972,7 +972,7 @@ jobs:
           import xml.etree.ElementTree as ET
 
           expected = {
-              "storage-003-catalog.suite": "32",
+              "storage-003-catalog.suite": "33",
               "storage-003-w1-writer.suite": "8",
               "storage-003-w1-open-admission.suite": "9",
               "storage-003-w1-admission-supplement.suite": "4",
@@ -980,7 +980,7 @@ jobs:
               "storage-003-w2-w4-probes.suite": "10",
               "storage-003-head-writers.suite": "45",
               "storage-003-head-writers-domain.suite": "13",
-              "storage-033-stage1.suite": "53",
+              "storage-033-stage1.suite": "44",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
           cases = root.findall("testcase")

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "constraint_specimen.hpp"
+#include "release_store.hpp"
 
 namespace {
 using namespace storage_003_fixture;
+
+using Guard = storage_035_fixture::Fixture;
 
 void expect_admission(MigrationAdmission actual, StorageError error, MigrationReason reason,
                       const QString &subject) {
@@ -38,88 +40,61 @@ class Storage003W1AdmissionSupplementTests final : public QObject {
     void guardedAdvanceAdmission() {
         QFETCH(bool, index_drift);
         check([=] {
-            const auto manifest = compiled_successor();
-            DisposableFile source;
-            source.create_blank();
-            const auto witness = candidate(source, {0, detail::ClockPredecessor::blank, {}, {}});
-            DisposableFile backup;
-            source.copy_to(backup);
-            {
-                SqliteWriter owner;
-                require(owner.open(source.path(), profile(blank_advance)) == StorageError::none,
-                        "Open the admitted blank owner");
-                expect_guarded_v22_advance(owner, manifest, witness);
-            }
-            {
-                SqliteWriter owner;
-                require(owner.open(source.path(), profile(successor_inspect)) == StorageError::none,
-                        "Reopen the intact successor for exact catalog inspection");
-                expect_current(migrate(owner, request(MigrationMode::inspect, manifest)), 22, 0);
-            }
-
             DisposableFile file;
-            source.copy_to(file);
+            create_release(file);
             {
-                ConstraintSpecimen specimen(file);
-                specimen.drift(index_drift ? ConstraintSpecimen::Drift::index22
-                                           : ConstraintSpecimen::Drift::digest22);
+                SqliteWriter intact;
+                require(intact.open(file.path(), setup_profile) == StorageError::none,
+                        "The intact release opens");
+                expect_admission(Guard::enqueue(intact, {}, {}), StorageError::invalid_work,
+                                 MigrationReason::none, "Guard without completion, intact");
+                shutdown_writer(intact);
+                require(file.seal() == release_master().seal(), "The refusal changes nothing");
             }
+            drift_release(file, index_drift);
             const auto seal = file.seal();
             const auto reason =
                 index_drift ? MigrationReason::schema_mismatch : MigrationReason::catalog_mismatch;
-            const auto charge = index_drift ? successor_index_stop : successor_history_stop;
             SqliteWriter owner;
-            require(owner.open(file.path(), profile(charge)) == StorageError::none,
-                    "Drifted v22 opens for catalog diagnosis");
-            expect_migration_rollback(migrate(owner, request(MigrationMode::inspect, manifest)),
-                                      reason);
+            require(owner.open(file.path(), setup_profile) == StorageError::none,
+                    "The drifted release opens for diagnosis");
 
             const auto observed = std::make_shared<Observation>();
-            auto command = request(MigrationMode::advance, manifest);
+            auto command = request(MigrationMode::advance, compiled_successor());
             command.cancel = [observed](auto) {
                 observed->migration_body = true;
                 return false;
             };
             auto invalid = command;
-            // Keep the exact guarded manifest and witness so the shared runner
-            // reaches manifest preflight and refuses its one-byte input budget.
+            // The shared runner reaches manifest preflight and refuses its one-byte input budget.
             invalid.limits.manifest_utf8_bytes = 1;
 
             const auto generic_done = [observed](auto) { observed->generic_completion = true; };
             const auto guarded_done = [observed](auto) { observed->guarded_completion = true; };
             const auto generic_invalid =
                 SqliteMigrationRunner::enqueue(owner, invalid, generic_done);
-            const auto guarded_invalid =
-                detail::enqueue_clock_checkpoint_advance(owner, invalid, witness, guarded_done);
             const auto generic_invalid_missing = SqliteMigrationRunner::enqueue(owner, invalid, {});
-            const auto guarded_invalid_missing =
-                detail::enqueue_clock_checkpoint_advance(owner, invalid, witness, {});
             const auto generic_missing = SqliteMigrationRunner::enqueue(owner, command, {});
-            const auto guarded_missing =
-                detail::enqueue_clock_checkpoint_advance(owner, command, witness, {});
-            const auto guarded =
-                detail::enqueue_clock_checkpoint_advance(owner, command, witness, guarded_done);
+            const auto hook = [observed](auto...) { observed->migration_body = true; };
+            const auto guarded_missing = Guard::enqueue(owner, command.cancel, {}, hook, hook);
+            const auto guarded = Guard::enqueue(owner, command.cancel, guarded_done, hook, hook);
 
             require(owner.shutdown([observed] { observed->drained = true; }) ==
                             StorageError::none &&
                         QTest::qWaitFor([observed] { return observed->drained; }, 10000),
                     "Shutdown drains the writer before checking callbacks and the stopped seal");
-            require(file.seal() == seal, "Before-open and after-shutdown database seals match");
+            require(file.seal() == seal && !QFileInfo::exists(file.path() + "-journal"),
+                    "Before-open and after-shutdown database seals match");
 
             expect_admission(generic_invalid, StorageError::invalid_options,
                              MigrationReason::invalid_manifest, "Generic manifest preflight");
-            expect_admission(guarded_invalid, StorageError::invalid_options,
-                             MigrationReason::invalid_manifest, "Guarded manifest preflight");
             expect_admission(generic_invalid_missing, StorageError::invalid_options,
                              MigrationReason::invalid_manifest,
                              "Generic preflight precedes missing completion");
-            expect_admission(guarded_invalid_missing, StorageError::invalid_options,
-                             MigrationReason::invalid_manifest,
-                             "Guarded preflight precedes missing completion");
             expect_admission(generic_missing, StorageError::invalid_work, MigrationReason::none,
                              "Generic missing completion precedes writer state");
-            expect_admission(guarded_missing, StorageError::invalid_work, MigrationReason::none,
-                             "Guarded missing completion precedes writer state");
+            expect_admission(guarded_missing, StorageError::invalid_options, reason,
+                             "The drift precedes a missing completion at the guard");
             expect_admission(guarded, StorageError::invalid_options, reason,
                              "Guarded advance refuses synchronously with the recognition reason");
             require(!observed->migration_body && !observed->generic_completion &&

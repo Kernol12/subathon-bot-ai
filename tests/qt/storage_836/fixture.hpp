@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #836 STORAGE-003 live clock store fixture (rows: EXAMPLES.md). F0 is the storage_041 store
-// (tests/qt/storage_041/fixture.hpp): a disposable v22 store advanced by the guarded production
-// advance, its W1 initial unit and the slot document of the row. Every stored literal (SAS1
+// (tests/qt/storage_041/fixture.hpp): a disposable store of release 1 on the domain
+// list, its W1 initial unit and the slot document of the row. Every stored literal (SAS1
 // state, slot document, root envelope) is encoded here field by field from the grammars, never
 // produced by the code under test. Expected values come from EXAMPLES.md, derived by hand
 // from core's timer and pause rules.

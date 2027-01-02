@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// SESSION-018 (#1297) fixture: a disposable v22 store advanced from a blank file by the guarded
-// production advance (as storage_025/clock_tests.cpp seed()), literal account rows for
+// SESSION-018 (#1297) fixture: a disposable store of release 1 on the domain list (#738, as
+// storage_025/clock_tests.cpp seed()), literal account rows for
 // installation I, account A and active session s (the literal rows of
 // support/sqlite_reference_authority_fixture.hpp), fake ports that count their calls, and the
 // file seal that "unchanged" compares. Expected values come from the #1297 examples table and
 // the contract header, never from the implementation.
+#include "../storage_003/release_store.hpp"
 #include "../storage_003/w2_w4_fixture.hpp"
 
 #include <QTest>
@@ -110,19 +111,11 @@ inline constexpr StorageLimits work_limits = s3::setup_profile;
 
 class Store final {
   public:
-    // An empty v22 store with installation I, account A and active session s. With `head`,
+    // An empty release with installation I, account A and active session s. With `head`,
     // the W1 initial unit of the W2-W4 seed also runs (storage_025/clock_tests.cpp seed()):
     // it stages K, SAS1 A and the J root, slot and head, so an application head exists.
     explicit Store(bool head = false) {
-        file_.create_blank();
-        {
-            const auto witness = s3::candidate(file_, {0, detail::ClockPredecessor::blank, {}, {}});
-            SqliteWriter migrator;
-            require(migrator.open(file_.path(), s3::profile(s3::blank_advance)) ==
-                        StorageError::none,
-                    "Migration writer opens the blank disposable file");
-            s3::expect_guarded_v22_advance(migrator, s3::compiled_successor(), witness);
-        }
+        s3::create_release(file_);
         setup([](const SqliteWorkSession &s) {
             (void)s.execute(
                 {"INSERT INTO subathon_account_installation VALUES(1,X'49',X'69',X'6a')", {}});
@@ -140,6 +133,11 @@ class Store final {
                 require(disposition && *disposition == SqliteBundleInitialDisposition::inserted,
                         "The initial owner stages K, A, the J root, slot and head");
             });
+        auto added = head ? s3::w1_rows : decltype(s3::w1_rows){};
+        for (const auto *table :
+             {"subathon_account_installation", "subathon_accounts", "subathon_account_sessions"})
+            added[table] = 1;
+        s3::expect_added(file_, added);
     }
 
     // One committed setup work.
@@ -164,7 +162,7 @@ class Store final {
     template <class R, class Call> R run(Call call) {
         SqliteWriter writer;
         require(writer.open(file_.path(), work_limits) == StorageError::none,
-                "Writer opens the v22 store");
+                "Writer opens the release");
         const auto out = std::make_shared<std::optional<R>>();
         const auto failure = std::make_shared<QString>();
         const auto result = qt_test_support::run_work(

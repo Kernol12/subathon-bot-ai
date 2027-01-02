@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // STORAGE-041 (#835) fixture for contract C1 (docs/contracts/storage-041-keyed-recovery-v1.md,
-// C1a, and docs/contracts/storage-041-keyed-resolution-v1.md, C1b). A disposable v22 store is
-// advanced from a blank file by the guarded production advance (as session_018/fixture.hpp),
+// C1a, and docs/contracts/storage-041-keyed-resolution-v1.md, C1b). A disposable store starts
+// as release 1 on the domain list (#738, as session_018/fixture.hpp),
 // its W1 initial unit stages head o, the slot S(1, 1) and root (1, 0), and the slot document is
 // then set to the restart cut of the row. Every stored literal (SAS1 state, slot document,
 // root envelope, framing) is encoded here field by field from the contract and fix2 l.49-52,
 // never produced by the code under test. Expected values come from the contract tables.
+#include "../storage_003/release_store.hpp"
 #include "../storage_003/w2_w4_fixture.hpp"
 #include "keyed_recovery_store.hpp"
 #include "sqlite_clock_follow_p.hpp"
@@ -323,15 +324,7 @@ struct StoreSpec {
 class Store final {
   public:
     explicit Store(const StoreSpec &spec = {}) : spec_(spec) {
-        file_.create_blank();
-        {
-            const auto witness = s3::candidate(file_, {0, detail::ClockPredecessor::blank, {}, {}});
-            SqliteWriter migrator;
-            require(migrator.open(file_.path(), s3::profile(s3::blank_advance)) ==
-                        StorageError::none,
-                    "Migration writer opens the blank disposable file");
-            s3::expect_guarded_v22_advance(migrator, s3::compiled_successor(), witness);
-        }
+        s3::create_release(file_);
         const auto state = snapshot_of(spec.head);
         const RetainedDocument configuration{
             {RetainedKind::configuration, str(spec.head.configuration)}, "configuration", {}};
@@ -353,6 +346,9 @@ class Store final {
                     "W1 stages head o, the slot S(1, 1) and root (1, 0)");
         });
         set_slot(spec.slot);
+        auto added = s3::w1_rows;
+        added["subathon_app_balances"] = int(state.balances.size());
+        s3::expect_added(file_, added);
     }
 
     // A byte-for-byte copy of the stopped `source` store (an "old closure" kept aside).

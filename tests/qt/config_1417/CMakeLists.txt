@@ -6,7 +6,9 @@ subathon_add_qt_suite(server_config_1417
     NAME config-1417 SOURCES revision_tests.cpp
     LIBRARIES subathon_server_file_configuration subathon_sqlite_v23_rebuild_support Qt6::Sql
     LABELS "config-1417;acceptance;qt;server" TIMEOUT 300)
-target_include_directories(server_config_1417 PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+target_include_directories(server_config_1417 PRIVATE "${PROJECT_SOURCE_DIR}/server/src"
+    "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
+subathon_link_domain_catalog(server_config_1417) # F14 starts from release 1 (#738).
 target_compile_definitions(server_config_1417 PRIVATE
     CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
     CONFIG_1417_MESSAGES="${PROJECT_SOURCE_DIR}/localization/messages.json"

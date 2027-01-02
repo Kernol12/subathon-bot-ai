@@ -146,13 +146,8 @@ constexpr auto forged_step1 =
     "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) WHERE version=1";
 constexpr auto foreign_header = "UPDATE subathon_catalog SET store_identity='foreign.store'";
 
-// P, its v22 and v23 successors and the forged stores of head 0 (§4), all below v24.
-Stores derive_below_v24(Owned p) {
-    Stores out;
-    out[st::S22] = copy_of(*p);
-    advance_v22(*out[st::S22]);
-    out[st::S23] = copy_of(*out[st::S22]);
-    advance_v23(*out[st::S23]);
+// The forged stores of head 0 (§4) from the intact S22 and S23, then H21 from P, which stays.
+void forge(Stores &out, Owned p) {
     for (const auto top : {st::S22, st::S23}) {
         const int fa = top == st::S22 ? st::Fa22 : st::Fa23, fb = fa + 2, fc = fa + 4;
         out[fa] = copy_of(*out[top]); // 21 rows, top kept: head 0 by row count
@@ -166,6 +161,16 @@ Stores derive_below_v24(Owned p) {
     out[st::H21] = copy_of(*p);
     alter(*out[st::H21], foreign_header);
     out[st::P] = std::move(p);
+}
+
+// P, its v22 and v23 successors and the forged stores, all below v24.
+Stores derive_below_v24(Owned p) {
+    Stores out;
+    out[st::S22] = copy_of(*p);
+    advance_v22(*out[st::S22]);
+    out[st::S23] = copy_of(*out[st::S22]);
+    advance_v23(*out[st::S23]);
+    forge(out, std::move(p));
     return out;
 }
 

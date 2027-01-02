@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CONFIG (#1305) store rows: C6-C16 and R14 of the #1305 examples table, and S1-S14 of the
-// #1103 examples table (per-source settlement), on a disposable v22 store (the SESSION-018
+// #1103 examples table (per-source settlement), on a disposable release (the SESSION-018
 // store: installation I, account A, active session s, no application head). One method per
 // row; expected values come from those tables and from the contract header
 // (server/include/subathon/server/server_file_configuration.hpp), never from the
@@ -24,15 +24,7 @@ namespace s3 = storage_003_fixture;
 class Store final {
   public:
     Store() {
-        file_.create_blank();
-        {
-            const auto witness = s3::candidate(file_, {0, detail::ClockPredecessor::blank, {}, {}});
-            SqliteWriter migrator;
-            require(migrator.open(file_.path(), s3::profile(s3::blank_advance)) ==
-                        StorageError::none,
-                    "Migration writer opens the blank disposable file");
-            s3::expect_guarded_v22_advance(migrator, s3::compiled_successor(), witness);
-        }
+        s3::create_release(file_);
         (void)run<int>([](const SqliteWorkSession &s) {
             (void)s.execute(
                 {"INSERT INTO subathon_account_installation VALUES(1,X'49',X'69',X'6a')", {}});
@@ -43,6 +35,9 @@ class Store final {
                              {QByteArray(32, 's')}});
             return 1;
         });
+        s3::expect_added(file_, {{"subathon_account_installation", 1},
+                                 {"subathon_accounts", 1},
+                                 {"subathon_account_sessions", 1}});
     }
 
     // Runs `call` in one work and commits it (unless `call_commits`). An exception from the
@@ -50,7 +45,7 @@ class Store final {
     template <class R, class Call> R run(Call call, bool call_commits = false) {
         SqliteWriter writer;
         require(writer.open(file_.path(), session_018::work_limits) == StorageError::none,
-                "Writer opens the v22 store");
+                "Writer opens the release");
         const auto out = std::make_shared<std::optional<R>>();
         const auto failure = std::make_shared<QString>();
         const auto result = qt_test_support::run_work(

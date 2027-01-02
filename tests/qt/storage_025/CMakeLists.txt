@@ -49,6 +49,8 @@ endif()
 storage_025_suite(server_storage_025_clock storage-025-clock clock_tests.cpp
     LIBRARIES subathon_storage_003_w2_w4_owner subathon_storage_003_w2_w4_service
         subathon_storage_003_w2_w4_writer subathon_contribution_review)
+target_include_directories(server_storage_025_clock PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
+subathon_link_domain_catalog(server_storage_025_clock) # from release 1 (#738)
 # PR3a: intake receipt rows (L7, L8 intake) on the STORAGE-026 populated store (controls);
 # PR3b adds its W5 row (green since I3, as the clock suite).
 storage_025_suite(server_storage_025_intake storage-025-intake intake_tests.cpp

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #834 W2–W4: real COMMIT, deferred rollback, uncertain completion and
 // independent reopened closure for operation S/Q on a typed SAS1 seed.
+#include "release_store.hpp"
 #include "w2_w4_observer.hpp"
 
 #include <subathon/server/application_service.hpp>
@@ -19,7 +20,7 @@ using subathon::server::testing::WorkControlFault;
 template <typename Body> void commit_unit(const DisposableFile &file, const char *unit, Body body) {
     SqliteWriter writer;
     require(writer.open(file.path(), unit_writer_limits) == StorageError::none,
-            QString("%1: writer opens the authentic v22 store").arg(unit));
+            QString("%1: writer opens the release").arg(unit));
     const auto result = qt_test_support::run_work(writer, body, timeout_ms);
     require(result.transaction == Transaction::committed && result.error == WorkError::none &&
                 result.value.has_value(),
@@ -28,19 +29,10 @@ template <typename Body> void commit_unit(const DisposableFile &file, const char
                 .arg(static_cast<int>(result.error)));
 }
 
-// Blank v22 store, then the SAS1 initial unit and the three source units,
+// Release 1, then the SAS1 initial unit and the three source units,
 // each committed by its own shipped owner (correction 01, item 1).
 void seed(const DisposableFile &file) {
-    file.create_blank();
-    {
-        const auto witness = candidate(file, {0, detail::ClockPredecessor::blank, {}, {}});
-        DisposableFile backup;
-        file.copy_to(backup);
-        SqliteWriter migrator;
-        require(migrator.open(file.path(), profile(blank_advance)) == StorageError::none,
-                "Migration writer opens the blank disposable file");
-        expect_guarded_v22_advance(migrator, compiled_successor(), witness);
-    }
+    create_release(file);
     commit_unit(file, "Initial SAS1 unit", [](SqliteWorkContext context) -> QVariant {
         const auto session = context.begin();
         const auto staged = detail::stage_clock_checkpoint_initial(
@@ -79,6 +71,7 @@ void seed(const DisposableFile &file) {
         session.commit();
         return 1;
     });
+    expect_added(file, sas1_rows);
     Observer(file).expect(Cut::old);
 }
 
@@ -449,18 +442,18 @@ class Storage003W2W4Tests final : public QObject {
                 OriginalApplicationService service(writer, ports);
                 auto work = service.make_work(command, [](auto) {});
                 // S/Q stays unexecuted. One side-effect-free unit on the same
-                // writer proves it admits governed work at the verified v22 head.
-                const auto v22 = std::make_shared<bool>(false);
+                // writer proves it admits governed work on exactly release 1.
+                const auto exact = std::make_shared<bool>(false);
                 const auto unit = qt_test_support::run_work(
                     writer,
-                    [v22](SqliteWorkContext context) -> QVariant {
+                    [exact](SqliteWorkContext context) -> QVariant {
                         const auto session = context.begin();
-                        *v22 = detail::CatalogWriterAccess::verified_v22(session);
+                        *exact = on_release(session);
                         session.rollback();
                         return 0;
                     },
                     timeout_ms);
-                require(*v22, "The reopened writer admits governed work at the verified v22 head");
+                require(*exact, "The reopened writer admits governed work on exactly release 1");
                 require(unit.transaction == Transaction::rolled_back &&
                             unit.error == WorkError::not_committed && !unit.value,
                         "The admitted check unit rolls back without writing");

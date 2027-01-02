@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SESSION-018 (#1297) rows S1-S16: admit_timer_start on a disposable v22 store. One method per
+// SESSION-018 (#1297) rows S1-S16: admit_timer_start on a disposable release. One method per
 // row of the #1297 examples table; expected values come from that table and from the contract
 // header (server/include/subathon/server/timer_command_authority.hpp), never from the
 // implementation. "Unchanged" means the stopped store file's SHA-256 is equal before and after
