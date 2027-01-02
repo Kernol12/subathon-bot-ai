@@ -264,3 +264,28 @@ census, the budget arithmetic and the scratch probe.
   [credential-removal-repin-v26-fixes.md](credential-removal-repin-v26-fixes.md); advisor board.9).
 - R18-C1 (correction of R18's refusal column) and R18-R2 (reading of its store) for
   [advisor 730.32 (1 Dec)](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7322575622), tests PR2d.
+- Correction 05 (refusal categories of the logical contract; 730.37 item 4, 1083.3 and
+  [730.38](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429267689)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 06 (slot-domain classes and session mapping; R730H-2 and R730H-4 under
+  [730.39](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429622638)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 07 (graph-failure table, in-domain wording of 06.1, projection limits; Codex V730P3A-2/-3/-6 under
+  [730.42](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7429943542)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 08 (check order with caller-input validation first, evaluator mapping, key-failure position; C730P3A-1
+  and C730P3A-5 under [730.43](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430418585) and
+  [730.44](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430448417)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 09 (step 6 per operation, step-1 action and confirmation-presence checks, unresolved and broken
+  intents, rates citation range; R730H3R-1 to R730H3R-4 under
+  [730.45](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430699774) and the step matrix under
+  [730.46](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7430766310)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 10 (full canonical replay, undecodable-row order, step-7 continuation, suspended scope; V730P3A-10 to
+  V730P3A-14 under [730.47](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7431044370) and
+  [730.48](https://github.com/Kernol12/subathon-bot-ai/issues/730#issuecomment-7431073659)) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).
+- Correction 11 (composition invariant after an uncertain outcome; 10.4 corrected; V730P3A-17 and R730H5R-1 under the
+  owner's decision HH = A, recorded by advisor 730.50) in
+  [credential-removal-repin-v26-corrections.md](credential-removal-repin-v26-corrections.md).

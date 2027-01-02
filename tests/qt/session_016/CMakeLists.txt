@@ -35,6 +35,8 @@ foreach(variant IN LISTS variants)
         target_sources(${target} PRIVATE reader_rows.cpp sync_read.cpp)
         # Tests PR2d: R18 on STORAGE-003's W2-W4 seed through the shipped application service.
         target_sources(${target} PRIVATE pr2d_rows.cpp)
+        # Tests PR3: the fail-closed stub of credential_removal.hpp (test-only, like v26_stub.cpp).
+        target_sources(${target} PRIVATE credential_removal_stub.cpp)
         target_link_libraries(${target} PRIVATE subathon_original_application_service)
         # The STORAGE-036 reader suite's libraries (tests/qt/CMakeLists.txt:523-528).
         target_link_libraries(${target} PRIVATE subathon_sqlite_milestone_target_edits
