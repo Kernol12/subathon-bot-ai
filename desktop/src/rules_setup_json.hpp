@@ -19,7 +19,7 @@ struct Change { // as the server spells it
 
 // A piece of a line: a word of this program by its catalog ID, or what the server says.
 struct Part {
-    enum Kind { Word, Text, Plain, Time, Points } kind;
+    enum Kind { Word, Text, Plain, Time, Points, Money } kind;
     QString value;
     bool operator==(const Part &) const = default;
 };
@@ -243,9 +243,11 @@ QString amountText(const Change &change, const QLocale &locale); // with its uni
 
 // All conditions of `rule` and what is entered, as RulesSetupModel::draft has them.
 QVariantMap display(const Rule &rule, const std::optional<Condition> &condition, bool done,
-                    const QLocale &locale);
+                    const QLocale &locale, const std::optional<QLocale> &format);
 
 // For each line path, person and parts, each with one of id, text (the owner's own) or value.
-QVariantList display(const QList<Line> &condition, const QLocale &locale);
+// What is only read follows `format` instead, if one is chosen. Money only then has another sign.
+QVariantList display(const QList<Line> &condition, const QLocale &locale,
+                     const std::optional<QLocale> &format);
 
 } // namespace subathon::desktop::rules_json

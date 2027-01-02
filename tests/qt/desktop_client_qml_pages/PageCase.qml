@@ -18,7 +18,7 @@ TestCase {
         de: {Timer: "Timer", Milestones: "Meilensteine", Connections: "Verbindungen", Links: "Overlay-Links", Server: "Server"}})
     readonly property var pages: Object.keys(titles.en)
     // The Tab stops of every page.
-    readonly property var always: pages.map(page => "menu" + page).concat("signOut", "appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice")
+    readonly property var always: pages.map(page => "menu" + page).concat("signOut", "appearanceSystem", "appearanceLight", "appearanceDark", "formatChoice", "languageChoice")
 
     function cleanup() {
         win = null
