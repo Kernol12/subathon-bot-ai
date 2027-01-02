@@ -38,6 +38,16 @@ TimerViewModel::TimerViewModel(ConnectionModel &connection, LoginModel &login,
 
 TimerViewModel::~TimerViewModel() { cancel(); }
 
+void TimerViewModel::setLanguageModel(LanguageModel &language) {
+    disconnect(languageConnection_);
+    const auto refresh = [this, &language] {
+        format_ = language.formatLocale();
+        emit changed();
+    };
+    languageConnection_ = connect(&language, &LanguageModel::formatChanged, this, refresh);
+    refresh();
+}
+
 void TimerViewModel::cancel() {
     ++generation_;
     wake_.cancel();
@@ -320,7 +330,8 @@ QVariantMap TimerViewModel::debt() const {
     const auto sample = view().sample;
     if (!sample || sample->lifecycle == TimerLifecycle::Ready || debtMs_ == 0)
         return {};
-    return {{"duration", debtMs_ ? guided::duration(*debtMs_, QLocale()) : QString()},
+    const auto format = format_.value_or(QLocale());
+    return {{"duration", debtMs_ ? guided::duration(*debtMs_, format) : QString()},
             {"unknown", !debtMs_},
             {"finished", sample->lifecycle == TimerLifecycle::Finished}};
 }
@@ -410,6 +421,13 @@ void TimerViewModel::forgetCorrection() {
     correctionAmounts_.clear();
 }
 
+QVariantMap TimerViewModel::correctionAmounts() const {
+    QVariantMap shown;
+    for (const auto &[name, ms, sign, usual] : correctionAmounts_)
+        shown[name] = guided::duration(ms, format_.value_or(usual), sign);
+    return shown;
+}
+
 void TimerViewModel::correct(const QString &duration, const QString &reason, bool removal) {
     if (!canCorrect())
         return;
@@ -439,7 +457,7 @@ void TimerViewModel::correct(const QString &duration, const QString &reason, boo
     if (!reason.isEmpty())
         object.insert("reason", QString::fromLatin1(reason.toUtf8().toHex()));
     correction_ = {object, requestedMs};
-    correctionAmounts_ = {{"requested", guided::duration(requestedMs, QLocale(), true)}};
+    correctionAmounts_ = {Amount{"requested", requestedMs, true, QLocale()}};
     correctionState_ = CorrectionState::Question;
     if (!removal)
         return sendCorrection();
@@ -471,13 +489,13 @@ void TimerViewModel::settleCorrection(const HttpReply *reply) {
     if (correctionState_ != CorrectionState::Recorded)
         return correctionAmounts_.clear();
     const QLocale locale;
-    correctionAmounts_["main"] = guided::duration(answer.main, locale, true);
+    correctionAmounts_ << Amount{"main", answer.main, true, locale};
     for (const auto &[name, ms] : {std::pair("repaid", answer.repaid),
                                    {"added", answer.added},
                                    {"limited", answer.limited},
                                    {"unapplied", answer.unapplied}})
         if (ms)
-            correctionAmounts_[name] = guided::duration(ms, locale);
+            correctionAmounts_ << Amount{name, ms, false, locale};
 }
 
 void TimerViewModel::addTime(const QString &duration, const QString &reason) {

@@ -23,10 +23,8 @@ QString durationOf(const QJsonValue &value, const QLocale &locale) {
     return valid ? guided::duration(ms, locale) : QString();
 }
 
-// The facts of a review as the page shows them, spelled as the machine does. Empty if any of them
-// is damaged or cannot be shown.
-QVariantMap factsOf(const QJsonObject &review, const QTimeZone &zone) {
-    const QLocale locale;
+// The facts of a review as the page shows them. Empty if any of them is damaged or cannot be shown.
+QVariantMap factsOf(const QJsonObject &review, const QTimeZone &zone, const QLocale &locale) {
     const auto restored = inWords(review["restored_utc_ms"], zone, locale);
     if (restored.isEmpty())
         return {};
@@ -88,6 +86,18 @@ void RestoreModel::detach() {
     sessionChanged();
 }
 
+void RestoreModel::setLanguageModel(LanguageModel &language) {
+    disconnect(languageConnection_);
+    const auto refresh = [this, &language] {
+        format_ = language.formatLocale();
+        if (source_)
+            facts_ = factsOf(source_->review, source_->zone, format_.value_or(source_->usual));
+        emit changed();
+    };
+    languageConnection_ = connect(&language, &LanguageModel::formatChanged, this, refresh);
+    refresh();
+}
+
 // Not while the session is being ended, also when the signal about that has yet to come.
 bool RestoreModel::live() const {
     return connected_ && connection_->hasCapability(kCapability) &&
@@ -105,6 +115,7 @@ void RestoreModel::clear() {
     ++generation_;
     status_.clear();
     facts_.clear();
+    source_.reset();
     revision_.clear();
     asking_ = false;
     if (std::exchange(sent_, Sent::None) != Sent::None)
@@ -254,7 +265,8 @@ bool RestoreModel::take(const HttpReply &reply, bool wrote) {
         http_json::successObject(reply, {"state", "restored_utc_ms", "revision", "timer"});
     const auto state = review["state"].toString(), revision = review["revision"].toString();
     static const QRegularExpression hex(QRegularExpression::anchoredPattern("[0-9a-f]{64}"));
-    const auto facts = factsOf(review, zone_());
+    const Source source{review, zone_(), QLocale()};
+    const auto facts = factsOf(review, source.zone, format_.value_or(source.usual));
     if (reply.body.size() > 65536 || (state != u"waiting" && state != u"continued") ||
         !hex.match(revision).hasMatch() || facts.isEmpty()) {
         status_ = "restore.unreadable";
@@ -268,6 +280,7 @@ bool RestoreModel::take(const HttpReply &reply, bool wrote) {
         return true;
     }
     facts_ = facts;
+    source_ = source;
     revision_ = revision;
     return true;
 }

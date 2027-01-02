@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/login_model.hpp"
 
+#include <QJsonObject>
 #include <QTimeZone>
 #include <QVariantMap>
 #include <memory>
@@ -45,6 +47,8 @@ class RestoreModel final : public QObject {
     ~RestoreModel() override { clear(); }
     void bind(ConnectionModel &connection, LoginModel &login, RestoreTransport &port);
     void detach();
+    // Spells the facts in the chosen format, or else as the system did when they were read.
+    void setLanguageModel(LanguageModel &language);
     bool offered() const { return offered_; }
     QString statusId() const { return status_; }
     QString noticeId() const { return notice_; }
@@ -83,6 +87,14 @@ class RestoreModel final : public QObject {
     bool returned_ = false; // a loss was already followed by such a read, without an answer since
     QString status_, notice_, revision_; // the last only of a copy that waits
     QVariantMap facts_;
+    struct Source {
+        QJsonObject review;
+        QTimeZone zone;
+        QLocale usual;
+    };
+    std::optional<Source> source_;  // of the facts, and only as long as they are there
+    std::optional<QLocale> format_; // the chosen one
+    QMetaObject::Connection languageConnection_;
 };
 
 } // namespace subathon::desktop

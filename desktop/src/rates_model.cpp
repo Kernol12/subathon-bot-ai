@@ -10,18 +10,18 @@ namespace subathon::desktop {
 namespace {
 const QString kUnavailable = "time.unavailable", kUnknown = "provider.unknown";
 
-QString dayOf(const QDate &day) {
-    const QLocale locale;
+QString dayOf(const QDate &day, const QLocale &locale) {
     return QString("%1%2 %3 %4")
         .arg(QString::number(day.day()), locale.language() == QLocale::German ? "." : "",
              locale.monthName(day.month()), QString::number(day.year()));
 }
 
 // A moment on the calendar of the owner. inWords takes none before 1970.
-QString momentOf(qint64 utc, const QTimeZone &zone) {
+QString momentOf(qint64 utc, const QTimeZone &zone, const QLocale &locale) {
     const auto at = utc < 0 ? localTime(utc, zone) : std::nullopt;
-    const auto words = at ? QString("%1, %2 (%3)").arg(dayOf(at->date), at->clock, at->offset)
-                          : inWords(QString::number(utc), zone, QLocale());
+    const auto words =
+        at ? QString("%1, %2 (%3)").arg(dayOf(at->date, locale), at->clock, at->offset)
+           : inWords(QString::number(utc), zone, locale);
     return words.isEmpty() ? QString::number(utc) + " ms" : words;
 }
 
@@ -46,7 +46,7 @@ QString wordFor(const QString &id) {
 }
 
 // The lines of a chosen source, or none if that is not as the contract says.
-QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
+QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone, const QLocale &locale) {
     static const QStringList order{"retry", "provider_wait", "unreadable_wait", "endless_wait",
                                    "unresolved_date"};
     bool right =
@@ -67,9 +67,8 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
     };
     const auto moment = [&](const QString &caption, const QJsonValue &utc) {
         return utc.isNull() ? line(caption, kUnknown)
-                            : line(caption, {}, momentOf(check(signedNumber(utc)), zone));
+                            : line(caption, {}, momentOf(check(signedNumber(utc)), zone, locale));
     };
-    const QLocale locale;
     const auto duration = [&](const QJsonValue &value, qint64 least = 0) {
         const auto ms = signedNumber(value);
         return guided::duration(check(ms, ms >= least), locale);
@@ -121,7 +120,7 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
                 (rate["rate_date"].isNull() ||
                  (matches(text, "[0-9]{4}-[0-9]{2}-[0-9]{2}") && date.isValid()));
         lines << line("review.rate_day", wordOf(rate["date_warning"], "unknown|clear|due"),
-                      date.isValid() ? dayOf(date) : QString())
+                      date.isValid() ? dayOf(date, locale) : QString())
               << moment("rates.fetched", rate["fetched_utc_ms"]);
     }
 
@@ -136,8 +135,12 @@ QVariantList linesOf(const QJsonObject &state, const QTimeZone &zone) {
 }
 
 // What the server says it did with the command of this ID, or nothing if that is not about it or
-// not as the contract says.
-QVariantList linesOfReceipt(const HttpReply &reply, const QString &id, const QTimeZone &zone) {
+// not as the contract says. The moment from which it may fetch is the line after these.
+struct Receipt {
+    QVariantList lines;
+    std::optional<qint64> eligible;
+};
+Receipt receiptOf(const HttpReply &reply, const QString &id) {
     const auto receipt = http_json::successObject(
         reply, {"operation_id", "outcome", "cause", "attempt", "eligible_utc_ms", "replayed"});
     const auto outcome = receipt["outcome"].toString(), cause = receipt["cause"].toString();
@@ -155,9 +158,7 @@ QVariantList linesOfReceipt(const HttpReply &reply, const QString &id, const QTi
     QVariantList lines{line({}, "rates." + outcome)};
     if (waits)
         lines << line({}, wordFor(cause));
-    if (utc)
-        lines << line("rates.earliest", {}, momentOf(*utc, zone));
-    return lines;
+    return {lines, utc};
 }
 
 // Why the server refused the request itself, or nothing if it did not.
@@ -187,14 +188,42 @@ void RatesModel::detach() {
     sessionChanged();
 }
 
+void RatesModel::setLanguageModel(LanguageModel &language) {
+    disconnect(languageConnection_);
+    const auto refresh = [this, &language] {
+        format_ = language.formatLocale();
+        if (source_)
+            rows_ = linesOf(source_->state, source_->zone, format_.value_or(source_->usual));
+        emit linesChanged();
+    };
+    languageConnection_ = connect(&language, &LanguageModel::formatChanged, this, refresh);
+    refresh();
+}
+
+QVariantList RatesModel::report() const {
+    auto lines = report_;
+    if (eligible_)
+        lines << line(
+            "rates.earliest", {},
+            momentOf(eligible_->utc, eligible_->zone, format_.value_or(eligible_->usual)));
+    return lines;
+}
+
+// Replaces the whole report, also its moment.
+void RatesModel::tell(const QVariantList &report) {
+    report_ = report;
+    eligible_.reset();
+}
+
 // Ends a request too. The generation goes first, since a port may answer while it cancels.
 void RatesModel::clear() {
     ++generation_;
     status_.clear();
     revision_.clear();
     rows_.clear();
+    source_.reset();
     if (std::exchange(sending_, {}) && kept_)
-        report_ = {line({}, "rates.lost")};
+        tell({line({}, "rates.lost")});
     if (std::exchange(waiting_, false))
         transport_->cancelRates();
 }
@@ -215,7 +244,7 @@ void RatesModel::sessionChanged() {
     clear();
     if (renewed) {
         kept_.reset();
-        report_.clear();
+        tell();
     }
     if (open_ && offered)
         status_ = kUnavailable;
@@ -246,7 +275,7 @@ void RatesModel::leave() {
         return;
     clear();
     if (!kept_)
-        report_.clear();
+        tell();
     emit changed();
 }
 
@@ -255,7 +284,7 @@ void RatesModel::check() {
         return;
     returned_ = false;
     if (!kept_ && !revision_.isEmpty()) // The outcome was already shown beside a good read.
-        report_.clear();
+        tell();
     request();
 }
 
@@ -274,7 +303,7 @@ void RatesModel::send(bool choice) {
     if (choice)
         body["source"] = "frankfurter_ecb";
     sending_ = {choice, id, QJsonDocument(body).toJson(QJsonDocument::Compact)};
-    report_.clear();
+    tell();
     request();
 }
 
@@ -297,6 +326,7 @@ void RatesModel::retry() {
 void RatesModel::request() {
     ++generation_;
     rows_.clear();
+    source_.reset();
     status_ = "overlay.running";
     waiting_ = true;
     const QPointer self(this);
@@ -331,7 +361,7 @@ void RatesModel::complete(const TransportResult &result) {
     revision_.clear();
     if (reply->status == 403) {
         status_ = "elements.denied";
-        report_.clear();
+        tell();
         if (sent && !sent->repeated)
             kept_.reset(); // A first denial ends it.
     } else {
@@ -346,12 +376,15 @@ void RatesModel::complete(const TransportResult &result) {
 void RatesModel::completeCommand(const HttpReply &reply) {
     const bool conflict = guided::failure(reply, 409, "conflict");
     const auto refusal = conflict ? QString("twitch.link_conflict") : refusalOf(reply);
-    report_ = linesOfReceipt(reply, kept_->id, zone_());
+    const auto receipt = receiptOf(reply, kept_->id);
+    tell(receipt.lines);
+    if (receipt.eligible)
+        eligible_ = Moment{*receipt.eligible, zone_(), QLocale()};
     const bool settled = conflict || !report_.isEmpty();
     if (!refusal.isEmpty())
-        report_ = {line({}, refusal)};
+        tell({line({}, refusal)});
     else if (guided::failure(reply, 503, "outcome_unknown"))
-        report_ = {line({}, "rates.unknown")};
+        tell({line({}, "rates.unknown")});
     if (conflict)
         revision_.clear();
     if (settled || (!refusal.isEmpty() && !kept_->repeated))
@@ -369,13 +402,16 @@ QString RatesModel::take(const HttpReply &reply) {
     if (reply.body.size() > 65536 || !revision || (revision == 0u) != state.isNull() ||
         body["available"] != QJsonArray{"frankfurter_ecb"})
         return kUnavailable;
+    const Source source{state.toObject(), zone_(), QLocale()};
     rows_ = state.isNull() ? QVariantList{line({}, "rates.empty"), line({}, "rates.about")}
-                           : linesOf(state.toObject(), zone_());
+                           : linesOf(source.state, source.zone, format_.value_or(source.usual));
     if (rows_.isEmpty())
         return kUnavailable;
+    if (!state.isNull())
+        source_ = source;
     revision_ = body["revision"].toString();
     if (kept_ && report_.isEmpty()) // after a denial
-        report_ = {line({}, "rates.lost")};
+        tell({line({}, "rates.lost")});
     return {};
 }
 

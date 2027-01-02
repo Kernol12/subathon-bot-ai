@@ -160,6 +160,10 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
     models_->rules.setLanguageModel(*models_->language);
     models_->review.setLanguageModel(*models_->language);
     models_->credits.setLanguageModel(*models_->language);
+    models_->rates.setLanguageModel(*models_->language);
+    models_->restore.setLanguageModel(*models_->language);
+    if (timerView())
+        timerView()->setLanguageModel(*models_->language);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
                                  {"appearance", QVariant::fromValue(appearance)},
                                  {"guidedSetup", QVariant::fromValue(guidedSetup())},
@@ -276,6 +280,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->wake = std::make_unique<QTimerClock>();
         models_->timerView = std::make_unique<TimerViewModel>(
             *connection(), *login(), *timerTransport, *models_->wake, monotonicNow);
+        if (models_->language)
+            timerView()->setLanguageModel(*models_->language);
     }
     if (guided)
         models_->guided.bind(*connection(), *login(), *guided);

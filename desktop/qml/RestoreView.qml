@@ -8,8 +8,8 @@ OrbitCard {
     required property var model
     readonly property var facts: model?.facts ?? {}
     readonly property var news: [model?.noticeId, model?.statusId].filter(id => id).map(id => ({word: id}))
-    // Changes with what the page says, not with its language.
-    readonly property string said: JSON.stringify([news, facts])
+    // Changes with what the page says, not with its language or format. Every request takes the facts away first.
+    readonly property string said: JSON.stringify([news, !!facts.restored])
     side: 24
     rim: 28
 
