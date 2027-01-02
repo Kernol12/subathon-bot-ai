@@ -813,7 +813,6 @@ Window {
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 model: window.rates
-                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
                 onTurned: scroll.contentItem.contentY = 0
             }
             RestoreView {

@@ -333,7 +333,7 @@ void RatesModel::complete(const TransportResult &result) {
         status_ = "elements.denied";
         report_.clear();
         if (sent && !sent->repeated)
-            kept_.reset(); // It was refused before anything was saved.
+            kept_.reset(); // A first denial ends it.
     } else {
         status_ = refusalOf(*reply);
         if (status_.isEmpty())

@@ -6,7 +6,6 @@ Column {
     id: panel
     objectName: "ratesPanel"
     required property var model
-    signal abandoned() // The button is locked or went away and had the focus.
     signal turned() // Something else is shown, or nothing.
     spacing: 14
 
@@ -21,16 +20,18 @@ Column {
             }
         }
     }
-    // Chooses the only source or fetches, and says what became of that. Without a clear answer both are locked
-    // where they stand, and the same command can be sent again below.
+    // Reads again, chooses the only source or fetches, and says what became of that. Without a clear answer
+    // the last two are locked where they stand, and the same command can be sent again below.
     component Commands: Column {
         id: commands
         objectName: "ratesCommands"
         required property var model
         readonly property string revision: model?.revision ?? "" // "0" before the first choice
-        signal abandoned() // as above
+        signal abandoned() // A button is locked or went away and had the focus.
         spacing: 14
 
+        // First, so that no other button ever comes up under a second click.
+        Choice { objectName: "ratesCheck"; host: commands; enabled: visible && !!commands.model?.canCheck; text: qsTrId("rates.check"); onClicked: commands.model.check() }
         ReviewView.Line { width: parent.width; visible: commands.revision === "0"; text: qsTrId("rates.pick") }
         Flow {
             width: parent.width
@@ -56,17 +57,6 @@ Column {
         target: panel.model
         enabled: panel.visible
         function onChanged() { panel.turned() }
-    }
-    Flow {
-        width: parent.width
-        spacing: 10
-        Choice {
-            objectName: "ratesCheck"
-            host: panel
-            enabled: visible && !!panel.model?.canCheck
-            text: qsTrId("rates.check")
-            onClicked: panel.model.check()
-        }
     }
     ReviewView.Line {
         width: parent.width
