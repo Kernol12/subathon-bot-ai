@@ -71,6 +71,21 @@ _TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms":
           "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
           "not_covered": ["other_events", "live_state", "permissions", "milestones", "providers"]}
 _REFUSED = {"simulated": True, "disposition": "not_simulated", "reason": "missing_fact"}
+# #1680: the four samples beside the Bits, with the echo of each.
+_TRIED_KINDS = ({"kind": "new_subscription", "tier": "1000"}, {"kind": "reported_resub", "tier": "3000"},
+                {"kind": "gift_bundle", "tier": "2000", "gift_count": "1000000"}, {"kind": "tip", "amount": "420e-2"})
+_KIND_RESULTS = {one["kind"]: {**{key: value for key, value in _TRIAL.items() if key != "bits"}, **one,
+                                **({"reporting_currency": "EUR"} if one["kind"] == "tip" else {})} for one in _TRIED_KINDS}
+_KIND_BUNDLE, _KIND_TIP = _TRIED_KINDS[2:]
+_BAD_KINDS = (
+    *(({key: value for key, value in one.items() if key != name}) for one in _TRIED_KINDS for name in one),
+    *({**one, name: value} for one in _TRIED_KINDS for name in one for value in (None, 5)),
+    *({**_KIND_BUNDLE, "kind": value} for value in ("renewal", "gift_recipient", "foreign_tip", "Gift_Bundle")),
+    *({**_KIND_BUNDLE, "tier": value} for value in ("Prime", "01000", "4000")),
+    *({**_KIND_BUNDLE, "gift_count": value} for value in ("0", "01", "1000001", "-1", "1.5")),
+    *({**_KIND_TIP, "amount": value} for value in ("0", "-1", "01", "1,5", "1.", "1e", "1e" + "0" * 511)),
+    *({**_KIND_BUNDLE, name: "1"} for name in ("bits", "scope", "amount", "operation_id")),
+    *({**_KIND_TIP, name: value} for name, value in (("currency", "EUR"), ("rate", "1"))))
 _TRIED_ACTION = {"action_ref": "61", "unit": "milliseconds", "requested": "5", "applied": "-9223372036854775808",
                  "limited": True}
 _RAN = {"rule_ref": "72", "decision": "selected", "blocked_by": None, "actions": [_TRIED_ACTION]}
@@ -854,6 +869,21 @@ API_V1_CASES = (
     ("trial.live", "SetupTrialResult", {**_TRIAL, "simulated": False}, False),
     ("trial.coverage", "SetupTrialResult", {**_TRIAL, "not_covered": []}, False),
     ("trial.score", "SetupTrialResult", {**_TRIAL, "score_delta_micro_points": 0}, False),
+    ("guided.bits", "GuidedTrialRequest", {"bits": "1000000"}, True),
+    ("guided.longest", "GuidedTrialRequest", {"kind": "tip", "amount": "1e" + "0" * 510}, True),
+    *((f"guided.{one['kind']}", "GuidedTrialRequest", one, True) for one in _TRIED_KINDS),
+    *((f"guided.bad_{index}", "GuidedTrialRequest", one, False) for index, one in enumerate(_BAD_KINDS)),
+    *((f"trial.request_{one['kind']}", "SetupTrialRequest", one, False) for one in _TRIED_KINDS),
+    *((f"trial.shown_{kind}", "SetupTrialResult", one, True) for kind, one in _KIND_RESULTS.items()),
+    *((f"trial.shown_{kind}_{name}", "SetupTrialResult", {**one, **change}, False) for kind, one in _KIND_RESULTS.items()
+      for name, change in (("bits", {"bits": "1"}), ("coverage", {"not_covered": _TRIAL["not_covered"][:-1]}),
+                           ("refused", _REFUSED), ("other_kind", {"kind": "gift_bundle" if kind != "gift_bundle" else "tip"}))),
+    *((f"trial.shown_{kind}_currency", "SetupTrialResult", {**one, "reporting_currency": "EUR"}, False)
+      for kind, one in _KIND_RESULTS.items() if kind != "tip"),
+    *((f"trial.tip_currency_{value}", "SetupTrialResult", {**_KIND_RESULTS["tip"], "reporting_currency": value}, False)
+      for value in ("eur", "EURO", "", None)),
+    ("trial.tip_no_currency", "SetupTrialResult",
+     {key: value for key, value in _KIND_RESULTS["tip"].items() if key != "reporting_currency"}, False),
     ("links.name", "OverlayLinkName", "progress", True),
     ("links.other_name", "OverlayLinkName", "scene", False),
     ("links.command", "OverlayLinkCommand", _LINK_COMMAND, True),
