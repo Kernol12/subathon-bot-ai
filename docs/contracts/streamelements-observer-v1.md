@@ -77,4 +77,5 @@ No other fields, identifiers, text, hashes, values or timestamps are permitted.
   here. Equal or unavailable boundaries give unknown. Inside requires both endpoints.
   Creation order compares the provider clock with the server clock and is only
   as exact as those clocks agree. It cannot prove newness or a durable receipt.
-  Only #375 can link arrivals to private records. Ambiguous links remain unknown.
+  Only the live tip check in #1752 can link tip arrivals to private records.
+  Ambiguous links remain unknown.
