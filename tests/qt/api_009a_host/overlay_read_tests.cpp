@@ -203,6 +203,34 @@ class OverlayReadTests final : public QObject {
         QVERIFY(r.read(timer) == ok_reply(l04));
     }
 
+    // #1680. A trial of each of the four samples leaves both overlays as they are.
+    void E25() {
+        Reads r;
+        r.open(true);
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        const auto bar = r.read(progress);
+        QVERIFY(bar.starts_with("HTTP/1.1 200 OK\r\n") && r.read(timer) == ok_reply(l04));
+        const std::string
+            minute = R"("matched_rules":"1","main_delta_ms":"60000","main_after_ms":"3660000")",
+            none = R"("matched_rules":"0","main_delta_ms":"0","main_after_ms":"3600000")";
+        for (const auto &[members, echoed, numbers] :
+             {std::array{std::string(R"("kind":"new_subscription","tier":"1000")"), std::string(),
+                         minute},
+              {R"("kind":"reported_resub","tier":"1000")", "", minute},
+              {R"("kind":"gift_bundle","tier":"3000","gift_count":"5")", "", none},
+              {R"("kind":"tip","amount":"4.20")", R"("reporting_currency":"EUR",)", none}}) {
+            const auto reply = ok_reply(
+                R"({"simulated":true,)" + members + ',' + echoed + numbers +
+                R"(,"score_delta_micro_points":"0","limited":false,"not_covered":["other_events",)"
+                R"("live_state","permissions","milestones","providers"]})");
+            QCOMPARE(bytes_of(r.exchange(
+                         Reads::post_json("/api/v1/setup/trial", '{' + members + '}', r.auth()))),
+                     bytes_of(reply));
+            QVERIFY(r.read(timer) == ok_reply(l04) && r.read(progress) == bar);
+        }
+    }
+
     void E14() {
         Reads r;
         pending_store(r.db);
