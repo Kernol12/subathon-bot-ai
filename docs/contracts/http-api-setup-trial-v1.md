@@ -84,16 +84,17 @@ or a bundle, no months and no Prime status. A condition on such a fact is unknow
 also one on an amount in another currency, and no rate is read. The trial says
 what the rules do with support that is already eligible. It shows nothing about
 recognizing, settling or refunding a real payment, and Twitch has no complete feed
-of renewals. Main runs from
-that timer's initial value with its configured cap and zero elapsed time.
+of renewals.
+
+Main runs from that timer's initial value with its configured cap and zero elapsed time.
 Start with zero score and debt, no modifiers and no milestone progression.
 Read no live timer or score. Discard the entire trial. Nothing reaches
 accounts, ledger, receipts, jobs, providers, chat, Start or a later session.
 
 ## 3. Response
 
-Both forms of 200 [SetupTrialResult](../../schemas/http/api-v1/api.json) are
-closed. All listed members are required. Return the [numeric result](../../schemas/http/api-v1/examples/setup-trial-result.json)
+Every form of 200 [SetupTrialResult](../../schemas/http/api-v1/api.json) is
+closed, and all its members are required. Return the [numeric result](../../schemas/http/api-v1/examples/setup-trial-result.json)
 only for a complete simulation with a published turn, no pass failure or
 opening refusal, no unknown rule decision and every selected action accepted
 without a stop.
