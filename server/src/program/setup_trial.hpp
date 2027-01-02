@@ -13,6 +13,15 @@ inline constexpr rule_simulator::Limits trial_limits{
 // The largest success body (reference-http-v1.md).
 inline constexpr std::size_t maximum_body_bytes = 65'536;
 
+// The event of a guided trial (http-api-setup-trial-v1.md §1), its members checked by the host.
+struct Sample {
+    enum class Kind { cheer, new_subscription, reported_resub, gift_bundle, tip } kind{};
+    std::uint32_t count{}; // the Bits or the gifts
+    std::string tier{};    // of a subscription or a gift bundle
+    std::string amount{};  // of a tip, as it was sent, in the currency of the server file
+};
+api_negotiation::Reply trial(const ServerFileConfiguration &, const Sample &,
+                             const rule_simulator::Limits & = trial_limits);
 api_negotiation::Reply trial(const ServerFileConfiguration &, std::uint32_t bits,
                              const rule_simulator::Limits & = trial_limits);
 

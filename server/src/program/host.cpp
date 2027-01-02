@@ -32,8 +32,10 @@
 #include <QScopeGuard>
 #include <QTimer>
 #include <algorithm>
+#include <charconv>
 #include <mutex>
 #include <sodium.h>
+#include <subathon/core/exact_decimal.hpp>
 #include <subathon/server/api_host_signal.hpp>
 #include <subathon/server/api_negotiation.hpp>
 #include <subathon/server/api_public_routes.hpp>
@@ -67,6 +69,7 @@ constexpr std::string_view details_target = "/api/v1/milestones/details";
 constexpr std::string_view setup_capability = "api.setup-status.v1";
 constexpr std::string_view setup_target = "/api/v1/setup/status";
 constexpr std::string_view trial_capability = "api.setup-trial.v1";
+constexpr std::string_view kinds_capability = "api.setup-trial-kinds.v1";
 constexpr std::string_view trial_target = "/api/v1/setup/trial";
 constexpr std::string_view provider_capability = "api.provider-status.v1";
 constexpr std::string_view provider_target = "/api/v1/providers/status";
@@ -142,6 +145,53 @@ std::optional<auth_body::BodyCause> trial_body(std::span<const std::byte> body,
     return {};
 }
 
+// The guided trial takes the Bits above or one of four closed samples, which a `kind` names
+// (http-api-setup-trial-v1 §1). It is checked and decoded again in the same two places.
+std::optional<auth_body::BodyCause> guided_body(std::span<const std::byte> body,
+                                                setup::Sample &sample) noexcept {
+    using namespace auth_body;
+    enum Member { kind, tier, gift_count, amount, all };
+    constexpr MemberRule rules[all]{
+        {"kind", 1024, 512}, {"tier", 1024, 512}, {"gift_count", 1024, 512}, {"amount", 1024, 512}};
+    MemberSlot slots[all];
+    RootShape root;
+    if (auto cause = scan_body(body, rules, slots, root))
+        return cause;
+    if (!slots[kind].present)
+        return trial_body(body, sample.count);
+    try {
+        // Empty for a value that is no string. No member takes an empty one.
+        const auto text = [&](Member member) {
+            const auto &slot = slots[member];
+            std::string out(slot.kind == ValueKind::string ? slot.decoded_size : 0, '\0');
+            (void)decode_string(body.subspan(slot.token_at, slot.token_size),
+                                std::as_writable_bytes(std::span(out)));
+            return out;
+        };
+        // In the order of Sample::Kind.
+        constexpr std::array<std::string_view, 5> kinds{"", "new_subscription", "reported_resub",
+                                                        "gift_bundle", "tip"};
+        const auto form = std::ranges::find(kinds, text(kind)) - kinds.begin();
+        const bool tip = form == 4, gifts = form == 3;
+        const auto count = text(gift_count);
+        const auto *end = count.data() + count.size();
+        sample = {setup::Sample::Kind(form), 0, text(tier), text(amount)};
+        if (form == 0 || form == 5 || root.unknown_member || slots[tier].present == tip ||
+            slots[gift_count].present != gifts || slots[amount].present != tip ||
+            (!tip && sample.tier != "1000" && sample.tier != "2000" && sample.tier != "3000") ||
+            (gifts && (count.starts_with('0') ||
+                       std::from_chars(count.data(), end, sample.count).ptr != end ||
+                       sample.count < 1 || sample.count > 1'000'000)) ||
+            (tip && core::parse_decimal(sample.amount).value() <= 0))
+            return BodyCause::invalid_primitive;
+        return {};
+    } catch (const std::logic_error &) { // the syntax or a length of the amount
+        return BodyCause::invalid_primitive;
+    } catch (...) { // no memory
+        return BodyCause::resource_limit;
+    }
+}
+
 // The UTC time of a stored action, from the SESSION-009 Linux monitor that other program work
 // outside Host stages uses too.
 overlay::Clock utc_clock(std::shared_ptr<CurrentSessionClock> clock) {
@@ -158,6 +208,10 @@ overlay::Clock utc_clock(std::shared_ptr<CurrentSessionClock> clock) {
 std::optional<auth_body::BodyCause> check_trial(std::span<const std::byte> body) noexcept {
     std::uint32_t bits{};
     return trial_body(body, bits);
+}
+std::optional<auth_body::BodyCause> check_guided(std::span<const std::byte> body) noexcept {
+    setup::Sample sample;
+    return guided_body(body, sample);
 }
 
 // Timer, milestones, setup, providers, trials, provider setups, review and self-logout. Others,
@@ -205,7 +259,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     struct CheckUnit;
     // The settings in force now. Every use asks again (#1716).
     const ServerFileConfiguration &file() const { return *program->configuration(); }
-    void read(ah::CommandHandle, protected_route::Command, std::uint32_t bits = 0,
+    void read(ah::CommandHandle, protected_route::Command, setup::Sample trial = {},
               std::shared_ptr<twitch_setup::Request> twitch_request = {},
               std::shared_ptr<CheckUnit> check = {});
     api_negotiation::Reply twitch_reply(twitch::SessionBinding,
@@ -305,7 +359,7 @@ milestone::Access setup_facts(const SqliteWorkSession &session, const SessionLoo
 // Progress and setup share the session and publication gates. Only committed
 // setup facts cross to Qt. Progress still reads its snapshot in the completion.
 void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command request,
-                           std::uint32_t bits,
+                           setup::Sample trial,
                            std::shared_ptr<twitch_setup::Request> twitch_request,
                            std::shared_ptr<CheckUnit> check) {
     const auto route = request.route;
@@ -363,7 +417,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                 session.commit();
             return value;
         },
-        [this, route, bits, twitch_request = std::move(twitch_request), command,
+        [this, route, trial = std::move(trial), twitch_request = std::move(twitch_request), command,
          check](SqliteWorkResult work) {
             // Before the reply, and also when the client has gone or the pin has changed.
             if (check && check->held)
@@ -377,7 +431,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
             });
             const auto reply = milestone::complete(
                 work, result.access, policy && policy->is_current(pin),
-                [this, route] {
+                [this, route, &trial] {
                     const auto capability =
                         twitch_route(route) ? twitch_capability
                         : route == token_state_index || route == token_check_index
@@ -388,9 +442,13 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         : route == backup_index   ? backup_routes::capability
                         : route == details_index  ? details_capability
                                                   : progress_capability;
-                    return std::ranges::find(*advertised, capability) != advertised->end();
+                    const auto offers = [this](std::string_view name) {
+                        return std::ranges::find(*advertised, name) != advertised->end();
+                    };
+                    return offers(capability) &&
+                           (trial.kind == setup::Sample::Kind::cheer || offers(kinds_capability));
                 },
-                [this, route, bits, &twitch_request, &result, &command, &launched, &check,
+                [this, route, &trial, &twitch_request, &result, &command, &launched, &check,
                  facts = result.facts] {
                     if (route == token_check_index) {
                         if (result.stale)
@@ -412,7 +470,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                                      : public_reply::failure(503, "unavailable");
                     }
                     if (route == trial_index)
-                        return setup::trial(*program->rules(), bits);
+                        return setup::trial(*program->rules(), trial);
                     if (route == backup_index) {
                         const auto status =
                             result.key && backups.status ? backups.status() : std::nullopt;
@@ -682,7 +740,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             auto unit = std::make_shared<CheckUnit>();
             unit->asked.kind = request.kind;
             unit->asked.id = request.id;
-            return read(std::move(handle), std::move(input->command), 0, {}, std::move(unit));
+            return read(std::move(handle), std::move(input->command), {}, {}, std::move(unit));
         }
         auto request = std::make_shared<twitch_setup::Request>();
         const auto kind = twitch_setup::Kind(input->command.route - twitch_enter_index);
@@ -691,7 +749,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         if (!policy || !policy->is_current(pin))
             return (void)handle.finish(ah::OwnedReply{
                 protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
-        return read(std::move(handle), std::move(input->command), 0, std::move(request));
+        return read(std::move(handle), std::move(input->command), {}, std::move(request));
     }
     if (input && input->command.route == adjustment_index)
         return adjust(std::move(handle), std::move(input->command), input->body);
@@ -741,13 +799,13 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     std::vector<std::byte> body;
     if (input) {
         if (input->command.route == trial_index) {
-            std::uint32_t bits{};
-            if (trial_body(input->body, bits))
+            setup::Sample trial;
+            if (guided_body(input->body, trial))
                 return (void)handle.finish();
             if (!policy || !policy->is_current(pin))
                 return (void)handle.finish(ah::OwnedReply{
                     protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
-            return read(std::move(handle), std::move(input->command), bits);
+            return read(std::move(handle), std::move(input->command), std::move(trial));
         }
         if (input->command.route == start_index || input->command.route == pause_index) {
             command = std::move(input->command);
@@ -1109,7 +1167,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    review::refund_capability,
                    rates::capability,
                    review::previews_capability,
-                   setup_rules::live_capability};
+                   setup_rules::live_capability,
+                   kinds_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -1151,7 +1210,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
-            {std::string(trial_target), false, check_trial},
+            {std::string(trial_target), false, check_guided},
             {std::string(twitch_enter_target), true,
              twitch_setup::check<twitch_setup::Application>},
             {std::string(twitch_start_target), false, twitch_setup::check<twitch_setup::Start>},

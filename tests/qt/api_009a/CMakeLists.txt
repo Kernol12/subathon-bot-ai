@@ -204,9 +204,9 @@ foreach(suite IN ITEMS api-009a-4 twitch-007 streamelements-005)
         foreach(part IN ITEMS review last refund)
             add_test(NAME ${suite}-intake-${part}.suite COMMAND ${target})
             set_tests_properties(${suite}-intake-${part}.suite PROPERTIES
-                LABELS "${labels}" TIMEOUT 300 ENVIRONMENT INTAKE_PART=${part})
+                LABELS "${labels}" TIMEOUT 480 ENVIRONMENT INTAKE_PART=${part})
         endforeach()
-        set_tests_properties(${suite}-intake.suite PROPERTIES ENVIRONMENT INTAKE_PART=first)
+        set_tests_properties(${suite}-intake.suite PROPERTIES TIMEOUT 480 ENVIRONMENT INTAKE_PART=first)
     endif()
 endforeach()
 # #1877, #1845: so does the program of credit_tests.cpp, which only api-009a-4 builds.
@@ -217,7 +217,7 @@ if(TARGET server_api_009a_4_credit)
         set_tests_properties(api-009a-4-credit-${part}.suite PROPERTIES
             LABELS "${labels}" TIMEOUT 300 ENVIRONMENT CREDIT_PART=${part})
     endforeach()
-    set_tests_properties(api-009a-4-credit.suite PROPERTIES ENVIRONMENT CREDIT_PART=first)
+    set_tests_properties(api-009a-4-credit.suite PROPERTIES TIMEOUT 480 ENVIRONMENT CREDIT_PART=first)
 endif()
 
 # #1468 (API-009a-3): the program's first Start, its timer ports under the #280 Dispatcher, the

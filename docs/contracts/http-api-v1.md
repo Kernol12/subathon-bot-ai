@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 45
+# HTTP API — v1, revision 46
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
@@ -24,6 +24,7 @@ Revision 42 adds reported refunds of credited tips (#2029).
 Revision 43 adds the owner’s exchange-rate source, status and manual refresh (#1927).
 Revision 44 adds a preview of several held contributions (#1677).
 Revision 45 adds changes of the rules while the event runs (#1944).
+Revision 46 adds four more sample events to the setup trial (#1680).
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -272,6 +273,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.rates.v1` | [Exchange rates](http-api-rates-v1.md) | Only in ordinary service with the verified edge |
 | `api.review-previews.v1` | [Several contribution previews](http-api-contribution-review-v1.md) | Only in ordinary service with the verified edge |
 | `api.live-rules.v1` | [Rules of a running event](http-api-setup-rules-v1.md) §§6–7 | Only in ordinary service with the verified edge, together with `api.setup-rules.v1` |
+| `api.setup-trial-kinds.v1` | [Further sample events of the setup trial](http-api-setup-trial-v1.md) §1 | Only in ordinary service with the verified edge, together with `api.setup-trial.v1` |
 
 Supported combinations:
 
@@ -349,7 +351,7 @@ and imports §§1–6 unchanged.
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989), [#1874](https://github.com/Kernol12/subathon-bot-ai/issues/1874), [#1959](https://github.com/Kernol12/subathon-bot-ai/issues/1959), [#1960](https://github.com/Kernol12/subathon-bot-ai/issues/1960), [http-api-backups-v1](http-api-backups-v1.md) | [Setup sections](sqlite-setup-sections-v1.md). Partly: only the backup status, the backup settings and the manual backup are done | after-mvp |
 | Review after restore | §16 | [#1877](https://github.com/Kernol12/subathon-bot-ai/issues/1877), [http-api-restore-v1](http-api-restore-v1.md) | [storage-007-restore-v1](storage-007-restore-v1.md) §8 | after-mvp |
 | Setup status | §16 | [#290](https://github.com/Kernol12/subathon-bot-ai/issues/290), [http-api-setup-status-v1](http-api-setup-status-v1.md) | [Timer lifecycle](http-api-timer-lifecycle-v1.md), [permission graph](sqlite-permission-graph-v1.md), server file (#1305) | mvp |
-| Setup trial | §16 | [#1527](https://github.com/Kernol12/subathon-bot-ai/issues/1527), [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | [Setup access](http-api-setup-status-v1.md), server file (#1305), rule simulator | mvp |
+| Setup trial | §16 | [#1527](https://github.com/Kernol12/subathon-bot-ai/issues/1527), [#1680](https://github.com/Kernol12/subathon-bot-ai/issues/1680), [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | [Setup access](http-api-setup-status-v1.md), server file (#1305), rule simulator | mvp |
 | Setup time | §4, §16 | [#1716](https://github.com/Kernol12/subathon-bot-ai/issues/1716), [#1678](https://github.com/Kernol12/subathon-bot-ai/issues/1678), [http-api-setup-time-v1](http-api-setup-time-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305) | after-mvp |
 | Setup rules | §6, §16 | [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), [#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730), [#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), [#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), [#1944](https://github.com/Kernol12/subathon-bot-ai/issues/1944), [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305), rule simulator | after-mvp |
 | Setup milestones | §8, §16 | [#1834](https://github.com/Kernol12/subathon-bot-ai/issues/1834), [http-api-setup-milestones-v1](http-api-setup-milestones-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305); changes after the Start stay with [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) | after-mvp |
